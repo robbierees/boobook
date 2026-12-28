@@ -189,7 +189,7 @@ function FeedBanner() {
   if (!link && !downLong) return null;
   if (!link) return <div className="banner bad">APP SERVER NOT RESPONDING - prices are frozen. {location.protocol === 'https:' ? 'Reload the page in a minute.' : 'Use the desktop shortcut to start it again.'}</div>;
   if (st.state === 'login-expired') return <div className="banner bad">LOGIN EXPIRED - {st.detail}. Charts are stopped. Switch back to fake prices in Settings.</div>;
-  if (st.stale || st.state === 'down') return <div className="banner bad">FEED DOWN - no new price for more than {Math.round((Date.now() - st.lastTickAt) / 1000)} seconds while the market is open. What you see may be out of date.</div>;
+  if (st.stale || st.state === 'down') return <div className="banner bad"><b>FEED DOWN</b><span> - no new price for more than {Math.round((Date.now() - st.lastTickAt) / 1000)} seconds while the market is open. What you see may be out of date.</span></div>;
   if (st.state === 'reconnecting' || st.state === 'connecting') return <div className="banner warn">Reconnecting to the price feed… missed candles will be filled in automatically.</div>;
   return null;
 }

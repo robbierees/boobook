@@ -227,6 +227,7 @@ export interface FeedStatus {
   detail?: string;
   lastTickAt: number; // ms epoch
   marketOpen: boolean;
+  openSince?: number; // ms epoch: when the watched markets last opened, so the first quiet seconds after a daily break do not count as a fault
   stale: boolean;
 }
 

@@ -11,7 +11,7 @@ import WebSocket from 'ws';
 import { OWN_LABEL, isOwn, type OrderPlan, type VolumeRules } from '../../shared/orders';
 import type { BotDeal, BotPosition, BotTrades, Candle, FeedStatus, SymbolInfo, Tf, Depth } from '../../shared/types';
 import { TF_SECONDS } from '../../shared/timeframes';
-import { marketOpenAt } from '../../shared/sessions';
+import { marketOpenAt, sessionOpenSince, type TradingHours } from '../../shared/sessions';
 import type { Feed } from './types';
 import { guardOutgoing, HANDLED_INCOMING, HISTORY_TYPES, RateLimiter, type OutMsg, BlockedMessageError } from './allowlist';
 import { readCreds, type Creds } from './token';
@@ -47,6 +47,8 @@ export class CTraderFeed extends EventEmitter implements Feed {
   private symbolsByName = new Map<string, { id: number; info: SymbolInfo }>();
   private symbolsById = new Map<number, string>();
   private digitsLoaded = new Set<number>();
+  private hours = new Map<number, TradingHours>(); // each watched market's own trading hours, from the broker
+  private hoursAsked = new Set<number>();
   private subs = new Map<string, number>(); // "symbol|tf" -> count
   private spotSubs = new Set<number>();
   private bids = new Map<number, number>();
@@ -63,7 +65,28 @@ export class CTraderFeed extends EventEmitter implements Feed {
   constructor(private tokenFile: string, private makeSocket: (url: string) => SocketLike = (url) => new WebSocket(url) as unknown as SocketLike) { super(); }
 
   status(): FeedStatus {
-    return { mode: 'ctrader', state: this.state, detail: this.detail, lastTickAt: this.lastTick, marketOpen: marketOpenAt(Date.now() / 1000), stale: false };
+    const now = Date.now() / 1000;
+    // open = at least one market being watched is inside its own trading hours (index markets shut for a break every day)
+    let known = 0, since: number | null = null;
+    for (const id of this.spotSubs) {
+      const h = this.hours.get(id);
+      if (!h) { void this.loadHours(id); continue; }
+      known++;
+      const t = sessionOpenSince(h, now);
+      if (t !== null && (since === null || t < since)) since = t;
+    }
+    const open = marketOpenAt(now) && (known === 0 || known < this.spotSubs.size || since !== null);
+    return { mode: 'ctrader', state: this.state, detail: this.detail, lastTickAt: this.lastTick, marketOpen: open, openSince: since !== null && known === this.spotSubs.size ? since * 1000 : undefined, stale: false };
+  }
+  private keepHours(id: number, y: any) {
+    const list = Array.isArray(y?.schedule) ? y.schedule.map((i: any) => ({ start: Number(i.startSecond), end: Number(i.endSecond) })).filter((i: any) => Number.isFinite(i.start) && Number.isFinite(i.end) && i.end > i.start) : [];
+    if (list.length) this.hours.set(id, { tz: typeof y.scheduleTimeZone === 'string' && y.scheduleTimeZone ? y.scheduleTimeZone : 'UTC', intervals: list });
+  }
+  private async loadHours(id: number) {
+    if (this.hoursAsked.has(id) || this.state !== 'live') return;
+    this.hoursAsked.add(id);
+    try { const r = await this.request(2116, { ctidTraderAccountId: this.accountId, symbolId: [id] }); this.keepHours(id, r.symbol?.[0]); }
+    catch { setTimeout(() => this.hoursAsked.delete(id), 60_000); }
   }
   private setState(s: FeedStatus['state'], detail = '') { this.state = s; this.detail = detail; this.emit('status'); }
 
@@ -257,6 +280,7 @@ export class CTraderFeed extends EventEmitter implements Feed {
       const r = await this.request(2116, { ctidTraderAccountId: this.accountId, symbolId: [s.id] });
       const d = r.symbol?.[0]?.digits;
       if (typeof d === 'number') s.info.digits = d;
+      this.keepHours(s.id, r.symbol?.[0]); this.hoursAsked.add(s.id);
     } catch { this.digitsLoaded.delete(s.id); }
   }
 

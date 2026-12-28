@@ -44,3 +44,28 @@ describe('FEED DOWN warning', () => {
     expect(app.drawings).toBe(before);
   });
 });
+
+// Index markets shut for a break every day. The broker gives each market's hours as seconds from Sunday 00:00 in its own time zone.
+describe('a market\'s own trading hours', () => {
+  it('knows a daily break from an open session, in the broker\'s time zone and across daylight saving', async () => {
+    const { sessionOpenSince } = await import('../shared/sessions');
+    // Monday 18:00 to Tuesday 17:00 New York time
+    const h = { tz: 'America/New_York', intervals: [{ start: 86400 + 18 * 3600, end: 2 * 86400 + 17 * 3600 }] };
+    const t = (iso: string) => Date.parse(iso) / 1000;
+    expect(sessionOpenSince(h, t('2026-12-29T22:05:00Z'))).toBeNull(); // Tuesday 17:05 New York (winter): in the break
+    expect(sessionOpenSince(h, t('2026-12-29T21:59:00Z'))).toBe(t('2026-12-28T23:00:00Z')); // open since Monday 18:00 New York
+    expect(sessionOpenSince(h, t('2026-07-07T21:05:00Z'))).toBeNull(); // Tuesday 17:05 New York (summer)
+    expect(sessionOpenSince(h, t('2026-07-07T20:59:00Z'))).toBe(t('2026-07-06T22:00:00Z'));
+  });
+  it('does not warn while every watched market is in its daily break', () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-29T22:05:00Z'));
+    app.feed.status = () => ({ mode: 'ctrader', state: 'live', detail: '', lastTickAt: Date.now() - 300_000, marketOpen: false, stale: false });
+    expect(app.status().stale).toBe(false);
+  });
+  it('gives the market a moment after it reopens, then warns if prices still do not come', () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-29T23:00:10Z'));
+    const quiet = (sinceOpen: number) => { app.feed.status = () => ({ mode: 'ctrader', state: 'live', detail: '', lastTickAt: Date.now() - 3_600_000, marketOpen: true, openSince: Date.now() - sinceOpen * 1000, stale: false }); return app.status().stale; };
+    expect(quiet(10)).toBe(false);
+    expect(quiet(app.settings.staleSeconds + 15)).toBe(true);
+  });
+});

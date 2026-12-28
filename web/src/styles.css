@@ -682,6 +682,7 @@ body { overscroll-behavior: none; }
   .setting input:not([type="checkbox"]):not([type="color"]) { width: 100%; }
   .toasts { left: 8px; right: 8px; bottom: calc(96px + env(safe-area-inset-bottom)); }
   .toast { max-width: none; }
+  .banner { padding: 5px 10px; font-size: 13px; line-height: 1.3; }
 }
 /* a phone on its side: height is scarce, so the tools go back down the left and the extras hide */
 @media (max-height: 500px) and (max-width: 950px) and (orientation: landscape) {

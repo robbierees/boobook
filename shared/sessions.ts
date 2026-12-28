@@ -79,3 +79,22 @@ export function marketOpenAt(unixSec: number): boolean {
   if (dow === 0 && secs < 22 * 3600) return false;
   return true;
 }
+
+/** A market's own weekly trading hours, as the broker gives them: seconds counted from Sunday 00:00 in `tz`. */
+export interface TradingHours { tz: string; intervals: { start: number; end: number }[] }
+
+/**
+ * When the trading session a market is in right now began (Unix seconds), or null when the market is shut.
+ * Index markets shut for a short break every day, so a quiet feed in that break is not a fault.
+ */
+export function sessionOpenSince(h: TradingHours, unixSec: number): number | null {
+  let p;
+  try { p = partsIn(h.tz || 'UTC', unixSec * 1000); } catch { p = partsIn('UTC', unixSec * 1000); }
+  const dow = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday);
+  const w = dow * 86400 + p.h * 3600 + p.min * 60 + p.s, WEEK = 7 * 86400;
+  for (const i of h.intervals) {
+    if (w >= i.start && w < i.end) return unixSec - (w - i.start);
+    if (i.end > WEEK && w + WEEK < i.end) return unixSec - (w + WEEK - i.start); // a session that runs past Saturday midnight
+  }
+  return null;
+}

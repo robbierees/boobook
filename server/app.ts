@@ -180,9 +180,9 @@ export class App extends EventEmitter {
 
   status(): FeedStatus {
     const s = this.feed.status();
-    const open = marketOpenAt(Date.now() / 1000);
+    const open = marketOpenAt(Date.now() / 1000) && s.marketOpen; // the feed knows each watched market's own hours, daily breaks included
     s.marketOpen = open;
-    s.stale = open && (s.state === 'live' || s.state === 'reconnecting' || s.state === 'down') && Date.now() - s.lastTickAt > this.settings.staleSeconds * 1000;
+    s.stale = open && (s.state === 'live' || s.state === 'reconnecting' || s.state === 'down') && Date.now() - Math.max(s.lastTickAt, s.openSince ?? 0) > this.settings.staleSeconds * 1000;
     return s;
   }
 
