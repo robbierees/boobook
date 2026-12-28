@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from 'react';
 import type { PlaybookEntry, Alert, BotTrades, Drawing, DrawingType, FeedStatus, Settings, SymbolInfo, Tf, Workspace } from '../../shared/types';
 import { TF_SECONDS } from '../../shared/timeframes';
+import { DEFAULT_PLAN, type TradingPlan } from '../../shared/plan';
 import { get, onMessage, send, setSubs, fetchCandles } from './api';
 
 export type PublicSettings = Omit<Settings, 'tokenFile'>;
@@ -45,10 +46,11 @@ export interface State {
   prices: Record<string, number>;
   prevClose: Record<string, number>;
   playbook: PlaybookEntry[];
+  plan: TradingPlan;
   aiNotes: string[]; // previous day's close for each favourite
 }
 
-let state = { ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
+let state = { ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
 const subs = new Set<() => void>();
 export const getState = () => state;
 export function set(patch: Partial<State>) { state = { ...state, ...patch }; for (const s of subs) s(); }
@@ -57,7 +59,7 @@ export function useStore<T>(sel: (s: State) => T): T {
 }
 
 const timers: Record<string, number> = {};
-function persist(key: 'settings' | 'workspace' | 'drawings' | 'alerts' | 'templates' | 'playbook' | 'aiNotes') {
+function persist(key: 'settings' | 'workspace' | 'drawings' | 'alerts' | 'templates' | 'playbook' | 'plan' | 'aiNotes') {
   clearTimeout(timers[key]);
   timers[key] = window.setTimeout(() => { send('PUT', `/api/state/${key}`, { value: (state as any)[key] }); }, 250);
 }
@@ -194,6 +196,7 @@ export function redo() {
 // ---- alerts
 export function setAlerts(next: Alert[]) { set({ alerts: next }); persist('alerts'); }
 export function setPlaybook(next: PlaybookEntry[]) { set({ playbook: next }); persist('playbook'); }
+export function setPlan(next: TradingPlan) { set({ plan: next }); persist('plan'); }
 export function setAiNotes(next: string[]) { set({ aiNotes: next }); persist('aiNotes'); }
 export function setTemplates(next: State['templates']) { set({ templates: next }); persist('templates'); }
 
@@ -278,7 +281,7 @@ export function loadCalendar() {
 
 export async function boot() {
   const b = await get<any>('/api/boot');
-  set({ ready: true, settings: b.settings, workspace: b.workspace, drawings: b.drawings, alerts: b.alerts, templates: b.templates || {}, playbook: b.playbook || [], aiNotes: b.aiNotes || [], status: b.status, symbols: b.symbols, agent: { busy: b.agentBusy, log: [], runsToday: b.runsToday } });
+  set({ ready: true, settings: b.settings, workspace: b.workspace, drawings: b.drawings, alerts: b.alerts, templates: b.templates || {}, playbook: b.playbook || [], plan: b.plan || DEFAULT_PLAN, aiNotes: b.aiNotes || [], status: b.status, symbols: b.symbols, agent: { busy: b.agentBusy, log: [], runsToday: b.runsToday } });
   syncSubs();
   loadTrades();
   loadCalendar();

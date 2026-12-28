@@ -2,6 +2,7 @@
 // On the home PC that is the whole story. For the ONLINE copy (MYCHARTS_PUBLIC_HOST etc. set), a separate
 // HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
 import { saveKeys, setupStatus } from './setup';
+import { checkPlan } from '../shared/plan';
 import { Watch } from './watch';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import http from 'node:http';
@@ -131,7 +132,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/boot') {
-      json(res, 200, { online: !!PUBLIC, settings: publicSettings(), workspace: app.workspace, drawings: app.drawings, alerts: app.alerts, templates: app.templates, playbook: app.playbook, aiNotes: app.aiNotes, status: app.status(), symbols: await app.feed.symbols(), runsToday: app.runsToday(), agentBusy: agent.busy() });
+      json(res, 200, { online: !!PUBLIC, settings: publicSettings(), workspace: app.workspace, drawings: app.drawings, alerts: app.alerts, templates: app.templates, playbook: app.playbook, plan: app.plan, aiNotes: app.aiNotes, status: app.status(), symbols: await app.feed.symbols(), runsToday: app.runsToday(), agentBusy: agent.busy() });
       return;
     }
     if (p === '/api/symbols') { json(res, 200, await app.feed.symbols()); return; }
@@ -226,6 +227,7 @@ const server = http.createServer(async (req, res) => {
       json(res, 200, await agent.start({ prompt: String(body.prompt || '').slice(0, 4000), analyse: !!body.analyse, allowMore: !!body.allowMore }));
       return;
     }
+    if (p === '/api/plan/today' && req.method === 'GET') { const day = await app.planDay(); json(res, 200, { day, check: checkPlan(app.plan, Math.floor(Date.now() / 1000), day) }); return; }
     if (p === '/api/setups' && req.method === 'GET') { json(res, 200, { setups: agent.listSetups(), watch: { on: !!app.settings.ai.watch, runsToday: agent.watchRunsToday(), maxPerDay: app.settings.ai.watchMaxPerDay, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
     if (p === '/api/setups/clear' && req.method === 'POST') { agent.clearSetups(); json(res, 200, { ok: true }); return; }
     if (p === '/api/agent/watch' && req.method === 'POST') { const r = await agent.start({ prompt: '', analyse: false, allowMore: false, watch: {} }); json(res, 200, r); return; }

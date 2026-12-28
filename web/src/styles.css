@@ -591,3 +591,18 @@ tbody tr:nth-child(even) td { background: #ffffff08; }
 .conn-grid input, .conn-grid select { width: 100%; }
 .conn-ok { color: var(--up); font-weight: 700; }
 @media (max-width: 700px) { .conn-grid { grid-template-columns: 1fr; } }
+
+/* trading plan */
+.plan-lines { display: grid; gap: 2px; margin: 4px 0; }
+.plan-ok { color: #fff; }
+.plan-ok::first-letter { color: #00e676; }
+.plan-bad { color: var(--danger); font-weight: 700; }
+.plan-row { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; }
+.plan-row .setting { flex: 1 1 260px; }
+.plan-row .setting input:not([type="checkbox"]) { width: 110px; }
+.plan-setups { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 3px 12px; }
+.modal .card > b { display: block; margin: 4px 0; }
+.modal .card textarea { width: 100%; resize: vertical; margin: 4px 0; }
+.modal .card > .check, .dialog > .check { display: flex; padding: 2px 0; }
+.dialog > .check { justify-content: flex-start; gap: 8px; text-align: left; }
+.dialog > .check input { flex: none; width: auto; }

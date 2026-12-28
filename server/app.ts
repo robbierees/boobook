@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { PlaybookEntry, Alert, BotTrades, Candle, Drawing, FeedStatus, Settings, Tf, Workspace } from '../shared/types';
 import { DEFAULT_SETTINGS, DEFAULT_WORKSPACE, TFS } from '../shared/types';
+import { cleanPlan, checkPlan, localClock, losingRun, type TradingPlan, type PlanCheck, type PlanDay } from '../shared/plan';
 import { OWN_LABEL, isOwn, checkAmend, planOrder, type OrderCheck, type OrderRequest } from '../shared/orders';
 import { TF_SECONDS, closedOnly } from '../shared/timeframes';
 import { marketOpenAt } from '../shared/sessions';
@@ -44,6 +45,7 @@ export class App extends EventEmitter {
   alerts: Alert[] = load<Alert[]>('alerts', []);
   templates: Record<string, unknown> = load<Record<string, unknown>>('templates', {});
   playbook: PlaybookEntry[] = load<PlaybookEntry[]>('playbook', []);
+  plan: TradingPlan = cleanPlan(load<unknown>('plan', null));
   aiNotes: string[] = load<string[]>('aiNotes', []); // lasting things the AI was told to remember
   feed!: Feed;
   private histCache = new Map<string, Candle[]>();
@@ -105,8 +107,18 @@ export class App extends EventEmitter {
     const day = new Date().toLocaleDateString('en-CA', { timeZone: this.settings.timezone });
     return readLines<{ time: number; sent?: boolean }>('orders.jsonl').filter((r) => r.sent && new Date(r.time * 1000).toLocaleDateString('en-CA', { timeZone: this.settings.timezone }) === day).length;
   }
+  /** How today has gone, for the trading plan. The loss is measured on the whole account's balance (the bot's trades included). */
+  async planDay(): Promise<PlanDay & { date: string; balance?: number }> {
+    const now = Math.floor(Date.now() / 1000), date = localClock(now, this.plan.tz).date;
+    const trades = await this.trades().catch(() => null), balance = trades?.balance;
+    let start = load<{ date: string; balance: number } | null>('planDay', null);
+    if (balance !== undefined && (!start || start.date !== date)) { start = { date, balance }; save('planDay', start); } // the first balance seen each day is the day's starting point
+    const lossPct = balance !== undefined && start && start.date === date && start.balance > 0 ? Math.max(0, ((start.balance - balance) / start.balance) * 100) : 0;
+    const tradesToday = readLines<{ time: number; sent?: boolean }>('orders.jsonl').filter((r) => r.sent && localClock(r.time, this.plan.tz).date === date).length;
+    return { date, balance, tradesToday, lossPct, lossesInRow: losingRun((trades?.deals || []).filter((d) => d.closing), date, this.plan.tz) };
+  }
   /** Checks an order against the live price and the limits in Settings. With send = false nothing reaches the broker. */
-  async order(req: OrderRequest, send: boolean): Promise<OrderCheck & { accountKind?: string; sent?: { status: string } }> {
+  async order(req: OrderRequest, send: boolean): Promise<OrderCheck & { accountKind?: string; sent?: { status: string }; planCheck?: PlanCheck }> {
     const cfg = this.settings.trading;
     this.feed.trading = !!cfg.enabled;
     if (!cfg.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
@@ -116,7 +128,11 @@ export class App extends EventEmitter {
     this.tradesCache = null;
     const [quote, rules, trades] = [await this.feed.quote(clean.symbol), await this.feed.volumeRules(clean.symbol), await this.trades()];
     const plan = planOrder(clean, quote, { cfg, rules, balance: trades.balance, openCount: trades.positions.filter((p) => isOwn(p.label)).length });
-    if (!plan.ok || !send) return { ...plan, accountKind: trades.accountKind };
+    if (!plan.ok) return { ...plan, accountKind: trades.accountKind };
+    // the owner's own trading plan: warn, or refuse when they have asked for it to be enforced
+    const planCheck = checkPlan(this.plan, Math.floor(Date.now() / 1000), await this.planDay(), { symbol: plan.symbol, riskPct: plan.riskPctOfBalance, rr: plan.risk > 0 ? plan.reward / plan.risk : undefined });
+    if (!send) return { ...plan, accountKind: trades.accountKind, planCheck };
+    if (planCheck.enforce && planCheck.breaches.length) return { ok: false, error: `Your trading plan does not allow this trade: ${planCheck.breaches.join('. ')}.` };
     try {
       const sent = await this.feed.placeOrder(plan);
       appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), sent: true, ...plan, result: sent, account: trades.accountKind });
@@ -331,6 +347,7 @@ export class App extends EventEmitter {
     else if (key === 'drawings') { this.drawings = value as Drawing[]; save('drawings', this.drawings); }
     else if (key === 'alerts') { this.alerts = value as Alert[]; save('alerts', this.alerts); }
     else if (key === 'templates') { this.templates = value as Record<string, unknown>; save('templates', this.templates); }
+    else if (key === 'plan') { this.plan = cleanPlan(value); save('plan', this.plan); }
     else if (key === 'playbook') {
       this.playbook = (value as any[]).slice(0, 100).filter((x) => x && typeof x.title === 'string' && typeof x.body === 'string')
         .map((x) => ({ id: String(x.id || Date.now()), title: x.title.slice(0, 120), body: x.body.slice(0, 8000), updatedAt: Number(x.updatedAt) || Math.floor(Date.now() / 1000) }));

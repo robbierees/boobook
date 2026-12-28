@@ -8,6 +8,7 @@ import type { Drawing, DrawingType, Tf } from '../../shared/types';
 import { TFS } from '../../shared/types';
 import { formatTime, zonedToUnix } from '../../shared/sessions';
 import { ChartPane } from './ChartPane';
+import { PlanLines, PlanModal } from './Plan';
 import { AgentPanel, AlertsPanel, BacktestModal, DeskPanel, JournalModal, TrackRecordModal, IndicatorsModal, PlaybookModal, MeasurePanel, MarketsPanel, NewsPanel, OutlookPanel, ScanPanel, ScorecardPanel, SettingsModal, WatchlistPanel } from './panels';
 import { send } from './api';
 import {
@@ -221,7 +222,7 @@ export function App() {
   const [dash, setDash] = useState(false);
   const [aiView, setAiView] = useState<'chat' | 'watch'>('chat');
   const desk = ws?.desk ? (ws.desks || []).find((d) => d.id === ws.desk) || null : null; // ws is not there until the app has loaded
-  const [modal, setModal] = useState<'settings' | 'indicators' | 'playbook' | 'backtest' | 'journal' | 'record' | null>(null);
+  const [modal, setModal] = useState<'settings' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | null>(null);
 
   const modalRef = useRef(modal);
   modalRef.current = modal;
@@ -278,6 +279,7 @@ export function App() {
           <button role="menuitem" title="Every bot trade, with the chart conditions when it opened and where the bot wins and loses (view only)" onClick={() => { close(); setModal('journal'); }}><span className="tick" />Bot trade journal</button>
           <button role="menuitem" title="How the AI's calls have really turned out against random levels, live and in blind tests, with a page you can share" onClick={() => { close(); setModal('record'); }}><span className="tick" />AI track record</button>
           <button role="menuitem" title="The AI's strategy library, your own strategies, and what the AI remembers about you" onClick={() => { close(); setModal('playbook'); }}><span className="tick" />Playbook</button>
+          <button role="menuitem" title="Your own rules: markets, hours, risk and daily limits. Every order from the chart is checked against them" onClick={() => { close(); setModal('plan'); }}><span className="tick" />Trading plan</button>
           <hr />
           <ReplayStart close={close} />
         </>)}</Menu>
@@ -354,6 +356,7 @@ export function App() {
       {modal === 'settings' && <SettingsModal onClose={() => setModal(null)} onFeed={async (mode, confirm) => { const r = await send<{ ok?: boolean; error?: string }>('POST', '/api/feed', { mode, confirm }); if (!r.ok) toast(r.error || 'Could not switch feed'); }} />}
       {modal === 'indicators' && <IndicatorsModal onClose={() => setModal(null)} />}
       {modal === 'playbook' && <PlaybookModal onClose={() => setModal(null)} />}
+      {modal === 'plan' && <PlanModal onClose={() => setModal(null)} />}
       {modal === 'backtest' && <BacktestModal onClose={() => setModal(null)} />}
       {modal === 'journal' && <JournalModal onClose={() => setModal(null)} />}
       {modal === 'record' && <TrackRecordModal onClose={() => setModal(null)} />}
@@ -461,9 +464,11 @@ function OrderDialog() {
   const [size, setSize] = useState('');
   const [check, setCheck] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const myPlan = useStore((x) => x.plan);
+  const [ticks, setTicks] = useState<string[]>([]);
   const p = d ? planOf(d) : null;
   useEffect(() => { // start from the size the risk setting suggests, rounded down to one decimal
-    if (!id || !p) return; setCheck(null);
+    if (!id || !p) return; setCheck(null); setTicks([]);
     const s = balance !== undefined && p.risk > 0 ? Math.floor(((balance * riskPct) / 100 / p.risk) * 10) / 10 : 0;
     setSize(s > 0 ? String(s) : '');
   }, [id]);
@@ -488,6 +493,7 @@ function OrderDialog() {
     if (r.ok && r.sent) { toast(`${order.side.toUpperCase()} ${order.volume} ${order.symbol}: ${r.sent.status === 'filled' ? 'filled' : 'accepted by the broker'}. See it under Analysis, Depth.`); close(); }
     else setCheck({ ok: false, error: r.error || 'The order was not sent.' });
   };
+  const planBlocks = !!check?.ok && !!check.planCheck?.on && ((check.planCheck.enforce && check.planCheck.breaches.length > 0) || myPlan.checklist.some((c) => !ticks.includes(c)));
   const buy = order.side === 'buy', n = (x: number) => x.toLocaleString('en-AU', { maximumFractionDigits: 2 });
   const kind = check?.ok ? (check.type === 'market' ? 'Market order: fills now at the live price' : check.type === 'limit' ? 'Limit order: waits for price to come to your entry' : 'Stop order: waits for price to break through your entry') : '';
   return (
@@ -505,11 +511,17 @@ function OrderDialog() {
         </tbody></table>
         {kind && <div>{kind}.</div>}
         {check && !check.ok && <div className="err">{check.error}</div>}
+        {check?.ok && check.planCheck?.on && (<>
+          <b>Your trading plan</b>
+          <PlanLines check={check.planCheck} />
+          {check.planCheck.breaches.length > 0 && <div className="err">{check.planCheck.enforce ? 'Your plan refuses this trade. Change the trade, or change the plan under Tools, Trading plan.' : 'This trade breaks your plan. You can still send it, but you wrote those rules for a reason.'}</div>}
+          {myPlan.checklist.map((c) => <label key={c} className="check"><input type="checkbox" checked={ticks.includes(c)} onChange={(e) => setTicks(e.target.checked ? [...ticks, c] : ticks.filter((x) => x !== c))} /> {c}</label>)}
+        </>)}
         {!check && Number(size) > 0 && <div className="note">Checking with the server…</div>}
         <div className="note">Money figures are in the market's own currency and ignore spread, slippage and fees. The stop and target go to the broker with the order. Your trade will sit on the same account as the bot's.</div>
         <div className="dialog-buttons">
           <button type="button" onClick={close}>Cancel</button>
-          <button type="button" className={buy ? 'primary' : 'danger'} disabled={busy || !check?.ok} onClick={go}>{busy ? 'Sending…' : `Send ${buy ? 'BUY' : 'SELL'} order`}</button>
+          <button type="button" className={buy ? 'primary' : 'danger'} disabled={busy || !check?.ok || planBlocks} onClick={go} title={planBlocks ? 'Tick every line of your checklist first' : undefined}>{busy ? 'Sending…' : `Send ${buy ? 'BUY' : 'SELL'} order`}</button>
         </div>
       </div>
     </div>
