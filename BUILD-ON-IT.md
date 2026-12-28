@@ -104,9 +104,12 @@ The AI panel runs through Claude Code today. The tools are served through a stan
 
 ## Recipe 6: connect your own broker
 
-**What works out of the box:** any broker that offers **cTrader** accounts (Pepperstone, IC Markets, FxPro, Fusion Markets and many more). If yours is one of them, you only need the details in README.md section 2.
+**What works out of the box:**
 
-**Any other broker** (for example OANDA, Interactive Brokers, IG, Alpaca, Binance, or a MetaTrader bridge) needs an adapter: one file that translates between Boobook and that broker. Boobook was built for this. Everything the app needs from a broker is one short contract, `server/feed/types.ts`:
+- any broker that offers **cTrader** accounts (Pepperstone, IC Markets, FxPro, Fusion Markets and many more), with orders if you switch them on. You only need the details in README.md section 2;
+- **OANDA**, view-only: prices, candles, your balance and your open trades, with no orders. Details in README.md section 2b.
+
+**Any other broker** (for example Capital.com, Interactive Brokers, IG, Alpaca, Binance, or a MetaTrader bridge) needs an adapter: one file that translates between Boobook and that broker. Boobook was built for this. Everything the app needs from a broker is one short contract, `server/feed/types.ts`:
 
 | The adapter must provide | Used for |
 |---|---|
@@ -120,11 +123,11 @@ The AI panel runs through Claude Code today. The tools are served through a stan
 
 Steps:
 
-1. Copy `server/feed/mock.ts` to a new file, for example `server/feed/oanda.ts`. It is a complete, small, working example of the contract.
+1. Start from **`server/feed/oanda.ts`**. It is a real broker connection in about 300 lines, written to be copied: one allow-list of requests, one gate every request passes through, view-only, with its tests in `tests/oanda.test.ts`. (`server/feed/mock.ts` is the same contract with made-up prices.) Save your copy as, for example, `server/feed/capital.ts`.
 2. Replace the made-up prices with calls to your broker, following **the broker's own official documentation**. Do not guess message names or fields.
 3. Add your broker's name to `feedMode` in `shared/types.ts` and to `mode` in `server/feed/types.ts`, create it in `useFeed` in `server/app.ts`, and allow it in the `/api/feed` address in `server/index.ts`.
-4. Keys: add the names your broker needs to `server/setup.ts` so they are saved in the private keys file, and add their boxes to `web/src/Connections.tsx`. Add a connect button beside the cTrader one in the settings screen (`web/src/panels.tsx`).
-5. Write tests the way `tests/candles.test.ts` and `tests/safety.test.ts` do, using recorded example answers from the broker, not a live account.
+4. Keys: add the names your broker needs to `server/setup.ts` so they are saved in the private keys file, and add their boxes to `web/src/Connections.tsx`. Add a connect button beside the others in the settings screen (`web/src/panels.tsx`). Search the code for `oanda` to see every place the OANDA connection touched: there are only a handful.
+5. Write tests the way `tests/oanda.test.ts` does, using recorded example answers from the broker's documentation, not a live account.
 6. Try it on the broker's **demo or practice account** first, view-only. Add orders last, and only if you want them.
 
 Keep the same safety shape as the cTrader adapter: an explicit list of the requests you allow, everything else refused, a rate limit that respects the broker's rules, orders refused unless trading is switched on, and keys never logged.
@@ -132,7 +135,7 @@ Keep the same safety shape as the cTrader adapter: an explicit list of the reque
 A message for your AI coding assistant:
 
 ```
-Read BUILD-ON-IT.md (Recipe 6 and the safety lines) and server/feed/types.ts, mock.ts and ctrader.ts.
+Read BUILD-ON-IT.md (Recipe 6 and the safety lines), server/feed/types.ts, and server/feed/oanda.ts with tests/oanda.test.ts as the worked example.
 Build a new price feed for <broker name> as server/feed/<name>.ts that follows the Feed contract.
 Start VIEW-ONLY: symbols, candle history, live prices and status. Make every order method refuse.
 Use only the broker's official API documentation at <link>. Do not guess endpoints or field names.

@@ -76,7 +76,7 @@ The person owns their copy and may change it for their own use (see `LICENSE.md`
 
 Explain these, but do not do them:
 
-1. **Broker (real prices):** follow `README.md` section 2 to get a cTrader Client ID, Client Secret, access token and account number, then type them into Boobook under Settings, Connections, and press "Connect to cTrader". Suggest a demo account first. The access token lasts about 30 days.
+1. **Broker (real prices):** for OANDA (view-only) follow `README.md` section 2b: they make a personal access token and type it and their account number into Settings. For cTrader follow `README.md` section 2 to get a cTrader Client ID, Client Secret, access token and account number, then type them into Boobook under Settings, Connections, and press "Connect to cTrader". Suggest a demo account first. The access token lasts about 30 days.
 2. **AI (optional):** paste their own Anthropic API key into Settings, Connections. On a PC, signing in to Claude Code also works.
 3. **Phone alerts (optional):** Settings, Phone notifications.
 

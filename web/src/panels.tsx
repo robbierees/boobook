@@ -856,7 +856,7 @@ const GROUPS: [string, string[]][] = [
   ['Scorecard rules', ['scoring.horizonBars', 'scoring.targetR', 'scoring.baselineSamples']],
 ];
 
-export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed: (mode: 'mock' | 'ctrader', confirm?: string) => void }) {
+export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed: (mode: 'mock' | 'ctrader' | 'oanda', confirm?: string) => void }) {
   const s = useStore((x) => x.settings);
   const status = useStore((x) => x.status);
   const read = (path: string) => path.split('.').reduce((o: any, k) => o?.[k], s);
@@ -867,11 +867,13 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
         <h2>Settings <button onClick={onClose}>Close</button></h2>
         <Connections />
         <div className="card">
-          <b>Price feed: {status.mode === 'mock' ? 'FAKE PRICES (safe practice mode)' : `cTrader (${status.state})`}</b>
-          <div className="note">Real prices use a separate connection to your cTrader account. It only reads prices and trades unless you switch Trading on below, and it never renews a login token.</div>
+          <b>Price feed: {status.mode === 'mock' ? 'FAKE PRICES (safe practice mode)' : `${status.mode === 'oanda' ? 'OANDA' : 'cTrader'} (${status.state})`}</b>
+          <div className="note">Real prices come from one broker at a time. cTrader only reads prices and trades unless you switch Trading on below, and it never renews a login token. OANDA is view-only: prices, candles, your balance and your trades, with no orders.</div>
+          {status.mode !== 'mock' && status.state !== 'live' && status.detail && <div className="note"><b>{status.detail}</b></div>}
           <div className="row">
             <button disabled={status.mode === 'mock'} onClick={() => onFeed('mock')}>Use fake prices</button>
             <button disabled={status.mode === 'ctrader'} onClick={async () => { if (await askConfirm('Connect to cTrader for real prices?', 'If another program (such as a trading bot) uses the same login, do this when it has no open trades and check it is still connected afterwards.', 'Connect')) onFeed('ctrader', 'I understand this connects to cTrader'); }}>Connect to cTrader (real prices)</button>
+            <button disabled={status.mode === 'oanda'} onClick={async () => { if (await askConfirm('Connect to OANDA for real prices?', 'This is view-only: Boobook reads prices, candles, your balance and your trades from OANDA. It cannot place or change orders there. Add your OANDA details under Connections first.', 'Connect')) onFeed('oanda', 'I understand this connects to OANDA'); }}>Connect to OANDA (view-only)</button>
           </div>
         </div>
         {GROUPS.map(([title, keys]) => (

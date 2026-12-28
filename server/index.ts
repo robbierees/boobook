@@ -207,8 +207,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/feed' && req.method === 'POST') {
       const body = await readBody(req);
-      if (body.mode !== 'mock' && body.mode !== 'ctrader') { json(res, 400, { error: 'bad mode' }); return; }
+      if (body.mode !== 'mock' && body.mode !== 'ctrader' && body.mode !== 'oanda') { json(res, 400, { error: 'bad mode' }); return; }
       if (body.mode === 'ctrader' && body.confirm !== 'I understand this connects to cTrader') { json(res, 400, { error: 'confirmation required' }); return; }
+      if (body.mode === 'oanda' && body.confirm !== 'I understand this connects to OANDA') { json(res, 400, { error: 'confirmation required' }); return; }
       app.useFeed(body.mode);
       broadcast({ t: 'state', key: 'settings', value: publicSettings() });
       broadcast({ t: 'reconnected' });

@@ -21,6 +21,7 @@ import { baselineFor, scoreCall, winRate, type Outcome } from '../shared/scoring
 import { atr as atrCalc } from '../shared/indicators/math';
 import { MockFeed } from './feed/mock';
 import { CTraderFeed } from './feed/ctrader';
+import { OandaFeed } from './feed/oanda';
 import type { Feed } from './feed/types';
 import { ROOT, appendLine, load, log, readLines, save } from './store';
 
@@ -79,16 +80,17 @@ export class App extends EventEmitter {
     if (process.env.MYCHARTS_TOKEN_FILE) this.settings.tokenFile = process.env.MYCHARTS_TOKEN_FILE; // where the bot's key file is on this machine
     // Safety: start on fake prices. Real prices need an explicit click - unless this is the always-on online copy
     // (MYCHARTS_REMEMBER_FEED=1), which goes back to whatever the owner last chose so a restart does not lose real prices.
-    const remembered = process.env.MYCHARTS_REMEMBER_FEED === '1' && this.settings.feedMode === 'ctrader';
+    const remembered = process.env.MYCHARTS_REMEMBER_FEED === '1' && this.settings.feedMode !== 'mock' ? this.settings.feedMode : null;
     if (!remembered && this.settings.feedMode !== 'mock') { this.settings.feedMode = 'mock'; save('settings', this.settings); }
-    this.useFeed(remembered ? 'ctrader' : 'mock');
+    this.useFeed(remembered || 'mock');
     setInterval(() => this.emit('status', this.status()), 2000).unref();
   }
 
-  useFeed(mode: 'mock' | 'ctrader') {
+  useFeed(mode: 'mock' | 'ctrader' | 'oanda') {
     if (this.feed) { this.feed.removeAllListeners(); this.feed.stop(); }
     this.histCache.clear(); this.tradesCache = null;
-    this.feed = mode === 'ctrader' ? new CTraderFeed(this.settings.tokenFile || KEYS_FILE) : new MockFeed();
+    // OANDA details always live in this copy's own keys file, never in a file borrowed from another program
+    this.feed = mode === 'ctrader' ? new CTraderFeed(this.settings.tokenFile || KEYS_FILE) : mode === 'oanda' ? new OandaFeed(KEYS_FILE) : new MockFeed();
     this.feed.trading = !!this.settings.trading?.enabled;
     this.liveBars.clear(); this.tickAt.clear();
     this.feed.on('tick', (symbol: string) => { this.tickAt.set(symbol, Date.now()); });
@@ -122,6 +124,7 @@ export class App extends EventEmitter {
     const cfg = this.settings.trading;
     this.feed.trading = !!cfg.enabled;
     if (!cfg.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
+    if (this.feed.viewOnly) return { ok: false, error: 'This broker connection is view-only for now, so orders cannot be sent from Boobook.' };
     if (this.workspace.replay?.active) return { ok: false, error: 'Orders cannot be placed during replay.' };
     if (this.ordersToday() >= 20) return { ok: false, error: 'Twenty orders have already been sent from Boobook today. That is the daily limit.' };
     const clean: OrderRequest = { symbol: String(req.symbol), side: req.side, volume: Number(req.volume), entry: Number(req.entry), stopLoss: Number(req.stopLoss), takeProfit: Number(req.takeProfit) };

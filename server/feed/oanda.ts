@@ -1,0 +1,370 @@
+// OANDA price feed (v20 REST API). VIEW ONLY: it reads markets, candles, live prices, the balance and open trades.
+// It cannot place, change or close anything: every order method refuses, and `oandaAllowed` below is the complete
+// list of requests this file may ever send. Anything else is blocked before it leaves the computer.
+//
+// Written from OANDA's own documentation (developer.oanda.com/rest-live-v20): development guide, authentication,
+// pricing endpoints, account endpoints and the instrument, pricing and account definitions.
+// The access token is read from the private keys file each time it connects. It is never logged or sent to the browser.
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import type { OrderPlan, VolumeRules } from '../../shared/orders';
+import type { BotPosition, BotTrades, Candle, Depth, FeedStatus, SymbolInfo, Tf } from '../../shared/types';
+import { TF_SECONDS } from '../../shared/timeframes';
+import { RateLimiter } from './allowlist';
+import type { Feed } from './types';
+
+export const OANDA_HOSTS = {
+  practice: { rest: 'https://api-fxpractice.oanda.com', stream: 'https://stream-fxpractice.oanda.com' },
+  live: { rest: 'https://api-fxtrade.oanda.com', stream: 'https://stream-fxtrade.oanda.com' },
+} as const;
+
+/** OANDA's name for each Boobook timeframe (CandlestickGranularity in their docs). */
+export const GRANULARITY: Record<Tf, string> = { '1m': 'M1', '5m': 'M5', '15m': 'M15', '1h': 'H1', '4h': 'H4', D: 'D', W: 'W' };
+
+/** The ONLY requests this feed may send. All are GET (reading). Orders, trades and account changes are not on the list. */
+const ALLOWED: RegExp[] = [
+  /^\/v3\/accounts\/[0-9-]+$/, // account details: balance, open trades, waiting orders
+  /^\/v3\/accounts\/[0-9-]+\/instruments$/, // the market list
+  /^\/v3\/accounts\/[0-9-]+\/pricing$/, // current prices
+  /^\/v3\/accounts\/[0-9-]+\/pricing\/stream$/, // live price stream
+  /^\/v3\/accounts\/[0-9-]+\/instruments\/[A-Za-z0-9_]+\/candles$/, // candle history
+];
+export function oandaAllowed(method: string, path: string): boolean {
+  return method === 'GET' && ALLOWED.some((r) => r.test(path));
+}
+export class BlockedRequestError extends Error {
+  constructor(method: string, path: string) { super(`Blocked: ${method} ${path.replace(/\/accounts\/[0-9-]+/, '/accounts/…')} is not on the OANDA allow-list`); this.name = 'BlockedRequestError'; }
+}
+
+export interface OandaCreds { token: string; account: string; env: 'practice' | 'live' }
+/** Reads the OANDA details from the private keys file. Never writes. */
+export function readOandaCreds(file: string): OandaCreds {
+  let text: string;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { throw new Error('KEY_FILE_NOT_READABLE'); }
+  const kv: Record<string, string> = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
+    if (m) kv[m[1]] = m[2].replace(/^["']|["']$/g, '');
+  }
+  if (!kv.OANDA_ACCESS_TOKEN || !kv.OANDA_ACCOUNT_ID) throw new Error('KEY_FILE_INCOMPLETE');
+  return { token: kv.OANDA_ACCESS_TOKEN, account: kv.OANDA_ACCOUNT_ID, env: kv.OANDA_ENV === 'live' ? 'live' : 'practice' };
+}
+
+/** Boobook's usual market names and what OANDA calls the same market (used only when the account really has it). */
+const ALIASES: Record<string, string> = {
+  AUS200: 'AU200_AUD', US500: 'SPX500_USD', JPN225: 'JP225_USD', HK50: 'HK33_HKD', NAS100: 'NAS100_USD', US30: 'US30_USD',
+  GER40: 'DE30_EUR', UK100: 'UK100_GBP', XAUUSD: 'XAU_USD', XAGUSD: 'XAG_USD',
+};
+
+interface Instrument { name: string; type?: string; displayName?: string; displayPrecision?: number; tradeUnitsPrecision?: number; minimumTradeSize?: string; maximumOrderUnits?: string }
+interface PriceMsg { type?: string; instrument?: string; time?: string; tradeable?: boolean; bids?: { price: string; liquidity?: number }[]; asks?: { price: string; liquidity?: number }[]; closeoutBid?: string; closeoutAsk?: string }
+export type FetchLike = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ status: number; ok: boolean; json: () => Promise<any>; body?: any }>;
+
+const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const VIEW_ONLY = 'The OANDA connection is view-only for now: it shows prices, your balance and your trades, but cannot place or change orders.';
+
+export class OandaFeed extends EventEmitter implements Feed {
+  mode = 'oanda' as const;
+  trading = false;
+  /** The app checks this before offering an order ticket. */
+  viewOnly = true;
+  private state: FeedStatus['state'] = 'stopped';
+  private detail = '';
+  private creds: OandaCreds | null = null;
+  private stopped = true;
+  private instruments = new Map<string, Instrument>();
+  private subs = new Map<string, number>(); // "symbol|tf" -> how many watchers
+  private cur = new Map<string, Candle>(); // "symbol|tf" -> the candle that is still forming
+  private refreshing = new Map<string, number>(); // "symbol|tf" -> when it was last re-read (ms)
+  private last = new Map<string, { bid: number; ask: number; at: number; tradeable: boolean; msg: PriceMsg }>(); // by OANDA instrument
+  private lastTick = 0;
+  private lastBeat = 0;
+  private streamAbort: AbortController | null = null;
+  private streamFor = '';
+  private restartTimer: NodeJS.Timeout | null = null;
+  private watchdog: NodeJS.Timeout | null = null;
+  private backoff = 1000;
+  private wasLive = false;
+  private histLimit = new RateLimiter(2); // candle history: at most 2 a second
+  private otherLimit = new RateLimiter(10); // everything else: at most 10 a second
+
+  constructor(private keysFile: string, private fetchImpl: FetchLike = (globalThis as any).fetch, private now: () => number = Date.now) { super(); }
+
+  // ---- connection
+  private setState(s: FeedStatus['state'], detail = '') {
+    if (this.state === s && this.detail === detail) return;
+    this.state = s; this.detail = detail; this.emit('status');
+  }
+  status(): FeedStatus {
+    let known = 0, open = 0;
+    for (const ins of this.watched()) { const p = this.last.get(ins); if (!p) continue; known++; if (p.tradeable) open++; }
+    return { mode: 'oanda', state: this.state, detail: this.detail, lastTickAt: this.lastTick, marketOpen: known === 0 || open > 0, stale: false };
+  }
+
+  async start(): Promise<void> {
+    this.stopped = false;
+    try { this.creds = readOandaCreds(this.keysFile); }
+    catch { this.setState('login-expired', 'No OANDA details yet. Add your access token and account number in Settings, Connections'); return; }
+    this.setState('connecting');
+    await this.connect();
+    this.watchdog = setInterval(() => this.tend(), 5000);
+    (this.watchdog as any).unref?.();
+  }
+  private async connect() {
+    try {
+      await this.loadInstruments();
+      this.setState('live');
+      this.backoff = 1000;
+      this.restartStream();
+    } catch (e) {
+      if (this.stopped || this.state === 'login-expired') return;
+      this.setState('reconnecting', (e as Error).message);
+    }
+  }
+  stop(): void {
+    this.stopped = true;
+    if (this.watchdog) clearInterval(this.watchdog);
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.watchdog = null; this.restartTimer = null;
+    this.streamAbort?.abort(); this.streamAbort = null; this.streamFor = '';
+    this.setState('stopped');
+  }
+  /** Every 5 seconds: reconnect if needed, restart a silent stream, and re-read the forming candles now and then. */
+  private tend() {
+    if (this.stopped || this.state === 'login-expired') return;
+    const t = this.now();
+    if (this.state === 'connecting' || (this.state === 'reconnecting' && !this.instruments.size)) { void this.connect(); return; }
+    if (this.streamFor && t - this.lastBeat > 15000) { this.setState('reconnecting', 'The price stream went quiet'); this.streamAbort?.abort(); return; } // OANDA sends a heartbeat every 5 seconds
+    for (const key of this.subs.keys()) if (t - (this.refreshing.get(key) || 0) > 60000) void this.refresh(key);
+  }
+
+  /** One gate for every request. Nothing that is not on the allow-list gets past the first line. */
+  private async request(host: 'rest' | 'stream', path: string, query: Record<string, string> = {}, signal?: AbortSignal) {
+    if (!oandaAllowed('GET', path)) throw new BlockedRequestError('GET', path);
+    if (!this.creds) throw new Error('LOGIN EXPIRED');
+    const qs = new URLSearchParams(query).toString();
+    const url = OANDA_HOSTS[this.creds.env][host] + path + (qs ? `?${qs}` : '');
+    const send = () => this.fetchImpl(url, { headers: { Authorization: `Bearer ${this.creds!.token}`, 'Accept-Datetime-Format': 'UNIX' }, signal });
+    let res = await send();
+    if (res.status === 401) { // the token was refused: read the keys file once more (it may have just been replaced), then stop
+      try { this.creds = readOandaCreds(this.keysFile); res = await send(); } catch { /* fall through */ }
+      if (res.status === 401) { this.setState('login-expired', 'OANDA refused the access token. Make a new one in your OANDA account and paste it in Settings, Connections'); this.streamAbort?.abort(); throw new Error('LOGIN EXPIRED'); }
+    }
+    if (res.status === 429) throw new Error('OANDA says too many requests. Slowing down');
+    if (!res.ok) {
+      let why = '';
+      try { why = String((await res.json())?.errorMessage || ''); } catch { /* no body */ }
+      throw new Error(`OANDA answered ${res.status}${why ? `: ${why}` : ''}`);
+    }
+    return res;
+  }
+  private acct() { return `/v3/accounts/${this.creds?.account}`; }
+  private ready() { if (this.state === 'login-expired') throw new Error('LOGIN EXPIRED'); if (this.state !== 'live' && this.state !== 'reconnecting') throw new Error('Feed not connected'); }
+
+  // ---- markets
+  private async loadInstruments() {
+    await this.otherLimit.wait();
+    const r = await (await this.request('rest', `${this.acct()}/instruments`)).json();
+    this.instruments.clear();
+    for (const i of (r?.instruments || []) as Instrument[]) if (i?.name) this.instruments.set(i.name, i);
+  }
+  /** Finds OANDA's instrument for a name typed or saved in Boobook: its exact name, a known alias, or the same letters without the underscore. */
+  private resolve(symbol: string): Instrument {
+    const direct = this.instruments.get(symbol) || this.instruments.get(ALIASES[symbol] || '');
+    if (direct) return direct;
+    const flat = symbol.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    for (const i of this.instruments.values()) if (i.name.replace(/_/g, '') === flat) return i;
+    throw new Error(`${symbol} is not a market on this OANDA account`);
+  }
+  async symbols(): Promise<SymbolInfo[]> {
+    this.ready();
+    if (!this.instruments.size) await this.loadInstruments();
+    const kind: Record<string, string> = { CURRENCY: 'Forex', CFD: 'CFD', METAL: 'Metal' };
+    return [...this.instruments.values()].map((i) => ({ name: i.name, description: [i.displayName, kind[i.type || '']].filter(Boolean).join(' · '), digits: num(i.displayPrecision) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+  private digits(ins: Instrument) { return Math.max(0, Math.min(8, num(ins.displayPrecision))); }
+  private round(ins: Instrument, v: number) { const m = 10 ** this.digits(ins); return Math.round(v * m) / m; }
+
+  // ---- candles
+  private toCandle(ins: Instrument, c: any): Candle | null {
+    const m = c?.mid; const time = Math.floor(num(c?.time));
+    if (!m || !time) return null;
+    return { time, open: this.round(ins, num(m.o)), high: this.round(ins, num(m.h)), low: this.round(ins, num(m.l)), close: this.round(ins, num(m.c)), volume: num(c.volume) };
+  }
+  /** Up to `count` candles that start before `to` (Unix seconds), oldest first. Midpoint prices; volume is the number of price updates. */
+  async history(symbol: string, tf: Tf, to: number, count: number): Promise<Candle[]> {
+    this.ready();
+    const ins = this.resolve(symbol), g = GRANULARITY[tf];
+    if (!g) throw new Error(`OANDA has no ${tf} candles`);
+    const q: Record<string, string> = { price: 'M', granularity: g, count: String(Math.max(1, Math.min(5000, Math.floor(count) || 500))) };
+    if (to < this.now() / 1000 - 1) q.to = String(Math.floor(to)); // an end time in the future is refused, so "up to now" is asked for by leaving it out
+    await this.histLimit.wait();
+    const r = await (await this.request('rest', `${this.acct()}/instruments/${ins.name}/candles`, q)).json();
+    const out: Candle[] = [];
+    for (const c of r?.candles || []) { const k = this.toCandle(ins, c); if (k && k.time < to) out.push(k); }
+    return out.sort((a, b) => a.time - b.time);
+  }
+
+  // ---- live prices
+  private watched(): Set<string> {
+    const s = new Set<string>();
+    for (const key of this.subs.keys()) { try { s.add(this.resolve(key.split('|')[0]).name); } catch { /* not a market here */ } }
+    return s;
+  }
+  subscribe(symbol: string, tf: Tf): void {
+    const key = `${symbol}|${tf}`;
+    this.subs.set(key, (this.subs.get(key) || 0) + 1);
+    if (this.subs.get(key) === 1) { void this.refresh(key); this.restartStream(); }
+  }
+  unsubscribe(symbol: string, tf: Tf): void {
+    const key = `${symbol}|${tf}`, n = (this.subs.get(key) || 0) - 1;
+    if (n > 0) { this.subs.set(key, n); return; }
+    this.subs.delete(key); this.cur.delete(key); this.refreshing.delete(key);
+    this.restartStream();
+  }
+  /** Re-reads the last two candles from OANDA so the forming candle always starts where OANDA says it does. */
+  private async refresh(key: string) {
+    if (this.stopped || (this.state !== 'live' && this.state !== 'reconnecting')) return;
+    const t = this.now();
+    if (t - (this.refreshing.get(key) || 0) < 2000) return;
+    this.refreshing.set(key, t);
+    const [symbol, tf] = key.split('|') as [string, Tf];
+    try {
+      const got = await this.history(symbol, tf, Math.floor(t / 1000) + 86400 * 8, 2);
+      if (!this.subs.has(key) || !got.length) return;
+      const prev = this.cur.get(key), latest = got[got.length - 1];
+      if (prev && latest.time > prev.time) { const done = got.find((c) => c.time === prev.time); if (done) this.emit('bar', symbol, tf, done); } // the finished candle, with OANDA's final numbers
+      this.cur.set(key, latest);
+      this.emit('bar', symbol, tf, latest);
+    } catch { /* tried again on the next round */ }
+  }
+  /** One stream carries every watched market. It is restarted (after a short pause) whenever the list changes. */
+  private restartStream() {
+    if (this.stopped || this.restartTimer) return;
+    this.restartTimer = setTimeout(() => { this.restartTimer = null; void this.runStream(); }, 400);
+    (this.restartTimer as any).unref?.();
+  }
+  private async runStream() {
+    if (this.stopped || this.state === 'login-expired' || !this.creds || !this.instruments.size) return;
+    const list = [...this.watched()].sort().join(',');
+    if (list === this.streamFor && this.streamAbort && !this.streamAbort.signal.aborted) return;
+    this.streamAbort?.abort();
+    this.streamFor = list;
+    if (!list) { this.streamAbort = null; return; }
+    const ac = new AbortController();
+    this.streamAbort = ac;
+    this.lastBeat = this.now();
+    try {
+      const res = await this.request('stream', `${this.acct()}/pricing/stream`, { instruments: list }, ac.signal);
+      if (this.wasLive && this.state !== 'live') this.emit('reconnected'); // candles missed while it was away are read again
+      this.wasLive = true; this.backoff = 1000;
+      this.setState('live');
+      const reader = res.body?.getReader?.();
+      if (!reader) throw new Error('OANDA sent no price stream');
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += typeof value === 'string' ? value : dec.decode(value, { stream: true });
+        let nl: number;
+        while ((nl = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1); if (line) this.onLine(line); }
+      }
+      throw new Error('OANDA closed the price stream');
+    } catch (e) {
+      if (this.stopped || this.streamAbort !== ac) return; // switched off, or replaced by a newer stream
+      if ((this.state as string) === 'login-expired') return;
+      this.setState('reconnecting', ac.signal.aborted ? 'The price stream went quiet' : (e as Error).message);
+      this.streamFor = '';
+      const wait = this.backoff; this.backoff = Math.min(30000, this.backoff * 2);
+      const tm = setTimeout(() => { void this.runStream(); }, wait);
+      (tm as any).unref?.();
+    }
+  }
+  private onLine(line: string) {
+    let m: PriceMsg;
+    try { m = JSON.parse(line); } catch { return; }
+    this.lastBeat = this.now();
+    if (m.type === 'HEARTBEAT' || !m.instrument) return;
+    this.onPrice(m);
+  }
+  private onPrice(m: PriceMsg) {
+    const ins = this.instruments.get(m.instrument || '');
+    if (!ins) return;
+    const bid = num(m.bids?.[0]?.price ?? m.closeoutBid), ask = num(m.asks?.[0]?.price ?? m.closeoutAsk);
+    if (!bid || !ask) return;
+    const tradeable = m.tradeable !== false;
+    this.last.set(ins.name, { bid, ask, at: this.now(), tradeable, msg: m });
+    if (!tradeable) return; // a price repeated while the market is shut is not a new tick
+    const price = this.round(ins, (bid + ask) / 2), at = num(m.time) || this.now() / 1000;
+    this.lastTick = this.now();
+    const told = new Set<string>();
+    for (const key of this.subs.keys()) {
+      const [symbol, tf] = key.split('|') as [string, Tf];
+      let hit = false;
+      try { hit = this.resolve(symbol).name === ins.name; } catch { /* not this market */ }
+      if (!hit) continue;
+      if (!told.has(symbol)) { told.add(symbol); this.emit('tick', symbol, price); }
+      const c = this.cur.get(key);
+      if (!c) continue;
+      if (at >= c.time + TF_SECONDS[tf]) { void this.refresh(key); continue; } // a new candle has begun: ask OANDA where it starts
+      const next: Candle = { ...c, high: Math.max(c.high, price), low: Math.min(c.low, price), close: price, volume: c.volume + 1 };
+      this.cur.set(key, next);
+      this.emit('bar', symbol, tf, next);
+    }
+  }
+  private async price(symbol: string) {
+    this.ready();
+    const ins = this.resolve(symbol), had = this.last.get(ins.name);
+    if (had && this.now() - had.at < 5000) return { ins, p: had };
+    await this.otherLimit.wait();
+    const r = await (await this.request('rest', `${this.acct()}/pricing`, { instruments: ins.name })).json();
+    const m = (r?.prices || [])[0] as PriceMsg | undefined;
+    const bid = num(m?.bids?.[0]?.price ?? m?.closeoutBid), ask = num(m?.asks?.[0]?.price ?? m?.closeoutAsk);
+    if (!m || !bid || !ask) throw new Error(`OANDA has no price for ${symbol} right now`);
+    const p = { bid, ask, at: this.now(), tradeable: m.tradeable !== false, msg: m };
+    this.last.set(ins.name, p);
+    return { ins, p };
+  }
+  async quote(symbol: string): Promise<{ bid: number; ask: number }> { const { p } = await this.price(symbol); return { bid: p.bid, ask: p.ask }; }
+  /** OANDA's own price ladder: the sizes it will deal at each price. Small (a few levels), but real. */
+  async depth(symbol: string): Promise<Depth> {
+    const { p } = await this.price(symbol);
+    const side = (rows?: { price: string; liquidity?: number }[]) => (rows || []).map((b) => ({ price: num(b.price), size: num(b.liquidity) })).filter((b) => b.price > 0);
+    return { symbol, bids: side(p.msg.bids), asks: side(p.msg.asks), bid: p.bid, ask: p.ask, at: Math.floor(this.now() / 1000), note: 'OANDA shows the sizes it quotes at each price, not other traders\' orders.' };
+  }
+
+  // ---- the account (read only)
+  async trades(): Promise<BotTrades> {
+    this.ready();
+    await this.otherLimit.wait();
+    const a = (await (await this.request('rest', this.acct())).json())?.account || {};
+    const stops = new Map<string, number>(), targets = new Map<string, number>();
+    const positions: BotPosition[] = [];
+    for (const o of a.orders || []) {
+      if (o.type === 'STOP_LOSS' && o.tradeID) stops.set(String(o.tradeID), num(o.price));
+      else if (o.type === 'TAKE_PROFIT' && o.tradeID) targets.set(String(o.tradeID), num(o.price));
+      else if ((o.type === 'LIMIT' || o.type === 'STOP' || o.type === 'MARKET_IF_TOUCHED') && o.instrument) {
+        const u = num(o.units);
+        positions.push({ id: `o${o.id}`, kind: 'order', symbol: String(o.instrument), side: u < 0 ? 'sell' : 'buy', volume: Math.abs(u), price: num(o.price), openedAt: Math.floor(num(o.createTime)), orderType: String(o.type).toLowerCase().replace(/_/g, ' ') });
+      }
+    }
+    for (const t of a.trades || []) {
+      const u = num(t.currentUnits);
+      if (!u || !t.instrument) continue;
+      const id = String(t.id);
+      positions.push({ id: `p${id}`, kind: 'position', symbol: String(t.instrument), side: u < 0 ? 'sell' : 'buy', volume: Math.abs(u), price: num(t.price), stopLoss: stops.get(id), takeProfit: targets.get(id), openedAt: Math.floor(num(t.openTime)) });
+    }
+    return { positions, deals: [], at: Math.floor(this.now() / 1000), balance: a.balance === undefined ? undefined : num(a.balance), accountKind: this.creds?.env === 'live' ? 'live' : 'demo' };
+  }
+  async volumeRules(symbol: string): Promise<VolumeRules> {
+    const i = this.resolve(symbol);
+    return { min: num(i.minimumTradeSize) || undefined, max: num(i.maximumOrderUnits) || undefined, step: 10 ** -num(i.tradeUnitsPrecision), digits: this.digits(i) };
+  }
+
+  // ---- orders: not part of this connection
+  async placeOrder(_plan: OrderPlan): Promise<{ status: string }> { throw new Error(VIEW_ONLY); }
+  async closeOwn(_id: string): Promise<{ status: string }> { throw new Error(VIEW_ONLY); }
+  async amendOwn(_id: string, _stopLoss: number, _takeProfit: number): Promise<{ status: string }> { throw new Error(VIEW_ONLY); }
+}

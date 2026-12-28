@@ -114,7 +114,7 @@ export interface Alert {
 export interface WatchSetup { id: string; time: number; symbol: string; direction: 'long' | 'short'; tf: string; quality: number; title: string; summary: string; entry?: number; invalidation?: number; target?: number }
 
 export interface Settings {
-  feedMode: 'mock' | 'ctrader';
+  feedMode: 'mock' | 'ctrader' | 'oanda';
   defaultSymbol: string;
   watchlist: string[];
   timezone: string; // display timezone
@@ -222,7 +222,7 @@ export interface DepthLevel { price: number; size: number }
 export interface Depth { symbol: string; bids: DepthLevel[]; asks: DepthLevel[]; bid?: number; ask?: number; at: number; note?: string }
 
 export interface FeedStatus {
-  mode: 'mock' | 'ctrader';
+  mode: 'mock' | 'ctrader' | 'oanda';
   state: 'connecting' | 'live' | 'reconnecting' | 'down' | 'login-expired' | 'stopped';
   detail?: string;
   lastTickAt: number; // ms epoch

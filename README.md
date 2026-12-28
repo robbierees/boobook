@@ -50,7 +50,7 @@ Download the ZIP again (or get the new zip you were sent), then copy your old **
 
 ## 2. Connect your broker (real prices)
 
-Out of the box Boobook talks to **cTrader** accounts (Pepperstone, IC Markets, FxPro and other cTrader brokers). **Using a different broker?** Boobook is built so a new broker is one adapter file: see **BUILD-ON-IT.md**, Recipe 6, which includes a message to give your AI assistant. Until then it runs on fake prices.
+Out of the box Boobook talks to **cTrader** accounts (Pepperstone, IC Markets, FxPro and other cTrader brokers) and, view-only, to **OANDA** (section 2b). **Using a different broker?** Boobook is built so a new broker is one adapter file: see **BUILD-ON-IT.md**, Recipe 6, which includes a message to give your AI assistant. Until then it runs on fake prices.
 
 For cTrader: You need four things, all from your own cTrader login:
 
@@ -73,6 +73,20 @@ The AI panel, Analyse button and the Watcher need two things:
 2. **Your own AI key.** Either sign in to Claude Code once (open a terminal, type `claude`, then `/login`), or get an API key from https://console.anthropic.com and paste it into **Settings, Connections, AI key**. API keys are pay-as-you-go: every AI run costs a little.
 
 The AI can read charts, draw, set its own alerts and report set-ups. It can never place or change a trade.
+
+## 2b. OANDA instead (view-only)
+
+Boobook can read prices, candles, your balance and your open trades from an OANDA account. It cannot place or change orders there.
+
+1. Open a free **practice** account at oanda.com (or use your live one later).
+2. Sign in to your OANDA account on the web, open **My Services**, then **Manage API Access**, accept the API agreement and press **Generate** to make a personal access token. Copy it straight away: OANDA shows it only once.
+3. Note your **account number**. It looks like `101-011-1234567-001` (v20 accounts only).
+4. In Boobook: **Settings**, the **OANDA** card. Paste the token and the account number, choose Practice or Live, and press **Save OANDA details**.
+5. Press **Connect to OANDA (view-only)**.
+
+OANDA uses its own market names, such as `EUR_USD` and `AU200_AUD`. Boobook's usual names (AUDUSD, AUS200, US500 and so on) still work where OANDA has the same market. Only one broker is connected at a time: switch between them in Settings, Price feed.
+
+Treat the token like a password. To cancel it, press **Revoke** on the same OANDA page.
 
 ## 4. Make it yours
 
