@@ -18,9 +18,10 @@ const plugin: IndicatorPlugin = {
     { key: 'rColor', label: 'Resistance colour', type: 'color', default: '#ff8a80' },
     { key: 'sColor', label: 'Support colour', type: 'color', default: '#80e8a6' },
   ],
-  needs: (p, tf) => { const src: Tf = p.basis === 'week' ? 'W' : 'D'; return TF_SECONDS[tf] < TF_SECONDS[src] ? [src] : []; },
+  // On a daily chart, daily pivots cannot be drawn (each would last one candle), so the weekly ones are used.
+  needs: (p, tf) => { const src: Tf = p.basis === 'week' || tf === 'D' ? 'W' : 'D'; return TF_SECONDS[tf] < TF_SECONDS[src] ? [src] : []; },
   compute: ({ candles, tf, params, other }) => {
-    const srcTf: Tf = params.basis === 'week' ? 'W' : 'D';
+    const srcTf: Tf = params.basis === 'week' || tf === 'D' ? 'W' : 'D';
     if (!candles.length || TF_SECONDS[tf] >= TF_SECONDS[srcTf]) return {};
     const src = other(srcTf), from = candles[0].time, to = candles[candles.length - 1].time, out: LevelOut[] = [];
     const n = Math.max(1, Math.round(Number(params.count) || 2));
