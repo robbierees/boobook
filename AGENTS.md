@@ -9,6 +9,14 @@ You are an AI assistant helping a person install **Boobook**, a private charting
 
 Ask the person one question first: **"Do you want Boobook on this Windows PC only, or on a rented server so it works from any device?"** If they are unsure, recommend the PC install: it is quicker and free.
 
+## Where the folder comes from
+
+Boobook is shared either as a **private GitHub repo** or as a zip file. The repo is private: only invited GitHub accounts can open it.
+
+- If the person is signed in to GitHub on this computer and you can run commands, `git clone` the repo URL they give you (or `gh repo clone OWNER/boobook`). Never ask for their GitHub password or a token; if the clone is refused, ask them to download the ZIP from the repo page (green **Code** button, **Download ZIP**) and unzip it.
+- From GitHub's Download ZIP the file is `boobook-main.zip` and the folder is `boobook-main`. From a zip sent directly they are `Boobook.zip` and `Boobook`. The commands below use the GitHub names: swap them if needed.
+- A rented server cannot open the private repo by itself. Always download the zip on the person's PC first and copy it up with `scp`. Do not put GitHub credentials on the server.
+
 ## Rules you must follow
 
 1. **Never ask the person to paste a key, password, token or sign-in link into this chat**, and never read, print, log or repeat one. Broker details and the AI key are typed by the person directly into Boobook's own screen (Settings, Connections). If they paste a secret by mistake, tell them to treat it as exposed and replace it.
@@ -22,7 +30,7 @@ Ask the person one question first: **"Do you want Boobook on this Windows PC onl
 
 ## Install on a Windows PC
 
-Work from the unzipped Boobook folder.
+Work from the Boobook folder (`boobook-main` or `Boobook`).
 
 1. Check Node.js: `node -v`. It must be version 20 or newer. If it is missing or older, ask the person to install the LTS version from https://nodejs.org and stop until they have.
 2. Run `npm install --no-fund --no-audit`.
@@ -38,11 +46,11 @@ If it does not start, read `data\app.log` and explain the cause. To stop it: `po
 
 Needs an Ubuntu 22.04 or 24.04 server with at least 2 GB memory, and ports 22, 80 and 443 open. The person rents it and gives you nothing but its IP address; they type the server password themselves when asked.
 
-1. From the folder holding `Boobook.zip` on the PC: `scp Boobook.zip root@SERVER_IP:` (some providers use `ubuntu@` instead of `root@`).
+1. From the folder holding the zip on the PC: `scp boobook-main.zip root@SERVER_IP:` (some providers use `ubuntu@` instead of `root@`).
 2. `ssh root@SERVER_IP`, then on the server:
    - `sudo apt-get update && sudo apt-get install -y unzip`
-   - `unzip -o Boobook.zip`
-   - `sudo bash Boobook/install-server.sh`
+   - `unzip -o boobook-main.zip`
+   - `sudo bash boobook-main/install-server.sh`
 3. The installer ends by printing a **private sign-in link**. This is a secret. Do not copy it into your reply or summarise it: tell the person to look at their own terminal, save the link in a password manager, and open it in their browser.
 4. Verify without the link: `sudo systemctl is-active boobook` should say `active`.
 

@@ -7,7 +7,7 @@ If it can only chat, attach or paste the files AGENTS.md, README.md and SERVER-G
 
 I want to install a charting app called Boobook. I am not a programmer.
 
-The Boobook folder contains a file called AGENTS.md written for you. Read it fully first and follow its rules exactly. README.md and SERVER-GUIDE.md have the same steps written for me.
+Boobook comes from a private GitHub repo I have been invited to (or a zip I was sent). Its folder contains a file called AGENTS.md written for you. Read it fully first and follow its rules exactly. README.md and SERVER-GUIDE.md have the same steps written for me.
 
 Important:
 - Never ask me to paste passwords, keys, tokens or my sign-in link into this chat. I will type those into Boobook myself.

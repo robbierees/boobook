@@ -7,7 +7,7 @@
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "Run this with sudo:  sudo bash install-server.sh"; exit 1; }
 SRC="$(cd "$(dirname "$0")" && pwd)"
-[ -f "$SRC/package.json" ] || { echo "Run this from inside the unzipped Boobook folder."; exit 1; }
+[ -f "$SRC/package.json" ] || { echo "Run this from the unzipped Boobook folder, for example:  sudo bash boobook-main/install-server.sh"; exit 1; }
 NODE_V=v24.12.0
 APP=/opt/boobook; DATA=/var/lib/boobook; ENVF=/etc/boobook.env
 NEWKEY=0; DOMAIN=""

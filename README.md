@@ -9,11 +9,17 @@ There are two ways to run it. **On your Windows PC** (below) is the quickest. **
 ## 1. Install (about 5 minutes)
 
 1. Install **Node.js** (the LTS version) from https://nodejs.org if you do not have it. Accept the defaults.
-2. Unzip this folder somewhere you will keep it, for example `C:\Boobook`.
+2. Get the Boobook folder onto your PC, somewhere you will keep it (for example `C:\Boobook`):
+   - **From GitHub:** you must be signed in to GitHub with the account that was invited. On the repo page press the green **Code** button, then **Download ZIP**, and unzip it. The folder is called `boobook-main`.
+   - **From a zip you were sent:** unzip it. The folder is called `Boobook`.
 3. Double-click **Install Boobook.cmd**. It downloads what the app needs, builds it and puts a **Boobook** shortcut on your Desktop.
 4. Double-click the **Boobook** shortcut. The app opens in your browser on **fake prices**, so you can try everything safely.
 
 To close it completely, run **stop-my-charts.ps1** (right-click, Run with PowerShell).
+
+### Getting a newer version later
+
+Download the ZIP again (or get the new zip you were sent), then copy your old **data** folder into the new folder before running **Install Boobook.cmd** again. Your keys, drawings and settings live in `data`, so nothing is lost. If you know git, `git clone` and `git pull` work too: run `npm install` and `npm run build` after each pull.
 
 ## 2. Connect your broker (real prices)
 
@@ -42,7 +48,7 @@ The AI can read charts, draw, set its own alerts and report set-ups. It can neve
 ## 4. Things to know
 
 - **Placing trades is off** until you switch it on in Settings, Trading. Every order asks you to confirm.
-- **Your keys** live in `data\keys.env` inside this folder. Never send that file, or the `data` folder, to anyone. To give Boobook to a friend, send them the original zip, not your folder.
+- **Your keys** live in `data\keys.env` inside this folder. Never send that file, or the `data` folder, to anyone. Never pass your own folder on to anyone: point them to where you got Boobook instead.
 - **Backups:** everything you make is in the `data` folder. Copy that folder to keep a backup.
 - **Phone alerts:** Settings, Phone notifications, using the free ntfy app.
 - **Not financial advice.** Boobook and its AI give information only. Trading can lose money. You are responsible for your own trades.

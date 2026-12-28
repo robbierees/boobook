@@ -7,7 +7,9 @@ If you only want Boobook on one Windows PC, you do not need any of this. Use **I
 ## What you need
 
 - **A rented server** (often called a VPS or a "droplet"). About US$5 to US$12 a month from DigitalOcean, Vultr, Hetzner, Linode, AWS Lightsail or Google Cloud.
-- **The Boobook.zip file** on your PC.
+- **The Boobook zip file** on your PC. From GitHub: sign in, open the repo page, press the green **Code** button, then **Download ZIP**. That file is called `boobook-main.zip`. If you were sent a zip directly, it is called `Boobook.zip`.
+
+**The commands below use the GitHub names** (`boobook-main.zip` and `boobook-main`). If your file is `Boobook.zip`, type `Boobook.zip` and `Boobook` in their place.
 - **Your cTrader details** (see README.md, section 2). You can add these after the install.
 
 ## Step 1. Rent the server
@@ -34,7 +36,7 @@ Some providers leave everything open by default. If so, there is nothing to do h
 
 ## Step 3. Copy Boobook to the server
 
-On your Windows PC, open **PowerShell** (Start menu, type "PowerShell", press Enter). Go to the folder that holds Boobook.zip, for example:
+On your Windows PC, open **PowerShell** (Start menu, type "PowerShell", press Enter). Go to the folder that holds the zip, for example:
 
 ```powershell
 cd $HOME\Downloads
@@ -43,7 +45,7 @@ cd $HOME\Downloads
 Copy the zip to the server (replace `YOUR_IP`). Type `yes` if it asks whether to trust the server, then your server password:
 
 ```powershell
-scp Boobook.zip root@YOUR_IP:
+scp boobook-main.zip root@YOUR_IP:
 ```
 
 Some providers (AWS Lightsail, Google Cloud) give you the user name `ubuntu` instead of `root`. If so, use `ubuntu@YOUR_IP` here and in the next step.
@@ -63,11 +65,11 @@ sudo apt-get update && sudo apt-get install -y unzip
 ```
 
 ```bash
-unzip -o Boobook.zip
+unzip -o boobook-main.zip
 ```
 
 ```bash
-sudo bash Boobook/install-server.sh
+sudo bash boobook-main/install-server.sh
 ```
 
 The installer takes a few minutes. It:
@@ -108,9 +110,9 @@ All of these are typed on the server, after `ssh root@YOUR_IP`.
 
 | You want to | Do this |
 |---|---|
-| **Update to a newer Boobook** | Copy the new Boobook.zip up (Step 3), then `unzip -o Boobook.zip` and `sudo bash Boobook/install-server.sh`. Your data, keys and sign-in link are kept. |
-| **Get a new sign-in link** (lost it, or someone else has it) | `sudo bash Boobook/install-server.sh --new-key` The old link stops working for new sign-ins. |
-| **Use your own domain** (for example charts.yourname.com) | At your domain company, add an **A record** pointing that name at `YOUR_IP`. Wait a few minutes, then `sudo bash Boobook/install-server.sh charts.yourname.com --new-key` |
+| **Update to a newer Boobook** | Download the newest zip and copy it up (Step 3), then `unzip -o boobook-main.zip` and `sudo bash boobook-main/install-server.sh`. Your data, keys and sign-in link are kept. |
+| **Get a new sign-in link** (lost it, or someone else has it) | `sudo bash boobook-main/install-server.sh --new-key` The old link stops working for new sign-ins. |
+| **Use your own domain** (for example charts.yourname.com) | At your domain company, add an **A record** pointing that name at `YOUR_IP`. Wait a few minutes, then `sudo bash boobook-main/install-server.sh charts.yourname.com --new-key` |
 | **See if it is running** | `sudo systemctl status boobook` |
 | **See why something failed** | `sudo journalctl -u boobook -n 60 --no-pager` |
 | **Restart it** | `sudo systemctl restart boobook` |
