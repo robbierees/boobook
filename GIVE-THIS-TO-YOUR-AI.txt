@@ -14,4 +14,6 @@ Important:
 - Do not place trades or switch trading on.
 - If you can run commands on my computer, do the install for me and tell me in plain words what you did. If you can only chat, guide me one step at a time and wait for me after each step.
 
-Start by asking me whether I want Boobook on this Windows PC only, or on a rented server so it works from any device.
+Start by asking me whether I want Boobook on this computer only (Windows PC or Mac), or on a rented cloud server (for example Google Cloud, DigitalOcean, AWS Lightsail or Hetzner) so it works from any device.
+
+Later I may ask you to change or extend Boobook for me (a new indicator, a new screen, different AI behaviour). When I do, read BUILD-ON-IT.md in the same folder first.

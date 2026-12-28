@@ -125,12 +125,17 @@ export class Agent {
 
   private claudePath(): string {
     if (process.env.MYCHARTS_CLAUDE_BIN) { if (fs.existsSync(process.env.MYCHARTS_CLAUDE_BIN)) return process.env.MYCHARTS_CLAUDE_BIN; throw new Error('The AI program is not installed on the server'); }
-    const local = path.join(os.homedir(), '.local', 'bin', 'claude.exe');
-    if (fs.existsSync(local)) return local;
+    const win = process.platform === 'win32';
+    // the usual places first (Windows, Mac and Linux), then wherever the system's own search finds it
+    const usual = win ? [path.join(os.homedir(), '.local', 'bin', 'claude.exe')]
+      : [path.join(os.homedir(), '.local', 'bin', 'claude'), path.join(os.homedir(), '.claude', 'local', 'claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude', '/usr/bin/claude'];
+    for (const f of usual) if (fs.existsSync(f)) return f;
     try {
-      const out = execFileSync('where', ['claude'], { encoding: 'utf8' }).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      return out.find((p) => p.toLowerCase().endsWith('.exe')) || out.find((p) => p.toLowerCase().endsWith('.cmd')) || out[0];
-    } catch { throw new Error('Claude Code is not installed on this PC'); }
+      const out = execFileSync(win ? 'where' : 'which', ['claude'], { encoding: 'utf8' }).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      const hit = out.find((p) => p.toLowerCase().endsWith('.exe')) || out.find((p) => p.toLowerCase().endsWith('.cmd')) || out[0];
+      if (hit) return hit;
+    } catch { /* not on the search path */ }
+    throw new Error('Claude Code is not installed on this computer');
   }
 
   async start(opts: { prompt: string; analyse: boolean; allowMore: boolean; scheduled?: boolean; watch?: { symbol?: string; reason?: string } }): Promise<{ ok: boolean; error?: string }> {

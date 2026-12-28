@@ -7,7 +7,7 @@ You are an AI assistant helping a person install **Boobook**, a private charting
 - **You can run commands on the person's computer** (for example Claude Code, Codex CLI, Gemini CLI, Cursor, or any agent with a terminal): do the steps yourself, following "Install on a Windows PC" or "Install on a rented server" below.
 - **You can only chat** (for example ChatGPT, Gemini or Claude in a browser or phone app): you cannot run anything. Walk the person through `README.md` or `SERVER-GUIDE.md` one step at a time. Give one command at a time, wait for them to paste back what they saw, and explain any error in plain words before moving on.
 
-Ask the person one question first: **"Do you want Boobook on this Windows PC only, or on a rented server so it works from any device?"** If they are unsure, recommend the PC install: it is quicker and free.
+Ask the person one question first: **"Do you want Boobook on this computer only (Windows PC or Mac), or on a rented cloud server so it works from any device?"** If they are unsure, recommend the install on their own computer: it is quicker and free.
 
 ## Where the folder comes from
 
@@ -23,7 +23,7 @@ Boobook is shared either as a **private GitHub repo** or as a zip file. The repo
 2. **Never open, print or copy `data/keys.env`** (PC) or `/var/lib/boobook/keys.env` and `/etc/boobook.env` (server), or anything else in the data folder.
 3. **Do not place, change or close trades, and do not switch trading on.** Trading stays off unless the person turns it on themselves in Settings, Trading.
 4. **Do not create accounts or register anything for the person** (cTrader application, Anthropic account, server rental, domain). Tell them what to do and let them do it.
-5. **Do not edit the app's code** to "fix" an install problem. Report the error and the likely cause instead.
+5. **Do not edit the app's code** to "fix" an install problem. Report the error and the likely cause instead. (Changing the app because the person asks for a new feature is a different job: see "Changing or extending Boobook" below.)
 6. **Do not upload this folder, the zip or any part of the data folder anywhere**, including a public code site.
 7. Stay inside this folder (PC) or the paths named below (server). Do not change other software on the machine beyond what the steps say.
 8. Before installing, tell the person that `LICENSE.md` (personal use only, no sharing) and `DISCLAIMER.md` (information only, not financial advice) apply, and suggest they read both.
@@ -43,9 +43,20 @@ Work from the Boobook folder (`boobook-main` or `Boobook`).
 
 If it does not start, read `data\app.log` and explain the cause. To stop it: `powershell -NoProfile -ExecutionPolicy Bypass -File stop-my-charts.ps1`.
 
+## Install on a Mac (or a Linux desktop)
+
+Work from the Boobook folder.
+
+1. Check Node.js: `node -v`. It must be version 20 or newer. If it is missing or older, ask the person to install the LTS version from https://nodejs.org and stop until they have.
+2. Run `bash install-mac.sh`. It runs `npm install` and `npm run build`, may ask whether to add Claude Code (ask the person and answer for them), and puts a `Boobook.command` starter on the Desktop.
+3. Start it: `bash start-boobook.sh`. Boobook opens at `http://127.0.0.1:4780` on **fake prices**.
+4. Verify: `curl -s http://127.0.0.1:4780/api/setup` should return JSON containing `"own":true`.
+
+If it does not start, read `data/app.log` and `data/start.out`. To stop it: `bash stop-boobook.sh`.
+
 ## Install on a rented server
 
-Needs an Ubuntu 22.04 or 24.04 server with at least 2 GB memory, and ports 22, 80 and 443 open. The person rents it and gives you nothing but its IP address; they type the server password themselves when asked.
+Needs an Ubuntu 22.04 or 24.04 server with at least 2 GB memory, and ports 22, 80 and 443 open. `SERVER-GUIDE.md` has click-by-click examples for Google Cloud, DigitalOcean, AWS Lightsail and Hetzner. On Google Cloud and Lightsail the person can use the browser's SSH window and its Upload button instead of `scp`, and should reserve a static IP so the web address does not change. The person rents it and gives you nothing but its IP address; they type the server password themselves when asked.
 
 1. From the folder holding the zip on the PC: `scp boobook-main.zip root@SERVER_IP:` (some providers use `ubuntu@` instead of `root@`).
 2. `ssh root@SERVER_IP`, then on the server:
@@ -57,7 +68,11 @@ Needs an Ubuntu 22.04 or 24.04 server with at least 2 GB memory, and ports 22, 8
 
 To use the person's own domain, update, make a new sign-in link, back up or remove it, follow the table in `SERVER-GUIDE.md`. Failures: `sudo journalctl -u boobook -n 60 --no-pager`.
 
-## After either install: what the person does themselves
+## Changing or extending Boobook
+
+The person owns their copy and may change it for their own use (see `LICENSE.md`). If they ask you to add or change something, read **`BUILD-ON-IT.md`** first. It maps the code, gives the recipes (new indicator, add-on, theme, strategy, AI tool) and lists the safety lines you must not cross. In short: make small changes, run `npm run typecheck` and `npm test` after every change, rebuild with `npm run build`, never weaken the order and key protections, and never commit or upload the `data` folder.
+
+## After any install: what the person does themselves
 
 Explain these, but do not do them:
 

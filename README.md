@@ -1,14 +1,20 @@
 # Boobook: your own copy
 
-Boobook is a private charting app that runs on your own Windows PC. Your copy is yours alone: your broker login, your AI key and everything you draw stay on your computer. Nothing is shared with whoever gave you this.
+Boobook is a private charting desk you own: live broker prices, drawing tools, 50+ indicators, a trading plan, an order ticket and an AI that reads the chart with you. It runs on your own **Windows PC**, **Mac** or **rented cloud server**, and it is built to be changed: add your own indicators, screens and AI behaviour (see **BUILD-ON-IT.md**). Your copy is yours alone: your broker login, your AI key and everything you draw stay on your computer. Nothing is shared with whoever gave you this.
 
 **Before you start:** Boobook is shared privately for your own personal use (see **LICENSE.md**), and it gives information only, not financial advice (see **DISCLAIMER.md**). Using it means you accept both.
 
-There are two ways to run it. **On your Windows PC** (below) is the quickest. **On a rented server**, so it works from any device and keeps watching while your PC is off, is in **SERVER-GUIDE.md**.
+There are three ways to run it:
+
+| Where | Good for | Steps |
+|---|---|---|
+| **Windows PC** | The quickest start. Runs while the PC is on. | Section 1 below |
+| **Mac** | The same, on a Mac. | Section 1b below |
+| **Rented cloud server** (Google Cloud, DigitalOcean, AWS Lightsail, Hetzner and others) | Works from any computer or phone, and keeps watching while your own computer is off. | **SERVER-GUIDE.md** |
 
 **Prefer to let your AI assistant do it?** Open **GIVE-THIS-TO-YOUR-AI.txt**, copy the message inside and paste it to ChatGPT, Gemini, Claude or whichever you use.
 
-## 1. Install (about 5 minutes)
+## 1. Install on a Windows PC (about 5 minutes)
 
 1. Install **Node.js** (the LTS version) from https://nodejs.org if you do not have it. Accept the defaults.
 2. Get the Boobook folder onto your PC, somewhere you will keep it (for example `C:\Boobook`):
@@ -19,13 +25,34 @@ There are two ways to run it. **On your Windows PC** (below) is the quickest. **
 
 To close it completely, run **stop-my-charts.ps1** (right-click, Run with PowerShell).
 
+## 1b. Install on a Mac (about 5 minutes)
+
+1. Install **Node.js** (the LTS version) from https://nodejs.org . Choose the macOS installer and accept the defaults.
+2. Get the Boobook folder (GitHub: green **Code** button, **Download ZIP**, then double-click the zip to unzip it). Move the folder somewhere you will keep it, for example Documents.
+3. Open **Terminal** (press Cmd+Space, type `Terminal`, press Return).
+4. Type `cd ` (the letters c and d, then a space), **drag the Boobook folder onto the Terminal window**, and press Return.
+5. Type this and press Return:
+
+   ```bash
+   bash install-mac.sh
+   ```
+
+   It downloads what the app needs, builds it and puts a **Boobook** starter on your Desktop.
+6. Double-click **Boobook** on your Desktop. The app opens in your browser on **fake prices**. (Or, in Terminal from the Boobook folder: `bash start-boobook.sh`.)
+
+To close it completely: `bash stop-boobook.sh` from the Boobook folder. The same three scripts work on a Linux desktop.
+
+Everything below (broker, AI, things to know) is the same on Windows and Mac. On a Mac your keys live in `data/keys.env` inside the Boobook folder.
+
 ### Getting a newer version later
 
 Download the ZIP again (or get the new zip you were sent), then copy your old **data** folder into the new folder before running **Install Boobook.cmd** again. Your keys, drawings and settings live in `data`, so nothing is lost. If you know git, `git clone` and `git pull` work too: run `npm install` and `npm run build` after each pull.
 
 ## 2. Connect your broker (real prices)
 
-Boobook talks to **cTrader** accounts (Pepperstone, IC Markets, FxPro and other cTrader brokers). You need four things, all from your own cTrader login:
+Out of the box Boobook talks to **cTrader** accounts (Pepperstone, IC Markets, FxPro and other cTrader brokers). **Using a different broker?** Boobook is built so a new broker is one adapter file: see **BUILD-ON-IT.md**, Recipe 6, which includes a message to give your AI assistant. Until then it runs on fake prices.
+
+For cTrader: You need four things, all from your own cTrader login:
 
 1. Go to https://openapi.ctrader.com and sign in with your cTrader ID.
 2. Open **Applications** and press **Add new app**. Describe it honestly (for example "personal charting on my own account") and press **Save**. cTrader reviews new apps and emails you when it is approved.
@@ -47,7 +74,17 @@ The AI panel, Analyse button and the Watcher need two things:
 
 The AI can read charts, draw, set its own alerts and report set-ups. It can never place or change a trade.
 
-## 4. Things to know
+## 4. Make it yours
+
+Boobook is meant to be a base you build on, not a locked product. **BUILD-ON-IT.md** shows where everything lives and how to:
+
+- add your own indicator (one small file, it appears in the app by itself);
+- add a workspace add-on, a colour theme or a strategy for the back-tester;
+- connect a broker that is not on cTrader;
+- change what the AI knows and what it is allowed to do;
+- hand the job to your own AI coding assistant, with a ready-made message to paste.
+
+## 5. Things to know
 
 - **Placing trades is off** until you switch it on in Settings, Trading. Every order asks you to confirm.
 - **Your keys** live in `data\keys.env` inside this folder. Never send that file, or the `data` folder, to anyone. Never pass your own folder on to anyone: point them to where you got Boobook instead.

@@ -1,0 +1,181 @@
+# Build on Boobook
+
+Boobook is a base for your own trading desk. Your copy is yours to change for your own use (see LICENSE.md). This guide shows where everything lives and how to extend it, by hand or by handing the job to your own AI coding assistant.
+
+You do not need to be a programmer for most of this. The usual way is: tell your AI assistant what you want, point it at this file, and let it make the change and run the checks.
+
+## The quick loop
+
+From the Boobook folder:
+
+```bash
+npm run typecheck   # checks the code makes sense
+npm test            # runs every automated test (they should all pass)
+npm run build       # rebuilds the screen
+```
+
+Then restart Boobook (stop it and start it again) and reload the browser page. On a rented server, run the installer again from your changed folder: it rebuilds and restarts, and keeps your data.
+
+Work on **fake prices** while you build. Everything works there, including a pretend account for orders, so nothing you break can touch a real account.
+
+## Map of the code
+
+| Folder / file | What it is |
+|---|---|
+| `shared/indicators/plugins/` | **One file per indicator.** Drop a new file here and it appears in the app. |
+| `shared/indicators/api.ts` | The shape an indicator file must have (lines, levels, boxes, segments, marks). |
+| `shared/indicators/math.ts` | Ready-made maths: averages, ATR, RSI and so on. |
+| `shared/engine/` | The measuring engine (swings, zones, trend lines, patterns), the back-tester, the outlook and the scanner. Plain code, no AI. |
+| `shared/knowledge.ts` | The strategy library the AI reads. |
+| `shared/plan.ts`, `shared/orders.ts` | Trading-plan checks and order safety checks. |
+| `shared/types.ts` | Settings, workspace and drawing shapes, and every default value. |
+| `web/src/` | The screen. `App.tsx` (top bar and layout), `ChartPane.tsx` (one chart), `panels.tsx` (side panel and settings), `Desk.tsx` (workspaces and their add-ons), `Dashboard.tsx`, `theme.ts` (colour themes), `styles.css`. |
+| `server/index.ts` | The small web server: every address the screen calls is listed here in one place. |
+| `server/app.ts` | The app's brain: candles, replay, scanning, orders, saved state. |
+| `server/feed/` | Where prices come from. `mock.ts` is fake prices, `ctrader.ts` is cTrader, `types.ts` is the contract a new broker must follow, `allowlist.ts` is the list of messages that may ever be sent to the broker. |
+| `server/agent.ts` | The AI: the tools it may use, its instructions, and how it is started. |
+| `server/watch.ts` | The watcher, alerts and phone notifications. |
+| `tests/` | The automated tests. Add one whenever you add something. |
+| `data/` | **Your** keys, drawings, settings and logs. Never share it, never put it in git. |
+
+## Recipe 1: add your own indicator
+
+Create a new file in `shared/indicators/plugins/`, for example `my-average.ts`:
+
+```ts
+import type { IndicatorPlugin } from '../api';
+import { sma, toPoints } from '../math';
+
+const plugin: IndicatorPlugin = {
+  id: 'my-average',                       // unique, same as the file name
+  name: 'My average',                     // what the Indicators window shows
+  params: [                               // each one becomes a setting in the app, no extra code
+    { key: 'period', label: 'Length', type: 'number', default: 30, min: 2, max: 500 },
+    { key: 'color', label: 'Colour', type: 'color', default: '#ffd54f' },
+  ],
+  compute: ({ candles, params }) => {
+    const n = Math.max(2, Math.round(Number(params.period) || 30));
+    const values = sma(candles.map((c) => c.close), n);
+    return { lines: [{ name: `My average ${n}`, color: String(params.color), pane: 'main', points: toPoints(candles, values) }] };
+  },
+};
+export default plugin;
+```
+
+Run the quick loop. The indicator is now in the Indicators window with its settings. Nothing else needs editing.
+
+What `compute` may return (any mix): `lines` (on the chart with `pane: 'main'`, or in a panel under it with `pane: 'sub'`), `levels` (horizontal prices), `boxes` (shaded zones), `segments` (straight lines between two points), `marks` (small arrows on candles) and `guides` (fixed lines in the sub panel, such as 30 and 70).
+
+Two rules that keep an indicator honest:
+
+- **Never repaint.** The last candle may still be forming. Work from closed candles (`candles.slice(0, -1)`) for anything that draws a signal.
+- **Need another timeframe?** Add `needs: () => ['D']` and read it with `other('D')`. Look at `prev-levels.ts` or `trendlines.ts` for examples.
+
+Good files to copy from: `sma.ts` (simplest), `rsi.ts` (sub panel), `pivots.ts` (levels), `smc.ts` (boxes), `candle-patterns.ts` (marks).
+
+## Recipe 2: add a workspace add-on
+
+Workspaces are screens made of add-ons (charts, depth, news, heat map and so on). In `web/src/Desk.tsx`:
+
+1. add your type to the `ADDONS` list (name, a one-line description, default width and height);
+2. add its type name to `AddOnType` in `shared/types.ts`;
+3. draw it where the other add-ons are drawn in `Desk.tsx` (search for one of the existing type names to find the place);
+4. optionally add it to a ready-made screen in `TEMPLATES`.
+
+If it needs data the screen does not have yet, add one address in `server/index.ts` that returns it, and fetch it with `get('/api/your-thing')` from `web/src/api.ts`.
+
+## Recipe 3: add a colour theme
+
+Add an entry to `THEMES` in `web/src/theme.ts`. Keep text bright: Boobook is built so every label stays easy to read. Candle colours are separate, under Settings, Colours.
+
+## Recipe 4: add a rule to the back-tester
+
+The rules live in `shared/engine/backtest.ts` in the `SETUPS` list. Add your rule there with a name and a plain-English description, and write the entry logic beside the existing ones. The back-test screen and the AI's `run_backtest` tool pick it up from that list. Add a test in `tests/backtest.test.ts`.
+
+## Recipe 5: change what the AI knows and does
+
+All in `server/agent.ts` and `shared/knowledge.ts`:
+
+- **What it knows:** add entries to the strategy library in `shared/knowledge.ts`, or just write your own in the app under Tools, Playbook (no code needed).
+- **What it can do:** each ability is one entry in `TOOL_DEFS` (its name, a description the AI reads, and its inputs) plus the code that answers it in `callTool`. Add a tool by adding both. Add a test in `tests/agent-tools.test.ts`.
+- **How it behaves:** its standing instructions are in the same file. Edit them to change its style, its checklist or its limits.
+
+The AI panel runs through Claude Code today. The tools are served through a standard tool bridge (`server/mcp-charts.mjs`, the Model Context Protocol), so another AI client that speaks that protocol can be pointed at the same tools. Swapping the program that is started is done in the `start` function of `server/agent.ts`.
+
+## Recipe 6: connect your own broker
+
+**What works out of the box:** any broker that offers **cTrader** accounts (Pepperstone, IC Markets, FxPro, Fusion Markets and many more). If yours is one of them, you only need the details in README.md section 2.
+
+**Any other broker** (for example OANDA, Interactive Brokers, IG, Alpaca, Binance, or a MetaTrader bridge) needs an adapter: one file that translates between Boobook and that broker. Boobook was built for this. Everything the app needs from a broker is one short contract, `server/feed/types.ts`:
+
+| The adapter must provide | Used for |
+|---|---|
+| `start()` / `stop()` | connecting and disconnecting |
+| `symbols()` | the market list and search |
+| `history(symbol, timeframe, to, count)` | candles on the charts |
+| `subscribe` / `unsubscribe`, and it emits `tick` and `bar` | live prices and the forming candle |
+| `status()` | the Live / FEED DOWN light |
+| `quote`, `depth`, `trades` | spread, depth ladder, balance and open trades (view only) |
+| `volumeRules`, `placeOrder`, `amendOwn`, `closeOwn` | orders. **Optional:** leave them throwing "not supported" and you have a view-only connection, which is the right way to start |
+
+Steps:
+
+1. Copy `server/feed/mock.ts` to a new file, for example `server/feed/oanda.ts`. It is a complete, small, working example of the contract.
+2. Replace the made-up prices with calls to your broker, following **the broker's own official documentation**. Do not guess message names or fields.
+3. Add your broker's name to `feedMode` in `shared/types.ts` and to `mode` in `server/feed/types.ts`, create it in `useFeed` in `server/app.ts`, and allow it in the `/api/feed` address in `server/index.ts`.
+4. Keys: add the names your broker needs to `server/setup.ts` so they are saved in the private keys file, and add their boxes to `web/src/Connections.tsx`. Add a connect button beside the cTrader one in the settings screen (`web/src/panels.tsx`).
+5. Write tests the way `tests/candles.test.ts` and `tests/safety.test.ts` do, using recorded example answers from the broker, not a live account.
+6. Try it on the broker's **demo or practice account** first, view-only. Add orders last, and only if you want them.
+
+Keep the same safety shape as the cTrader adapter: an explicit list of the requests you allow, everything else refused, a rate limit that respects the broker's rules, orders refused unless trading is switched on, and keys never logged.
+
+A message for your AI coding assistant:
+
+```
+Read BUILD-ON-IT.md (Recipe 6 and the safety lines) and server/feed/types.ts, mock.ts and ctrader.ts.
+Build a new price feed for <broker name> as server/feed/<name>.ts that follows the Feed contract.
+Start VIEW-ONLY: symbols, candle history, live prices and status. Make every order method refuse.
+Use only the broker's official API documentation at <link>. Do not guess endpoints or field names.
+Never ask me for my keys: tell me which ones I need and where to type them in Boobook.
+Test against recorded example responses, then tell me how to try it on a demo account.
+```
+
+## The safety lines (please keep them)
+
+These protect your money and your keys. Change them only if you fully understand what they guard:
+
+1. **The AI has no order tool.** It can read, draw, alert and report. Do not give it one.
+2. **Orders are off by default** and every order asks for confirmation. Boobook only changes or closes trades it placed itself.
+3. **`server/feed/allowlist.ts`** is the full list of messages that may be sent to the broker. Order messages are allowed only while trading is switched on. `tests/safety.test.ts` proves it: keep that test passing.
+4. **Keys stay on the server.** They are never sent to the browser, never logged, never put in git. `data/` is ignored by git on purpose.
+5. **The server listens on this computer only** (`127.0.0.1`). On a rented server it sits behind a sign-in. Do not open it to the internet without that.
+6. **Never renew or re-authorise the broker token from code.** Paste a new one in Settings when it expires.
+
+## Message to paste to your AI coding assistant
+
+Copy this, fill in the last line, and give it to an assistant that can edit files on your computer (Claude Code, Codex, Gemini CLI, Cursor and similar):
+
+```
+I have a private charting app called Boobook in this folder. I am not a programmer.
+Read BUILD-ON-IT.md and AGENTS.md first and follow them.
+
+Rules:
+- Make the smallest change that does the job, in the style of the files around it.
+- Work on fake prices only. Do not connect to my broker, place trades or switch trading on.
+- Never read, print or copy anything in the data folder, and never ask me for keys or passwords.
+- Keep every safety line in BUILD-ON-IT.md. Do not give the AI an order tool.
+- After each change run: npm run typecheck, npm test, npm run build. Fix what fails.
+- Add or update a test for what you built.
+- When you finish, tell me in plain words what you changed, which files, and how to see it in the app.
+
+What I want: <describe it here, for example "an indicator that marks every inside bar" or
+"a workspace add-on that lists the biggest movers in my favourites">
+```
+
+## Keeping your changes when Boobook is updated
+
+If you know git: keep your work on your own branch and merge new versions in. If you do not: keep a note of the files you added (new files in `shared/indicators/plugins/` never clash), copy them into the new folder after downloading it, and run the quick loop. Your `data` folder carries over as described in README.md.
+
+## Not financial advice
+
+Anything you build shows information. It does not know your situation and it can be wrong. See DISCLAIMER.md.

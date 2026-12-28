@@ -2,7 +2,9 @@
 
 This puts Boobook on a small server you rent, so you can open it from any computer or phone, and it keeps watching the markets when your PC is off. Allow about 30 minutes. You do not need to know how to code: you copy and paste a handful of commands.
 
-If you only want Boobook on one Windows PC, you do not need any of this. Use **Install Boobook.cmd** instead (see README.md).
+If you only want Boobook on one Windows PC or Mac, you do not need any of this. Use the PC or Mac install in README.md instead.
+
+**On a Mac?** Every command below works the same. Where it says PowerShell, open **Terminal** instead (Cmd+Space, type `Terminal`).
 
 ## What you need
 
@@ -25,6 +27,43 @@ Sign up with a provider and create a server with these choices:
 
 When it is ready, the provider shows the server's **IP address**: four numbers such as `203.0.113.25`. Write it down. You will use it in place of `YOUR_IP` below.
 
+### Examples: where to click at four popular providers
+
+Providers move their menus around, so a button may sit in a slightly different place. The choices that matter are always the same: **Ubuntu 24.04, 2 GB memory, 20 GB disk, web traffic allowed**. Check each provider's own price page for the current cost; several give new accounts free credit.
+
+**Google Cloud (Compute Engine)**
+
+1. Go to https://console.cloud.google.com , sign in, and create a project if asked (any name). Google asks for a card to open an account.
+2. Menu, **Compute Engine**, **VM instances**, **Create instance**. If it asks to enable the Compute Engine API, press Enable and wait a minute.
+3. **Machine type:** `e2-small` (2 GB memory). **Region:** one near you.
+4. **Boot disk**, **Change**: operating system **Ubuntu**, version **Ubuntu 24.04 LTS**, size **20 GB**.
+5. **Firewall:** tick **Allow HTTP traffic** and **Allow HTTPS traffic**. (This is Step 2 done.)
+6. Press **Create**. After a minute the list shows the **External IP**. That is `YOUR_IP`.
+7. **Keep the address from changing:** menu, **VPC network**, **IP addresses**, find the instance's external address and choose **Promote to static IP address** (or "Reserve"). Without this the address can change when the server restarts, and your Boobook web address would change with it.
+8. **Easiest way in:** press the **SSH** button next to the instance. A terminal opens in your browser, already signed in. Use its **Upload file** button to send `boobook-main.zip`, then skip to the three commands in Step 4. You do not need `scp` or a password.
+
+**DigitalOcean**
+
+1. https://www.digitalocean.com , **Create**, **Droplets**.
+2. Image **Ubuntu 24.04 (LTS)**. Size: **Basic**, **Regular**, the **2 GB / 1 CPU** plan.
+3. Authentication: **Password** (choose a long one).
+4. **Create Droplet**. The IP address is shown on the droplet. Sign in as `root`. Web ports are open unless you add a firewall yourself.
+
+**AWS Lightsail**
+
+1. https://lightsail.aws.amazon.com , **Create instance**.
+2. Platform **Linux/Unix**, blueprint **OS Only**, **Ubuntu 24.04 LTS**. Plan: **2 GB memory**.
+3. After it starts: **Networking** tab, **Attach static IP** (free while attached), and under **IPv4 Firewall** add **HTTPS (443)**. HTTP (80) and SSH (22) are already there.
+4. Sign in with the **Connect using SSH** button in the browser, or as `ubuntu@YOUR_IP` with the key Lightsail gives you.
+
+**Hetzner Cloud**
+
+1. https://console.hetzner.cloud , new project, **Add Server**.
+2. Image **Ubuntu 24.04**. Type: a shared-CPU server with **2 GB memory or more**.
+3. **Create**. Hetzner emails the `root` password (or use an SSH key). Web ports are open unless you add a firewall.
+
+Vultr, Linode, Oracle Cloud and Azure work the same way: pick Ubuntu 24.04 with 2 GB of memory and allow ports 22, 80 and 443.
+
 ## Step 2. Open the firewall
 
 In the provider's control panel, find **Firewall** (sometimes "Networking" or "Security group") and allow incoming:
@@ -36,7 +75,7 @@ Some providers leave everything open by default. If so, there is nothing to do h
 
 ## Step 3. Copy Boobook to the server
 
-On your Windows PC, open **PowerShell** (Start menu, type "PowerShell", press Enter). Go to the folder that holds the zip, for example:
+On your Windows PC, open **PowerShell** (Start menu, type "PowerShell", press Enter). On a Mac, open **Terminal**. (On Google Cloud or Lightsail you can use the browser's SSH window and its Upload button instead, and skip this step.) Go to the folder that holds the zip, for example:
 
 ```powershell
 cd $HOME\Downloads
