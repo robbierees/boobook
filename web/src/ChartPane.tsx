@@ -148,6 +148,8 @@ export function ChartPane({ index }: { index: number }) {
     const series = chart.addSeries(CandlestickSeries, { upColor: settings.colors.up, downColor: settings.colors.down, borderVisible: false, wickUpColor: settings.colors.up, wickDownColor: settings.colors.down });
     chartRef.current = chart; seriesRef.current = series;
 
+    // inside a workspace on a touch screen the chart is one box in a long page: an up or down swipe must scroll the page, not get stuck on the chart
+    if (el.closest('.addon') && matchMedia('(pointer: coarse)').matches) chart.applyOptions({ handleScroll: { vertTouchDrag: false } });
     chart.subscribeCrosshairMove((p) => {
       if (!p.sourceEvent) return; // only publish movements made by the mouse on THIS chart
       if (p.time !== undefined && p.point) {

@@ -507,7 +507,7 @@ function OrderDialog() {
       <div className="modal dialog" role="dialog" aria-modal="true" aria-label="Place this trade">
         <h2>{buy ? 'BUY' : 'SELL'} {d.symbol}</h2>
         <div className="order-acct">{check?.accountKind === 'live' ? 'REAL MONEY ACCOUNT' : check?.accountKind === 'demo' ? 'Demo account (not real money)' : check?.accountKind === 'pretend' ? 'Pretend account (fake prices, nothing is sent anywhere)' : 'Checking the account…'}</div>
-        <label className="setting">Size (units)<input autoFocus type="number" step="0.1" min="0" value={size} onChange={(e) => setSize(e.target.value)} /></label>
+        <label className="setting">Size (units)<input autoFocus={!matchMedia('(pointer: coarse)').matches /* on a phone the keyboard would cover the whole ticket */} type="number" inputMode="decimal" step="0.1" min="0" value={size} onChange={(e) => setSize(e.target.value)} /></label>
         <table className="bt-t"><tbody>
           <tr><td>Entry</td><td>{check?.ok ? check.entry : p.entry}</td></tr>
           <tr><td>Stop loss</td><td>{p.stop}</td></tr>
@@ -527,7 +527,7 @@ function OrderDialog() {
         <div className="note">Money figures are in the market's own currency and ignore spread, slippage and fees. The stop and target go to the broker with the order. Your trade will sit on the same account as the bot's.</div>
         <div className="dialog-buttons">
           <button type="button" onClick={close}>Cancel</button>
-          <button type="button" className={buy ? 'primary' : 'danger'} disabled={busy || !check?.ok || planBlocks} onClick={go} title={planBlocks ? 'Tick every line of your checklist first' : undefined}>{busy ? 'Sending…' : `Send ${buy ? 'BUY' : 'SELL'} order`}</button>
+          <button type="button" className={buy ? 'primary' : 'danger'} disabled={busy || !check?.ok || planBlocks} onClick={go} title={planBlocks ? 'Tick every line of your checklist first' : undefined}>{busy ? 'Sending…' : planBlocks ? (check?.planCheck?.enforce && check.planCheck.breaches.length ? 'Your plan blocks this' : 'Tick the checklist first') : `Send ${buy ? 'BUY' : 'SELL'} order`}</button>
         </div>
       </div>
     </div>

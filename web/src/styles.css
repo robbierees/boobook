@@ -640,6 +640,7 @@ body { overscroll-behavior: none; }
   /* every menu opens as a sheet at the bottom, within reach of a thumb */
   .menu-list, .menu-list.ctx, .wsbar .menu-list { position: fixed !important; left: 8px !important; right: 8px !important; top: auto !important; bottom: calc(8px + env(safe-area-inset-bottom)) !important; margin: 0; min-width: 0; max-width: none; max-height: 72dvh; overflow-y: auto; z-index: 90; border-radius: 16px; box-shadow: 0 -20px 60px #000, 0 0 0 100vmax #00000080; }
   .menu-list > button { min-height: 46px; font-size: 16px; flex: none; }
+  .topbar:has(.menu-list), .wsbar:has(.menu-list) { z-index: 95; } /* an open menu sits above everything on the chart, the selected-drawing bar included */
 
   .wsbar { padding: 0 4px; }
   .wsbar > button, .wsbar .menu > button { padding: 6px 12px; min-height: 36px; }
@@ -651,6 +652,18 @@ body { overscroll-behavior: none; }
   .grid .pane:not(.active) { display: none; }
   .gutter { display: none; }
   .pane-head { cursor: default; }
+  .addon .pane-chart { touch-action: pan-y; }
+  /* a workspace on a phone is one long page: each add-on is as tall as what is in it, so there is only one thing to scroll */
+  .desk-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 4px 8px; gap: 6px; }
+  .desk-bar::-webkit-scrollbar { display: none; }
+  .desk-bar > * { flex: none; white-space: nowrap; }
+  .desk-name { font-size: 16px; }
+  .desk-grid { display: block; padding: 6px; }
+  .addon { min-height: 0; margin-bottom: 8px; }
+  .addon { max-height: 78dvh; } /* a very long add-on (the depth ladder) scrolls inside itself past this */
+  .addon-body { flex: 0 1 auto; overflow: auto; }
+  .addon.t-charts { height: 58dvh; }
+  .addon.t-charts .addon-body { flex: 1; overflow: hidden; }
   .pane-head .ohlc { display: none; }
   .toolbar-v { flex: none; flex-direction: row; width: 100%; overflow-x: auto; overflow-y: hidden; border-right: 0; border-top: 1px solid var(--line); padding: 4px 6px; gap: 4px; scrollbar-width: none; }
   .toolbar-v button { flex: none; min-width: 56px; min-height: 46px; padding: 3px 4px; font-size: 11px; }
