@@ -193,10 +193,10 @@ export function ChartPane({ index }: { index: number }) {
     const inPane = (x: number, y: number) => { const s = chart.paneSize(0); return x >= 0 && y >= 0 && x <= s.width && y <= s.height; };
     const shown = () => { const L = live.current; return visibleDrawings(L.drawings, L.panel.symbol, L.panel.tf, L.showAi, !!L.replay?.active); };
     /** The stop or target line of one of your own trades under the pointer, if trading is on. The bot's lines can never be picked up. */
-    const ownLineAt = (x: number, y: number) => {
+    const ownLineAt = (x: number, y: number, reach = 1) => {
       const L = live.current;
       if (!L.settings.trading?.enabled || !L.showBot || !L.botTrades || L.replay?.active || L.tool !== 'cursor' || !inPane(x, y)) return null;
-      let best: { id: string; which: 'stop' | 'target'; price: number; other: number; what: string } | null = null, gap = 7;
+      let best: { id: string; which: 'stop' | 'target'; price: number; other: number; what: string } | null = null, gap = 7 * reach;
       for (const p of L.botTrades.positions) {
         if (!isOwn(p.label) || p.symbol !== L.panel.symbol || p.stopLoss === undefined || p.takeProfit === undefined) continue;
         const what = `${p.side.toUpperCase()} ${p.volume} ${p.symbol} at ${p.price}`;
@@ -213,7 +213,8 @@ export function ChartPane({ index }: { index: number }) {
       if (getState().active !== index) set({ active: index });
       if (!inPane(x, y)) return;
       const L = live.current;
-      const own = tradeDrag.current ? null : ownLineAt(x, y);
+      const reach = e.pointerType === 'touch' ? 2.5 : 1; // fingers are less exact than a mouse
+      const own = tradeDrag.current ? null : ownLineAt(x, y, reach);
       if (own) { // pick up a stop or target line of your own trade
         e.stopPropagation(); e.preventDefault();
         tradeDrag.current = { ...own, orig: own.price, held: true };
@@ -241,7 +242,7 @@ export function ChartPane({ index }: { index: number }) {
         dirty.current++;
         return;
       }
-      const hit = hitTest(shown(), view(), x, y);
+      const hit = hitTest(shown(), view(), x, y, reach);
       if (!hit) { if (getState().selected) set({ selected: null }); return; }
       set({ selected: hit.id });
       const d = L.drawings.find((z) => z.id === hit.id)!;
@@ -298,7 +299,7 @@ export function ChartPane({ index }: { index: number }) {
       const newId = () => `u-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
       const items: MenuItem[] = [];
       const pt = inPane(x, y) ? pointAt(x, y) : null;
-      const hit = inPane(x, y) ? hitTest(shown(), view(), x, y) : null;
+      const hit = inPane(x, y) ? hitTest(shown(), view(), x, y, matchMedia('(pointer: coarse)').matches ? 2.5 : 1) : null;
       const d = hit ? L.drawings.find((z) => z.id === hit.id) : undefined;
       if (d) {
         set({ selected: d.id });
@@ -341,11 +342,18 @@ export function ChartPane({ index }: { index: number }) {
     el.addEventListener('pointerdown', down, true);
     el.addEventListener('pointermove', move, true);
     el.addEventListener('pointerup', up, true);
+    el.addEventListener('pointercancel', up, true);
+    // on a touch screen the chart library listens for touches itself, so while a finger is drawing or dragging a line it must not also scroll the chart
+    const busy = () => !!drag.current || !!tradeDrag.current?.held || live.current.tool !== 'cursor';
+    const touch = (e: TouchEvent) => { if (busy()) { e.stopPropagation(); if (e.cancelable) e.preventDefault(); } };
+    el.addEventListener('touchstart', touch, { capture: true, passive: false });
+    el.addEventListener('touchmove', touch, { capture: true, passive: false });
 
     return () => {
       el.removeEventListener('contextmenu', context);
       cancelAnimationFrame(raf);
-      el.removeEventListener('pointerdown', down, true); el.removeEventListener('pointermove', move, true); el.removeEventListener('pointerup', up, true);
+      el.removeEventListener('pointerdown', down, true); el.removeEventListener('pointermove', move, true); el.removeEventListener('pointerup', up, true); el.removeEventListener('pointercancel', up, true);
+      el.removeEventListener('touchstart', touch, true); el.removeEventListener('touchmove', touch, true);
       chart.remove(); chartRef.current = null; seriesRef.current = null; indSeries.current.clear(); subSig.current = '';
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

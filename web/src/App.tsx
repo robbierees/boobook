@@ -257,10 +257,15 @@ export function App() {
   return (
     <div className={`app${sideOpen ? '' : ' side-closed'}`}>
       <div className="topbar">
-        <span className="brand" title="Boobook"><i />Boobook</span>
-        <SymbolSearch />
+        <div className="tb-main">
+          <span className="brand" title="Boobook"><i />Boobook</span>
+          <SymbolSearch />
+          <button className={`only-phone${sideOpen ? ' on' : ''}`} title="Markets, AI, news, alerts and analysis" onClick={() => setSideOpen(!sideOpen)}>☰ Panel</button>
+        </div>
+        <div className="tb-strip">
         <span className="group seg" title="Timeframe (keys 1 to 7)">{TFS.map((tf) => (<button key={tf} className={panel.tf === tf ? 'on' : ''} onClick={() => setTf(tf)}>{tf}</button>))}</span>
-        <span className="group seg" title="How many charts to show">
+        {ws.layout > 1 && <button className="only-phone" title="A phone shows one chart at a time. Tap to move to the next one." onClick={() => set({ active: (active + 1) % ws.layout, maxPane: null })}>Chart {active + 1}/{ws.layout} ▸</button>}
+        <span className="group seg not-phone" title="How many charts to show">
           {([1, 2, 4] as const).map((n) => (<button key={n} className={ws.layout === n ? 'on' : ''} aria-label={`${n} chart${n > 1 ? 's' : ''}`} onClick={() => { set({ maxPane: null }); setWorkspace((w) => { w.layout = n; }); }}>{n}▦</button>))}
         </span>
         <button onClick={() => setModal('indicators')} title="Add, remove or change indicators">Indicators</button>
@@ -288,7 +293,8 @@ export function App() {
         {botTrades?.balance !== undefined && <span className="balance" title="The bot account's balance (closed trades only; open trades are not counted until they close). View only.">{botTrades.accountKind === 'pretend' ? 'Pretend balance' : botTrades.accountKind === 'live' ? 'Balance (LIVE)' : 'Balance (demo)'} <b className="mono">{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
         <span className={`feed ${status.mode} ${status.state}`} title={status.detail}><i />{status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `cTrader: ${status.state}`}</span>
         <button onClick={() => setModal('settings')}>Settings</button>
-        <button className={sideOpen ? 'on' : ''} title={sideOpen ? 'Hide the side panel to give the charts more room' : 'Show the side panel'} onClick={() => setSideOpen(!sideOpen)}>{sideOpen ? 'Panel ▸' : '◂ Panel'}</button>
+        <button className={`not-phone${sideOpen ? ' on' : ''}`} title={sideOpen ? 'Hide the side panel to give the charts more room' : 'Show the side panel'} onClick={() => setSideOpen(!sideOpen)}>{sideOpen ? 'Panel ▸' : '◂ Panel'}</button>
+        </div>
       </div>
       <div className="wsbar" role="tablist" aria-label="Workspaces">
         <button role="tab" aria-selected={!dash && !desk} className={!dash && !desk ? 'on' : ''} onClick={() => { setDash(false); showDesk(null); }}>{ICONS.analysis}Charts</button>
@@ -438,8 +444,8 @@ function ContextMenu() {
     if (!m) { setPos(null); return; }
     const b = ref.current?.getBoundingClientRect();
     setPos({ left: Math.max(6, Math.min(m.x, window.innerWidth - (b?.width ?? 280) - 6)), top: Math.max(6, Math.min(m.y, window.innerHeight - (b?.height ?? 300) - 6)) });
-    const close = () => set({ menu: null });
-    const down = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) close(); };
+    const close = () => set({ menu: null }), born = Date.now();
+    const down = (e: MouseEvent) => { if (Date.now() - born > 450 && !ref.current?.contains(e.target as Node)) close(); }; // on a phone the finger lifting after a hold must not close the menu it just opened
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
     window.addEventListener('mousedown', down, true); window.addEventListener('keydown', key, true); window.addEventListener('resize', close); window.addEventListener('wheel', close, { passive: true });
     return () => { window.removeEventListener('mousedown', down, true); window.removeEventListener('keydown', key, true); window.removeEventListener('resize', close); window.removeEventListener('wheel', close); };

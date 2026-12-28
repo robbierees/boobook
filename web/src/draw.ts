@@ -72,20 +72,20 @@ function distToSeg(px: number, py: number, s: Seg): number {
   return Math.hypot(px - (s.x1 + t * dx), py - (s.y1 + t * dy));
 }
 
-/** Which drawing (and which of its handle points, if any) is under the mouse. */
-export function hitTest(list: Drawing[], v: View, px: number, py: number): { id: string; point: number | null } | null {
+/** Which drawing (and which of its handle points, if any) is under the mouse. `reach` widens the grab area for fingers. */
+export function hitTest(list: Drawing[], v: View, px: number, py: number, reach = 1): { id: string; point: number | null } | null {
   for (let i = list.length - 1; i >= 0; i--) {
     const d = list[i];
     for (let k = 0; k < d.points.length; k++) {
       const x = d.type === 'hline' ? px : v.x(d.points[k].time), y = v.y(d.points[k].price);
-      if (x !== null && y !== null && Math.hypot(px - x, py - y) < 8) return { id: d.id, point: d.type === 'hline' ? null : k };
+      if (x !== null && y !== null && Math.hypot(px - x, py - y) < 8 * reach) return { id: d.id, point: d.type === 'hline' ? null : k };
     }
     if (d.type === 'text') {
       const x = v.x(d.points[0].time), y = v.y(d.points[0].price);
       if (x !== null && y !== null && px >= x - 4 && px <= x + (d.text || '').length * 8 + 8 && py >= y - 16 && py <= y + 6) return { id: d.id, point: null };
       continue;
     }
-    for (const s of segments(d, v)) if (distToSeg(px, py, s) < 6) return { id: d.id, point: null };
+    for (const s of segments(d, v)) if (distToSeg(px, py, s) < 6 * reach) return { id: d.id, point: null };
   }
   // nothing was hit on an edge: a click inside a box grabs the box
   for (let i = list.length - 1; i >= 0; i--) {
