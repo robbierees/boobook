@@ -37,22 +37,15 @@ Work from the Boobook folder (`boobook-main` or `Boobook`).
 2. Run `npm install --no-fund --no-audit`.
 3. Run `npm run build`. Confirm `dist\index.html` now exists.
 4. Optional check: `npm test`. Every test should pass.
-5. Create the Desktop shortcut by running the installer: `powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1`. It repeats steps 2 and 3 harmlessly and may ask whether to add Claude Code (needed only for the AI panel); ask the person and answer for them.
-6. Start it: `powershell -NoProfile -ExecutionPolicy Bypass -File start-my-charts.ps1`. Boobook opens at `http://127.0.0.1:4780` on **fake prices**.
-7. Verify: `http://127.0.0.1:4780/api/setup` should return JSON containing `"own":true`.
+5. Start it: `npm start`. Boobook opens at `http://127.0.0.1:4780` on **fake prices**. (`node start.mjs --no-open` starts it without opening a browser.)
+6. Verify: `http://127.0.0.1:4780/api/setup` should return JSON containing `"own":true`.
+7. Ask the person whether Boobook should start by itself when they sign in. If yes: `npm run autostart` (undo with `npm run autostart-off`). Tell them they can also press the browser's **Install** button to get Boobook as its own app, or double-click **Start Boobook** in the folder.
 
-If it does not start, read `data\app.log` and explain the cause. To stop it: `powershell -NoProfile -ExecutionPolicy Bypass -File stop-my-charts.ps1`.
+`Install Boobook.cmd` does steps 2 to 7 by itself if the person would rather double-click. If it does not start, read `data\app.log` and `data\start.out` and explain the cause. To stop it: `npm stop`.
 
 ## Install on a Mac (or a Linux desktop)
 
-Work from the Boobook folder.
-
-1. Check Node.js: `node -v`. It must be version 20 or newer. If it is missing or older, ask the person to install the LTS version from https://nodejs.org and stop until they have.
-2. Run `bash install-mac.sh`. It runs `npm install` and `npm run build`, may ask whether to add Claude Code (ask the person and answer for them), and puts a `Boobook.command` starter on the Desktop.
-3. Start it: `bash start-boobook.sh`. Boobook opens at `http://127.0.0.1:4780` on **fake prices**.
-4. Verify: `curl -s http://127.0.0.1:4780/api/setup` should return JSON containing `"own":true`.
-
-If it does not start, read `data/app.log` and `data/start.out`. To stop it: `bash stop-boobook.sh`.
+The steps are the same as Windows: `node -v` (20 or newer), `npm install --no-fund --no-audit`, `npm run build`, `npm start`, then verify with `curl -s http://127.0.0.1:4780/api/setup`. `bash install-mac.sh` does all of it and asks the two questions (Claude Code, start at sign-in). Logs are in `data/app.log` and `data/start.out`. To stop it: `npm stop`.
 
 ## Install on a rented server
 

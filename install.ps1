@@ -1,4 +1,4 @@
-# Sets up this copy of Boobook on this PC and puts a shortcut on the Desktop.
+# Sets up this copy of Boobook on this PC, then starts it and opens it in your browser.
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 Write-Host 'Boobook set-up' -ForegroundColor Cyan
@@ -23,14 +23,11 @@ if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
   if ($a -eq 'y') { npm install -g '@anthropic-ai/claude-code'; if ($LASTEXITCODE -ne 0) { Write-Host 'Claude Code did not install. The charts still work; see the README to add it later.' -ForegroundColor Yellow } }
 }
 
-$desktop = [Environment]::GetFolderPath('Desktop')
-$sh = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $desktop 'Boobook.lnk'))
-$sh.TargetPath = 'powershell.exe'
-$sh.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSScriptRoot\start-my-charts.ps1`""
-$sh.WorkingDirectory = $PSScriptRoot
-$ico = Join-Path $PSScriptRoot 'web\public\favicon.ico'
-if (Test-Path $ico) { $sh.IconLocation = $ico }
-$sh.Save()
+$a = Read-Host 'Start Boobook by itself whenever you sign in to this PC, so it is always ready? (y/n)'
+if ($a -eq 'y') { node start.mjs --autostart }
 
 Write-Host ''
-Write-Host 'Done. Double-click "Boobook" on your Desktop. It starts on fake prices; the README shows how to connect your broker.' -ForegroundColor Green
+Write-Host 'Done. Opening Boobook now, on fake prices. The README shows how to connect your broker.' -ForegroundColor Green
+Write-Host 'Next time: open http://127.0.0.1:4780 in your browser, or double-click "Start Boobook" in this folder.'
+Write-Host 'Tip: in Chrome or Edge, press the Install button at the right of the address bar to get Boobook as its own app with its own icon.'
+node start.mjs

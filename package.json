@@ -6,7 +6,10 @@
   "scripts": {
     "build": "vite build",
     "server": "tsx server/index.ts",
-    "start": "vite build && tsx server/index.ts",
+    "start": "node start.mjs",
+    "stop": "node start.mjs --stop",
+    "autostart": "node start.mjs --autostart",
+    "autostart-off": "node start.mjs --autostart-off",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

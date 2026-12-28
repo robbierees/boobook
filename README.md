@@ -20,8 +20,13 @@ There are three ways to run it:
 2. Get the Boobook folder onto your PC, somewhere you will keep it (for example `C:\Boobook`):
    - **From GitHub:** you must be signed in to GitHub with the account that was invited. On the repo page press the green **Code** button, then **Download ZIP**, and unzip it. The folder is called `boobook-main`.
    - **From a zip you were sent:** unzip it. The folder is called `Boobook`.
-3. Double-click **Install Boobook.cmd**. It downloads what the app needs, builds it and puts a **Boobook** shortcut on your Desktop.
-4. Double-click the **Boobook** shortcut. The app opens in your browser on **fake prices**, so you can try everything safely.
+3. Double-click **Install Boobook.cmd**. It downloads what the app needs, builds it, and **opens Boobook in your browser** on **fake prices**, so you can try everything safely. That is the whole install.
+
+**Opening it again later** (pick whichever suits you):
+
+- **Easiest:** say **y** when the installer asks whether Boobook should start by itself when you sign in. Then it is always ready: just open `http://127.0.0.1:4780` (bookmark it).
+- **As its own app:** with Boobook open in Chrome or Edge, press the **Install** button at the right of the address bar. Boobook gets its own window and its own icon in the Start menu and taskbar, like any other app.
+- **By hand:** double-click **Start Boobook** in the Boobook folder.
 
 To close it completely, run **stop-my-charts.ps1** (right-click, Run with PowerShell).
 
@@ -37,10 +42,20 @@ To close it completely, run **stop-my-charts.ps1** (right-click, Run with PowerS
    bash install-mac.sh
    ```
 
-   It downloads what the app needs, builds it and puts a **Boobook** starter on your Desktop.
-6. Double-click **Boobook** on your Desktop. The app opens in your browser on **fake prices**. (Or, in Terminal from the Boobook folder: `bash start-boobook.sh`.)
+   It downloads what the app needs, builds it, and **opens Boobook in your browser** on **fake prices**. That is the whole install.
 
-To close it completely: `bash stop-boobook.sh` from the Boobook folder. The same three scripts work on a Linux desktop.
+**Opening it again later:** say **y** when the installer asks whether Boobook should start by itself when you sign in, and it is always ready at `http://127.0.0.1:4780`. In Chrome, use the menu, **Cast, save and share**, **Install page as app** to give it its own window and Dock icon. Or double-click **Start Boobook** in the Boobook folder (the first time, right-click it and choose Open).
+
+## Starting and stopping by command (Windows, Mac and Linux)
+
+From the Boobook folder, in PowerShell or Terminal:
+
+| Command | What it does |
+|---|---|
+| `npm start` | Starts Boobook if it is not running and opens it |
+| `npm stop` | Stops it |
+| `npm run autostart` | Starts it by itself every time you sign in |
+| `npm run autostart-off` | Stops doing that |
 
 Everything below (broker, AI, things to know) is the same on Windows and Mac. On a Mac your keys live in `data/keys.env` inside the Boobook folder.
 

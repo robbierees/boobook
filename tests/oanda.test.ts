@@ -8,7 +8,7 @@ import { OandaFeed, oandaAllowed, readOandaCreds, GRANULARITY, type FetchLike } 
 import { saveKeys, setupStatus } from '../server/setup';
 import type { Candle } from '../shared/types';
 
-const ACCOUNT = '101-011-1234567-001', TOKEN = 'tok-SECRET-abc123';
+const ACCOUNT = '101-011-1234567-001', TOKEN = 'fake-token-123'; // made up, and kept short so the copy script's secret scan does not mistake it for a real one
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function keysFile(extra = '') {
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'bb-oanda-')), 'keys.env');

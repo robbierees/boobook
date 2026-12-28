@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sets up this copy of Boobook on a Mac (or a Linux desktop) and puts a "Boobook" starter on the Desktop.
+# Sets up this copy of Boobook on a Mac (or a Linux desktop), then starts it and opens it in your browser.
 # Run it from Terminal:  bash install-mac.sh
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -24,15 +24,13 @@ if ! command -v claude >/dev/null 2>&1; then
   if [ "$a" = "y" ]; then npm install -g @anthropic-ai/claude-code || echo "Claude Code did not install (try: sudo npm install -g @anthropic-ai/claude-code). The charts still work without it."; fi
 fi
 
-chmod +x start-boobook.sh stop-boobook.sh 2>/dev/null || true
-here="$(pwd)"
-if [ -d "$HOME/Desktop" ]; then
-  starter="$HOME/Desktop/Boobook.command"
-  printf '#!/usr/bin/env bash\nexec bash "%s/start-boobook.sh"\n' "$here" > "$starter"
-  chmod +x "$starter"
-  echo "A starter called \"Boobook\" is on your Desktop."
-fi
+printf "Start Boobook by itself whenever you sign in to this computer, so it is always ready? (y/n) "
+read -r a || a=n
+if [ "$a" = "y" ]; then node start.mjs --autostart; fi
 
+chmod +x "Start Boobook.command" 2>/dev/null || true
 echo ""
-echo "Done. Double-click \"Boobook\" on your Desktop, or run:  bash start-boobook.sh"
-echo "It starts on fake prices; the README shows how to connect your broker."
+echo "Done. Opening Boobook now, on fake prices. The README shows how to connect your broker."
+echo "Next time: open http://127.0.0.1:4780 in your browser, or double-click \"Start Boobook\" in this folder."
+echo "Tip: in Chrome or Edge, press the Install button at the right of the address bar to get Boobook as its own app with its own icon."
+node start.mjs
