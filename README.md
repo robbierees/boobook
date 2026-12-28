@@ -4,13 +4,13 @@ Boobook is a private charting desk you own: live broker prices, drawing tools, 5
 
 **Before you start:** Boobook is free for your own personal use, not for resale or re-publishing (see **LICENSE.md**), and it gives information only, not financial advice (see **DISCLAIMER.md**). Using it means you accept both.
 
-There are three ways to run it:
+There are three ways to run it. **A rented cloud server is highly recommended:** it never sleeps, so the AI watcher and your alerts keep working day and night, you can open Boobook from your phone or any computer, and its connection to your broker is steadier than home internet. A PC or Mac is fine for trying it out. Either way, let your own AI assistant help: give it **GIVE-THIS-TO-YOUR-AI.txt** and it walks you through every step.
 
 | Where | Good for | Steps |
 |---|---|---|
 | **Windows PC** | The quickest start. Runs while the PC is on. | Section 1 below |
 | **Mac** | The same, on a Mac. | Section 1b below |
-| **Rented cloud server** (Google Cloud, DigitalOcean, AWS Lightsail, Hetzner and others) | Works from any computer or phone, and keeps watching while your own computer is off. | **SERVER-GUIDE.md** |
+| **Rented cloud server (recommended)** (Google Cloud, DigitalOcean, AWS Lightsail, Hetzner and others) | Best performance. Works from any computer or phone, and keeps watching while your own computer is off. | **SERVER-GUIDE.md** |
 
 **Prefer to let your AI assistant do it?** Open **GIVE-THIS-TO-YOUR-AI.txt**, copy the message inside and paste it to ChatGPT, Gemini, Claude or whichever you use.
 
