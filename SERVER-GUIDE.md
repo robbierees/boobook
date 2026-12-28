@@ -9,7 +9,7 @@ If you only want Boobook on one Windows PC or Mac, you do not need any of this. 
 ## What you need
 
 - **A rented server** (often called a VPS or a "droplet"). About US$5 to US$12 a month from DigitalOcean, Vultr, Hetzner, Linode, AWS Lightsail or Google Cloud.
-- **The Boobook zip file** on your PC. From GitHub: sign in, open the repo page, press the green **Code** button, then **Download ZIP**. That file is called `boobook-main.zip`. If you were sent a zip directly, it is called `Boobook.zip`.
+- **The Boobook zip file** on your PC. From GitHub: open https://github.com/robbierees/boobook , press the green **Code** button, then **Download ZIP** (no account needed). That file is called `boobook-main.zip`. If you were sent a zip directly, it is called `Boobook.zip`.
 
 **The commands below use the GitHub names** (`boobook-main.zip` and `boobook-main`). If your file is `Boobook.zip`, type `Boobook.zip` and `Boobook` in their place.
 - **Your cTrader details** (see README.md, section 2). You can add these after the install.

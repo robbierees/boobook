@@ -11,11 +11,11 @@ Ask the person one question first: **"Do you want Boobook on this computer only 
 
 ## Where the folder comes from
 
-Boobook is shared either as a **private GitHub repo** or as a zip file. The repo is private: only invited GitHub accounts can open it.
+Boobook is published at https://github.com/robbierees/boobook (public: no account or sign-in is needed), and is sometimes passed on as a zip file.
 
-- If the person is signed in to GitHub on this computer and you can run commands, `git clone` the repo URL they give you (or `gh repo clone OWNER/boobook`). Never ask for their GitHub password or a token; if the clone is refused, ask them to download the ZIP from the repo page (green **Code** button, **Download ZIP**) and unzip it.
+- If you can run commands, `git clone https://github.com/robbierees/boobook.git`, or download `https://github.com/robbierees/boobook/archive/refs/heads/main.zip` and unzip it. Never ask for a GitHub password or a token: none is needed. If that fails, ask them to download the ZIP from the repo page (green **Code** button, **Download ZIP**) and unzip it.
 - From GitHub's Download ZIP the file is `boobook-main.zip` and the folder is `boobook-main`. From a zip sent directly they are `Boobook.zip` and `Boobook`. The commands below use the GitHub names: swap them if needed.
-- A rented server cannot open the private repo by itself. Always download the zip on the person's PC first and copy it up with `scp`. Do not put GitHub credentials on the server.
+- On a rented server you can download the zip straight from GitHub, or copy it up from the person's PC with `scp`. Do not put any GitHub credentials on the server.
 
 ## Rules you must follow
 
@@ -24,7 +24,7 @@ Boobook is shared either as a **private GitHub repo** or as a zip file. The repo
 3. **Do not place, change or close trades, and do not switch trading on.** Trading stays off unless the person turns it on themselves in Settings, Trading.
 4. **Do not create accounts or register anything for the person** (cTrader application, Anthropic account, server rental, domain). Tell them what to do and let them do it.
 5. **Do not edit the app's code** to "fix" an install problem. Report the error and the likely cause instead. (Changing the app because the person asks for a new feature is a different job: see "Changing or extending Boobook" below.)
-6. **Do not upload this folder, the zip or any part of the data folder anywhere**, including a public code site.
+6. **Do not upload the data folder or any part of it anywhere**, and do not re-publish Boobook itself (see `LICENSE.md`).
 7. Stay inside this folder (PC) or the paths named below (server). Do not change other software on the machine beyond what the steps say.
 8. Before installing, tell the person that `LICENSE.md` (personal use only, no sharing) and `DISCLAIMER.md` (information only, not financial advice) apply, and suggest they read both.
 9. When you finish, say plainly what worked, what you could not check, and what the person still has to do themselves.

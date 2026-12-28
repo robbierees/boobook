@@ -2,7 +2,7 @@
 
 Boobook is a private charting desk you own: live broker prices, drawing tools, 50+ indicators, a trading plan, an order ticket and an AI that reads the chart with you. It runs on your own **Windows PC**, **Mac** or **rented cloud server**, and it is built to be changed: add your own indicators, screens and AI behaviour (see **BUILD-ON-IT.md**). Your copy is yours alone: your broker login, your AI key and everything you draw stay on your computer. Nothing is shared with whoever gave you this.
 
-**Before you start:** Boobook is shared privately for your own personal use (see **LICENSE.md**), and it gives information only, not financial advice (see **DISCLAIMER.md**). Using it means you accept both.
+**Before you start:** Boobook is free for your own personal use, not for resale or re-publishing (see **LICENSE.md**), and it gives information only, not financial advice (see **DISCLAIMER.md**). Using it means you accept both.
 
 There are three ways to run it:
 
@@ -18,7 +18,7 @@ There are three ways to run it:
 
 1. Install **Node.js** (the LTS version) from https://nodejs.org if you do not have it. Accept the defaults.
 2. Get the Boobook folder onto your PC, somewhere you will keep it (for example `C:\Boobook`):
-   - **From GitHub:** you must be signed in to GitHub with the account that was invited. On the repo page press the green **Code** button, then **Download ZIP**, and unzip it. The folder is called `boobook-main`.
+   - **From GitHub:** open https://github.com/robbierees/boobook , press the green **Code** button, then **Download ZIP**, and unzip it. The folder is called `boobook-main`. You do not need a GitHub account.
    - **From a zip you were sent:** unzip it. The folder is called `Boobook`.
 3. Double-click **Install Boobook.cmd**. It downloads what the app needs, builds it, and **opens Boobook in your browser** on **fake prices**, so you can try everything safely. That is the whole install.
 

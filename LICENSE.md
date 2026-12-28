@@ -2,11 +2,11 @@
 
 Copyright (c) 2026 the Boobook author. All rights reserved.
 
-Boobook is shared privately, by invitation. It is not open-source software.
+Boobook's code is published so that you can read it, run it and change it for yourself. It is **not** open-source software: you get only the permissions set out below.
 
 ## What you may do
 
-If the author has given you access, you may:
+You may:
 
 1. download Boobook and run it for **your own personal use**, on your own computer or on a server you rent or control;
 2. connect it to **your own** broker account and **your own** AI key;
@@ -17,7 +17,7 @@ If the author has given you access, you may:
 Without the author's written permission, you may not:
 
 1. share, publish, upload, sell, rent or sub-license Boobook or any part of it, changed or unchanged;
-2. give anyone else access to the private repository or pass on a copy of it;
+2. pass on your own copies of it (point people to the official page instead, so they get the current version and these terms);
 3. offer Boobook, or anything built from it, to other people as a product or a hosted service;
 4. remove or change this licence, the disclaimer, or the credits to other people's software.
 
