@@ -25,7 +25,7 @@ const plugin: IndicatorPlugin = {
       bySession.get(open)!.push({ time: c.time, value: pv / vol });
     }
     const recent = [...bySession.entries()].slice(-60); // each line is named by its session's opening time, so it never changes
-    return { lines: recent.map(([open, points]) => ({ name: `VWAP (tick vol) from ${open}`, color: String(params.color), pane: 'main' as const, points })) };
+    return { lines: recent.map(([open, points]) => ({ name: `VWAP (tick vol) from ${open}`, title: 'VWAP (tick vol)', color: String(params.color), pane: 'main' as const, points })) };
   },
 };
 export default plugin;

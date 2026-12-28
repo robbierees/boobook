@@ -35,7 +35,7 @@ const plugin: IndicatorPlugin = {
     for (let i = 0; i < candles.length; i++) {
       const s = st[i];
       if (!Number.isFinite(s.value)) continue;
-      if (!cur || s.dir !== curDir) { cur = { name: `Supertrend ${s.dir === 1 ? 'up' : 'down'} from ${candles[i].time}`, // each stretch needs its own name, or the chart treats them as one line
+      if (!cur || s.dir !== curDir) { cur = { name: `Supertrend ${s.dir === 1 ? 'up' : 'down'} from ${candles[i].time}`, title: 'Supertrend', // each stretch needs its own name, or the chart treats them as one line
          color: String(s.dir === 1 ? params.upColor : params.downColor), pane: 'main', points: [] }; curDir = s.dir; lines.push(cur); }
       cur.points.push({ time: candles[i].time, value: s.value });
     }

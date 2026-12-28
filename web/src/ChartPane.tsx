@@ -3,7 +3,7 @@ import { CandlestickSeries, LineSeries, createChart, type IChartApi, type ISerie
 import type { Candle, Drawing, Point, Tf } from '../../shared/types';
 import { TF_SECONDS, mergeCandles, heikinAshi } from '../../shared/timeframes';
 import { formatTime, localDate, sessionsBetween } from '../../shared/sessions';
-import type { BoxOut, LevelOut, SegmentOut } from '../../shared/indicators/api';
+import type { BoxOut, LevelOut, MarkOut, SegmentOut } from '../../shared/indicators/api';
 import { defaultParams } from '../../shared/indicators/api';
 import type { Analysis } from '../../shared/engine';
 import type { Outlook } from '../../shared/engine/outlook';
@@ -59,6 +59,7 @@ export function ChartPane({ index }: { index: number }) {
   const cleanRef = useRef(false);
   cleanRef.current = clean;
   const segmentsRef = useRef<SegmentOut[]>([]);
+  const marksRef = useRef<MarkOut[]>([]);
   const otherRef = useRef(new Map<string, { at: number; count?: number; data: Candle[] }>());
   const measuresRef = useRef<Analysis | null>(null);
   const viewKey = useRef('');
@@ -419,6 +420,7 @@ export function ChartPane({ index }: { index: number }) {
       const levels: LevelOut[] = [];
       const boxes: BoxOut[] = [];
       const segments: SegmentOut[] = [];
+      const marks: MarkOut[] = [];
       const subIds: string[] = [];
       for (const i of on) {
         const plugin = PLUGINS[i.plugin];
@@ -428,14 +430,16 @@ export function ChartPane({ index }: { index: number }) {
         } catch { continue; }
         let pane = 0;
         if (out.lines?.some((l) => l.pane === 'sub')) { subIds.push(i.id); pane = subIds.length; }
-        for (const l of out.lines || []) wanted.set(`${i.id}:${l.name}`, { color: l.color, pane: l.pane === 'sub' ? pane : 0, points: l.points, dashed: l.dashed, guides: out.guides, title: l.name });
+        for (const l of out.lines || []) wanted.set(`${i.id}:${l.name}`, { color: l.color, pane: l.pane === 'sub' ? pane : 0, points: l.points, dashed: l.dashed, guides: out.guides, title: l.title ?? l.name });
         levels.push(...(out.levels || []));
         boxes.push(...(out.boxes || []));
         segments.push(...(out.segments || []));
+        marks.push(...(out.marks || []));
       }
       levelsRef.current = levels;
       boxesRef.current = boxes;
       segmentsRef.current = segments;
+      marksRef.current = marks;
       const sig = subIds.join(',');
       if (sig !== subSig.current) { for (const s of indSeries.current.values()) chart.removeSeries(s); indSeries.current.clear(); subSig.current = sig; }
       for (const [k, s] of indSeries.current) if (!wanted.has(k)) { chart.removeSeries(s); indSeries.current.delete(k); }
@@ -534,6 +538,22 @@ export function ChartPane({ index }: { index: number }) {
       ctx.strokeStyle = g.color; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(xa, ya); ctx.lineTo(xe, ye); ctx.stroke();
       ctx.fillStyle = g.color; if (!g.noDots) for (const [x, y] of [[xa, ya], [xb, yb]]) { ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill(); }
       if (g.label) { ctx.fillStyle = '#ffffff'; ctx.fillText(g.label, Math.max(4, Math.min(xb + 6, v.w - ctx.measureText(g.label).width - 6)), yb + (slope < 0 ? 14 : -6)); }
+    }
+    // indicator marks (candlestick patterns, counts): an arrow on the candle, with its text when there is room
+    if (!cleanRef.current && marksRef.current.length) {
+      const sp = chart.timeScale().options().barSpacing, used: { x: number; y: number }[] = [];
+      ctx.font = '600 11px Inter, Segoe UI, sans-serif';
+      for (const m of marksRef.current) {
+        const x = v.x(m.time), y0 = v.y(m.price); if (x === null || y0 === null || x < 0 || x > v.w) continue;
+        const d = m.above ? -1 : 1, y = y0 + d * 6;
+        ctx.fillStyle = m.color; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 4, y + d * 6); ctx.lineTo(x + 4, y + d * 6); ctx.closePath(); ctx.fill();
+        if (sp < 5) continue; // zoomed far out: arrows only
+        const w = ctx.measureText(m.text).width; let ty = y + d * 9 + (m.above ? 0 : 9);
+        while (used.some((u) => Math.abs(u.x - x) < w + 4 && Math.abs(u.y - ty) < 12)) ty += d * 12; // stack texts that would overlap
+        used.push({ x, y: ty });
+        ctx.fillStyle = '#ffffff'; ctx.fillText(m.text, x - w / 2, ty);
+      }
+      ctx.font = '600 13px Inter, Segoe UI, sans-serif';
     }
     // indicator boxes (fair value gaps, order blocks)
     for (const b of cleanRef.current ? [] : boxesRef.current) {

@@ -35,10 +35,11 @@ function check(plugin: IndicatorPlugin, tf: Tf, candles: Candle[], out: ReturnTy
   }
   for (const v of out.levels || []) { expect(real(v.price) && real(v.from) && (v.to === undefined || real(v.to)), `${what}: level ${v.label}`).toBe(true); if (v.to !== undefined) expect(v.to, `${what}: level ${v.label} ends before it starts`).toBeGreaterThanOrEqual(v.from); }
   for (const b of out.boxes || []) { expect(real(b.top) && real(b.bottom) && real(b.from) && (b.to === undefined || real(b.to)), `${what}: box ${b.label}`).toBe(true); expect(b.top, `${what}: box ${b.label} is upside down`).toBeGreaterThanOrEqual(b.bottom); }
+  for (const m of out.marks || []) expect(real(m.time) && real(m.price) && m.text.length > 0, `${what}: mark ${m.text}`).toBe(true);
   for (const s of out.segments || []) expect(real(s.from.time) && real(s.from.price) && real(s.to.time) && real(s.to.price), `${what}: segment ${s.label}`).toBe(true);
   for (const g of out.guides || []) expect(real(g), `${what}: guide`).toBe(true);
 }
-const size = (o: ReturnType<IndicatorPlugin['compute']>) => (o.lines || []).reduce((n, l) => n + l.points.length, 0) + (o.levels?.length || 0) + (o.boxes?.length || 0) + (o.segments?.length || 0);
+const size = (o: ReturnType<IndicatorPlugin['compute']>) => (o.lines || []).reduce((n, l) => n + l.points.length, 0) + (o.levels?.length || 0) + (o.boxes?.length || 0) + (o.segments?.length || 0) + (o.marks?.length || 0);
 
 describe('every indicator add-on works on every timeframe', async () => {
   const plugins: IndicatorPlugin[] = [];

@@ -13,7 +13,9 @@ export interface ParamDef {
 }
 
 export interface LineOut {
-  name: string;
+  name: string; // must be unique within the indicator
+  /** What to show as the line's label, when the unique name is not fit to read (a line split into stretches). */
+  title?: string;
   color: string;
   pane: 'main' | 'sub';
   points: { time: number; value: number }[];
@@ -35,7 +37,11 @@ export interface BoxOut { top: number; bottom: number; from: number; to?: number
 /** A straight line between two chart points; `extend` carries it on to the right edge. */
 export interface SegmentOut { from: { time: number; price: number }; to: { time: number; price: number }; extend?: boolean; color: string; label: string; /** leave out the dots at the two ends (for a line built from many short pieces) */ noDots?: boolean }
 
+/** A small mark on one candle (a candlestick pattern, a count): an arrow with a short text, above or below the candle. */
+export interface MarkOut { time: number; price: number; text: string; color: string; above: boolean }
+
 export interface IndicatorOutput {
+  marks?: MarkOut[];
   boxes?: BoxOut[];
   segments?: SegmentOut[];
   lines?: LineOut[];

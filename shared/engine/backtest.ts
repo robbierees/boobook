@@ -10,18 +10,34 @@
 //    over, so the result can be compared with luck.
 // Past results say nothing certain about the future, and a small sample means very little.
 import type { Candle, Tf } from '../types';
-import { atr as atrCalc, ema } from '../indicators/math';
+import { atr as atrCalc, ema, sma, rsi, highest, lowest } from '../indicators/math';
+import { emaFrom } from '../indicators/extra';
+import { supertrend } from '../indicators/plugins/supertrend';
+import { sessionsBetween } from '../sessions';
+import { TF_SECONDS, DAY_ANCHOR } from '../timeframes';
 import { findSwings } from './index';
 import { findFvgs, findOrderBlocks } from './smc';
 
-export type Setup = 'order-block' | 'fvg' | 'sweep' | 'break' | 'ema-pullback';
+export type Setup = 'order-block' | 'fvg' | 'sweep' | 'break' | 'ema-pullback' | 'donchian-breakout' | 'donchian-pullback' | 'london-breakout' | 'ny-opening-range' | 'dual-thrust' | 'connors-rsi2' | 'bb-rsi' | 'supertrend-flip' | 'macd-cross' | 'ma-cross';
 export const SETUPS: { id: Setup; name: string; rule: string }[] = [
   { id: 'order-block', name: 'Order block retest', rule: 'After an order block forms, wait for price to come back to it. Enter at the near edge. Stop beyond the far edge.' },
   { id: 'fvg', name: 'Fair value gap retest', rule: 'After a fair value gap forms, wait for price to come back into it. Enter at the near edge. Stop beyond the far edge.' },
   { id: 'sweep', name: 'Liquidity sweep', rule: 'A candle spikes through a confirmed swing low (high) and closes back inside. Enter at that close. Stop beyond the spike.' },
   { id: 'break', name: 'Break of structure', rule: 'A candle closes beyond a confirmed swing high (low). Enter at that close, in the direction of the break. Stop beyond the last opposite swing.' },
   { id: 'ema-pullback', name: 'Pullback to the 20 EMA', rule: 'In a trend (20 EMA beyond the 50 EMA), a candle dips to the 20 EMA and closes back on the trend side. Enter at that close. Stop beyond the dip.' },
+  { id: 'donchian-breakout', name: 'Turtle breakout (20-candle high or low)', rule: 'A candle closes above the highest high (below the lowest low) of the 20 candles before it. Enter at that close. Stop 2 ATR away.' },
+  { id: 'donchian-pullback', name: 'Donchian pullback', rule: 'After a 20-candle breakout, price pulls back to the middle of the 20-candle range and a candle closes back on the breakout side. Enter at that close. Stop beyond the pullback.' },
+  { id: 'london-breakout', name: 'London breakout', rule: 'Mark the high and low from midnight to 08:00 London time. The first candle after 08:00 (and before midday) to close outside that range is the entry, in that direction. Stop at the middle of the range. One trade a day. Intraday charts only.' },
+  { id: 'ny-opening-range', name: 'New York opening range breakout', rule: 'Mark the high and low of the first 30 minutes after 09:30 New York. The first candle after that (and before 12:00) to close outside it is the entry. Stop at the other side of the range. One trade a day. Charts of 15 minutes or less.' },
+  { id: 'dual-thrust', name: 'Dual thrust', rule: 'Take the bigger of (high minus close) and (close minus low) of the day before. Enter when a candle closes more than half of that above (below) today\'s open. Stop 2 ATR away. One trade a day. Intraday charts only.' },
+  { id: 'connors-rsi2', name: 'Connors 2-period RSI', rule: 'Above the 200-candle average, buy a close with the 2-period RSI under 10 (mirror: below it, sell with RSI over 90). Stop 2 ATR away. The original exits on a close back over the 5-candle average; here the target and time limit below are used. The with-trend switch is ignored: the 200 average is the filter.' },
+  { id: 'bb-rsi', name: 'Bollinger band and RSI fade', rule: 'A candle closes outside the Bollinger band (20, 2) with the 14 RSI under 30 (over 70 at the top). Enter at that close, back toward the middle. Stop 1 ATR beyond the candle. The with-trend switch is ignored: this trades against the last move.' },
+  { id: 'supertrend-flip', name: 'Supertrend flip', rule: 'Supertrend (10, 3) changes side. Enter at that close in the new direction. Stop at the Supertrend line.' },
+  { id: 'macd-cross', name: 'MACD cross', rule: 'MACD (12, 26, 9) crosses up through its signal line while below zero (down through it while above zero). Enter at that close. Stop 2 ATR away.' },
+  { id: 'ma-cross', name: 'Moving-average cross (9 and 21 EMA)', rule: 'The 9 EMA crosses the 21 EMA. Enter at that close in the direction of the cross. Stop 2 ATR away.' },
 ];
+/** Setups that carry their own trend rule, or trade against the last move: the with-trend switch does not apply to them. */
+const OWN_FILTER = new Set<Setup>(['connors-rsi2', 'bb-rsi']);
 export interface BacktestRule {
   setup: Setup;
   direction: 'both' | 'long' | 'short';
@@ -91,6 +107,8 @@ function signals(c: Candle[], tf: Tf, rule: BacktestRule, A: number[]): Signal[]
         if (hi && lo && c[i].close < lo.price && c[i - 1].close >= lo.price && hi.price > c[i].close) out.push({ index: i, long: false, entry: c[i].close, stop: hi.price + pad(i) });
       }
     }
+  } else if (rule.setup !== 'ema-pullback') {
+    out.push(...moreSignals(c, tf, rule, A));
   } else {
     const closes = c.map((x) => x.close), e20 = ema(closes, 20), e50 = ema(closes, 50);
     for (let i = 55; i < c.length; i++) {
@@ -102,6 +120,95 @@ function signals(c: Candle[], tf: Tf, rule: BacktestRule, A: number[]): Signal[]
   return out.sort((a, b) => a.index - b.index);
 }
 
+/** The strategy pack. Every signal at candle i uses candles 0..i only, and is entered at that candle's close. */
+function moreSignals(c: Candle[], tf: Tf, rule: BacktestRule, A: number[]): Signal[] {
+  const out: Signal[] = [], n = c.length, cl = c.map((x) => x.close), s = rule.setup;
+  const sig = (i: number, long: boolean, stop: number) => { if (Number.isFinite(A[i]) && Number.isFinite(stop)) out.push({ index: i, long, entry: c[i].close, stop }); };
+  const hi = highest(c.map((x) => x.high), 20), lo = lowest(c.map((x) => x.low), 20);
+  if (s === 'donchian-breakout') {
+    for (let i = 21; i < n; i++) {
+      if (c[i].close > hi[i - 1] && c[i - 1].close <= hi[i - 2]) sig(i, true, c[i].close - 2 * A[i]);
+      if (c[i].close < lo[i - 1] && c[i - 1].close >= lo[i - 2]) sig(i, false, c[i].close + 2 * A[i]);
+    }
+  } else if (s === 'donchian-pullback') {
+    let side = 0, since = 0, low = Infinity, high = -Infinity, touched = false;
+    for (let i = 21; i < n; i++) {
+      if (c[i].close > hi[i - 1]) { side = 1; since = i; touched = false; low = Infinity; }
+      else if (c[i].close < lo[i - 1]) { side = -1; since = i; touched = false; high = -Infinity; }
+      else if (side && i - since <= 30) {
+        const mid = (hi[i] + lo[i]) / 2;
+        if (side === 1) { low = Math.min(low, c[i].low); if (c[i].low <= mid) touched = true; if (touched && c[i].close > mid && c[i].close > c[i].open) { sig(i, true, low - rule.stopPadAtr * A[i]); side = 0; } }
+        else { high = Math.max(high, c[i].high); if (c[i].high >= mid) touched = true; if (touched && c[i].close < mid && c[i].close < c[i].open) { sig(i, false, high + rule.stopPadAtr * A[i]); side = 0; } }
+      } else side = 0;
+    }
+  } else if (s === 'london-breakout' || s === 'ny-opening-range') {
+    if (TF_SECONDS[tf] > (s === 'london-breakout' ? 3600 : 900)) return out;
+    const lon = s === 'london-breakout', tz = lon ? 'Europe/London' : 'America/New_York';
+    // the range window, then the window in which a break counts
+    const days = sessionsBetween(c[0].time, c[n - 1].time, tz, lon ? '00:00' : '09:30', lon ? '08:00' : '10:00');
+    const ends = sessionsBetween(c[0].time, c[n - 1].time, tz, lon ? '08:00' : '10:00', '12:00');
+    let i = 0;
+    for (const d of days) {
+      const w = ends.find((e) => e.open === d.close); if (!w) continue;
+      let top = -Infinity, bot = Infinity;
+      while (i < n && c[i].time < d.open) i++;
+      for (; i < n && c[i].time < d.close; i++) { top = Math.max(top, c[i].high); bot = Math.min(bot, c[i].low); }
+      if (top === -Infinity) continue;
+      for (let k = i; k < n && c[k].time < w.close; k++) {
+        if (c[k].close > top) { sig(k, true, lon ? (top + bot) / 2 : bot); break; }
+        if (c[k].close < bot) { sig(k, false, lon ? (top + bot) / 2 : top); break; }
+      }
+    }
+  } else if (s === 'dual-thrust') {
+    if (TF_SECONDS[tf] > 3600) return out;
+    const day = (t: number) => Math.floor((t - DAY_ANCHOR) / 86400);
+    const past: { hh: number; ll: number; hc: number; lc: number }[] = [];
+    let cur = { hh: -Infinity, ll: Infinity, hc: -Infinity, lc: Infinity }, d0 = day(c[0].time), open = c[0].open, done = false;
+    for (let i = 0; i < n; i++) {
+      if (day(c[i].time) !== d0) { past.push(cur); if (past.length > 1) past.shift(); cur = { hh: -Infinity, ll: Infinity, hc: -Infinity, lc: Infinity }; d0 = day(c[i].time); open = c[i].open; done = false; }
+      if (!done && past.length === 1) {
+        const hh = Math.max(...past.map((p) => p.hh)), ll = Math.min(...past.map((p) => p.ll)), hc = Math.max(...past.map((p) => p.hc)), lc = Math.min(...past.map((p) => p.lc));
+        const range = Math.max(hh - lc, hc - ll);
+        if (c[i].close > open + 0.5 * range) { sig(i, true, c[i].close - 2 * A[i]); done = true; }
+        else if (c[i].close < open - 0.5 * range) { sig(i, false, c[i].close + 2 * A[i]); done = true; }
+      }
+      cur.hh = Math.max(cur.hh, c[i].high); cur.ll = Math.min(cur.ll, c[i].low); cur.hc = Math.max(cur.hc, c[i].close); cur.lc = Math.min(cur.lc, c[i].close);
+    }
+  } else if (s === 'connors-rsi2') {
+    const avg = sma(cl, 200), r = rsi(cl, 2);
+    for (let i = 200; i < n; i++) {
+      if (cl[i] > avg[i] && r[i] < 10 && !(r[i - 1] < 10)) sig(i, true, cl[i] - 2 * A[i]);
+      if (cl[i] < avg[i] && r[i] > 90 && !(r[i - 1] > 90)) sig(i, false, cl[i] + 2 * A[i]);
+    }
+  } else if (s === 'bb-rsi') {
+    const mid = sma(cl, 20), r = rsi(cl, 14);
+    for (let i = 20; i < n; i++) {
+      let v = 0; for (let k = i - 19; k <= i; k++) v += (cl[k] - mid[i]) ** 2;
+      const sd = Math.sqrt(v / 20);
+      if (cl[i] < mid[i] - 2 * sd && r[i] < 30) sig(i, true, c[i].low - A[i]);
+      if (cl[i] > mid[i] + 2 * sd && r[i] > 70) sig(i, false, c[i].high + A[i]);
+    }
+  } else if (s === 'supertrend-flip') {
+    const st = supertrend(c, 10, 3);
+    for (let i = 1; i < n; i++) if (Number.isFinite(st[i].value) && Number.isFinite(st[i - 1].value) && st[i].dir !== st[i - 1].dir) sig(i, st[i].dir === 1, st[i].value);
+  } else if (s === 'macd-cross') {
+    const f = ema(cl, 12), sl = ema(cl, 26), macd = cl.map((_, i) => f[i] - sl[i]), sg = emaFrom(macd, 9);
+    for (let i = 1; i < n; i++) {
+      if (!Number.isFinite(sg[i - 1])) continue;
+      if (macd[i] > sg[i] && macd[i - 1] <= sg[i - 1] && macd[i] < 0) sig(i, true, cl[i] - 2 * A[i]);
+      if (macd[i] < sg[i] && macd[i - 1] >= sg[i - 1] && macd[i] > 0) sig(i, false, cl[i] + 2 * A[i]);
+    }
+  } else if (s === 'ma-cross') {
+    const a = ema(cl, 9), b = ema(cl, 21);
+    for (let i = 1; i < n; i++) {
+      if (!Number.isFinite(b[i - 1])) continue;
+      if (a[i] > b[i] && a[i - 1] <= b[i - 1]) sig(i, true, cl[i] - 2 * A[i]);
+      if (a[i] < b[i] && a[i - 1] >= b[i - 1]) sig(i, false, cl[i] + 2 * A[i]);
+    }
+  }
+  return out;
+}
+
 export function backtest(c: Candle[], tf: Tf, ruleIn: Partial<BacktestRule> = {}, seed = 12345): BacktestResult | null {
   const rule: BacktestRule = { ...DEFAULT_RULE, ...ruleIn };
   rule.targetR = Math.max(0.25, Math.min(10, Number(rule.targetR) || 2)); rule.maxBars = Math.max(1, Math.min(500, Math.round(Number(rule.maxBars) || 40)));
@@ -109,7 +216,7 @@ export function backtest(c: Candle[], tf: Tf, ruleIn: Partial<BacktestRule> = {}
   if (c.length < 200) return null;
   const A = atrCalc(c, 14), closes = c.map((x) => x.close), e50 = ema(closes, 50);
   const sigs = signals(c, tf, rule, A).filter((s) => (rule.direction === 'both' || (rule.direction === 'long') === s.long));
-  const trendOk = (i: number, long: boolean) => !rule.withTrend || (Number.isFinite(e50[i]) && i >= 10 && (long ? closes[i] > e50[i] && e50[i] > e50[i - 10] : closes[i] < e50[i] && e50[i] < e50[i - 10]));
+  const trendOk = (i: number, long: boolean) => !rule.withTrend || OWN_FILTER.has(rule.setup) || (Number.isFinite(e50[i]) && i >= 10 && (long ? closes[i] > e50[i] && e50[i] > e50[i - 10] : closes[i] < e50[i] && e50[i] < e50[i - 10]));
   const trades: BtTrade[] = [], risksAtr: number[] = [], longs: boolean[] = [];
   let free = 0; // first candle a new trade may be entered on
   for (const s of sigs) {

@@ -51,8 +51,8 @@ const plugin: IndicatorPlugin = {
           dn.push({ time: candles[ci].time, value: s.steps[k].lower });
         }
         if (up.length) {
-          lines.push({ name: `Zone top from ${s.open}`, color, pane: 'main', points: up });
-          lines.push({ name: `Zone bottom from ${s.open}`, color, pane: 'main', points: dn });
+          lines.push({ name: `Zone top from ${s.open}`, title: 'Zone top', color, pane: 'main', points: up });
+          lines.push({ name: `Zone bottom from ${s.open}`, title: 'Zone bottom', color, pane: 'main', points: dn });
         }
       }
       if (!params.trades) continue;
