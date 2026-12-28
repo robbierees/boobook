@@ -1,0 +1,671 @@
+import { useEffect, useRef, useState, useMemo } from 'react';
+import { CandlestickSeries, LineSeries, createChart, type IChartApi, type ISeriesApi, type Logical, type UTCTimestamp } from 'lightweight-charts';
+import type { Candle, Drawing, Point, Tf } from '../../shared/types';
+import { TF_SECONDS, mergeCandles, heikinAshi } from '../../shared/timeframes';
+import { formatTime, localDate, sessionsBetween } from '../../shared/sessions';
+import type { BoxOut, LevelOut, SegmentOut } from '../../shared/indicators/api';
+import { defaultParams } from '../../shared/indicators/api';
+import type { Analysis } from '../../shared/engine';
+import type { Outlook } from '../../shared/engine/outlook';
+import { fetchCandles, get, onMessage, send } from './api';
+import { OWN_LABEL, isOwn } from '../../shared/orders';
+import { PLUGINS } from './plugins';
+import { currenciesFor } from '../../shared/markets';
+import { POINTS_NEEDED, hitTest, paintDrawing, type View } from './draw';
+import { addDrawing, getState, set, setWorkspace, snapshotDrawings, updateDrawing, useStore, askText, askConfirm, keepAiDrawing, lineValueAt, openMenu, removeDrawing, runAgent, setAlerts, setSettings, toast, type MenuItem } from './store';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export function visibleDrawings(all: Drawing[], symbol: string, tf: Tf, showAi: boolean, replay: boolean): Drawing[] {
+  return all.filter((d) => d.symbol === symbol && (!d.showOn?.length || d.showOn.includes(tf)) && (d.owner !== 'ai' || (showAi && !!d.replay === replay)));
+}
+
+export function ChartPane({ index }: { index: number }) {
+  const panel = useStore((s) => s.workspace.panels[index]);
+  const replay = useStore((s) => s.workspace.replay);
+  const allIndicators = useStore((s) => s.workspace.indicators);
+  const cleanMode = useStore((s) => s.clean);
+  const indicators = useMemo(() => (cleanMode ? [] : allIndicators), [cleanMode, allIndicators]);
+  const clean = useStore((s) => s.clean);
+  const maxPane = useStore((s) => s.maxPane);
+  const showAi = useStore((s) => s.workspace.showAiLayer) && !clean;
+  const showBot = useStore((s) => s.workspace.showBotTrades) && !clean;
+  const botTrades = useStore((s) => s.botTrades);
+  const linkCrosshair = useStore((s) => s.workspace.linkCrosshair);
+  const settings = useStore((s) => s.settings);
+  const feedEpoch = useStore((s) => s.feedEpoch);
+  const active = useStore((s) => s.active === index);
+  const drawings = useStore((s) => s.drawings);
+  const selected = useStore((s) => s.selected);
+  const tool = useStore((s) => s.tool);
+  const showMeasures = useStore((s) => s.showMeasures);
+  const showOutlook = useStore((s) => s.showOutlook);
+  const calendar = useStore((s) => s.calendar);
+  const [clock, setClock] = useState(() => Math.floor(Date.now() / 60000));
+  useEffect(() => { const t = window.setInterval(() => setClock(Math.floor(Date.now() / 60000)), 30000); return () => window.clearInterval(t); }, []);
+  const outlookRef = useRef<Outlook | null>(null);
+  const crosshair = useStore((s) => s.crosshair);
+  const digits = useStore((s) => s.symbols.find((x) => x.name === panel.symbol)?.digits ?? 1);
+
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  const candlesRef = useRef<Candle[]>([]);
+  const indSeries = useRef(new Map<string, ISeriesApi<'Line'>>());
+  const subSig = useRef('');
+  const levelsRef = useRef<LevelOut[]>([]);
+  const boxesRef = useRef<BoxOut[]>([]);
+  const cleanRef = useRef(false);
+  cleanRef.current = clean;
+  const segmentsRef = useRef<SegmentOut[]>([]);
+  const otherRef = useRef(new Map<string, { at: number; data: Candle[] }>());
+  const measuresRef = useRef<Analysis | null>(null);
+  const viewKey = useRef('');
+  const loadingMore = useRef(false);
+  const exhausted = useRef(false);
+  const dirty = useRef(0);
+  const draft = useRef<{ type: Drawing['type']; points: Point[]; hover: Point | null } | null>(null);
+  const drag = useRef<{ id: string; point: number | null; start: Point; orig: Point[] } | null>(null);
+  /** A stop or target line of one of the owner's own trades being dragged. Nothing is sent until the confirm box is accepted. */
+  const tradeDrag = useRef<{ id: string; which: 'stop' | 'target'; price: number; orig: number; other: number; what: string; held: boolean } | null>(null);
+  const riskMoneyNow = () => { const z = getState(), b = z.botTrades?.balance; return b !== undefined ? (b * z.riskPct) / 100 : undefined; };
+  useStore((z) => z.riskPct); // repaint trade plans when the risk setting changes
+  const heikin = useStore((z) => !!z.workspace.heikin);
+  const hkRef = useRef(heikin); hkRef.current = heikin;
+  const shownData = (cs: Candle[]) => (hkRef.current ? heikinAshi(cs) : cs).map((c) => ({ ...c, time: c.time as UTCTimestamp }));
+  useEffect(() => { seriesRef.current?.setData(shownData(candlesRef.current)); }, [heikin]);
+  const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active });
+  live.current = { panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active };
+  const [ver, setVer] = useState(0);
+  const [err, setErr] = useState('');
+  const [last, setLast] = useState<Candle | null>(null);
+  const verTimer = useRef(0);
+  const bumpVerSoon = () => { if (!verTimer.current) verTimer.current = window.setTimeout(() => { verTimer.current = 0; setVer((v) => v + 1); }, 1500); };
+  dirty.current++;
+
+  // ---- time <-> screen helpers (work for any time, including times between or beyond candles)
+  const timeToLogical = (time: number): number | null => {
+    const c = candlesRef.current, n = c.length;
+    if (!n) return null;
+    const s = TF_SECONDS[live.current.panel.tf];
+    if (time <= c[0].time) return (time - c[0].time) / s;
+    if (time >= c[n - 1].time) return n - 1 + (time - c[n - 1].time) / s;
+    let lo = 0, hi = n - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m].time <= time) lo = m; else hi = m - 1; }
+    return lo + Math.min(1, (time - c[lo].time) / (c[lo + 1].time - c[lo].time));
+  };
+  const view = (): View => {
+    const chart = chartRef.current!, series = seriesRef.current!;
+    const size = chart.paneSize(0);
+    return {
+      // the chart library only places whole candle numbers, so a time between two candles is placed by hand between them
+      x: (t) => {
+        const l = timeToLogical(t); if (l === null) return null;
+        const ts = chart.timeScale(), lo = Math.floor(l);
+        const a = ts.logicalToCoordinate(lo as Logical); if (a === null || lo === l) return a;
+        const b = ts.logicalToCoordinate((lo + 1) as Logical);
+        return b === null ? a : a + (b - a) * (l - lo);
+      },
+      y: (p) => series.priceToCoordinate(p),
+      w: size.width, h: size.height,
+    };
+  };
+  const pointAt = (x: number, y: number): Point | null => {
+    const chart = chartRef.current, series = seriesRef.current, c = candlesRef.current;
+    if (!chart || !series || !c.length) return null;
+    const l = chart.timeScale().coordinateToLogical(x), price = series.coordinateToPrice(y);
+    if (l === null || price === null) return null;
+    const i = Math.round(l), s = TF_SECONDS[live.current.panel.tf];
+    const time = i < 0 ? c[0].time + i * s : i >= c.length ? c[c.length - 1].time + (i - (c.length - 1)) * s : c[i].time;
+    const m = 10 ** live.current.digits;
+    return { time, price: Math.round(price * m) / m };
+  };
+
+  // ---- create the chart once
+  useEffect(() => {
+    const el = wrapRef.current!;
+    const tz = () => live.current.settings.timezone;
+    const chart = createChart(el, {
+      autoSize: true,
+      layout: { background: { color: settings.colors.bg }, textColor: '#ffffff', fontFamily: 'Inter, Segoe UI, sans-serif', fontSize: 13, attributionLogo: false, panes: { separatorColor: '#444444' } },
+      grid: { vertLines: { color: settings.colors.grid, visible: settings.showGrid }, horzLines: { color: settings.colors.grid, visible: settings.showGrid } },
+      crosshair: { mode: 0 },
+      rightPriceScale: { borderVisible: false },
+      timeScale: {
+        borderVisible: false, timeVisible: true, secondsVisible: false, rightOffset: 6,
+        tickMarkFormatter: (time: number, type: number) => {
+          const p = localDate(tz(), time);
+          if (type === 0) return String(p.y);
+          if (type === 1) return MONTHS[p.m - 1];
+          if (type === 2) return `${p.d} ${MONTHS[p.m - 1]}`;
+          return `${String(p.h).padStart(2, '0')}:${String(p.min).padStart(2, '0')}`;
+        },
+      },
+      localization: { timeFormatter: (time: number) => formatTime(time, tz()) + ' Bris' },
+    });
+    const series = chart.addSeries(CandlestickSeries, { upColor: settings.colors.up, downColor: settings.colors.down, borderVisible: false, wickUpColor: settings.colors.up, wickDownColor: settings.colors.down });
+    chartRef.current = chart; seriesRef.current = series;
+
+    chart.subscribeCrosshairMove((p) => {
+      if (!p.sourceEvent) return; // only publish movements made by the mouse on THIS chart
+      if (p.time !== undefined && p.point) {
+        const price = series.coordinateToPrice(p.point.y);
+        if (price !== null) set({ crosshair: { time: p.time as number, price, from: index } });
+      } else if (getState().crosshair?.from === index) set({ crosshair: null });
+    });
+    chart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
+      if (!r || r.from > 30 || loadingMore.current || exhausted.current || !candlesRef.current.length) return;
+      const { panel: p, replay: rp } = live.current;
+      const key = viewKey.current;
+      loadingMore.current = true;
+      fetchCandles(p.symbol, p.tf, { to: candlesRef.current[0].time, count: 500, asof: rp?.active ? rp.cursor : undefined })
+        .then((older) => {
+          if (viewKey.current !== key) return;
+          if (!older.length || older[0].time >= candlesRef.current[0].time) { exhausted.current = true; return; }
+          candlesRef.current = mergeCandles(older, candlesRef.current);
+          series.setData(shownData(candlesRef.current));
+          setVer((v) => v + 1);
+        })
+        .catch(() => undefined)
+        .finally(() => { setTimeout(() => { loadingMore.current = false; }, 300); });
+    });
+
+    // overlay painting loop: repaints only when something moved
+    let raf = 0, lastSig = '';
+    const loop = () => {
+      raf = requestAnimationFrame(loop);
+      const cv = canvasRef.current; if (!cv) return;
+      const r = chart.timeScale().getVisibleLogicalRange();
+      const size = chart.paneSize(0);
+      const c = candlesRef.current;
+      const ref = c.length ? c[c.length - 1].close : 0;
+      const sig = `${r?.from},${r?.to},${series.priceToCoordinate(ref)},${series.priceToCoordinate(ref * 1.01)},${size.width},${size.height},${el.clientWidth},${el.clientHeight},${dirty.current}`;
+      if (sig === lastSig) return;
+      lastSig = sig;
+      paint();
+    };
+    raf = requestAnimationFrame(loop);
+
+    // ---- mouse: drawing tools, selecting and dragging
+    const local = (e: PointerEvent) => { const b = el.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+    const inPane = (x: number, y: number) => { const s = chart.paneSize(0); return x >= 0 && y >= 0 && x <= s.width && y <= s.height; };
+    const shown = () => { const L = live.current; return visibleDrawings(L.drawings, L.panel.symbol, L.panel.tf, L.showAi, !!L.replay?.active); };
+    /** The stop or target line of one of your own trades under the pointer, if trading is on. The bot's lines can never be picked up. */
+    const ownLineAt = (x: number, y: number) => {
+      const L = live.current;
+      if (!L.settings.trading?.enabled || !L.showBot || !L.botTrades || L.replay?.active || L.tool !== 'cursor' || !inPane(x, y)) return null;
+      let best: { id: string; which: 'stop' | 'target'; price: number; other: number; what: string } | null = null, gap = 7;
+      for (const p of L.botTrades.positions) {
+        if (!isOwn(p.label) || p.symbol !== L.panel.symbol || p.stopLoss === undefined || p.takeProfit === undefined) continue;
+        const what = `${p.side.toUpperCase()} ${p.volume} ${p.symbol} at ${p.price}`;
+        for (const [which, price, other] of [['stop', p.stopLoss, p.takeProfit], ['target', p.takeProfit, p.stopLoss]] as const) {
+          const ly = series.priceToCoordinate(price); if (ly === null) continue;
+          const g = Math.abs(ly - y); if (g < gap) { gap = g; best = { id: p.id, which, price, other, what }; }
+        }
+      }
+      return best;
+    };
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const { x, y } = local(e);
+      if (getState().active !== index) set({ active: index });
+      if (!inPane(x, y)) return;
+      const L = live.current;
+      const own = tradeDrag.current ? null : ownLineAt(x, y);
+      if (own) { // pick up a stop or target line of your own trade
+        e.stopPropagation(); e.preventDefault();
+        tradeDrag.current = { ...own, orig: own.price, held: true };
+        el.setPointerCapture(e.pointerId); dirty.current++;
+        return;
+      }
+      if (L.tool !== 'cursor') {
+        e.stopPropagation(); e.preventDefault();
+        const pt = pointAt(x, y); if (!pt) return;
+        const d = draft.current && draft.current.type === L.tool ? draft.current : (draft.current = { type: L.tool, points: [], hover: null });
+        d.points.push(pt);
+        if (d.points.length >= POINTS_NEEDED[d.type]) {
+          const id = `u-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+          if (d.type === 'long' || d.type === 'short') { // one click sets the entry; the stop and target open out from it and can then be dragged
+            const cs = candlesRef.current.slice(-15), avg = cs.length ? cs.reduce((a, x) => a + (x.high - x.low), 0) / cs.length : 0;
+            const gap = Math.max(avg * 1.5, pt.price * 0.0005), dir = d.type === 'long' ? 1 : -1, right = pt.time + 25 * TF_SECONDS[L.panel.tf];
+            const r = (x: number) => Number(x.toFixed(L.digits));
+            d.points = [{ time: pt.time, price: r(pt.price) }, { time: right, price: r(pt.price - dir * gap) }, { time: right, price: r(pt.price + dir * gap * 2) }];
+          }
+          const make = (text?: string) => { addDrawing({ id, owner: 'user', symbol: L.panel.symbol, type: d.type, points: d.points, text, createdTf: L.panel.tf, createdAt: Math.floor(Date.now() / 1000) }); set({ tool: 'cursor', selected: id }); };
+          draft.current = null;
+          if (d.type === 'text') { set({ tool: 'cursor' }); void askText('Text to show on the chart').then((t) => { if (t) make(t); }); }
+          else make();
+        }
+        dirty.current++;
+        return;
+      }
+      const hit = hitTest(shown(), view(), x, y);
+      if (!hit) { if (getState().selected) set({ selected: null }); return; }
+      set({ selected: hit.id });
+      const d = L.drawings.find((z) => z.id === hit.id)!;
+      e.stopPropagation(); e.preventDefault();
+      if (d.owner !== 'user') return; // AI drawings can be selected but not dragged
+      const pt = pointAt(x, y); if (!pt) return;
+      snapshotDrawings();
+      drag.current = { id: d.id, point: hit.point, start: pt, orig: d.points.map((p) => ({ ...p })) };
+      el.setPointerCapture(e.pointerId);
+    };
+    const move = (e: PointerEvent) => {
+      const { x, y } = local(e);
+      const td = tradeDrag.current;
+      if (td?.held) {
+        e.stopPropagation();
+        const price = series.coordinateToPrice(y);
+        if (price !== null) { td.price = Number(Number(price).toFixed(live.current.digits)); dirty.current++; }
+        return;
+      }
+      el.style.cursor = !td && !drag.current && ownLineAt(x, y) ? 'ns-resize' : '';
+      if (draft.current) { draft.current.hover = pointAt(x, y); dirty.current++; }
+      const g = drag.current;
+      if (g) {
+        e.stopPropagation();
+        const pt = pointAt(x, y); if (!pt) return;
+        const dt = pt.time - g.start.time, dp = pt.price - g.start.price;
+        const pts = g.orig.map((p, i) => (g.point === null || g.point === i ? { time: p.time + dt, price: p.price + dp } : p));
+        updateDrawing(g.id, { points: pts }, false);
+      }
+    };
+    const up = (e: PointerEvent) => {
+      const td = tradeDrag.current;
+      if (td?.held) {
+        td.held = false; try { el.releasePointerCapture(e.pointerId); } catch { /* fine */ }
+        const done = () => { tradeDrag.current = null; dirty.current++; };
+        if (td.price === td.orig) { done(); return; }
+        const stopLoss = td.which === 'stop' ? td.price : td.other, takeProfit = td.which === 'target' ? td.price : td.other;
+        // the line stays where it was dropped while the confirm box is open; it snaps back if you cancel or the server refuses
+        void askConfirm(`Move the ${td.which} to ${td.price}?`, `${td.what}\nThe ${td.which} moves from ${td.orig} to ${td.price}. The ${td.which === 'stop' ? 'target' : 'stop'} stays at ${td.other}.`, 'Send the change').then(async (yes) => {
+          if (!yes) { done(); return; }
+          const r = await send<{ ok: boolean; error?: string }>('POST', '/api/order/amend', { id: td.id, stopLoss, takeProfit }).catch((err) => ({ ok: false, error: String(err.message || err) }));
+          toast(r.ok ? `${td.which === 'stop' ? 'Stop' : 'Target'} moved to ${td.price}` : `Not changed: ${r.error}`);
+          if (r.ok) setTimeout(done, 1500); else done(); // give the fresh trade list a moment to arrive so the line does not jump back first
+        });
+        return;
+      }
+      if (drag.current) { drag.current = null; try { el.releasePointerCapture(e.pointerId); } catch { /* fine */ } } };
+    // ---- right-click: a menu for the price and anything under the pointer
+    const context = (e: MouseEvent) => {
+      e.preventDefault();
+      const b = el.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+      if (getState().active !== index) set({ active: index });
+      const L = live.current, st = getState(), sym = L.panel.symbol;
+      const newId = () => `u-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      const items: MenuItem[] = [];
+      const pt = inPane(x, y) ? pointAt(x, y) : null;
+      const hit = inPane(x, y) ? hitTest(shown(), view(), x, y) : null;
+      const d = hit ? L.drawings.find((z) => z.id === hit.id) : undefined;
+      if (d) {
+        set({ selected: d.id });
+        if (d.type === 'hline' || d.type === 'trend' || d.type === 'ray' || d.type === 'channel') items.push({ label: 'Alert when price touches this line', fn: () => {
+          if (lineValueAt(d, Math.floor(Date.now() / 1000)) === null) { toast('This line does not reach the current time, so it cannot be touched'); return; }
+          setAlerts([...getState().alerts, { id: `a-${Date.now().toString(36)}`, symbol: d.symbol, kind: 'drawing', drawingId: d.id, active: true, note: d.label || d.type }]); toast('Alert set on this line');
+        } });
+        if (d.owner === 'user' && d.type === 'text') items.push({ label: 'Edit the text…', fn: () => { void askText('Text to show on the chart', d.text || '').then((t) => { if (t) updateDrawing(d.id, { text: t }); }); } });
+        if (d.owner === 'ai') items.push({ label: 'Keep this AI drawing as mine', fn: () => keepAiDrawing(d.id) });
+        if (d.owner === 'user') items.push({ label: 'Make a copy', fn: () => { const off = d.points[0].price * 0.002; addDrawing({ ...d, id: newId(), points: d.points.map((p) => ({ ...p, price: p.price + off })) }); } });
+        items.push({ label: 'Delete this drawing', hint: 'Del', danger: true, fn: () => removeDrawing(d.id) }, { sep: true });
+      }
+      if (pt) {
+        const price = Number(pt.price.toFixed(L.digits)), txt = price.toFixed(L.digits);
+        if (!L.replay?.active) items.push({ label: `Alert at ${txt}`, fn: () => { setAlerts([...getState().alerts, { id: `a-${Date.now().toString(36)}`, symbol: sym, kind: 'price', price, active: true }]); toast(`Alert set on ${sym} at ${txt}. You will hear a sound when price gets there.`); } });
+        items.push(
+          { label: `Horizontal line at ${txt}`, fn: () => { const id = newId(); addDrawing({ id, owner: 'user', symbol: sym, type: 'hline', points: [{ time: pt.time, price }], createdTf: L.panel.tf, createdAt: Math.floor(Date.now() / 1000) }); set({ selected: id }); } },
+          { label: 'Text note here…', fn: () => { void askText('Text to show on the chart').then((t) => { if (t) addDrawing({ id: newId(), owner: 'user', symbol: sym, type: 'text', points: [{ time: pt.time, price }], text: t, createdTf: L.panel.tf, createdAt: Math.floor(Date.now() / 1000) }); }); } },
+          { label: `Copy price ${txt}`, fn: () => { void navigator.clipboard?.writeText(txt); toast(`Copied ${txt}`); } },
+          { sep: true },
+          { label: 'Draw a trend line', hint: 'T', fn: () => set({ tool: 'trend' }) },
+          { label: 'Draw a box', hint: 'B', fn: () => set({ tool: 'rect' }) },
+          { label: 'Measure with a fib', hint: 'F', fn: () => set({ tool: 'fib' }) },
+          { label: 'Plan a buy here (entry, stop, target)', hint: 'L', fn: () => set({ tool: 'long' }) },
+          { label: 'Plan a sell here (entry, stop, target)', hint: 'S', fn: () => set({ tool: 'short' }) },
+          { sep: true },
+        );
+      }
+      const fav = st.settings.watchlist.includes(sym);
+      items.push(
+        { label: st.maxPane === index ? 'Back to all charts' : 'Make this chart full size', fn: () => set({ maxPane: st.maxPane === index ? null : index }) },
+        { label: 'Go to the latest candle', fn: () => { chart.timeScale().scrollToRealTime(); chart.priceScale('right').applyOptions({ autoScale: true }); } },
+        { label: st.clean ? 'Show everything again' : 'Clean: hide everything but candles', fn: () => set({ clean: !st.clean }) },
+        { label: fav ? `★ Remove ${sym} from Favourites` : `☆ Add ${sym} to Favourites`, fn: () => setSettings((z) => { z.watchlist = fav ? z.watchlist.filter((n) => n !== sym) : [...z.watchlist, sym]; }) },
+      );
+      if (!L.replay?.active) items.push({ sep: true }, { label: 'Ask the AI to analyse this market', fn: () => { void runAgent('', true, false); toast('The AI is analysing. Open the AI tab to follow it.'); } });
+      openMenu(e.clientX, e.clientY, items, `${sym} ${L.panel.tf}`);
+    };
+    el.addEventListener('contextmenu', context);
+    el.addEventListener('pointerdown', down, true);
+    el.addEventListener('pointermove', move, true);
+    el.addEventListener('pointerup', up, true);
+
+    return () => {
+      el.removeEventListener('contextmenu', context);
+      cancelAnimationFrame(raf);
+      el.removeEventListener('pointerdown', down, true); el.removeEventListener('pointermove', move, true); el.removeEventListener('pointerup', up, true);
+      chart.remove(); chartRef.current = null; seriesRef.current = null; indSeries.current.clear(); subSig.current = '';
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // colours / precision follow settings
+  useEffect(() => {
+    const c = settings.colors;
+    chartRef.current?.applyOptions({ layout: { background: { color: c.bg } }, grid: { vertLines: { color: c.grid, visible: live.current.settings.showGrid }, horzLines: { color: c.grid, visible: live.current.settings.showGrid } } });
+    seriesRef.current?.applyOptions({ upColor: c.up, downColor: c.down, wickUpColor: c.up, wickDownColor: c.down, priceFormat: { type: 'price', precision: digits, minMove: 1 / 10 ** digits } });
+  }, [settings.colors, digits]);
+
+  // ---- load candles (new symbol / timeframe / replay moment / reconnect refill)
+  const replayActive = !!replay?.active, cursor = replay?.active ? replay.cursor : 0;
+  useEffect(() => {
+    const series = seriesRef.current, chart = chartRef.current; if (!series || !chart) return;
+    const key = `${panel.symbol}|${panel.tf}|${replayActive}`;
+    const fresh = viewKey.current !== key;
+    if (fresh) { viewKey.current = key; exhausted.current = false; otherRef.current.clear(); measuresRef.current = null; }
+    let cancelled = false;
+    fetchCandles(panel.symbol, panel.tf, { count: 600, asof: replayActive ? cursor : undefined })
+      .then((data) => {
+        if (cancelled) return;
+        setErr('');
+        const keepOlder = !fresh && candlesRef.current.length ? candlesRef.current.filter((c) => data.length && c.time < data[0].time) : [];
+        const merged = replayActive ? mergeCandles(keepOlder, data) : fresh ? data : mergeCandles(candlesRef.current, data); // refill after a gap keeps what we had and adds what was missed
+        candlesRef.current = merged;
+        series.setData(shownData(merged));
+        setLast(merged[merged.length - 1] || null);
+        if (fresh) {
+          const toEnd = () => { if (viewKey.current === key && chartRef.current === chart) chart.timeScale().setVisibleLogicalRange({ from: candlesRef.current.length - 140, to: candlesRef.current.length + 6 }); };
+          toEnd();
+          setTimeout(toEnd, 350); // again once the pane has settled, in case the layout was still resizing
+        }
+        otherRef.current.clear();
+        setVer((v) => v + 1);
+      })
+      .catch((e) => { if (!cancelled) { setErr(String(e.message || e)); if (fresh) { candlesRef.current = []; series.setData([]); } } });
+    return () => { cancelled = true; };
+  }, [panel.symbol, panel.tf, replayActive, cursor, feedEpoch]);
+
+  // ---- live candle
+  useEffect(() => onMessage((m) => {
+    if (m.t !== 'bar' || m.symbol !== panel.symbol || m.tf !== panel.tf || live.current.replay?.active) return;
+    const c = candlesRef.current, bar = m.bar as Candle, series = seriesRef.current;
+    if (!series || !c.length || bar.time < c[c.length - 1].time) return;
+    if (bar.time === c[c.length - 1].time) c[c.length - 1] = bar; else c.push(bar);
+    if (hkRef.current) { const h = heikinAshi(c); series.update({ ...h[h.length - 1], time: bar.time as UTCTimestamp }); } else series.update({ ...bar, time: bar.time as UTCTimestamp });
+    setLast(bar);
+    dirty.current++;
+    bumpVerSoon();
+  }), [panel.symbol, panel.tf]);
+
+  // ---- indicators
+  useEffect(() => {
+    const chart = chartRef.current, candles = candlesRef.current; if (!chart) return;
+    let cancelled = false;
+    const key = viewKey.current;
+    const on = indicators.filter((i) => i.visible && PLUGINS[i.plugin]);
+    (async () => {
+      const need = new Set<Tf>();
+      for (const i of on) for (const t of PLUGINS[i.plugin].needs?.({ ...defaultParams(PLUGINS[i.plugin]), ...i.params }, panel.tf) || []) need.add(t);
+      for (const t of need) {
+        const hit = otherRef.current.get(t);
+        if (hit && Date.now() - hit.at < 60000) continue;
+        try { otherRef.current.set(t, { at: Date.now(), data: await fetchCandles(panel.symbol, t, { count: t === 'D' || t === 'W' ? 400 : 1500, asof: replayActive ? cursor : undefined }) }); } catch { otherRef.current.set(t, { at: Date.now(), data: [] }); }
+      }
+      if (cancelled || viewKey.current !== key || !chartRef.current) return;
+      const wanted = new Map<string, { color: string; pane: number; points: { time: number; value: number }[]; dashed?: boolean; guides?: number[]; title: string }>();
+      const levels: LevelOut[] = [];
+      const boxes: BoxOut[] = [];
+      const segments: SegmentOut[] = [];
+      const subIds: string[] = [];
+      for (const i of on) {
+        const plugin = PLUGINS[i.plugin];
+        let out;
+        try {
+          out = plugin.compute({ symbol: panel.symbol, tf: panel.tf, candles, params: { ...defaultParams(plugin), ...i.params }, other: (t) => otherRef.current.get(t)?.data || [], session: { tz: settings.sessionTimezone, open: settings.sessionOpen, close: settings.sessionClose } });
+        } catch { continue; }
+        let pane = 0;
+        if (out.lines?.some((l) => l.pane === 'sub')) { subIds.push(i.id); pane = subIds.length; }
+        for (const l of out.lines || []) wanted.set(`${i.id}:${l.name}`, { color: l.color, pane: l.pane === 'sub' ? pane : 0, points: l.points, dashed: l.dashed, guides: out.guides, title: l.name });
+        levels.push(...(out.levels || []));
+        boxes.push(...(out.boxes || []));
+        segments.push(...(out.segments || []));
+      }
+      levelsRef.current = levels;
+      boxesRef.current = boxes;
+      segmentsRef.current = segments;
+      const sig = subIds.join(',');
+      if (sig !== subSig.current) { for (const s of indSeries.current.values()) chart.removeSeries(s); indSeries.current.clear(); subSig.current = sig; }
+      for (const [k, s] of indSeries.current) if (!wanted.has(k)) { chart.removeSeries(s); indSeries.current.delete(k); }
+      for (const [k, w] of wanted) {
+        let s = indSeries.current.get(k);
+        if (!s) {
+          s = chart.addSeries(LineSeries, { color: w.color, lineWidth: 2, lineStyle: w.dashed ? 2 : 0, priceLineVisible: false, lastValueVisible: w.pane > 0, crosshairMarkerVisible: false, title: w.pane > 0 ? w.title : '' }, w.pane);
+          if (w.pane > 0) for (const g of w.guides || []) s.createPriceLine({ price: g, color: '#888888', lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: '' });
+          indSeries.current.set(k, s);
+        } else s.applyOptions({ color: w.color });
+        s.setData(w.points.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
+      }
+      const panes = chart.panes();
+      for (let p = 1; p < panes.length; p++) panes[p].setHeight(Math.max(70, Math.round((wrapRef.current?.clientHeight || 400) * 0.18)));
+      dirty.current++;
+    })();
+    return () => { cancelled = true; };
+  }, [indicators, ver, panel.symbol, panel.tf, settings.sessionTimezone, settings.sessionOpen, settings.sessionClose]);
+
+  // ---- measuring-engine overlay (optional)
+  useEffect(() => {
+    if (!showMeasures) { measuresRef.current = null; dirty.current++; return; }
+    let cancelled = false;
+    get<Analysis>(`/api/measure?symbol=${encodeURIComponent(panel.symbol)}&tf=${panel.tf}${replayActive ? `&asof=${cursor}` : ''}`)
+      .then((a) => { if (!cancelled) { measuresRef.current = a; dirty.current++; } }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [showMeasures, ver, panel.symbol, panel.tf]);
+
+  // ---- "what happened after similar past moments" cone (optional)
+  useEffect(() => {
+    chartRef.current?.timeScale().applyOptions({ rightOffset: showOutlook ? 26 : 6 }); // leave room to the right for the cone
+    if (!showOutlook) { outlookRef.current = null; dirty.current++; return; }
+    let cancelled = false;
+    get<{ outlook: Outlook | null }>(`/api/outlook?symbol=${encodeURIComponent(panel.symbol)}&tf=${panel.tf}${replayActive ? `&asof=${cursor}` : ''}`)
+      .then((a) => { if (!cancelled) { outlookRef.current = a.outlook; dirty.current++; } }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [showOutlook, ver, panel.symbol, panel.tf]);
+
+  // ---- linked crosshair
+  useEffect(() => {
+    const chart = chartRef.current, series = seriesRef.current; if (!chart || !series) return;
+    if (!crosshair || !linkCrosshair) { if (!crosshair || crosshair.from !== index) chart.clearCrosshairPosition(); return; }
+    if (crosshair.from === index) return;
+    const c = candlesRef.current; if (!c.length) return;
+    let lo = 0, hi = c.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m].time <= crosshair.time) lo = m; else hi = m - 1; }
+    if (c[lo].time > crosshair.time) { chart.clearCrosshairPosition(); return; }
+    chart.setCrosshairPosition(crosshair.price, c[lo].time as UTCTimestamp, series);
+  }, [crosshair, linkCrosshair]);
+
+  useEffect(() => { if (tool === 'cursor') draft.current = null; dirty.current++; }, [tool]);
+
+  // ---- paint the overlay
+  function paint() {
+    const cv = canvasRef.current, chart = chartRef.current, el = wrapRef.current;
+    if (!cv || !chart || !el || !seriesRef.current) return;
+    const L = live.current;
+    const dpr = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(el.clientWidth * dpr) || cv.height !== Math.round(el.clientHeight * dpr)) { cv.width = Math.round(el.clientWidth * dpr); cv.height = Math.round(el.clientHeight * dpr); }
+    const ctx = cv.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, el.clientWidth, el.clientHeight);
+    const c = candlesRef.current; if (!c.length) return;
+    const v = view();
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, v.w, v.h); ctx.clip();
+    ctx.font = '600 13px Inter, Segoe UI, sans-serif';
+    const S = L.settings, tfSec = TF_SECONDS[L.panel.tf];
+
+    // cash-session open / close lines
+    if (S.showSession && !cleanRef.current && tfSec <= 3600) {
+      const r = chart.timeScale().getVisibleLogicalRange();
+      if (r) {
+        const i0 = Math.max(0, Math.floor(r.from)), i1 = Math.min(c.length - 1, Math.ceil(r.to));
+        if (i1 >= i0) {
+          const sess = sessionsBetween(c[i0].time, c[i1].time + tfSec * 20, S.sessionTimezone, S.sessionOpen, S.sessionClose);
+          ctx.strokeStyle = S.colors.session; ctx.fillStyle = '#ffffff'; ctx.lineWidth = 1;
+          for (const s of sess.slice(-40)) {
+            const xo = v.x(s.open), xc = v.x(s.close);
+            const roomy = xo !== null && xc !== null && Math.abs(xc - xo) > 120; // only label when the lines are far enough apart to read
+            for (const [t, x, name] of [[s.open, xo, 'ASX open'], [s.close, xc, 'ASX close']] as const) {
+              if (x === null || x < 0 || x > v.w) continue;
+              ctx.setLineDash(name === 'ASX open' ? [] : [4, 4]);
+              ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, v.h); ctx.stroke();
+              ctx.setLineDash([]);
+              if (roomy) ctx.fillText(`${name} ${formatTime(t, S.timezone, false)}`, x + 3, 12);
+            }
+          }
+        }
+      }
+    }
+    // indicator line segments (automatic trend lines)
+    for (const g of cleanRef.current ? [] : segmentsRef.current) {
+      const xa = v.x(g.from.time), ya = v.y(g.from.price), xb = v.x(g.to.time), yb = v.y(g.to.price);
+      if (xa === null || ya === null || xb === null || yb === null || xb === xa) continue;
+      const slope = (yb - ya) / (xb - xa), xe = g.extend ? v.w : xb, ye = ya + slope * (xe - xa);
+      ctx.strokeStyle = g.color; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(xa, ya); ctx.lineTo(xe, ye); ctx.stroke();
+      ctx.fillStyle = g.color; if (!g.noDots) for (const [x, y] of [[xa, ya], [xb, yb]]) { ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill(); }
+      if (g.label) { ctx.fillStyle = '#ffffff'; ctx.fillText(g.label, Math.max(4, Math.min(xb + 6, v.w - ctx.measureText(g.label).width - 6)), yb + (slope < 0 ? 14 : -6)); }
+    }
+    // indicator boxes (fair value gaps, order blocks)
+    for (const b of cleanRef.current ? [] : boxesRef.current) {
+      const y1 = v.y(b.top), y2 = v.y(b.bottom); if (y1 === null || y2 === null) continue;
+      const x1 = Math.max(0, v.x(b.from) ?? 0), x2 = Math.min(v.w, b.to !== undefined ? v.x(b.to) ?? v.w : v.w);
+      if (x2 <= x1) continue;
+      const h = Math.max(2, y2 - y1);
+      ctx.globalAlpha = b.faded ? 0.09 : 0.24; ctx.fillStyle = b.color; ctx.fillRect(x1, y1, x2 - x1, h);
+      ctx.strokeStyle = b.color; ctx.lineWidth = 1;
+      if (b.border) { ctx.globalAlpha = b.faded ? 0.6 : 1; if (b.dashed) ctx.setLineDash([6, 4]); ctx.strokeRect(x1 + 0.5, y1 + 0.5, x2 - x1 - 1, h - 1); ctx.setLineDash([]); }
+      if (b.midline && h > 5) { ctx.globalAlpha = b.faded ? 0.5 : 0.9; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(x1, y1 + h / 2); ctx.lineTo(x2, y1 + h / 2); ctx.stroke(); ctx.setLineDash([]); }
+      ctx.globalAlpha = 1;
+      if (x2 - x1 > ctx.measureText(b.label).width + 10) { ctx.fillStyle = '#ffffff'; ctx.fillText(b.label, x1 + 4, h >= 14 ? y1 + 12 : y1 - 3); } // label sits at the start of the box, clear of the price labels on the right
+    }
+    // indicator levels (previous day/week, first hour, gap)
+    const levelLabels: { y: number; x2: number; txt: string }[] = [];
+    for (const lv of levelsRef.current) {
+      const y = v.y(lv.price); if (y === null) continue;
+      const x1 = Math.max(0, v.x(lv.from) ?? 0), x2 = Math.min(v.w, lv.to !== undefined ? v.x(lv.to) ?? v.w : v.w);
+      if (x2 < 0 || x1 > v.w || x2 <= x1) continue;
+      ctx.strokeStyle = lv.color; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke(); ctx.setLineDash([]);
+      const current = lv.to === undefined || lv.to > c[c.length - 1].time; // only the newest of each level gets a text label, older ones stay as plain lines
+      if (current) levelLabels.push({ y, x2: Math.min(x2, v.w), txt: `${lv.label} ${lv.price.toFixed(L.digits)}` });
+    }
+    // labels: right-aligned so they never run under the price scale, and ones that sit on top of each other share a line
+    levelLabels.sort((a, b) => a.y - b.y);
+    const placed: { y: number; x2: number; txt: string }[] = [];
+    for (const l of levelLabels) { const last = placed[placed.length - 1]; if (last && l.y - last.y < 15 && Math.abs(l.x2 - last.x2) < 40) last.txt += ` · ${l.txt}`; else placed.push({ ...l }); }
+    for (const l of placed) { ctx.fillStyle = '#ffffff'; ctx.fillText(l.txt, Math.max(3, l.x2 - ctx.measureText(l.txt).width - 4), l.y - 3); }
+    // measuring engine overlay
+    const M = measuresRef.current;
+    if (L.showMeasures && M && M.tf === L.panel.tf) {
+      for (const m of M.measures) {
+        if (m.type === 'zone' && m.top !== undefined && m.bottom !== undefined) {
+          const y1 = v.y(m.top), y2 = v.y(m.bottom), x1 = v.x(m.anchors[0].time);
+          if (y1 !== null && y2 !== null && x1 !== null) { ctx.fillStyle = 'rgba(255,255,255,0.10)'; ctx.fillRect(x1, y1, v.w - x1, Math.max(2, y2 - y1)); ctx.fillStyle = '#ffffff'; ctx.fillText(`${m.subtype} zone ${m.score}`, Math.max(x1 + 3, 3), y1 - 2); }
+        } else if (m.type === 'trendline') {
+          const a = m.anchors[0], b = m.anchors[1], xa = v.x(a.time), ya = v.y(a.price), xb = v.x(b.time), yb = v.y(b.price);
+          if (xa !== null && ya !== null && xb !== null && yb !== null && xb !== xa) { const sl = (yb - ya) / (xb - xa); ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(xa, ya); ctx.lineTo(v.w, ya + sl * (v.w - xa)); ctx.stroke(); }
+        }
+      }
+      ctx.fillStyle = '#ffffff';
+      for (const s of M.swings) {
+        const x = v.x(s.time), y = v.y(s.price); if (x === null || y === null) continue;
+        const d = s.kind === 'high' ? -1 : 1;
+        ctx.beginPath(); ctx.moveTo(x, y + d * 4); ctx.lineTo(x - 4, y + d * 11); ctx.lineTo(x + 4, y + d * 11); ctx.closePath(); ctx.fill();
+      }
+    }
+    // typical path after similar past moments: shaded middle half and a dashed middle line
+    const O = outlookRef.current;
+    if (O && O.tf === L.panel.tf && O.cone.length) {
+      const s = TF_SECONDS[O.tf], t0 = O.lastTime, x0 = v.x(t0), y0 = v.y(O.lastClose);
+      const pt = (step: number, price: number) => { const x = v.x(t0 + step * s), y = v.y(price); return x === null || y === null ? null : [x, y] as const; };
+      const upper = O.cone.map((k) => pt(k.step, k.p75)), lower = O.cone.map((k) => pt(k.step, k.p25)), mid = O.cone.map((k) => pt(k.step, k.p50));
+      if (x0 !== null && y0 !== null && ![...upper, ...lower, ...mid].includes(null)) {
+        ctx.beginPath(); ctx.moveTo(x0, y0); for (const p of upper) ctx.lineTo(p![0], p![1]); for (const p of [...lower].reverse()) ctx.lineTo(p![0], p![1]); ctx.closePath();
+        ctx.fillStyle = 'rgba(255,255,255,0.13)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x0, y0); for (const p of mid) ctx.lineTo(p![0], p![1]); ctx.setLineDash([5, 4]); ctx.strokeStyle = '#ffffff'; ctx.stroke(); ctx.setLineDash([]);
+        const end = upper[upper.length - 1]!; ctx.fillStyle = '#ffffff'; ctx.textAlign = 'right'; ctx.fillText(`past look-alikes (${O.sample})`, end[0], end[1] - 5); ctx.textAlign = 'left';
+      }
+    }
+    // the bot's trades (view only): entry, stop and target of open positions and waiting orders, plus recent fills
+    if (L.showBot && L.botTrades && !L.replay?.active) {
+      const BUY = '#4ade80', SELL = '#ff7b7b', ENTRY = '#ffffff';
+      const hl = (price: number, from: number, color: string, dash: number[], text: string) => {
+        const y = v.y(price); if (y === null) return;
+        const x1 = Math.max(0, v.x(from) ?? 0); if (x1 > v.w) return;
+        ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.setLineDash(dash);
+        ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(v.w, y); ctx.stroke(); ctx.setLineDash([]);
+        const tw = ctx.measureText(text).width;
+        ctx.fillStyle = 'rgba(10,10,10,0.85)'; ctx.fillRect(v.w - tw - 10, y - 18, tw + 8, 17);
+        ctx.fillStyle = '#ffffff'; ctx.fillText(text, v.w - tw - 6, y - 4);
+      };
+      for (const p of L.botTrades.positions) {
+        if (p.symbol !== L.panel.symbol) continue;
+        const who = p.label === 'Boobook' ? 'MY' : 'BOT'; // trades placed by hand from Boobook are yours, not the bot's
+        const what = p.kind === 'position' ? `${who} ${p.side === 'buy' ? 'LONG' : 'SHORT'}` : `${who} ${(p.orderType || 'order').toUpperCase()} ${p.side.toUpperCase()} (waiting)`;
+        hl(p.price, p.openedAt, ENTRY, p.kind === 'position' ? [] : [2, 4], `${what} ${p.volume} @ ${p.price.toFixed(L.digits)}`);
+        const td = tradeDrag.current && tradeDrag.current.id === p.id ? tradeDrag.current : null; // a line being dragged shows where it would go
+        const sl = td?.which === 'stop' ? td.price : p.stopLoss, tp = td?.which === 'target' ? td.price : p.takeProfit;
+        const hint = who === 'MY' && L.settings.trading?.enabled ? ' ↕' : ''; // your own lines can be dragged
+        if (sl !== undefined) hl(sl, p.openedAt, SELL, td?.which === 'stop' ? [2, 3] : [6, 4], `${who} stop ${sl.toFixed(L.digits)}${td?.which === 'stop' ? ` (was ${td.orig.toFixed(L.digits)})` : hint}`);
+        if (tp !== undefined) hl(tp, p.openedAt, BUY, td?.which === 'target' ? [2, 3] : [6, 4], `${who} target ${tp.toFixed(L.digits)}${td?.which === 'target' ? ` (was ${td.orig.toFixed(L.digits)})` : hint}`);
+      }
+      for (const d of L.botTrades.deals) {
+        if (d.symbol !== L.panel.symbol) continue;
+        const x = v.x(d.time), y = v.y(d.price); if (x === null || y === null || x < 0 || x > v.w) continue;
+        const up = d.side === 'buy' ? 1 : -1; // buys point up from below the price, sells point down from above
+        ctx.fillStyle = d.side === 'buy' ? BUY : SELL; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(x, y + up * 3); ctx.lineTo(x - 6, y + up * 14); ctx.lineTo(x + 6, y + up * 14); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffffff'; ctx.fillText(d.closing ? 'exit' : 'entry', x - 12, y + up * 14 + (up > 0 ? 12 : -4));
+      }
+    }
+    // drawings
+    for (const d of visibleDrawings(L.drawings, L.panel.symbol, L.panel.tf, L.showAi, !!L.replay?.active)) {
+      paintDrawing(ctx, d, v, d.color || (d.owner === 'ai' ? S.colors.ai : S.colors.user), d.id === L.selected, L.digits, riskMoneyNow());
+    }
+    // the shape being drawn right now
+    const dr = draft.current;
+    if (dr && dr.points.length) {
+      const pts = dr.hover ? [...dr.points, dr.hover] : dr.points;
+      paintDrawing(ctx, { id: 'draft', owner: 'user', symbol: L.panel.symbol, type: pts.length < 2 && dr.type !== 'hline' ? 'trend' : dr.type, points: pts, createdTf: L.panel.tf }, v, S.colors.user, true, L.digits);
+    }
+    ctx.restore();
+  }
+
+  const chg = last ? last.close - last.open : 0;
+  const prevClose = useStore((z) => z.prevClose[panel.symbol]);
+  const dayChg = last && prevClose && !replayActive ? ((last.close - prevClose) / prevClose) * 100 : null;
+  const [over, setOver] = useState(false);
+  // news guard: a high-impact release for this market's currency within the next 3 hours (or the last 15 minutes)
+  const guard = (() => {
+    if (replayActive) return null;
+    const ccy = currenciesFor(panel.symbol), now = clock * 60;
+    const e = calendar.filter((x) => x.impact === 'High' && ccy.includes(x.currency) && x.time > now - 900 && x.time < now + 3 * 3600).sort((a, b) => a.time - b.time)[0];
+    return e ? { currency: e.currency, title: e.title, mins: Math.round((e.time - now) / 60) } : null;
+  })();
+  return (
+    <div className={`pane${active ? ' active' : ''}${over ? ' drop' : ''}`} style={maxPane !== null && maxPane !== index ? { display: 'none' } : undefined}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('text/x-chart')) { e.preventDefault(); setOver(true); } }} onDragLeave={() => setOver(false)}
+      onDrop={(e) => { setOver(false); const from = Number(e.dataTransfer.getData('text/x-chart')); if (Number.isInteger(from) && from !== index) { e.preventDefault(); setWorkspace((w) => { const t = w.panels[from]; w.panels[from] = w.panels[index]; w.panels[index] = t; }); set({ active: index }); } }}>
+      <div className="pane-head" draggable title="Drag onto another chart to swap them. Double-click to make this chart full size." onDragStart={(e) => { e.dataTransfer.setData('text/x-chart', String(index)); e.dataTransfer.effectAllowed = 'move'; }} onDoubleClick={() => set({ maxPane: maxPane === index ? null : index, active: index })}>
+        <button className="pane-max" aria-label="Full size" title={maxPane === index ? 'Back to all charts' : 'Make this chart full size'} onClick={() => set({ maxPane: maxPane === index ? null : index, active: index })}>{maxPane === index ? '▣ All charts' : '⤢'}</button>
+        <b className="sym">{replayActive ? `${panel.symbol} (replay)` : panel.symbol}</b> <span className="tf">{panel.tf}</span>
+        {last && <span key={last.close} className={`mono px ${(dayChg ?? chg) >= 0 ? 'up' : 'down'}`}>{last.close.toFixed(digits)}</span>}
+        {last && dayChg !== null && <span className={`mono chg ${dayChg >= 0 ? 'up' : 'down'}`} title="Change since yesterday's close">{dayChg >= 0 ? '▲' : '▼'} {Math.abs(dayChg).toFixed(2)}%</span>}
+        {last && <span className="mono ohlc"><i>O</i>{last.open.toFixed(digits)} <i>H</i>{last.high.toFixed(digits)} <i>L</i>{last.low.toFixed(digits)}</span>}
+        {err && <span className="err"> {err}</span>}
+        {guard && <span className={`guard${guard.mins <= 15 ? ' soon' : ''}`} title="A high-impact economic release for this market's currency. Prices can jump around it.">⚠ {guard.currency} {guard.title} {guard.mins > 0 ? `in ${guard.mins >= 60 ? `${Math.floor(guard.mins / 60)} h ${guard.mins % 60} min` : `${guard.mins} min`}` : guard.mins === 0 ? 'now' : `${-guard.mins} min ago`}</span>}
+      </div>
+      <div className="pane-chart" data-mark={replayActive ? panel.tf : `${panel.symbol} · ${panel.tf}`} ref={wrapRef} style={{ cursor: tool === 'cursor' ? undefined : 'crosshair' }}>
+        <canvas ref={canvasRef} className="overlay" />
+      </div>
+    </div>
+  );
+}

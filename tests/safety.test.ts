@@ -1,0 +1,254 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ALLOWED_OUTGOING, BlockedMessageError, RateLimiter, guardOutgoing } from '../server/feed/allowlist';
+import { CTraderFeed } from '../server/feed/ctrader';
+
+const SRC = path.resolve(import.meta.dirname, '..');
+
+describe('message block: this app can only look, never trade', () => {
+  it('allows exactly login, heartbeat, symbols, live prices and candle history', () => {
+    expect(Object.keys(ALLOWED_OUTGOING).map(Number).sort((a, b) => a - b)).toEqual([51, 2100, 2102, 2114, 2116, 2121, 2124, 2127, 2129, 2133, 2135, 2136, 2137, 2149, 2156, 2158]);
+  });
+
+  it('blocks every other message number from 0 to 5000', () => {
+    let blocked = 0;
+    for (let t = 0; t <= 5000; t++) {
+      if (t in ALLOWED_OUTGOING) { expect(() => guardOutgoing({ payloadType: t, payload: {} })).not.toThrow(); continue; }
+      expect(() => guardOutgoing({ payloadType: t, payload: {} })).toThrow(BlockedMessageError);
+      blocked++;
+    }
+    expect(blocked).toBe(5001 - 16);
+  });
+
+  it('blocks the order, position and token-renewal messages by name', () => {
+    const dangerous: Record<string, number> = {
+      NEW_ORDER_REQ: 2106, CANCEL_ORDER_REQ: 2108, AMEND_ORDER_REQ: 2109, AMEND_POSITION_SLTP_REQ: 2110, CLOSE_POSITION_REQ: 2111,
+      REFRESH_TOKEN_REQ: 2173, ACCOUNT_LOGOUT_REQ: 2162, CASH_FLOW_HISTORY_REQ: 2143,
+    };
+    for (const [name, t] of Object.entries(dangerous)) expect(() => guardOutgoing({ payloadType: t, payload: {} }), name).toThrow(BlockedMessageError);
+  });
+
+  it('blocks malformed messages and a payload pretending to be another type', () => {
+    expect(() => guardOutgoing({ payloadType: '2137' as any, payload: {} })).toThrow(BlockedMessageError);
+    expect(() => guardOutgoing(undefined as any)).toThrow(BlockedMessageError);
+    expect(() => guardOutgoing({ payloadType: 2137, payload: { payloadType: 2106 } })).toThrow(BlockedMessageError);
+  });
+
+  it('the cTrader code has exactly one place that writes to the socket, and it is behind the guard', () => {
+    const code = fs.readFileSync(path.join(SRC, 'server/feed/ctrader.ts'), 'utf8');
+    expect(code.match(/\.send\(/g)).toHaveLength(1);
+    const rawSend = code.slice(code.indexOf('private rawSend'), code.indexOf('private async request'));
+    expect(rawSend.indexOf('guardOutgoing(msg, this.trading)')).toBeGreaterThan(0);
+    expect(rawSend.indexOf('guardOutgoing(msg, this.trading)')).toBeLessThan(rawSend.indexOf('.send('));
+  });
+
+  it('no token-renewal, authorisation-flow or order-changing code exists anywhere in the server', () => {
+    const files = ['server/feed/ctrader.ts', 'server/feed/token.ts', 'server/app.ts', 'server/index.ts', 'server/agent.ts', 'server/feed/mock.ts', 'server/watch.ts'];
+    for (const f of files) {
+      const code = fs.readFileSync(path.join(SRC, f), 'utf8');
+      for (const bad of ['apps/token', 'grant_type', 'refresh_token', 'REFRESH_TOKEN', 'writeFileSync(this.tokenFile', 'openapi.ctrader.com']) expect(code.includes(bad), `${f} contains ${bad}`).toBe(false);
+    }
+    expect(fs.readFileSync(path.join(SRC, 'server/feed/token.ts'), 'utf8')).not.toMatch(/writeFile|appendFile|rename|unlink/);
+  });
+
+  // Since 28/12/2026 the owner can place a trade by hand from a buy/sell plan. The AI must never be able to.
+  it('the AI agent has no way to place, close or cancel a trade', () => {
+    for (const f of ['server/agent.ts', 'server/mcp-charts.mjs', 'server/watch.ts', 'server/news.ts']) {
+      const code = fs.readFileSync(path.join(SRC, f), 'utf8');
+      for (const bad of ['NewOrder', 'ClosePosition', 'CancelOrder', 'AmendOrder', 'AmendPosition', 'placeOrder', 'closeOwn', 'amendOwn', '/api/order', '.order(', '2106', '2108', '2109', '2110', '2111']) expect(code.includes(bad), `${f} contains ${bad}`).toBe(false);
+    }
+  });
+  it('order messages are sent from one file only, and that file refuses them while trading is off', () => {
+    const code = fs.readFileSync(path.join(SRC, 'server/feed/ctrader.ts'), 'utf8');
+    for (const fn of ['async placeOrder', 'async closeOwn', 'async amendOwn']) { const body = code.slice(code.indexOf(fn)); expect(body.indexOf('if (!this.trading) throw new BlockedMessageError')).toBeGreaterThan(0); expect(body.indexOf('if (!this.trading) throw new BlockedMessageError')).toBeLessThan(body.indexOf('this.request(')); }
+    expect(code).toContain('trading = false;');
+    for (const f of ['server/app.ts', 'server/index.ts']) expect(fs.readFileSync(path.join(SRC, f), 'utf8')).not.toMatch(/2106|2108|2109|2110|2111/);
+  });
+
+  it('the local server only listens on 127.0.0.1', () => {
+    const code = fs.readFileSync(path.join(SRC, 'server/index.ts'), 'utf8');
+    expect(code).toContain("const HOST = '127.0.0.1'");
+    expect(code).toMatch(/server\.listen\(PORT, HOST/);
+  });
+});
+
+// ---- a pretend cTrader server so the connection can be tested without any network
+class FakeSocket {
+  static all: FakeSocket[] = [];
+  static tokenOk = true;
+  readyState = 0; sent: any[] = []; sentAt: number[] = [];
+  private h: Record<string, ((...a: any[]) => void)[]> = {};
+  constructor(public url: string) { FakeSocket.all.push(this); setTimeout(() => { this.readyState = 1; this.fire('open'); }, 5); }
+  on(ev: string, cb: (...a: any[]) => void) { (this.h[ev] ||= []).push(cb); }
+  fire(ev: string, ...a: any[]) { for (const cb of this.h[ev] || []) cb(...a); }
+  close() { if (this.readyState === 3) return; this.readyState = 3; setTimeout(() => this.fire('close'), 1); }
+  send(text: string) {
+    const m = JSON.parse(text); this.sent.push(m); this.sentAt.push(Date.now());
+    const reply = (payloadType: number, payload: any) => setTimeout(() => this.fire('message', JSON.stringify({ clientMsgId: m.clientMsgId, payloadType, payload })), 2);
+    if (m.payloadType === 2100) reply(2101, {});
+    else if (m.payloadType === 2149) FakeSocket.tokenOk ? reply(2150, { ctidTraderAccount: [{ ctidTraderAccountId: 777, traderLogin: 12345 }] }) : reply(2142, { errorCode: 'CH_ACCESS_TOKEN_INVALID' });
+    else if (m.payloadType === 2102) reply(2103, { ctidTraderAccountId: 777 });
+    else if (m.payloadType === 2114) reply(2115, { symbol: [{ symbolId: 1, symbolName: 'AUS200', enabled: true }] });
+    else if (m.payloadType === 2116) reply(2117, { symbol: [{ symbolId: 1, digits: 1 }] });
+    else if (m.payloadType === 2156) { reply(2157, { ctidTraderAccountId: 777 }); setTimeout(() => this.fire('message', JSON.stringify({ payloadType: 2155, payload: { ctidTraderAccountId: 777, symbolId: 1, newQuotes: [{ id: 1, size: 500, bid: 860000000 }, { id: 2, size: 300, bid: 860000000 }, { id: 3, size: 700, ask: 860100000 }, { id: 4, size: 100, bid: 859900000 }], deletedQuotes: [] } })), 4); setTimeout(() => this.fire('message', JSON.stringify({ payloadType: 2155, payload: { ctidTraderAccountId: 777, symbolId: 1, newQuotes: [], deletedQuotes: [4] } })), 6); }
+    else if (m.payloadType === 2158) reply(2159, { ctidTraderAccountId: 777 });
+    else if (m.payloadType === 2121) reply(2122, { ctidTraderAccountId: 777, trader: { ctidTraderAccountId: 777, balance: 1234567, moneyDigits: 2, depositAssetId: 1 } });
+    else if (m.payloadType === 2124) reply(2125, {
+      position: [{ positionId: 9, tradeData: { symbolId: 1, volume: 200, tradeSide: 1, openTimestamp: 1700000000000, label: 'x' }, positionStatus: 1, swap: 0, price: 8601.5, stopLoss: 8550, takeProfit: 8700 }],
+      order: [
+        { orderId: 21, tradeData: { symbolId: 1, volume: 100, tradeSide: 'SELL', openTimestamp: 1700000100000 }, orderType: 2, orderStatus: 1, limitPrice: 8650.5, stopLoss: 8690 },
+        { orderId: 22, tradeData: { symbolId: 1, volume: 200, tradeSide: 2 }, orderType: 4, orderStatus: 1, closingOrder: true, stopPrice: 8550 }, // the position's own stop: not shown twice
+        { orderId: 23, tradeData: { symbolId: 999, volume: 100, tradeSide: 1 }, orderType: 2, orderStatus: 1, limitPrice: 1 }, // unknown symbol: skipped
+      ],
+    });
+    else if (m.payloadType === 2133) reply(2134, { hasMore: false, deal: [
+      { dealId: 31, orderId: 1, positionId: 8, volume: 200, filledVolume: 200, symbolId: 1, executionTimestamp: 1700000200000, executionPrice: 8620, tradeSide: 2, dealStatus: 2, closePositionDetail: { entryPrice: 8600, grossProfit: 1, swap: 0, commission: 0, balance: 1 } },
+      { dealId: 32, orderId: 2, positionId: 9, volume: 200, filledVolume: 0, symbolId: 1, executionTimestamp: 1700000300000, tradeSide: 1, dealStatus: 4 }, // rejected: skipped
+    ] });
+    else if (m.payloadType === 2137) reply(2138, { trendbar: [{ volume: 5, low: 860000000, deltaOpen: 100000, deltaClose: 200000, deltaHigh: 300000, utcTimestampInMinutes: 29000000 }] });
+    else if (m.payloadType !== 51) reply(m.payloadType + 1, {});
+  }
+}
+
+describe('cTrader connection behaviour (against a pretend server)', () => {
+  let envFile: string;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.all = []; FakeSocket.tokenOk = true;
+    envFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mycharts-env-')), '.env');
+    fs.writeFileSync(envFile, 'CTRADER_CLIENT_ID=test-id\nCTRADER_CLIENT_SECRET=test-secret\nCTRADER_ACCESS_TOKEN=test-token\nCTRADER_REFRESH_TOKEN=test-refresh\nCTRADER_ACCOUNT_ID=12345\nCTRADER_ENV=demo\n');
+  });
+  afterEach(() => { vi.useRealTimers(); });
+  const make = () => new CTraderFeed(envFile, (url) => new FakeSocket(url) as any);
+
+  it('uses the JSON port 5036 on the demo host, logs in, and only ever sends allowed messages', async () => {
+    const feed = make();
+    await feed.start();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(FakeSocket.all[0].url).toBe('wss://demo.ctraderapi.com:5036');
+    expect(feed.status().state).toBe('live');
+    feed.subscribe('AUS200', '15m');
+    const bars = feed.history('AUS200', '15m', Math.floor(Date.now() / 1000), 10);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect((await bars)[0]).toMatchObject({ open: 8601, high: 8603, low: 8600, close: 8602, volume: 5 });
+    for (const m of FakeSocket.all[0].sent) expect(m.payloadType in ALLOWED_OUTGOING).toBe(true);
+    await expect((feed as any).request(2106, { symbolId: 1, volume: 100 })).rejects.toBeInstanceOf(BlockedMessageError);
+    expect(() => (feed as any).rawSend({ payloadType: 2111, payload: {} })).toThrow(BlockedMessageError);
+    expect(FakeSocket.all[0].sent.some((m) => m.payloadType === 2106 || m.payloadType === 2111)).toBe(false);
+    feed.stop();
+  });
+
+  it("reads the bot's positions, waiting orders and fills without sending anything but the two read-only requests", async () => {
+    const feed = make();
+    await feed.start();
+    await vi.advanceTimersByTimeAsync(3000);
+    const before = FakeSocket.all[0].sent.length;
+    const pending = feed.trades();
+    await vi.advanceTimersByTimeAsync(3000);
+    const t = await pending;
+    expect(t.positions).toEqual([
+      { id: 'p9', kind: 'position', symbol: 'AUS200', side: 'buy', volume: 2, price: 8601.5, stopLoss: 8550, takeProfit: 8700, openedAt: 1700000000, label: 'x' },
+      { id: 'o21', kind: 'order', symbol: 'AUS200', side: 'sell', volume: 1, price: 8650.5, stopLoss: 8690, takeProfit: undefined, openedAt: 1700000100, orderType: 'limit', label: undefined },
+    ]);
+    expect(t.deals).toEqual([{ id: 'd31', positionId: 'p8', symbol: 'AUS200', side: 'sell', volume: 2, price: 8620, time: 1700000200, closing: true, entryPrice: 8600 }]);
+    expect(FakeSocket.all[0].sent.slice(before).map((m) => m.payloadType)).toEqual([2124, 2133, 2121]);
+    expect(t.balance).toBe(12345.67);
+    expect(t.accountKind).toBe('demo');
+    // an account event only makes the app re-read; it never answers the server
+    let nudged = 0; feed.on('trades-changed', () => nudged++);
+    const n = FakeSocket.all[0].sent.length;
+    FakeSocket.all[0].fire('message', JSON.stringify({ payloadType: 2126, payload: { ctidTraderAccountId: 777, executionType: 3 } }));
+    FakeSocket.all[0].fire('message', JSON.stringify({ payloadType: 2126, payload: { ctidTraderAccountId: 1, executionType: 3 } })); // someone else's account: ignored
+    expect(nudged).toBe(1);
+    expect(FakeSocket.all[0].sent.length).toBe(n);
+    feed.stop();
+  });
+  it('reads depth of market, merging quotes at the same price and removing deleted ones', async () => {
+    FakeSocket.all = []; FakeSocket.tokenOk = true;
+    const feed = make();
+    await feed.start();
+    await vi.advanceTimersByTimeAsync(3000);
+    const first = feed.depth('AUS200');
+    await vi.advanceTimersByTimeAsync(3000);
+    await first;
+    const d = await feed.depth('AUS200');
+    expect(d.bids).toEqual([{ price: 8600, size: 8 }]);
+    expect(d.asks).toEqual([{ price: 8601, size: 7 }]);
+    const types = FakeSocket.all[0].sent.map((m) => m.payloadType);
+    expect(types.filter((x) => x === 2156)).toHaveLength(1); // subscribed once, not on every look
+    for (const x of types) expect(Object.keys(ALLOWED_OUTGOING).map(Number)).toContain(x);
+    feed.stop();
+  });
+
+
+  it('sends a heartbeat at least every 10 seconds', async () => {
+    const feed = make();
+    await feed.start();
+    await vi.advanceTimersByTimeAsync(65000);
+    const s = FakeSocket.all[0];
+    const beats = s.sentAt.filter((_, i) => s.sent[i].payloadType === 51);
+    expect(beats.length).toBeGreaterThanOrEqual(6);
+    for (let i = 1; i < beats.length; i++) expect(beats[i] - beats[i - 1]).toBeLessThanOrEqual(10000);
+    feed.stop();
+  });
+
+  it('token rejected: re-reads the file once, then shows LOGIN EXPIRED and stops. It never renews the token or rewrites the key file', async () => {
+    FakeSocket.tokenOk = false;
+    const before = fs.readFileSync(envFile, 'utf8');
+    const mtime = fs.statSync(envFile).mtimeMs;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const feed = make();
+    await feed.start();
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(FakeSocket.all).toHaveLength(2); // first try + exactly one re-read
+    expect(feed.status().state).toBe('login-expired');
+    for (const s of FakeSocket.all) expect(s.sent.every((m) => m.payloadType !== 2173)).toBe(true);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fs.readFileSync(envFile, 'utf8')).toBe(before);
+    expect(fs.statSync(envFile).mtimeMs).toBe(mtime);
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(FakeSocket.all).toHaveLength(2); // stays stopped
+    fetchSpy.mockRestore();
+  });
+
+  it('dropped connection: reconnects by itself, restores live subscriptions and asks the charts to refill', async () => {
+    const feed = make();
+    let refills = 0;
+    feed.on('reconnected', () => refills++);
+    await feed.start();
+    await vi.advanceTimersByTimeAsync(3000);
+    feed.subscribe('AUS200', '15m');
+    await vi.advanceTimersByTimeAsync(3000);
+    FakeSocket.all[0].close(); // the line drops
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(feed.status().state).toBe('reconnecting');
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(FakeSocket.all.length).toBe(2);
+    expect(feed.status().state).toBe('live');
+    expect(refills).toBe(1);
+    expect(FakeSocket.all[1].sent.some((m) => m.payloadType === 2127)).toBe(true); // prices re-subscribed
+    expect(FakeSocket.all[1].sent.some((m) => m.payloadType === 2135)).toBe(true); // live candle re-subscribed
+    feed.stop();
+  });
+
+  it('missing key file: no connection attempt at all', async () => {
+    const feed = new CTraderFeed(path.join(os.tmpdir(), 'does-not-exist.env'), (url) => new FakeSocket(url) as any);
+    await feed.start();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(FakeSocket.all).toHaveLength(0);
+    expect(feed.status().state).toBe('login-expired');
+  });
+
+  it('rate limits: no more than 2 history requests and 10 other requests in any second', async () => {
+    for (const per of [2, 10]) {
+      const rl = new RateLimiter(per);
+      const stamps: number[] = [];
+      const all = Array.from({ length: per * 4 }, () => rl.wait().then(() => stamps.push(Date.now())));
+      await vi.advanceTimersByTimeAsync(10000);
+      await Promise.all(all);
+      for (let i = per; i < stamps.length; i++) expect(stamps[i] - stamps[i - per]).toBeGreaterThanOrEqual(1000);
+    }
+  });
+});

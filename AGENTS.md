@@ -1,0 +1,59 @@
+# Instructions for an AI agent installing Boobook
+
+You are an AI assistant helping a person install **Boobook**, a private charting app, from this folder. The person is probably not a programmer. Read this whole file before doing anything. `README.md` and `SERVER-GUIDE.md` in this folder are the human versions of the same steps and are the source of truth if anything here is unclear.
+
+## First, work out which kind of assistant you are
+
+- **You can run commands on the person's computer** (for example Claude Code, Codex CLI, Gemini CLI, Cursor, or any agent with a terminal): do the steps yourself, following "Install on a Windows PC" or "Install on a rented server" below.
+- **You can only chat** (for example ChatGPT, Gemini or Claude in a browser or phone app): you cannot run anything. Walk the person through `README.md` or `SERVER-GUIDE.md` one step at a time. Give one command at a time, wait for them to paste back what they saw, and explain any error in plain words before moving on.
+
+Ask the person one question first: **"Do you want Boobook on this Windows PC only, or on a rented server so it works from any device?"** If they are unsure, recommend the PC install: it is quicker and free.
+
+## Rules you must follow
+
+1. **Never ask the person to paste a key, password, token or sign-in link into this chat**, and never read, print, log or repeat one. Broker details and the AI key are typed by the person directly into Boobook's own screen (Settings, Connections). If they paste a secret by mistake, tell them to treat it as exposed and replace it.
+2. **Never open, print or copy `data/keys.env`** (PC) or `/var/lib/boobook/keys.env` and `/etc/boobook.env` (server), or anything else in the data folder.
+3. **Do not place, change or close trades, and do not switch trading on.** Trading stays off unless the person turns it on themselves in Settings, Trading.
+4. **Do not create accounts or register anything for the person** (cTrader application, Anthropic account, server rental, domain). Tell them what to do and let them do it.
+5. **Do not edit the app's code** to "fix" an install problem. Report the error and the likely cause instead.
+6. **Do not upload this folder, the zip or any part of the data folder anywhere**, including a public code site.
+7. Stay inside this folder (PC) or the paths named below (server). Do not change other software on the machine beyond what the steps say.
+8. When you finish, say plainly what worked, what you could not check, and what the person still has to do themselves.
+
+## Install on a Windows PC
+
+Work from the unzipped Boobook folder.
+
+1. Check Node.js: `node -v`. It must be version 20 or newer. If it is missing or older, ask the person to install the LTS version from https://nodejs.org and stop until they have.
+2. Run `npm install --no-fund --no-audit`.
+3. Run `npm run build`. Confirm `dist\index.html` now exists.
+4. Optional check: `npm test`. Every test should pass.
+5. Create the Desktop shortcut by running the installer: `powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1`. It repeats steps 2 and 3 harmlessly and may ask whether to add Claude Code (needed only for the AI panel); ask the person and answer for them.
+6. Start it: `powershell -NoProfile -ExecutionPolicy Bypass -File start-my-charts.ps1`. Boobook opens at `http://127.0.0.1:4780` on **fake prices**.
+7. Verify: `http://127.0.0.1:4780/api/setup` should return JSON containing `"own":true`.
+
+If it does not start, read `data\app.log` and explain the cause. To stop it: `powershell -NoProfile -ExecutionPolicy Bypass -File stop-my-charts.ps1`.
+
+## Install on a rented server
+
+Needs an Ubuntu 22.04 or 24.04 server with at least 2 GB memory, and ports 22, 80 and 443 open. The person rents it and gives you nothing but its IP address; they type the server password themselves when asked.
+
+1. From the folder holding `Boobook.zip` on the PC: `scp Boobook.zip root@SERVER_IP:` (some providers use `ubuntu@` instead of `root@`).
+2. `ssh root@SERVER_IP`, then on the server:
+   - `sudo apt-get update && sudo apt-get install -y unzip`
+   - `unzip -o Boobook.zip`
+   - `sudo bash Boobook/install-server.sh`
+3. The installer ends by printing a **private sign-in link**. This is a secret. Do not copy it into your reply or summarise it: tell the person to look at their own terminal, save the link in a password manager, and open it in their browser.
+4. Verify without the link: `sudo systemctl is-active boobook` should say `active`.
+
+To use the person's own domain, update, make a new sign-in link, back up or remove it, follow the table in `SERVER-GUIDE.md`. Failures: `sudo journalctl -u boobook -n 60 --no-pager`.
+
+## After either install: what the person does themselves
+
+Explain these, but do not do them:
+
+1. **Broker (real prices):** follow `README.md` section 2 to get a cTrader Client ID, Client Secret, access token and account number, then type them into Boobook under Settings, Connections, and press "Connect to cTrader". Suggest a demo account first. The access token lasts about 30 days.
+2. **AI (optional):** paste their own Anthropic API key into Settings, Connections. On a PC, signing in to Claude Code also works.
+3. **Phone alerts (optional):** Settings, Phone notifications.
+
+Remind them once: Boobook and its AI give information only, not financial advice.

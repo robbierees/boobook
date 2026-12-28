@@ -1,0 +1,314 @@
+// One shared state object for the whole screen, saved to the local server as it changes.
+import { useSyncExternalStore } from 'react';
+import type { PlaybookEntry, Alert, BotTrades, Drawing, DrawingType, FeedStatus, Settings, SymbolInfo, Tf, Workspace } from '../../shared/types';
+import { TF_SECONDS } from '../../shared/timeframes';
+import { get, onMessage, send, setSubs, fetchCandles } from './api';
+
+export type PublicSettings = Omit<Settings, 'tokenFile'>;
+export type Tool = 'cursor' | DrawingType;
+
+export interface AgentMsg { kind: 'user' | 'text' | 'tool' | 'error' | 'info'; text: string }
+
+export interface MenuItem { label?: string; hint?: string; fn?: () => void; sep?: boolean; disabled?: boolean; danger?: boolean }
+export interface DialogReq { kind: 'confirm' | 'text'; title: string; text?: string; value?: string; okLabel?: string; danger?: boolean; done: (v: string | boolean | null) => void }
+export interface State {
+  ready: boolean;
+  settings: PublicSettings;
+  workspace: Workspace;
+  drawings: Drawing[];
+  alerts: Alert[];
+  templates: Record<string, { indicators: Workspace['indicators']; layout: Workspace['layout']; tfs: Tf[] }>;
+  status: FeedStatus;
+  symbols: SymbolInfo[];
+  linkUp: boolean;
+  active: number; // active chart panel
+  tool: Tool;
+  selected: string | null; // selected drawing id
+  crosshair: { time: number; price: number; from: number } | null;
+  showMeasures: boolean;
+  showOutlook: boolean;
+  clean: boolean; // hide everything drawn over the candles except the user's own drawings
+  maxPane: number | null; // one chart blown up to fill the space
+  calendar: { title: string; currency: string; time: number; impact: string }[];
+  agent: { busy: boolean; log: AgentMsg[]; runsToday: number };
+  toasts: { id: number; text: string }[];
+  dialog: DialogReq | null;
+  /** The buy/sell plan drawing whose order box is open. */
+  orderFor: string | null;
+  /** Percent of the balance risked per trade, used by the trade plan tool and the position size helper. */
+  riskPct: number;
+  menu: { x: number; y: number; title?: string; items: MenuItem[] } | null;
+  botTrades: BotTrades | null;
+  feedEpoch: number; // bumps when charts should refill from the server
+  undo: Drawing[][];
+  redo: Drawing[][];
+  prices: Record<string, number>;
+  prevClose: Record<string, number>;
+  playbook: PlaybookEntry[];
+  aiNotes: string[]; // previous day's close for each favourite
+}
+
+let state = { ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
+const subs = new Set<() => void>();
+export const getState = () => state;
+export function set(patch: Partial<State>) { state = { ...state, ...patch }; for (const s of subs) s(); }
+export function useStore<T>(sel: (s: State) => T): T {
+  return useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb); }, () => sel(state));
+}
+
+const timers: Record<string, number> = {};
+function persist(key: 'settings' | 'workspace' | 'drawings' | 'alerts' | 'templates' | 'playbook' | 'aiNotes') {
+  clearTimeout(timers[key]);
+  timers[key] = window.setTimeout(() => { send('PUT', `/api/state/${key}`, { value: (state as any)[key] }); }, 250);
+}
+
+export function setRiskPct(v: number) { if (!Number.isFinite(v) || v <= 0) return; const r = Math.min(10, v); localStorage.setItem('cv.riskPct', String(r)); set({ riskPct: r }); }
+/** An in-app yes/no box. Resolves true when the user agrees. */
+export function askConfirm(title: string, text?: string, okLabel = 'Yes', danger = false): Promise<boolean> {
+  return new Promise((resolve) => set({ dialog: { kind: 'confirm', title, text, okLabel, danger, done: (v) => { set({ dialog: null }); resolve(v === true); } } }));
+}
+/** An in-app box that asks for a line of text. Resolves null when cancelled or left empty. */
+export function askText(title: string, value = '', okLabel = 'Save'): Promise<string | null> {
+  return new Promise((resolve) => set({ dialog: { kind: 'text', title, value, okLabel, done: (v) => { set({ dialog: null }); resolve(typeof v === 'string' && v.trim() ? v.trim() : null); } } }));
+}
+/** Opens the right-click menu at a screen position. */
+export function openMenu(x: number, y: number, items: MenuItem[], title?: string) { set({ menu: { x, y, title, items } }); }
+/** The right-click menu for a market name (used in the Markets, Favourites and Scan lists). */
+export function marketMenu(e: { preventDefault(): void; clientX: number; clientY: number }, name: string) {
+  e.preventDefault();
+  const fav = state.settings.watchlist.includes(name), price = state.prices[name];
+  const digits = state.symbols.find((x) => x.name === name)?.digits ?? 1;
+  openMenu(e.clientX, e.clientY, [
+    { label: 'Open on the selected chart', fn: () => setSymbol(name) },
+    { label: 'Open on its own in one big chart', fn: () => { setSymbol(name); set({ maxPane: state.active }); } },
+    { sep: true },
+    { label: fav ? '★ Remove from Favourites' : '☆ Add to Favourites', fn: () => setSettings((x) => { x.watchlist = fav ? x.watchlist.filter((y) => y !== name) : [...x.watchlist, name]; }) },
+    { label: 'Alert at a price…', fn: async () => {
+      const t = await askText(`Alert on ${name}: at what price?`, price !== undefined ? price.toFixed(digits) : '', 'Set alert');
+      const v = Number(t); if (!t || !Number.isFinite(v)) return;
+      setAlerts([...state.alerts, { id: `a-${Date.now().toString(36)}`, symbol: name, kind: 'price', price: v, active: true }]); toast(`Alert set on ${name} at ${v}`);
+    } },
+    { label: 'Copy the name', fn: () => { void navigator.clipboard?.writeText(name); toast(`Copied ${name}`); } },
+  ], name);
+}
+
+export function toast(text: string) {
+  const id = Date.now() + Math.random();
+  set({ toasts: [...state.toasts, { id, text }] });
+  setTimeout(() => set({ toasts: state.toasts.filter((t) => t.id !== id) }), 8000);
+}
+
+// ---- workspace
+export function setWorkspace(fn: (w: Workspace) => void) {
+  const w = structuredClone(state.workspace);
+  fn(w);
+  set({ workspace: w });
+  persist('workspace');
+  syncSubs();
+}
+export function setSymbol(symbol: string, panel = state.active) {
+  setWorkspace((w) => { if (w.linkSymbol) for (const p of w.panels) p.symbol = symbol; else w.panels[panel].symbol = symbol; });
+}
+export function setTf(tf: Tf, panel = state.active) { setWorkspace((w) => { w.panels[panel].tf = tf; }); }
+export function setSettings(fn: (s: PublicSettings) => void) {
+  const s = structuredClone(state.settings); fn(s); const favChanged = s.watchlist.join() !== state.settings.watchlist.join(); set({ settings: s }); persist('settings'); if (favChanged) { syncSubs(); loadFavourites(); }
+}
+export function syncSubs() {
+  const w = state.workspace;
+  if (w.replay?.active) { setSubs([]); return; }
+  const seen = new Set<string>(); const list: { symbol: string; tf: Tf }[] = [];
+  for (const p of w.panels.slice(0, w.layout)) { const k = `${p.symbol}|${p.tf}`; if (!seen.has(k)) { seen.add(k); list.push({ symbol: p.symbol, tf: p.tf }); } }
+  // every favourite also gets a live daily candle, so the Favourites list always has a price
+  for (const symbol of state.settings.watchlist.slice(0, 30)) { const k = `${symbol}|D`; if (!seen.has(k) && state.symbols.some((x) => x.name === symbol)) { seen.add(k); list.push({ symbol, tf: 'D' }); } }
+  // so does every market with an open trade or waiting order, so the dashboard can show where price is
+  for (const symbol of tradeSymbols()) { const k = `${symbol}|D`; if (!seen.has(k) && list.length < 48 && state.symbols.some((x) => x.name === symbol)) { seen.add(k); list.push({ symbol, tf: 'D' }); } }
+  setSubs(list);
+}
+const tradeSymbols = () => [...new Set((state.botTrades?.positions || []).map((p) => p.symbol))].slice(0, 12);
+
+let tradeSymsSeen = '';
+let favBusy = false, favAgain = false, favTimer = 0;
+/** Fetches the previous day's close (and a starting price) for each favourite. `fresh` re-reads them all. */
+export async function loadFavourites(fresh = false) {
+  if (!favTimer) favTimer = window.setInterval(() => loadFavourites(true), 15 * 60 * 1000); // picks up the new day
+  if (favBusy) { favAgain = true; return; } favBusy = true; favAgain = false; // asked again while busy: go round once more at the end
+  try {
+    if (fresh) state.prevClose = {};
+    // markets with an open trade get a starting price too, so a closed market still shows its last price
+    for (const symbol of [...new Set([...state.settings.watchlist.slice(0, 30), ...tradeSymbols()])]) {
+      if (state.prevClose[symbol] !== undefined || !state.symbols.some((x) => x.name === symbol)) continue;
+      try {
+        const c = await fetchCandles(symbol, 'D', { count: 3 });
+        if (c.length >= 2) set({ prevClose: { ...state.prevClose, [symbol]: c[c.length - 2].close }, prices: state.prices[symbol] === undefined ? { ...state.prices, [symbol]: c[c.length - 1].close } : state.prices });
+        else set({ prevClose: { ...state.prevClose, [symbol]: 0 } });
+      } catch { /* try again next round */ }
+    }
+    // the server only learns a market's decimal places when its candles are first asked for, so read the list again now
+    get<SymbolInfo[]>('/api/symbols').then((symbols) => set({ symbols })).catch(() => { /* keep the list we have */ });
+  } finally { favBusy = false; if (favAgain) void loadFavourites(); }
+}
+
+// ---- drawings (with undo / redo for the user's own changes)
+function commitDrawings(next: Drawing[], track = true) {
+  if (track) set({ undo: [...state.undo.slice(-99), state.drawings], redo: [] });
+  set({ drawings: next });
+  persist('drawings');
+}
+export function addDrawing(d: Drawing) { commitDrawings([...state.drawings, d]); }
+export function updateDrawing(id: string, patch: Partial<Drawing>, track = true) {
+  commitDrawings(state.drawings.map((d) => (d.id === id ? { ...d, ...patch } : d)), track);
+}
+/** Record the current drawings as an undo step (used at the start of a drag). */
+export function snapshotDrawings() { set({ undo: [...state.undo.slice(-99), state.drawings], redo: [] }); }
+export function removeDrawing(id: string) {
+  const d = state.drawings.find((x) => x.id === id);
+  commitDrawings(state.drawings.filter((x) => x.id !== id && !(d && d.owner === 'ai' && x.owner === 'ai' && d.measureId && x.measureId === d.measureId && x.createdAt === d.createdAt)));
+  if (state.selected === id) set({ selected: null });
+}
+export function keepAiDrawing(id: string) { // "keep this one": it becomes yours, the AI can no longer touch it
+  const d = state.drawings.find((x) => x.id === id);
+  if (!d) return;
+  commitDrawings(state.drawings.map((x) => (x.owner === 'ai' && (x.id === id || (d.measureId && x.measureId === d.measureId && x.createdAt === d.createdAt)) ? { ...x, owner: 'user' as const, origin: 'ai' as const, replay: undefined } : x)));
+}
+export function clearAiDrawings(symbol: string) {
+  const replay = !!state.workspace.replay?.active;
+  commitDrawings(state.drawings.filter((d) => !(d.owner === 'ai' && d.symbol === symbol && !!d.replay === replay)));
+}
+export function undo() {
+  if (!state.undo.length) return;
+  const prev = state.undo[state.undo.length - 1];
+  // undo only ever rewinds the user's drawings; AI-layer drawings stay as they are now
+  const ai = state.drawings.filter((d) => d.owner === 'ai');
+  const next = [...prev.filter((d) => d.owner !== 'ai'), ...ai];
+  set({ undo: state.undo.slice(0, -1), redo: [...state.redo, state.drawings], drawings: next, selected: null });
+  persist('drawings');
+}
+export function redo() {
+  if (!state.redo.length) return;
+  const nxt = state.redo[state.redo.length - 1];
+  const ai = state.drawings.filter((d) => d.owner === 'ai');
+  set({ redo: state.redo.slice(0, -1), undo: [...state.undo, state.drawings], drawings: [...nxt.filter((d) => d.owner !== 'ai'), ...ai], selected: null });
+  persist('drawings');
+}
+
+// ---- alerts
+export function setAlerts(next: Alert[]) { set({ alerts: next }); persist('alerts'); }
+export function setPlaybook(next: PlaybookEntry[]) { set({ playbook: next }); persist('playbook'); }
+export function setAiNotes(next: string[]) { set({ aiNotes: next }); persist('aiNotes'); }
+export function setTemplates(next: State['templates']) { set({ templates: next }); persist('templates'); }
+
+let audio: AudioContext | null = null;
+export function beep() {
+  if (!state.settings.alertSound) return;
+  try {
+    audio = audio || new AudioContext();
+    const t0 = audio.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = 880; o.type = 'sine';
+      g.gain.setValueAtTime(state.settings.alertVolume, t0 + i * 0.25);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + i * 0.25 + 0.2);
+      o.connect(g).connect(audio.destination); o.start(t0 + i * 0.25); o.stop(t0 + i * 0.25 + 0.2);
+    }
+  } catch { /* sound not available */ }
+}
+
+export { lineValueAt } from '../../shared/lines';
+import { lineValueAt } from '../../shared/lines';
+import { condText } from '../../shared/alerts';
+
+function checkAlerts(symbol: string, prev: number | undefined, price: number, time: number) {
+  if (prev === undefined || state.workspace.replay?.active) return;
+  let changed = false;
+  const next = state.alerts.map((a) => {
+    if (!a.active || a.symbol !== symbol) return a;
+    let level: number | null = null;
+    if (a.kind === 'price') level = a.price ?? null;
+    else { const d = state.drawings.find((x) => x.id === a.drawingId); level = d ? lineValueAt(d, time) : null; }
+    if (level === null) return a;
+    if ((prev < level && price >= level) || (prev > level && price <= level) || price === level) {
+      changed = true;
+      beep();
+      toast(`ALERT ${symbol}: price ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${level.toFixed(1)}${a.note ? ' - ' + a.note : ''}`);
+      return { ...a, active: false, triggeredAt: Math.floor(Date.now() / 1000) };
+    }
+    return a;
+  });
+  if (changed) setAlerts(next);
+}
+
+// ---- replay
+export function startReplay(cursor: number) { setWorkspace((w) => { w.replay = { active: true, cursor }; }); set({ feedEpoch: state.feedEpoch + 1, selected: null }); }
+export function stepReplay(bars: number) {
+  const w = state.workspace; if (!w.replay?.active) return;
+  const tf = w.panels[state.active].tf;
+  const next = Math.min(Math.floor(Date.now() / 1000), w.replay.cursor + bars * TF_SECONDS[tf]);
+  setWorkspace((x) => { x.replay = { active: true, cursor: next }; });
+}
+export function stopReplay() { setWorkspace((w) => { w.replay = null; }); set({ feedEpoch: state.feedEpoch + 1 }); }
+
+// ---- agent
+export async function runAgent(prompt: string, analyse: boolean, allowMore: boolean) {
+  const r = await send<{ ok: boolean; error?: string }>('POST', '/api/agent/run', { prompt, analyse, allowMore });
+  if (!r.ok) set({ agent: { ...state.agent, log: [...state.agent.log, { kind: 'error', text: r.error || 'Could not start' }] } });
+}
+
+let tradesTimer = 0;
+/** Re-reads the bot's positions, orders and fills (read-only). */
+export function loadTrades() {
+  get<BotTrades>('/api/trades').then((t) => {
+    set({ botTrades: t });
+    const now = tradeSymbols().join();
+    if (now !== tradeSymsSeen) { // compared with what was last acted on, not with the store, which can be filled from elsewhere
+      tradeSymsSeen = now;
+      syncSubs(); void loadFavourites();
+      // the server learns a market's decimal places once it is streaming, so read the list again shortly after
+      window.setTimeout(() => { get<SymbolInfo[]>('/api/symbols').then((symbols) => set({ symbols })).catch(() => { /* keep the list we have */ }); }, 6000);
+    }
+  }).catch(() => set({ botTrades: null }));
+  if (!tradesTimer) tradesTimer = window.setInterval(loadTrades, 30000);
+}
+
+let calTimer = 0;
+/** This week's economic calendar, for the news warning on charts. */
+export function loadCalendar() {
+  get<{ calendar?: State['calendar'] }>('/api/news').then((d) => set({ calendar: d.calendar || [] })).catch(() => undefined);
+  if (!calTimer) calTimer = window.setInterval(loadCalendar, 10 * 60 * 1000);
+}
+
+export async function boot() {
+  const b = await get<any>('/api/boot');
+  set({ ready: true, settings: b.settings, workspace: b.workspace, drawings: b.drawings, alerts: b.alerts, templates: b.templates || {}, playbook: b.playbook || [], aiNotes: b.aiNotes || [], status: b.status, symbols: b.symbols, agent: { busy: b.agentBusy, log: [], runsToday: b.runsToday } });
+  syncSubs();
+  loadTrades();
+  loadCalendar();
+  loadFavourites();
+  onMessage((m) => {
+    if (m.t === 'status') set({ status: m.status });
+    else if (m.t === 'link') set({ linkUp: m.up });
+    else if (m.t === 'state') {
+      if (m.key === 'workspace') { set({ workspace: m.value }); syncSubs(); }
+      else if (m.key === 'settings') { const modeChanged = m.value.feedMode !== state.settings.feedMode; set({ settings: m.value }); syncSubs(); if (modeChanged) { get<SymbolInfo[]>('/api/symbols').then((symbols) => { set({ symbols }); syncSubs(); loadFavourites(true); }); loadTrades(); } else loadFavourites(); }
+      else {
+        if (m.key === 'alerts') for (const a of m.value as Alert[]) { // an indicator alert the server just fired: sound it here too
+          const old = state.alerts.find((x) => x.id === a.id);
+          if (a.kind === 'indicator' && a.triggeredAt && old?.active && !a.active) { beep(); toast(`ALERT ${a.symbol} ${a.tf}: ${condText(a.cond!, a.value)}`); }
+        }
+        set({ [m.key]: m.value } as any);
+      }
+    } else if (m.t === 'trades') loadTrades();
+    else if (m.t === 'reconnected') { loadTrades(); set({ feedEpoch: state.feedEpoch + 1 }); get<SymbolInfo[]>('/api/symbols').then((symbols) => { set({ symbols }); syncSubs(); loadFavourites(true); }).catch(() => undefined); }
+    else if (m.t === 'bar') {
+      const prev = state.prices[m.symbol];
+      if (prev !== m.bar.close) { state.prices = { ...state.prices, [m.symbol]: m.bar.close }; checkAlerts(m.symbol, prev, m.bar.close, Math.floor(Date.now() / 1000)); }
+    } else if (m.t === 'agent') {
+      const ev = m.ev; const a = state.agent; const log = [...a.log];
+      if (ev.kind === 'start') { log.push({ kind: 'user', text: ev.user }); set({ agent: { busy: true, log, runsToday: ev.runsToday } }); }
+      else if (ev.kind === 'text') { log.push({ kind: 'text', text: ev.text }); set({ agent: { ...a, log } }); }
+      else if (ev.kind === 'tool') { log.push({ kind: 'tool', text: ev.name === 'WebSearch' && ev.input?.query ? `Searched the web for “${String(ev.input.query).slice(0, 80)}”` : ev.name === 'WebFetch' && ev.input?.url ? `Read ${String(ev.input.url).replace(/^https?:\/\/(www\.)?/, '').split(/[/?#]/)[0]}` : ev.name === 'add_drawing' && ev.input?.label ? `Drew “${String(ev.input.label).slice(0, 80)}”${ev.input.timeframe ? ` on the ${ev.input.timeframe} chart` : ''}` : String(ev.name) }); set({ agent: { ...a, log } }); }
+      else if (ev.kind === 'setup') toast(`AI set-up: ${ev.setup?.symbol} ${ev.setup?.direction}. See AI, Watcher.`);
+      else if (ev.kind === 'error') { log.push({ kind: 'error', text: ev.text }); set({ agent: { ...a, log } }); }
+      else if (ev.kind === 'done') set({ agent: { ...a, busy: false, runsToday: ev.runsToday } });
+    }
+  });
+}

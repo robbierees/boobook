@@ -1,0 +1,32 @@
+import type { EventEmitter } from 'node:events';
+import type { OrderPlan, VolumeRules } from '../../shared/orders';
+import type { BotTrades, Candle, Depth, FeedStatus, SymbolInfo, Tf } from '../../shared/types';
+
+/** Events: 'bar' (symbol, tf, candle), 'tick' (symbol, price), 'status' (), 'reconnected' (), 'trades-changed' () */
+export interface Feed extends EventEmitter {
+  mode: 'mock' | 'ctrader';
+  start(): Promise<void>;
+  stop(): void;
+  status(): FeedStatus;
+  symbols(): Promise<SymbolInfo[]>;
+  /** Up to `count` candles that start before `to` (Unix seconds), oldest first. Includes the forming candle. */
+  history(symbol: string, tf: Tf, to: number, count: number): Promise<Candle[]>;
+  subscribe(symbol: string, tf: Tf): void;
+  unsubscribe(symbol: string, tf: Tf): void;
+  /** The bot's open positions, waiting orders and recent fills. Read-only. */
+  trades(): Promise<BotTrades>;
+  /** The broker's depth of market for one market (best prices first). Read-only market data. */
+  depth(symbol: string): Promise<Depth>;
+  /** Set by the app from Settings. While false, every order message is refused before it reaches the broker. */
+  trading: boolean;
+  /** Current sell (bid) and buy (ask) price. */
+  quote(symbol: string): Promise<{ bid: number; ask: number }>;
+  /** Smallest, largest and step size for a market, in units. */
+  volumeRules(symbol: string): Promise<VolumeRules>;
+  /** Sends one checked order. Resolves with what the broker answered. */
+  placeOrder(plan: OrderPlan): Promise<{ status: string; positionId?: string; orderId?: string }>;
+  /** Closes a position or cancels a waiting order, only if Boobook placed it (label check). */
+  closeOwn(id: string): Promise<{ status: string }>;
+  /** Changes the stop and target of a trade, only if Boobook placed it (label check). */
+  amendOwn(id: string, stopLoss: number, takeProfit: number): Promise<{ status: string }>;
+}

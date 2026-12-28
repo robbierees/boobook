@@ -1,0 +1,171 @@
+// Drawing shapes on the transparent layer above a chart, and working out what the mouse is over.
+import type { Drawing } from '../../shared/types';
+
+export interface View {
+  x: (time: number) => number | null;
+  y: (price: number) => number | null;
+  w: number;
+  h: number;
+}
+
+export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+
+type Seg = { x1: number; y1: number; x2: number; y2: number };
+
+/** Screen-space line segments that make up a drawing (used for both painting and hit-testing). */
+export function segments(d: Drawing, v: View): Seg[] {
+  const P = d.points.map((p) => ({ x: v.x(p.time), y: v.y(p.price) }));
+  if (P.some((p) => p.x === null || p.y === null)) {
+    if (d.type !== 'hline' || P[0].y === null) return [];
+  }
+  const p = P as { x: number; y: number }[];
+  const extend = (a: { x: number; y: number }, b: { x: number; y: number }): Seg => {
+    if (b.x === a.x) return { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+    const slope = (b.y - a.y) / (b.x - a.x);
+    const far = b.x > a.x ? v.w + 50 : -50;
+    return { x1: a.x, y1: a.y, x2: far, y2: a.y + slope * (far - a.x) };
+  };
+  switch (d.type) {
+    case 'hline': return [{ x1: 0, y1: p[0].y, x2: v.w, y2: p[0].y }];
+    case 'trend': return p.length < 2 ? [] : [{ x1: p[0].x, y1: p[0].y, x2: p[1].x, y2: p[1].y }];
+    case 'ray': return p.length < 2 ? [] : [extend(p[0], p[1])];
+    case 'channel': {
+      if (p.length < 2) return [];
+      const base = extend(p[0], p[1]);
+      if (p.length < 3) return [base];
+      const slope = p[1].x === p[0].x ? 0 : (p[1].y - p[0].y) / (p[1].x - p[0].x);
+      const off = p[2].y - (p[0].y + slope * (p[2].x - p[0].x));
+      return [base, { x1: base.x1, y1: base.y1 + off, x2: base.x2, y2: base.y2 + off }];
+    }
+    case 'rect': {
+      if (p.length < 2) return [];
+      const [a, b] = p;
+      return [{ x1: a.x, y1: a.y, x2: b.x, y2: a.y }, { x1: b.x, y1: a.y, x2: b.x, y2: b.y }, { x1: b.x, y1: b.y, x2: a.x, y2: b.y }, { x1: a.x, y1: b.y, x2: a.x, y2: a.y }];
+    }
+    case 'fib': {
+      if (p.length < 2) return [];
+      const x0 = Math.min(p[0].x, p[1].x);
+      return FIB_LEVELS.map((f) => { const y = p[1].y + (p[0].y - p[1].y) * f; return { x1: x0, y1: y, x2: v.w, y2: y }; });
+    }
+    case 'long': case 'short': {
+      if (p.length < 3) return [];
+      const xl = p[0].x, xr = Math.max(p[1].x, p[2].x, xl + 30);
+      return [{ x1: xl, y1: p[0].y, x2: xr, y2: p[0].y }, { x1: xl, y1: p[1].y, x2: xr, y2: p[1].y }, { x1: xl, y1: p[2].y, x2: xr, y2: p[2].y }];
+    }
+    default: return [];
+  }
+}
+
+/** The numbers of a trade plan drawing. `rr` is reward divided by risk. */
+export function planOf(d: Drawing): { entry: number; stop: number; target: number; risk: number; reward: number; rr: number; valid: boolean } | null {
+  if ((d.type !== 'long' && d.type !== 'short') || d.points.length < 3) return null;
+  const [entry, stop, target] = d.points.map((x) => x.price), dir = d.type === 'long' ? 1 : -1;
+  const risk = (entry - stop) * dir, reward = (target - entry) * dir;
+  return { entry, stop, target, risk, reward, rr: risk > 0 ? reward / risk : 0, valid: risk > 0 && reward > 0 };
+}
+
+function distToSeg(px: number, py: number, s: Seg): number {
+  const dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+  const len = dx * dx + dy * dy;
+  let t = len ? ((px - s.x1) * dx + (py - s.y1) * dy) / len : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (s.x1 + t * dx), py - (s.y1 + t * dy));
+}
+
+/** Which drawing (and which of its handle points, if any) is under the mouse. */
+export function hitTest(list: Drawing[], v: View, px: number, py: number): { id: string; point: number | null } | null {
+  for (let i = list.length - 1; i >= 0; i--) {
+    const d = list[i];
+    for (let k = 0; k < d.points.length; k++) {
+      const x = d.type === 'hline' ? px : v.x(d.points[k].time), y = v.y(d.points[k].price);
+      if (x !== null && y !== null && Math.hypot(px - x, py - y) < 8) return { id: d.id, point: d.type === 'hline' ? null : k };
+    }
+    if (d.type === 'text') {
+      const x = v.x(d.points[0].time), y = v.y(d.points[0].price);
+      if (x !== null && y !== null && px >= x - 4 && px <= x + (d.text || '').length * 8 + 8 && py >= y - 16 && py <= y + 6) return { id: d.id, point: null };
+      continue;
+    }
+    for (const s of segments(d, v)) if (distToSeg(px, py, s) < 6) return { id: d.id, point: null };
+  }
+  // nothing was hit on an edge: a click inside a box grabs the box
+  for (let i = list.length - 1; i >= 0; i--) {
+    const d = list[i];
+    const plan = d.type === 'long' || d.type === 'short';
+    if ((d.type !== 'rect' && !plan) || d.points.length < (plan ? 3 : 2)) continue;
+    const x1 = v.x(d.points[0].time), x2 = v.x(d.points[1].time), y1 = v.y(d.points[plan ? 2 : 0].price), y2 = v.y(d.points[1].price);
+    if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
+    if (px >= Math.min(x1, x2) && px <= Math.max(x1, x2) && py >= Math.min(y1, y2) && py <= Math.max(y1, y2)) return { id: d.id, point: null };
+  }
+  return null;
+}
+
+export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View, color: string, selected: boolean, digits: number, riskMoney?: number) {
+  ctx.save();
+  const plan = planOf(d);
+  if (plan) {
+    const s = segments(d, v);
+    if (s.length === 3) {
+      const [e, st, tg] = s, w = e.x2 - e.x1, GREEN = '#4ade80', RED = '#ff7b7b';
+      ctx.font = '600 13px Inter, Segoe UI, sans-serif';
+      ctx.globalAlpha = 0.16; ctx.fillStyle = GREEN; ctx.fillRect(e.x1, Math.min(e.y1, tg.y1), w, Math.abs(tg.y1 - e.y1));
+      ctx.fillStyle = RED; ctx.fillRect(e.x1, Math.min(e.y1, st.y1), w, Math.abs(st.y1 - e.y1)); ctx.globalAlpha = 1;
+      ctx.lineWidth = selected ? 2.5 : 1.5;
+      for (const [g, c] of [[tg, GREEN], [st, RED], [e, '#ffffff']] as const) { ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); ctx.stroke(); }
+      const tag = (text: string, y: number, above: boolean) => {
+        const tw = ctx.measureText(text).width, x = Math.max(4, Math.min(e.x1 + 4, v.w - tw - 8)), ty = above ? y - 6 : y + 16;
+        ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(x - 3, ty - 13, tw + 6, 17); ctx.fillStyle = '#ffffff'; ctx.fillText(text, x, ty);
+      };
+      const up = d.type === 'long', size = riskMoney && plan.risk > 0 ? riskMoney / plan.risk : undefined;
+      const n = (x: number) => x.toFixed(digits), big = (x: number) => x.toLocaleString('en-AU', { maximumFractionDigits: 2 });
+      tag(`Target ${n(plan.target)}   ${plan.reward >= 0 ? '+' : ''}${n(plan.reward)}   ${plan.rr.toFixed(2)}R`, tg.y1, up);
+      tag(`Stop ${n(plan.stop)}   -${n(Math.abs(plan.risk))}${riskMoney ? `   risk ${big(riskMoney)}` : ''}`, st.y1, !up);
+      tag(`${up ? 'BUY' : 'SELL'} ${n(plan.entry)}${size ? `   size ${big(size)}` : ''}${plan.valid ? '' : '   (stop or target is on the wrong side)'}`, e.y1, !up);
+      if (selected) for (const pt of d.points) { const x = v.x(pt.time), y = v.y(pt.price); if (x !== null && y !== null) { ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#000000'; ctx.lineWidth = 1; ctx.stroke(); } }
+    }
+    ctx.restore(); return;
+  }
+  ctx.strokeStyle = color; ctx.fillStyle = color;
+  ctx.lineWidth = (d.width || 1.5) + (selected ? 1 : 0);
+  ctx.font = '12px Inter, Segoe UI, sans-serif';
+  if (d.owner === 'ai') ctx.setLineDash([6, 4]);
+  const segs = segments(d, v);
+  if (d.type === 'rect' && segs.length === 4) {
+    ctx.globalAlpha = 0.13;
+    ctx.fillRect(Math.min(segs[0].x1, segs[0].x2), Math.min(segs[0].y1, segs[2].y1), Math.abs(segs[0].x2 - segs[0].x1), Math.abs(segs[2].y1 - segs[0].y1));
+    ctx.globalAlpha = 1;
+  }
+  if (d.type === 'channel' && segs.length === 2) {
+    ctx.globalAlpha = 0.08; ctx.beginPath();
+    ctx.moveTo(segs[0].x1, segs[0].y1); ctx.lineTo(segs[0].x2, segs[0].y2); ctx.lineTo(segs[1].x2, segs[1].y2); ctx.lineTo(segs[1].x1, segs[1].y1); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  for (const s of segs) { ctx.beginPath(); ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); ctx.stroke(); }
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#ffffff';
+  if (d.type === 'fib' && d.points.length === 2) {
+    segs.forEach((s, i) => {
+      const price = d.points[1].price + (d.points[0].price - d.points[1].price) * FIB_LEVELS[i];
+      ctx.fillText(`${(FIB_LEVELS[i] * 100).toFixed(1)}%  ${price.toFixed(digits)}`, s.x1 + 4, s.y1 - 3);
+    });
+  }
+  const p0x = d.type === 'hline' ? 6 : v.x(d.points[0].time), p0y = v.y(d.points[0].price);
+  if (p0x !== null && p0y !== null) {
+    if (d.type === 'text') { ctx.font = '13px Inter, Segoe UI, sans-serif'; ctx.fillStyle = color; ctx.fillText(d.text || '', p0x, p0y); }
+    const label = d.label ? `${d.owner === 'ai' ? 'AI: ' : ''}${d.label}${d.score !== undefined ? ` (${d.score})` : ''}` : d.type === 'hline' ? d.points[0].price.toFixed(digits) : '';
+    if (label && d.type !== 'text') {
+      const lx = Math.max(4, Math.min(p0x, v.w - ctx.measureText(label).width - 6)), ly = Math.max(14, p0y - 5);
+      ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(lx - 2, ly - 12, ctx.measureText(label).width + 4, 15);
+      ctx.fillStyle = '#ffffff'; ctx.fillText(label, lx, ly);
+    }
+  }
+  if (selected) {
+    ctx.fillStyle = '#ffffff';
+    for (const pt of d.points) {
+      const x = d.type === 'hline' ? v.w / 2 : v.x(pt.time), y = v.y(pt.price);
+      if (x !== null && y !== null) { ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = color; ctx.stroke(); }
+    }
+  }
+  ctx.restore();
+}
+
+export const POINTS_NEEDED: Record<Drawing['type'], number> = { hline: 1, text: 1, trend: 2, ray: 2, rect: 2, fib: 2, channel: 3, long: 1, short: 1 };

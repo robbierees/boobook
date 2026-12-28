@@ -1,0 +1,234 @@
+// Shared types used by the server, the browser app and the tests.
+
+export type Tf = '1m' | '5m' | '15m' | '1h' | '4h' | 'D' | 'W';
+export const TFS: Tf[] = ['1m', '5m', '15m', '1h', '4h', 'D', 'W'];
+
+/** One candle. `time` is the bar's start, in Unix seconds (UTC). `volume` is tick volume. */
+export interface Candle {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface SymbolInfo {
+  name: string;
+  description?: string;
+  digits: number;
+}
+
+export interface Point {
+  time: number; // Unix seconds
+  price: number;
+}
+
+/** 'long' and 'short' are trade plans: points are [entry, stop, target]. They are drawings only; nothing is sent to the broker. */
+export type DrawingType = 'hline' | 'trend' | 'ray' | 'channel' | 'rect' | 'fib' | 'text' | 'long' | 'short';
+
+export interface Drawing {
+  id: string;
+  owner: 'user' | 'ai';
+  origin?: 'ai'; // set when an AI drawing was kept by the user
+  symbol: string;
+  type: DrawingType;
+  points: Point[]; // hline:1, trend/ray/rect/fib:2, channel:3 (line a-b plus a point on the parallel), text:1
+  text?: string;
+  color?: string;
+  width?: number;
+  createdTf: Tf;
+  /** Timeframes this drawing shows on. Empty or missing = all timeframes. */
+  showOn?: Tf[];
+  // AI extras
+  label?: string;
+  reason?: string;
+  score?: number;
+  invalidation?: number;
+  direction?: 'up' | 'down';
+  measureId?: string;
+  createdAt?: number; // Unix seconds
+  replay?: boolean;
+}
+
+export interface IndicatorInstance {
+  id: string; // unique instance id
+  plugin: string; // plugin file id
+  params: Record<string, number | string | boolean>;
+  visible: boolean;
+}
+
+export interface PanelState {
+  symbol: string;
+  tf: Tf;
+}
+
+export interface Theme { primary: string; highlight: string; up: string; down: string; tint: string; accent: string }
+
+/** One add-on (a tile) in a custom workspace. `w` is its width in twelfths of the screen, `h` its height in quarters. */
+export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'news' | 'alerts' | 'ai' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher';
+export interface AddOn { id: string; type: AddOnType; w: number; h: number }
+/** The charts a workspace was showing, kept so each workspace has its own. */
+export interface ChartSet { layout: 1 | 2 | 4; panels: PanelState[]; split?: { x: number; y: number } }
+/** A custom workspace: a named screen built from add-ons. */
+export interface Desk { id: string; name: string; addons: AddOn[]; charts?: ChartSet }
+
+export interface Workspace {
+  /** Custom workspaces, the one showing now (null = the built-in Charts screen) and the Charts screen's own charts. */
+  desks?: Desk[];
+  desk?: string | null;
+  home?: ChartSet;
+  layout: 1 | 2 | 4;
+  panels: PanelState[]; // always 4 entries; the first `layout` are shown
+  linkSymbol: boolean;
+  /** Show smoothed Heikin Ashi candles instead of the real ones (display only). */
+  heikin?: boolean;
+  linkCrosshair: boolean;
+  indicators: IndicatorInstance[];
+  showAiLayer: boolean;
+  showBotTrades: boolean;
+  /** Where the dividers between charts sit, as a share of the width / height (0.5 = middle). */
+  split?: { x: number; y: number };
+  replay: { active: boolean; cursor: number } | null; // cursor = Unix seconds, data visible strictly before it
+}
+
+export interface Alert {
+  id: string;
+  symbol: string;
+  kind: 'price' | 'drawing' | 'indicator';
+  price?: number;
+  /** Indicator alerts: the rule, its timeframe, an optional number, and the last candle already checked. */
+  cond?: import('./alerts').IndicatorCond;
+  tf?: Tf;
+  value?: number;
+  lastBar?: number;
+  drawingId?: string;
+  note?: string;
+  /** Set on alerts the AI watcher made for itself. The AI can only change or remove these. */
+  owner?: 'ai';
+  active: boolean;
+  triggeredAt?: number;
+}
+
+/** A set-up the AI watcher reported. Information only: nothing is ever traded from it. */
+export interface WatchSetup { id: string; time: number; symbol: string; direction: 'long' | 'short'; tf: string; quality: number; title: string; summary: string; entry?: number; invalidation?: number; target?: number }
+
+export interface Settings {
+  feedMode: 'mock' | 'ctrader';
+  defaultSymbol: string;
+  watchlist: string[];
+  timezone: string; // display timezone
+  sessionTimezone: string; // exchange timezone for the cash session
+  sessionOpen: string; // HH:MM in sessionTimezone
+  sessionClose: string;
+  showSession: boolean;
+  staleSeconds: number; // FEED DOWN after this many seconds without a price while market is open
+  colors: { up: string; down: string; user: string; ai: string; session: string; bg: string; grid: string };
+  showGrid: boolean;
+  /** Colours of the app itself (not the candles). Text is always white. */
+  theme: Theme;
+  look: number; // bumped when the default look changes, so saved settings pick the new look up once
+  alertSound: boolean;
+  alertVolume: number; // 0..1
+  /** Phone notifications through the ntfy app. Off until the owner switches it on. The topic is a private random name made by the server. */
+  push: { enabled: boolean; topic: string; alerts: boolean; news: boolean; scanEvents: boolean };
+  /** Placing trades by hand from a buy/sell plan. Off until the owner switches it on. The AI can never place trades. */
+  trading: { enabled: boolean; maxRiskPct: number; maxOpen: number };
+  ai: {
+    model: string;
+    maxDrawingsPerChart: number;
+    dailyRun: boolean;
+    dailyRunTime: string; // HH:MM in sessionTimezone
+    dailyRunSymbol: string;
+    maxRunsPerDay: number;
+    webAccess: boolean; // may the AI search and read the public web (never during replay)
+    /** The watcher: the AI looks over the favourites by itself on a timer, sets its own alerts and reports set-ups. Off until switched on. */
+    watch: boolean;
+    watchEveryMinutes: number;
+    watchMaxPerDay: number;
+  };
+  engine: {
+    swingStrength: number; // bars each side
+    atrPeriod: number;
+    zoneTolAtr: number;
+    lineTolAtr: number;
+    minTouches: number;
+  };
+  scoring: {
+    horizonBars: number; // bars after the call that decide the outcome
+    targetR: number; // win = price moves this many R before the invalidation level is hit
+    baselineSamples: number; // random levels per call
+  };
+  tokenFile: string; // server-side only path to the bot's key file. Never sent to the browser.
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  feedMode: 'mock',
+  defaultSymbol: 'AUS200',
+  watchlist: ['AUS200', 'US500', 'JPN225', 'HK50'],
+  timezone: 'Australia/Brisbane',
+  sessionTimezone: 'Australia/Sydney',
+  sessionOpen: '10:00',
+  sessionClose: '16:00',
+  showSession: false,
+  staleSeconds: 30,
+  colors: { up: '#2962ff', down: '#ffffff', user: '#ffd54a', ai: '#4fc3f7', session: '#b388ff', bg: '#000000', grid: '#1f1f1f' },
+  showGrid: false,
+  theme: { primary: '#2962ff', highlight: '#4cc9ff', up: '#3ee08f', down: '#ff6b81', tint: '#0c1a3d', accent: '#d4ff3a' },
+  look: 4,
+  alertSound: true,
+  alertVolume: 0.6,
+  push: { enabled: false, topic: '', alerts: true, news: true, scanEvents: false },
+  trading: { enabled: false, maxRiskPct: 1, maxOpen: 3 },
+  ai: { model: 'sonnet', maxDrawingsPerChart: 6, dailyRun: false, dailyRunTime: '09:30', dailyRunSymbol: 'AUS200', maxRunsPerDay: 20, webAccess: true, watch: false, watchEveryMinutes: 60, watchMaxPerDay: 6 },
+  engine: { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2 },
+  scoring: { horizonBars: 20, targetR: 1, baselineSamples: 20 },
+  tokenFile: '', // blank = this copy's own private keys file (data/keys.env), filled in from Settings
+};
+
+export const DEFAULT_WORKSPACE: Workspace = {
+  layout: 4,
+  panels: [
+    { symbol: 'AUS200', tf: 'W' },
+    { symbol: 'AUS200', tf: 'D' },
+    { symbol: 'AUS200', tf: '1h' },
+    { symbol: 'AUS200', tf: '15m' },
+  ],
+  linkSymbol: true,
+  linkCrosshair: true,
+  indicators: [ // clean charts to start: trend lines only; the rest are one tick away under Indicators
+    { id: 'trendlines', plugin: 'trendlines', params: {}, visible: true },
+    { id: 'ema20', plugin: 'ema', params: { period: 20, color: '#ffb74d' }, visible: false },
+    { id: 'sessvwap', plugin: 'vwap', params: { color: '#f48fb1' }, visible: false },
+    { id: 'pdhl', plugin: 'prev-levels', params: { day: true, week: true }, visible: false },
+    { id: 'smc', plugin: 'smc', params: {}, visible: false },
+  ],
+  showAiLayer: true,
+  showBotTrades: true,
+  replay: null,
+};
+
+/** One of the bot's open positions or waiting orders, as cTrader reports it. Read-only. */
+export interface BotPosition {
+  id: string; kind: 'position' | 'order'; symbol: string; side: 'buy' | 'sell';
+  volume: number; price: number; stopLoss?: number; takeProfit?: number; openedAt: number; orderType?: string; label?: string;
+}
+/** One executed deal (a fill). `closing` deals carry the entry price of the position they closed. */
+export interface BotDeal { id: string; positionId: string; symbol: string; side: 'buy' | 'sell'; volume: number; price: number; time: number; closing: boolean; entryPrice?: number }
+export interface BotTrades { positions: BotPosition[]; deals: BotDeal[]; at: number; balance?: number; accountKind?: 'demo' | 'live' | 'pretend' }
+
+/** Depth of market: the broker's resting buy and sell quotes for one market. Sizes are in units. View only. */
+export interface DepthLevel { price: number; size: number }
+export interface Depth { symbol: string; bids: DepthLevel[]; asks: DepthLevel[]; bid?: number; ask?: number; at: number; note?: string }
+
+export interface FeedStatus {
+  mode: 'mock' | 'ctrader';
+  state: 'connecting' | 'live' | 'reconnecting' | 'down' | 'login-expired' | 'stopped';
+  detail?: string;
+  lastTickAt: number; // ms epoch
+  marketOpen: boolean;
+  stale: boolean;
+}
+
+/** One of the owner's own strategies or rules, written in the Playbook screen. The AI reads these before the built-in library. */
+export interface PlaybookEntry { id: string; title: string; body: string; updatedAt: number }

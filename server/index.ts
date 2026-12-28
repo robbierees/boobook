@@ -1,0 +1,311 @@
+// Web server. Listens on 127.0.0.1 ONLY and refuses requests that come from other websites.
+// On the home PC that is the whole story. For the ONLINE copy (MYCHARTS_PUBLIC_HOST etc. set), a separate
+// HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
+import { saveKeys, setupStatus } from './setup';
+import { Watch } from './watch';
+import { SETUPS, type Setup } from '../shared/engine/backtest';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { WebSocketServer, type WebSocket } from 'ws';
+import type { Candle, Tf } from '../shared/types';
+import { localDate } from '../shared/sessions';
+import { App, isTf } from './app';
+import { Agent } from './agent';
+import { ROOT, log } from './store';
+import { Auth, authConfig, FAILED_PAGE, LOGIN_PAGE, SENT_PAGE, finishPage } from './auth';
+
+const HOST = '127.0.0.1';
+const PORT = Number(process.env.MYCHARTS_PORT) || 4780;
+const DIST = path.join(ROOT, 'dist');
+const PUBLIC = authConfig(); // null on the home PC
+const auth = PUBLIC ? new Auth(PUBLIC) : null;
+const LOCAL_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+const OK_HOSTS = PUBLIC ? new Set([PUBLIC.host]) : LOCAL_HOSTS;
+const OK_ORIGINS = PUBLIC ? new Set([`https://${PUBLIC.host}`]) : new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon', '.png': 'image/png', '.woff2': 'font/woff2' };
+
+const app = new App();
+const clients = new Set<WebSocket & { subs?: Set<string>; cid?: string }>();
+const broadcast = (msg: unknown, except?: unknown) => { const s = JSON.stringify(msg); for (const c of clients) if (c !== except && c.readyState === 1) c.send(s); };
+const agent = new Agent(app, PORT, (ev) => broadcast({ t: 'agent', ev }));
+
+app.on('bar', (symbol: string, tf: Tf, bar: Candle) => {
+  const k = `${symbol}|${tf}`; const s = JSON.stringify({ t: 'bar', symbol, tf, bar });
+  for (const c of clients) if (c.readyState === 1 && c.subs?.has(k)) c.send(s);
+});
+const watch = new Watch(app, () => clients.size > 0);
+agent.journal = () => watch.journal();
+app.on('state', (key: string) => { if (key === 'settings') watch.ensureTopic(); });
+app.on('status', (status) => broadcast({ t: 'status', status }));
+app.on('state', (key: string, value: unknown, from?: unknown) => broadcast({ t: 'state', key, value: key === 'settings' ? publicSettings() : value }, from));
+app.on('reconnected', () => broadcast({ t: 'reconnected' }));
+app.on('trades', () => broadcast({ t: 'trades' }));
+
+function publicSettings() { const { tokenFile: _hidden, ...rest } = app.settings; return rest; } // the key file path stays on the server
+
+function json(res: http.ServerResponse, code: number, body: unknown) {
+  res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  res.end(JSON.stringify(body));
+}
+function readBody(req: http.IncomingMessage): Promise<any> {
+  return new Promise((resolve, reject) => {
+    let n = 0; const chunks: Buffer[] = [];
+    req.on('data', (d: Buffer) => { n += d.length; if (n > 20_000_000) { reject(new Error('too large')); req.destroy(); } else chunks.push(d); });
+    req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch (e) { reject(e); } });
+    req.on('error', reject);
+  });
+}
+
+/** True only for requests made by this app's own page (or by the local agent bridge with its one-run token). */
+function allowed(req: http.IncomingMessage): boolean {
+  // the AI's tool bridge runs on this same machine and always calls the local address with its one-run token
+  if (req.url?.startsWith('/agent-tools/')) return req.method === 'POST' && LOCAL_HOSTS.has(String(req.headers.host)) && req.headers.origin === undefined && agent.checkToken(req.headers['x-agent-token']);
+  if (!OK_HOSTS.has(String(req.headers.host))) return false; // blocks DNS-rebinding tricks and wrong addresses
+  const origin = req.headers.origin;
+  if (origin !== undefined && !OK_ORIGINS.has(String(origin))) return false; // another website is calling
+  // Opening the page itself from a link, bookmark or another app is fine (it only loads the screen, and still needs sign-in);
+  // every data request and every change must come from our own page.
+  const pageLoad = req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document' && !String(req.url).startsWith('/api/') && !String(req.url).startsWith('/ws');
+  if (!pageLoad && req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(String(req.headers['sec-fetch-site']))) return false;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    if (auth && (req.url === '/auth/start' || req.url === '/auth/key' || req.url === '/auth/finish' || req.url === '/auth/logout')) return origin !== undefined; // plain sign-in forms: must come from our own page
+    if (req.headers['x-my-charts'] !== '1') return false; // a header other websites cannot send without permission
+  }
+  return true;
+}
+
+function html(res: http.ServerResponse, code: number, body: string, headers: Record<string, string> = {}) {
+  res.writeHead(code, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'same-origin', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'", ...headers });
+  res.end(body);
+}
+function readForm(req: http.IncomingMessage): Promise<URLSearchParams> {
+  return new Promise((resolve, reject) => {
+    let n = 0; const chunks: Buffer[] = [];
+    req.on('data', (d: Buffer) => { n += d.length; if (n > 10_000) { reject(new Error('too large')); req.destroy(); } else chunks.push(d); });
+    req.on('end', () => resolve(new URLSearchParams(Buffer.concat(chunks).toString('utf8'))));
+    req.on('error', reject);
+  });
+}
+
+const OPEN_FILES = new Set(['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/favicon.ico']);
+/** Online copy only: the sign-in pages, and the gate that turns away anyone who is not signed in. Returns true when it answered. */
+async function signInGate(req: http.IncomingMessage, res: http.ServerResponse, p: string, q: URLSearchParams): Promise<boolean> {
+  if (!auth || p.startsWith('/agent-tools/')) return false;
+  if (req.method === 'GET' && OPEN_FILES.has(p)) return false; // the app's name and icon: nothing private, and the browser fetches them without the sign-in
+  if (p === '/login' && req.method === 'GET') { if (auth.signedIn(req.headers.cookie)) { res.writeHead(302, { location: '/' }); res.end(); } else html(res, 200, LOGIN_PAGE); return true; }
+  if ((p.startsWith('/k/') && req.method === 'GET') || (p === '/auth/key' && req.method === 'POST')) {
+    const ok = auth.keyOk(p.startsWith('/k/') ? p.slice(3) : (await readForm(req)).get('key') || '');
+    log(`key sign-in ${ok ? 'accepted' : 'refused'}`);
+    if (ok) { res.writeHead(303, { location: '/', 'set-cookie': auth.sessionCookie(), 'cache-control': 'no-store' }); res.end(); } else html(res, 403, FAILED_PAGE);
+    return true;
+  }
+  if (p === '/auth/start' && req.method === 'POST') { await auth.start((await readForm(req)).get('email') || ''); html(res, 200, SENT_PAGE); return true; }
+  if (p === '/auth/finish' && req.method === 'GET') { const code = q.get('oobCode') || ''; html(res, code ? 200 : 400, code ? finishPage(code) : FAILED_PAGE); return true; }
+  if (p === '/auth/finish' && req.method === 'POST') {
+    const ok = await auth.finish((await readForm(req)).get('oobCode') || '');
+    log(`sign-in ${ok ? 'accepted' : 'refused'}`);
+    if (ok) { res.writeHead(303, { location: '/', 'set-cookie': auth.sessionCookie(), 'cache-control': 'no-store' }); res.end(); } else html(res, 403, FAILED_PAGE);
+    return true;
+  }
+  if (p === '/auth/logout' && req.method === 'POST') { res.writeHead(303, { location: '/login', 'set-cookie': auth.clearCookie() }); res.end(); return true; }
+  if (auth.signedIn(req.headers.cookie)) return false;
+  if (p.startsWith('/api/')) json(res, 401, { error: 'Please sign in' }); else { res.writeHead(302, { location: '/login', 'cache-control': 'no-store' }); res.end(); }
+  return true;
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    if (!allowed(req)) { json(res, 403, { error: 'Forbidden' }); return; }
+    const url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
+    const p = url.pathname;
+    const q = url.searchParams;
+    if (await signInGate(req, res, p, q)) return;
+
+    if (p.startsWith('/agent-tools/') && req.method === 'POST') {
+      const body = await readBody(req);
+      if (p === '/agent-tools/list') { json(res, 200, { tools: agent.toolDefs() }); return; }
+      try { json(res, 200, { result: await agent.callTool(String(body.name), body.args || {}) }); }
+      catch (e) { json(res, 200, { error: (e as Error).message }); }
+      return;
+    }
+
+    if (p === '/api/boot') {
+      json(res, 200, { online: !!PUBLIC, settings: publicSettings(), workspace: app.workspace, drawings: app.drawings, alerts: app.alerts, templates: app.templates, playbook: app.playbook, aiNotes: app.aiNotes, status: app.status(), symbols: await app.feed.symbols(), runsToday: app.runsToday(), agentBusy: agent.busy() });
+      return;
+    }
+    if (p === '/api/symbols') { json(res, 200, await app.feed.symbols()); return; }
+    if (p === '/api/candles') {
+      const symbol = String(q.get('symbol')), tf = q.get('tf');
+      if (!isTf(tf)) { json(res, 400, { error: 'bad timeframe' }); return; }
+      const count = Math.max(1, Math.min(1500, Number(q.get('count')) || 500));
+      const asof = Number(q.get('asof')) || 0;
+      const to = Number(q.get('to')) || Math.floor(Date.now() / 1000) + 10 * 86400;
+      try { json(res, 200, asof ? await app.candlesAsOf(symbol, tf, Math.min(asof, to), count) : await app.candles(symbol, tf, to, count)); }
+      catch (e) { json(res, 200, { error: (e as Error).message }); }
+      return;
+    }
+    if (p === '/api/journal') { json(res, 200, watch.journal()); return; }
+    if (p === '/api/push/test' && req.method === 'POST') {
+      watch.ensureTopic();
+      const ok = await watch.push('Boobook test', 'Phone notifications are working.');
+      json(res, 200, { ok, error: ok ? '' : watch.lastPushError || 'Notifications are switched off, or too many were sent this hour.' }); return;
+    }
+    if (p === '/api/depth') { try { json(res, 200, await app.depth(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/levels') { try { json(res, 200, await app.levels(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/scan') { try { json(res, 200, await app.scan()); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/timestats') { try { json(res, 200, { stats: await app.timeStats(String(q.get('symbol'))) }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/backtest') {
+      const tf = q.get('tf');
+      if (!isTf(tf)) { json(res, 400, { error: 'bad timeframe' }); return; }
+      const setup = String(q.get('setup'));
+      if (!SETUPS.some((s) => s.id === setup)) { json(res, 400, { error: 'bad setup' }); return; }
+      const dir = q.get('direction');
+      const rule = { setup: setup as Setup, direction: (dir === 'long' || dir === 'short' ? dir : 'both') as 'both' | 'long' | 'short', withTrend: q.get('withTrend') === '1', targetR: Number(q.get('targetR')), maxBars: Number(q.get('maxBars')), stopPadAtr: Number(q.get('stopPadAtr')), cost: Number(q.get('cost')) };
+      try { json(res, 200, { result: await app.backtest(String(q.get('symbol')), tf, rule, Number(q.get('asof')) || undefined) }); }
+      catch (e) { json(res, 200, { error: (e as Error).message }); }
+      return;
+    }
+    if (p === '/api/news') {
+      try { json(res, 200, await app.news.load()); } catch (e) { json(res, 200, { error: (e as Error).message }); }
+      return;
+    }
+    if (p === '/api/outlook') {
+      const tf = q.get('tf');
+      if (!isTf(tf)) { json(res, 400, { error: 'bad timeframe' }); return; }
+      try { json(res, 200, { outlook: await app.outlook(String(q.get('symbol')), tf, Number(q.get('asof')) || undefined) }); }
+      catch (e) { json(res, 200, { error: (e as Error).message }); }
+      return;
+    }
+    if (p === '/api/measure') {
+      const tf = q.get('tf');
+      if (!isTf(tf)) { json(res, 400, { error: 'bad timeframe' }); return; }
+      try { json(res, 200, await app.measure(String(q.get('symbol')), tf, Number(q.get('asof')) || undefined)); }
+      catch (e) { json(res, 200, { error: (e as Error).message }); }
+      return;
+    }
+    if (p === '/api/scorecard') { json(res, 200, await app.scorecard()); return; }
+    if (p === '/api/trades') {
+      try { json(res, 200, await app.trades()); } catch (e) { json(res, 200, { error: (e as Error).message }); }
+      return;
+    }
+
+    if (p.startsWith('/api/state/') && req.method === 'PUT') {
+      const key = p.slice('/api/state/'.length);
+      const body = await readBody(req);
+      const from = [...clients].find((c) => c.cid && c.cid === req.headers['x-client-id']);
+      app.setState(key, body.value, from);
+      json(res, 200, { ok: true });
+      return;
+    }
+    if (p === '/api/setup' && req.method === 'GET') { json(res, 200, setupStatus(app.settings.tokenFile)); return; }
+    if (p === '/api/setup/keys' && req.method === 'POST') { // values go straight to the private keys file; nothing is echoed back or logged
+      const err = saveKeys(app.settings.tokenFile, await readBody(req));
+      json(res, 200, err ? { ok: false, error: err } : { ok: true, ...setupStatus(app.settings.tokenFile) });
+      return;
+    }
+    if (p === '/api/feed' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (body.mode !== 'mock' && body.mode !== 'ctrader') { json(res, 400, { error: 'bad mode' }); return; }
+      if (body.mode === 'ctrader' && body.confirm !== 'I understand this connects to cTrader') { json(res, 400, { error: 'confirmation required' }); return; }
+      app.useFeed(body.mode);
+      broadcast({ t: 'state', key: 'settings', value: publicSettings() });
+      broadcast({ t: 'reconnected' });
+      json(res, 200, { ok: true });
+      return;
+    }
+    if (p === '/api/order' && req.method === 'POST') { // placed by hand only; `send: true` must be given to reach the broker
+      const body = await readBody(req);
+      try { json(res, 200, await app.order(body.order || {}, body.send === true && body.confirm === 'send this order')); } catch (e) { json(res, 200, { ok: false, error: (e as Error).message }); }
+      return;
+    }
+    if (p === '/api/order/amend' && req.method === 'POST') { const body = await readBody(req); json(res, 200, await app.amendOwn(String(body.id || ''), Number(body.stopLoss), Number(body.takeProfit))); return; }
+    if (p === '/api/order/close' && req.method === 'POST') { const body = await readBody(req); json(res, 200, await app.closeOwn(String(body.id || ''))); return; }
+    if (p === '/api/agent/run' && req.method === 'POST') {
+      const body = await readBody(req);
+      json(res, 200, await agent.start({ prompt: String(body.prompt || '').slice(0, 4000), analyse: !!body.analyse, allowMore: !!body.allowMore }));
+      return;
+    }
+    if (p === '/api/setups' && req.method === 'GET') { json(res, 200, { setups: agent.listSetups(), watch: { on: !!app.settings.ai.watch, runsToday: agent.watchRunsToday(), maxPerDay: app.settings.ai.watchMaxPerDay, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
+    if (p === '/api/setups/clear' && req.method === 'POST') { agent.clearSetups(); json(res, 200, { ok: true }); return; }
+    if (p === '/api/agent/watch' && req.method === 'POST') { const r = await agent.start({ prompt: '', analyse: false, allowMore: false, watch: {} }); json(res, 200, r); return; }
+    if (p === '/api/agent/stop' && req.method === 'POST') { agent.stop(); json(res, 200, { ok: true }); return; }
+    if (p === '/api/agent/reset' && req.method === 'POST') { agent.resetChat(); json(res, 200, { ok: true }); return; }
+    if (p.startsWith('/api/')) { json(res, 404, { error: 'not found' }); return; }
+
+    // the app itself (built files)
+    let rel = decodeURIComponent(p === '/' ? '/index.html' : p);
+    let file = path.normalize(path.join(DIST, rel));
+    if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(DIST, 'index.html');
+    if (!fs.existsSync(file)) { res.writeHead(503, { 'content-type': 'text/plain' }); res.end('App not built yet. Run: npm run build'); return; }
+    res.writeHead(200, {
+      'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY',
+      'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' " + (PUBLIC ? `wss://${PUBLIC.host}` : `ws://127.0.0.1:${PORT} ws://localhost:${PORT}`),
+      ...(PUBLIC ? { 'strict-transport-security': 'max-age=31536000', 'referrer-policy': 'same-origin' } : {}),
+    });
+    fs.createReadStream(file).pipe(res);
+  } catch (e) {
+    log(`http error: ${(e as Error).message}`);
+    if (!res.headersSent) json(res, 500, { error: 'server error' });
+  }
+});
+
+const wss = new WebSocketServer({ noServer: true });
+server.on('upgrade', (req, socket, head) => {
+  if (!OK_HOSTS.has(String(req.headers.host)) || !OK_ORIGINS.has(String(req.headers.origin)) || !req.url?.startsWith('/ws') || (auth && !auth.signedIn(req.headers.cookie))) { socket.destroy(); return; }
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    const c = ws as WebSocket & { subs?: Set<string>; cid?: string };
+    c.subs = new Set();
+    c.cid = new URL(req.url!, `http://${HOST}`).searchParams.get('cid') || undefined;
+    clients.add(c);
+    c.send(JSON.stringify({ t: 'status', status: app.status() }));
+    c.on('message', (data) => {
+      let m: any; try { m = JSON.parse(String(data)); } catch { return; }
+      if (m.t === 'subs' && Array.isArray(m.list)) {
+        const next = new Set<string>();
+        for (const s of m.list.slice(0, 48)) if (typeof s.symbol === 'string' && isTf(s.tf)) next.add(`${s.symbol}|${s.tf}`);
+        for (const k of next) if (!c.subs!.has(k)) { const [sy, tf] = k.split('|'); app.feed.subscribe(sy, tf as Tf); }
+        for (const k of c.subs!) if (!next.has(k)) { const [sy, tf] = k.split('|'); app.feed.unsubscribe(sy, tf as Tf); }
+        c.subs = next;
+      }
+    });
+    c.on('close', () => { for (const k of c.subs!) { const [sy, tf] = k.split('|'); app.feed.unsubscribe(sy, tf as Tf); } clients.delete(c); });
+  });
+});
+// when the feed is swapped, re-register what each browser tab is watching
+app.on('state', (key: string) => { if (key === 'settings') return; });
+const origUse = app.useFeed.bind(app);
+app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k of c.subs || []) { const [sy, tf] = k.split('|'); app.feed.subscribe(sy, tf as Tf); } };
+
+// The watcher (off unless switched on in Settings): the AI looks over the favourites on a timer, and straight away when one of its own alerts triggers.
+agent.notify = (title, body, key) => { void watch.push(title, body, key, true); };
+let lastWatch = Date.now(), watchHandled = Math.floor(Date.now() / 1000);
+setInterval(() => {
+  const ai = app.settings.ai;
+  if (!ai.watch || agent.busy() || app.workspace.replay?.active) return;
+  const u = new Date(), dow = u.getUTCDay();
+  if (dow === 6 || (dow === 0 && u.getUTCHours() < 21)) return; // markets are shut for the weekend
+  if (agent.watchRunsToday() >= Math.max(1, ai.watchMaxPerDay)) return;
+  const hit = app.alerts.find((a) => a.owner === 'ai' && !a.active && (a.triggeredAt ?? 0) > watchHandled);
+  const due = Date.now() - lastWatch >= Math.max(15, ai.watchEveryMinutes) * 60000;
+  if (!hit && !due) return;
+  lastWatch = Date.now(); watchHandled = Math.floor(Date.now() / 1000);
+  agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: hit ? { symbol: hit.symbol, reason: `${hit.price}: ${hit.note || ''}` } : {} }).then((r) => log(`watch run${hit ? ` (alert on ${hit.symbol})` : ''}: ${r.ok ? 'started' : r.error}`));
+}, 20000).unref();
+
+// optional once-a-day run before the ASX open (off unless switched on in Settings)
+let lastDaily = '';
+setInterval(() => {
+  const ai = app.settings.ai;
+  if (!ai.dailyRun || agent.busy()) return;
+  const d = localDate(app.settings.sessionTimezone, Date.now() / 1000);
+  const day = `${d.y}-${d.m}-${d.d}`, hm = `${String(d.h).padStart(2, '0')}:${String(d.min).padStart(2, '0')}`;
+  if (d.weekday === 'Sat' || d.weekday === 'Sun' || hm !== ai.dailyRunTime || lastDaily === day || app.workspace.replay?.active) return;
+  lastDaily = day;
+  const ws = structuredClone(app.workspace);
+  for (const p of ws.panels) p.symbol = ai.dailyRunSymbol;
+  app.setState('workspace', ws);
+  agent.start({ prompt: '', analyse: true, allowMore: false, scheduled: true }).then((r) => log(`daily AI run: ${r.ok ? 'started' : r.error}`));
+}, 20000).unref();
+
+server.listen(PORT, HOST, () => log(PUBLIC ? `my-charts running for https://${PUBLIC.host} (sign-in required; listening on ${HOST}:${PORT} only)` : `my-charts running at http://${HOST}:${PORT} (this PC only)`));

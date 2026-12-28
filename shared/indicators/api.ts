@@ -1,0 +1,70 @@
+// The contract every indicator add-on file follows. To add an indicator, drop a new file in
+// ./plugins that default-exports an IndicatorPlugin. Nothing else needs to change.
+import type { Candle, Tf } from '../types';
+
+export interface ParamDef {
+  key: string;
+  label: string;
+  type: 'number' | 'color' | 'boolean' | 'select';
+  default: number | string | boolean;
+  options?: string[];
+  min?: number;
+  max?: number;
+}
+
+export interface LineOut {
+  name: string;
+  color: string;
+  pane: 'main' | 'sub';
+  points: { time: number; value: number }[];
+  dashed?: boolean;
+}
+
+/** A horizontal level drawn from `from` to `to` (Unix seconds; `to` missing = up to the latest bar). */
+export interface LevelOut {
+  price: number;
+  from: number;
+  to?: number;
+  label: string;
+  color: string;
+}
+
+/** A shaded price band from `from` to `to` (Unix seconds; `to` missing = up to the latest bar). */
+export interface BoxOut { top: number; bottom: number; from: number; to?: number; label: string; color: string; midline?: boolean; border?: boolean; dashed?: boolean; faded?: boolean }
+
+/** A straight line between two chart points; `extend` carries it on to the right edge. */
+export interface SegmentOut { from: { time: number; price: number }; to: { time: number; price: number }; extend?: boolean; color: string; label: string; /** leave out the dots at the two ends (for a line built from many short pieces) */ noDots?: boolean }
+
+export interface IndicatorOutput {
+  boxes?: BoxOut[];
+  segments?: SegmentOut[];
+  lines?: LineOut[];
+  levels?: LevelOut[];
+  guides?: number[]; // fixed guide values in the sub pane (e.g. RSI 30/70)
+}
+
+export interface SessionCfg { tz: string; open: string; close: string }
+
+export interface IndicatorCtx {
+  symbol: string;
+  tf: Tf;
+  candles: Candle[]; // chart candles, oldest first; the last one may still be forming
+  params: Record<string, number | string | boolean>;
+  /** Candles of another timeframe (only those listed in `needs`). */
+  other: (tf: Tf) => Candle[];
+  session: SessionCfg;
+}
+
+export interface IndicatorPlugin {
+  id: string;
+  name: string;
+  params: ParamDef[];
+  needs?: (params: Record<string, number | string | boolean>, tf: Tf) => Tf[];
+  compute: (ctx: IndicatorCtx) => IndicatorOutput;
+}
+
+export function defaultParams(p: IndicatorPlugin): Record<string, number | string | boolean> {
+  const o: Record<string, number | string | boolean> = {};
+  for (const d of p.params) o[d.key] = d.default;
+  return o;
+}

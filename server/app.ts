@@ -1,0 +1,358 @@
+// The app's brain on the server side: which feed is running, candles (live and "as of" a replay
+// moment), saved state, and the scorecard. No network listening here - see index.ts.
+import { KEYS_FILE } from './setup';
+import type { Depth } from '../shared/types';
+import { correlation, lastMoveAtr, recentEvents, timeStats, trendOf, type ScanEvent, type TimeStats, type Trend } from '../shared/engine/scan';
+import { mergeCandles } from '../shared/timeframes';
+import { backtest, type BacktestResult, type BacktestRule } from '../shared/engine/backtest';
+import { News } from './news';
+import { outlook, type Outlook } from '../shared/engine/outlook';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { PlaybookEntry, Alert, BotTrades, Candle, Drawing, FeedStatus, Settings, Tf, Workspace } from '../shared/types';
+import { DEFAULT_SETTINGS, DEFAULT_WORKSPACE, TFS } from '../shared/types';
+import { OWN_LABEL, isOwn, checkAmend, planOrder, type OrderCheck, type OrderRequest } from '../shared/orders';
+import { TF_SECONDS, closedOnly } from '../shared/timeframes';
+import { marketOpenAt } from '../shared/sessions';
+import { analyse, type Analysis } from '../shared/engine';
+import { baselineFor, scoreCall, winRate, type Outcome } from '../shared/scoring';
+import { atr as atrCalc } from '../shared/indicators/math';
+import { MockFeed } from './feed/mock';
+import { CTraderFeed } from './feed/ctrader';
+import type { Feed } from './feed/types';
+import { ROOT, appendLine, load, log, readLines, save } from './store';
+
+export interface AiCall {
+  id: string; runId: string; time: number; mode: 'live' | 'replay'; symbol: string; tf: Tf;
+  drawingId: string; type: string; label: string; level: number; invalidation: number;
+  direction: 'up' | 'down' | 'neutral'; score: number; atr: number; priceAtCall: number;
+}
+
+function merge<T>(base: T, over: any): T {
+  if (over === undefined || over === null) return base;
+  if (typeof base !== 'object' || base === null || Array.isArray(base)) return over as T;
+  const out: any = { ...base };
+  for (const k of Object.keys(over)) out[k] = k in (base as any) ? merge((base as any)[k], over[k]) : over[k];
+  return out;
+}
+
+export class App extends EventEmitter {
+  settings: Settings = merge(DEFAULT_SETTINGS, load<Partial<Settings>>('settings', {}));
+  workspace: Workspace = merge(DEFAULT_WORKSPACE, load<Partial<Workspace>>('workspace', {}));
+  drawings: Drawing[] = load<Drawing[]>('drawings', []);
+  alerts: Alert[] = load<Alert[]>('alerts', []);
+  templates: Record<string, unknown> = load<Record<string, unknown>>('templates', {});
+  playbook: PlaybookEntry[] = load<PlaybookEntry[]>('playbook', []);
+  aiNotes: string[] = load<string[]>('aiNotes', []); // lasting things the AI was told to remember
+  feed!: Feed;
+  private histCache = new Map<string, Candle[]>();
+  private tradesCache: { at: number; data: BotTrades } | null = null;
+
+  constructor() {
+    super();
+    // One-off: settings saved before the blue/white look (28/12/2026) move to it; later colour choices are kept.
+    if (load<Partial<Settings>>('settings', {}).look === undefined) {
+      Object.assign(this.settings.colors, { up: DEFAULT_SETTINGS.colors.up, down: DEFAULT_SETTINGS.colors.down, bg: DEFAULT_SETTINGS.colors.bg });
+      this.settings.showGrid = false; this.settings.look = DEFAULT_SETTINGS.look;
+      save('settings', this.settings);
+    }
+    // One-off (look 3): workspaces saved before fair value gaps / order blocks existed get that indicator switched on.
+    if ((load<Partial<Settings>>('settings', {}).look ?? 0) < 3) {
+      if (!this.workspace.indicators.some((i) => i.plugin === 'smc')) { this.workspace.indicators.push({ id: 'smc', plugin: 'smc', params: {}, visible: true }); save('workspace', this.workspace); }
+      this.settings.look = 3; save('settings', this.settings);
+    }
+    // One-off (look 4, 28/12/2026): clean charts. Every overlay is switched off except automatic trend lines. Nothing is
+    // deleted: each one keeps its settings and comes back with one tick under Indicators (session lines: Settings).
+    if ((load<Partial<Settings>>('settings', {}).look ?? 0) < 4) {
+      for (const i of this.workspace.indicators) i.visible = false;
+      const t = this.workspace.indicators.find((i) => i.plugin === 'trendlines');
+      if (t) t.visible = true; else this.workspace.indicators.unshift({ id: 'trendlines', plugin: 'trendlines', params: {}, visible: true });
+      save('workspace', this.workspace);
+      this.settings.showSession = false; this.settings.look = 4; save('settings', this.settings);
+    }
+    if (process.env.MYCHARTS_TOKEN_FILE) this.settings.tokenFile = process.env.MYCHARTS_TOKEN_FILE; // where the bot's key file is on this machine
+    // Safety: start on fake prices. Real prices need an explicit click - unless this is the always-on online copy
+    // (MYCHARTS_REMEMBER_FEED=1), which goes back to whatever the owner last chose so a restart does not lose real prices.
+    const remembered = process.env.MYCHARTS_REMEMBER_FEED === '1' && this.settings.feedMode === 'ctrader';
+    if (!remembered && this.settings.feedMode !== 'mock') { this.settings.feedMode = 'mock'; save('settings', this.settings); }
+    this.useFeed(remembered ? 'ctrader' : 'mock');
+    setInterval(() => this.emit('status', this.status()), 2000).unref();
+  }
+
+  useFeed(mode: 'mock' | 'ctrader') {
+    if (this.feed) { this.feed.removeAllListeners(); this.feed.stop(); }
+    this.histCache.clear(); this.tradesCache = null;
+    this.feed = mode === 'ctrader' ? new CTraderFeed(this.settings.tokenFile || KEYS_FILE) : new MockFeed();
+    this.feed.trading = !!this.settings.trading?.enabled;
+    this.feed.on('bar', (symbol: string, tf: Tf, bar: Candle) => this.emit('bar', symbol, tf, bar));
+    this.feed.on('status', () => this.emit('status', this.status()));
+    this.feed.on('reconnected', () => { this.histCache.clear(); this.tradesCache = null; this.emit('reconnected'); });
+    this.feed.on('trades-changed', () => { this.tradesCache = null; this.emit('trades'); });
+    this.settings.feedMode = mode;
+    save('settings', this.settings);
+    log(`feed: switching to ${mode}`);
+    this.feed.start().catch((e) => log(`feed start failed: ${(e as Error).message}`));
+  }
+
+  // ---- orders placed by hand from a buy/sell plan (never by the AI: the agent has no tool for this)
+  private ordersToday(): number {
+    const day = new Date().toLocaleDateString('en-CA', { timeZone: this.settings.timezone });
+    return readLines<{ time: number; sent?: boolean }>('orders.jsonl').filter((r) => r.sent && new Date(r.time * 1000).toLocaleDateString('en-CA', { timeZone: this.settings.timezone }) === day).length;
+  }
+  /** Checks an order against the live price and the limits in Settings. With send = false nothing reaches the broker. */
+  async order(req: OrderRequest, send: boolean): Promise<OrderCheck & { accountKind?: string; sent?: { status: string } }> {
+    const cfg = this.settings.trading;
+    this.feed.trading = !!cfg.enabled;
+    if (!cfg.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
+    if (this.workspace.replay?.active) return { ok: false, error: 'Orders cannot be placed during replay.' };
+    if (this.ordersToday() >= 20) return { ok: false, error: 'Twenty orders have already been sent from Boobook today. That is the daily limit.' };
+    const clean: OrderRequest = { symbol: String(req.symbol), side: req.side, volume: Number(req.volume), entry: Number(req.entry), stopLoss: Number(req.stopLoss), takeProfit: Number(req.takeProfit) };
+    this.tradesCache = null;
+    const [quote, rules, trades] = [await this.feed.quote(clean.symbol), await this.feed.volumeRules(clean.symbol), await this.trades()];
+    const plan = planOrder(clean, quote, { cfg, rules, balance: trades.balance, openCount: trades.positions.filter((p) => isOwn(p.label)).length });
+    if (!plan.ok || !send) return { ...plan, accountKind: trades.accountKind };
+    try {
+      const sent = await this.feed.placeOrder(plan);
+      appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), sent: true, ...plan, result: sent, account: trades.accountKind });
+      log(`order: ${plan.side} ${plan.volume} ${plan.symbol} ${plan.type} -> ${sent.status}`);
+      this.tradesCache = null; this.emit('trades');
+      return { ...plan, accountKind: trades.accountKind, sent };
+    } catch (e) {
+      appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), sent: false, ...plan, error: (e as Error).message });
+      return { ok: false, error: (e as Error).message };
+    }
+  }
+  /** Moves the stop and target of a trade Boobook placed. Checked against the live price and the risk limit first. */
+  async amendOwn(id: string, stopLoss: number, takeProfit: number): Promise<{ ok: boolean; error?: string; status?: string }> {
+    const cfg = this.settings.trading; this.feed.trading = !!cfg.enabled;
+    if (!cfg.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
+    try {
+      this.tradesCache = null;
+      const trades = await this.trades(), x = trades.positions.find((p) => p.id === String(id));
+      if (!x) return { ok: false, error: 'That trade is no longer open.' };
+      if (!isOwn(x.label)) return { ok: false, error: 'Boobook only changes trades it placed itself. This one belongs to the bot.' };
+      const [quote, rules] = [await this.feed.quote(x.symbol), await this.feed.volumeRules(x.symbol)];
+      const c = checkAmend(x, Number(stopLoss), Number(takeProfit), quote, { cfg, digits: rules.digits, balance: trades.balance });
+      if (!c.ok) return c;
+      const r = await this.feed.amendOwn(x.id, c.stopLoss, c.takeProfit);
+      appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), amend: x.id, symbol: x.symbol, stopLoss: c.stopLoss, takeProfit: c.takeProfit });
+      log(`order: amend ${x.id} -> ${r.status}`);
+      this.tradesCache = null; this.emit('trades');
+      return { ok: true, ...r };
+    } catch (e) { return { ok: false, error: (e as Error).message }; }
+  }
+  async closeOwn(id: string): Promise<{ ok: boolean; error?: string; status?: string }> {
+    this.feed.trading = !!this.settings.trading.enabled;
+    if (!this.settings.trading.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
+    try { this.tradesCache = null; const r = await this.feed.closeOwn(String(id)); log(`order: close ${id} -> ${r.status}`); this.tradesCache = null; this.emit('trades'); return { ok: true, ...r }; }
+    catch (e) { return { ok: false, error: (e as Error).message }; }
+  }
+
+  /** The bot's positions, orders and recent fills (read-only). Asked for at most once every 10 seconds. */
+  async trades(): Promise<BotTrades> {
+    if (this.tradesCache && Date.now() - this.tradesCache.at < 10000) return this.tradesCache.data;
+    const data = await this.feed.trades();
+    this.tradesCache = { at: Date.now(), data };
+    return data;
+  }
+
+  status(): FeedStatus {
+    const s = this.feed.status();
+    const open = marketOpenAt(Date.now() / 1000);
+    s.marketOpen = open;
+    s.stale = open && (s.state === 'live' || s.state === 'reconnecting' || s.state === 'down') && Date.now() - s.lastTickAt > this.settings.staleSeconds * 1000;
+    return s;
+  }
+
+  /** Indicator add-on ids = file names in shared/indicators/plugins. */
+  pluginIds(): string[] {
+    try { return fs.readdirSync(path.join(ROOT, 'shared/indicators/plugins')).filter((f) => f.endsWith('.ts')).map((f) => f.replace(/\.ts$/, '')); } catch { return []; }
+  }
+
+  async candles(symbol: string, tf: Tf, to: number, count: number): Promise<Candle[]> {
+    const now = Date.now() / 1000;
+    const immutable = to + TF_SECONDS[tf] < now; // entirely in the past: safe to cache
+    const key = `${symbol}|${tf}|${to}|${count}`;
+    if (immutable) { const hit = this.histCache.get(key); if (hit) return hit; }
+    const bars = await this.feed.history(symbol, tf, to, count);
+    if (immutable) { if (this.histCache.size > 400) this.histCache.clear(); this.histCache.set(key, bars); }
+    return bars;
+  }
+
+  /**
+   * Candles exactly as they looked at `cursor` (Unix seconds): only candles that had closed, plus
+   * the candle that was forming then, rebuilt ONLY from 5-minute candles that had closed by `cursor`.
+   * Nothing after the cursor can leak in.
+   */
+  async candlesAsOf(symbol: string, tf: Tf, cursor: number, count: number): Promise<Candle[]> {
+    const dur = TF_SECONDS[tf];
+    const raw = await this.candles(symbol, tf, cursor, count + 1);
+    const closed = raw.filter((c) => c.time + dur <= cursor);
+    const forming = raw.find((c) => c.time < cursor && c.time + dur > cursor);
+    if (forming && tf !== '5m') {
+      const five = (await this.candles(symbol, '5m', cursor, Math.ceil(dur / 300) + 2)).filter((c) => c.time >= forming.time && c.time + 300 <= cursor);
+      if (five.length) {
+        closed.push({
+          time: forming.time, open: five[0].open, high: Math.max(...five.map((c) => c.high)), low: Math.min(...five.map((c) => c.low)),
+          close: five[five.length - 1].close, volume: five.reduce((a, c) => a + c.volume, 0),
+        });
+      }
+    }
+    return closed.slice(-count);
+  }
+
+  /** Closed candles for the measuring engine, respecting replay. */
+  async closedCandles(symbol: string, tf: Tf, count: number, asOf?: number): Promise<Candle[]> {
+    const now = asOf ?? Date.now() / 1000;
+    const bars = asOf ? await this.candlesAsOf(symbol, tf, asOf, count + 1) : await this.candles(symbol, tf, Math.ceil(now) + TF_SECONDS[tf], count + 1);
+    return closedOnly(bars, tf, now).slice(-count);
+  }
+
+  readonly news = new News();
+
+  private scanCache: { at: number; key: string; data: ScanData } | null = null;
+  private scanBusy: Promise<ScanData> | null = null;
+  /** Every favourite at a glance: trend on five timeframes, what just happened, and how the markets move together. Kept for 5 minutes. */
+  scan(): Promise<ScanData> {
+    const key = `${this.settings.feedMode}|${this.settings.watchlist.join(',')}`;
+    if (this.scanCache && this.scanCache.key === key && Date.now() / 1000 - this.scanCache.at < 300) return Promise.resolve(this.scanCache.data);
+    if (!this.scanBusy) this.scanBusy = this.buildScan(key).finally(() => { this.scanBusy = null; });
+    return this.scanBusy;
+  }
+  private async buildScan(key: string): Promise<ScanData> {
+    const symbols = this.settings.watchlist.slice(0, 12), TFS5: Tf[] = ['W', 'D', '4h', '1h', '15m'];
+    const rows: ScanRow[] = [], daily = new Map<string, Candle[]>(), problems: string[] = [];
+    for (const symbol of symbols) {
+      try {
+        const trends = {} as Record<Tf, Trend>; let events: ScanEvent[] = [];
+        for (const tf of TFS5) {
+          const c = await this.closedCandles(symbol, tf, tf === '15m' || tf === '1h' ? 300 : 120);
+          trends[tf] = trendOf(c);
+          if (tf === 'D') daily.set(symbol, c);
+          if (tf === '15m' || tf === '1h') events = events.concat(recentEvents(c, tf));
+        }
+        const up = TFS5.filter((t) => trends[t] === 'up').length, down = TFS5.filter((t) => trends[t] === 'down').length;
+        rows.push({ symbol, trends, agree: up >= down ? up : down, agreeDirection: up === down ? 'flat' : up > down ? 'up' : 'down', events: events.sort((a, b) => b.time - a.time).slice(0, 8), todayMoveAtr: lastMoveAtr(daily.get(symbol) || []) });
+      } catch (e) { problems.push(`${symbol}: ${(e as Error).message}`); }
+    }
+    const names = rows.map((r) => r.symbol);
+    const corr = names.map((a) => names.map((b) => (a === b ? 1 : correlation(daily.get(a) || [], daily.get(b) || []))));
+    const data: ScanData = { at: Math.floor(Date.now() / 1000), rows, corr: { symbols: names, matrix: corr }, problems };
+    if (rows.length) this.scanCache = { at: data.at, key, data };
+    return data;
+  }
+  /** Depth of market for one market (view only). */
+  depth(symbol: string): Promise<Depth> { return this.feed.depth(symbol); }
+  /** The levels traders watch: today, yesterday, this week, last week, and how much of an average day has been used. */
+  async levels(symbol: string): Promise<KeyLevels> {
+    const now = Date.now() / 1000;
+    const d = await this.candles(symbol, 'D', Math.ceil(now) + 86400, 40), w = await this.candles(symbol, 'W', Math.ceil(now) + 7 * 86400, 4);
+    if (d.length < 16) throw new Error('Not enough history');
+    const a = atrCalc(d.slice(0, -1), 14), A = a[a.length - 1], today = d[d.length - 1], prev = d[d.length - 2], price = today.close;
+    const rows: KeyLevels['levels'] = [
+      { name: "Today's high", price: today.high }, { name: "Today's open", price: today.open }, { name: "Today's low", price: today.low },
+      { name: "Yesterday's high", price: prev.high }, { name: "Yesterday's close", price: prev.close }, { name: "Yesterday's low", price: prev.low },
+    ];
+    if (w.length >= 2) rows.push({ name: "This week's high", price: w[w.length - 1].high }, { name: "This week's low", price: w[w.length - 1].low }, { name: "Last week's high", price: w[w.length - 2].high }, { name: "Last week's low", price: w[w.length - 2].low });
+    return { symbol, price, atrDaily: A, rangeToday: today.high - today.low, usedPct: A > 0 ? Math.round(((today.high - today.low) / A) * 100) : 0, levels: rows.map((r) => ({ ...r, away: r.price - price, awayAtr: A > 0 ? (r.price - price) / A : 0 })).sort((x, y) => y.price - x.price) };
+  }
+
+  /** When this market moves: by hour, by weekday, and what the first hour of the cash session tends to lead to. */
+  async timeStats(symbol: string): Promise<TimeStats | null> {
+    const s = this.settings;
+    return timeStats(await this.deepCandles(symbol, '1h', 3000), await this.closedCandles(symbol, 'D', 400), s.timezone, { tz: s.sessionTimezone, open: s.sessionOpen, close: s.sessionClose });
+  }
+
+  /** A long run of closed candles, fetched in pages (the broker gives at most 1000 at a time). */
+  async deepCandles(symbol: string, tf: Tf, want: number, asOf?: number): Promise<Candle[]> {
+    let all = await this.closedCandles(symbol, tf, 1000, asOf);
+    for (let page = 0; page < 8 && all.length && all.length < want; page++) {
+      const older = await this.candles(symbol, tf, all[0].time, 1000);
+      if (!older.length || older[0].time >= all[0].time) break;
+      all = mergeCandles(older, all);
+    }
+    return all.slice(-want);
+  }
+  /** Test a rule on past candles (see shared/engine/backtest). */
+  async backtest(symbol: string, tf: Tf, rule: Partial<BacktestRule>, asOf?: number): Promise<BacktestResult | null> {
+    return backtest(await this.deepCandles(symbol, tf, tf === 'W' ? 1000 : tf === 'D' ? 2000 : 5000, asOf), tf, rule);
+  }
+
+  /** What price did after similar past moments (see shared/engine/outlook). Closed candles only, as of `asOf` in replay. */
+  async outlook(symbol: string, tf: Tf, asOf?: number): Promise<Outlook | null> {
+    return outlook(await this.closedCandles(symbol, tf, tf === 'D' || tf === 'W' ? 400 : 1500, asOf), tf);
+  }
+
+  async measure(symbol: string, tf: Tf, asOf?: number): Promise<Analysis> {
+    return analyse(await this.closedCandles(symbol, tf, 300, asOf), tf, this.settings.engine);
+  }
+
+  setState(key: string, value: unknown, from?: unknown) {
+    // refuse anything of the wrong shape, so a bad save can never wipe what is in memory
+    const isObj = !!value && typeof value === 'object' && !Array.isArray(value);
+    if ((key === 'drawings' || key === 'alerts' || key === 'playbook' || key === 'aiNotes') ? !Array.isArray(value) : !isObj) throw new Error(`bad value for ${key}`);
+    if (key === 'settings') {
+      const next = merge(DEFAULT_SETTINGS, value) as Settings;
+      next.feedMode = this.settings.feedMode; // feed mode only changes through useFeed()
+      this.settings = next;
+      save('settings', next);
+    } else if (key === 'workspace') { this.workspace = merge(DEFAULT_WORKSPACE, value) as Workspace; save('workspace', this.workspace); }
+    else if (key === 'drawings') { this.drawings = value as Drawing[]; save('drawings', this.drawings); }
+    else if (key === 'alerts') { this.alerts = value as Alert[]; save('alerts', this.alerts); }
+    else if (key === 'templates') { this.templates = value as Record<string, unknown>; save('templates', this.templates); }
+    else if (key === 'playbook') {
+      this.playbook = (value as any[]).slice(0, 100).filter((x) => x && typeof x.title === 'string' && typeof x.body === 'string')
+        .map((x) => ({ id: String(x.id || Date.now()), title: x.title.slice(0, 120), body: x.body.slice(0, 8000), updatedAt: Number(x.updatedAt) || Math.floor(Date.now() / 1000) }));
+      save('playbook', this.playbook);
+    } else if (key === 'aiNotes') { this.aiNotes = (value as unknown[]).filter((x) => typeof x === 'string').map((x) => (x as string).slice(0, 300)).slice(-40); save('aiNotes', this.aiNotes); }
+    else throw new Error('unknown state key');
+    this.emit('state', key, (this as any)[key], from);
+  }
+
+  // ---- AI call log and scorecard
+  logCall(c: AiCall) { appendLine('ai-calls.jsonl', c); }
+  calls(): AiCall[] { return readLines<AiCall>('ai-calls.jsonl'); }
+
+  runsToday(): number {
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: this.settings.timezone });
+    return readLines<{ time: number }>('ai-runs.jsonl').filter((r) => new Date(r.time * 1000).toLocaleDateString('en-CA', { timeZone: this.settings.timezone }) === today).length;
+  }
+
+  async scorecard() {
+    const { horizonBars, targetR, baselineSamples } = this.settings.scoring;
+    const now = Date.now() / 1000;
+    const blank = (): Record<Outcome, number> => ({ win: 0, loss: 0, neither: 0, untested: 0, pending: 0, unscored: 0 });
+    const groups = { live: { ai: blank(), base: blank(), calls: 0 }, replay: { ai: blank(), base: blank(), calls: 0 } };
+    const rows: (AiCall & { outcome: Outcome | 'no-data' })[] = [];
+    for (const c of this.calls().slice(-500)) {
+      const dur = TF_SECONDS[c.tf];
+      let outcome: Outcome | 'no-data' = 'no-data';
+      try {
+        const to = Math.min(now + dur, c.time + horizonBars * dur * 4 + 4 * 86400);
+        const after = closedOnly(await this.candles(c.symbol, c.tf, Math.ceil(to), horizonBars * 6), c.tf, now).filter((b) => b.time >= c.time);
+        outcome = scoreCall(c.level, c.invalidation, c.direction, after, horizonBars, targetR);
+        const g = groups[c.mode];
+        g.calls++; g.ai[outcome]++;
+        if (outcome !== 'unscored' && outcome !== 'pending') {
+          const b = baselineFor(c.id, c.priceAtCall, c.atr, Math.abs(c.level - c.invalidation), after, horizonBars, targetR, baselineSamples);
+          for (const k of Object.keys(b) as Outcome[]) g.base[k] += b[k];
+        }
+      } catch { /* feed not available for this symbol right now */ }
+      rows.push({ ...c, outcome });
+    }
+    const sum = (g: typeof groups.live) => ({ calls: g.calls, ai: { ...g.ai, ...winRate(g.ai) }, baseline: { ...g.base, ...winRate(g.base) } });
+    return { rules: { horizonBars, targetR, baselineSamples }, live: sum(groups.live), replay: sum(groups.replay), rows: rows.reverse() };
+  }
+}
+
+export function atrOf(candles: Candle[], period: number): number {
+  const a = atrCalc(candles, period);
+  return a[a.length - 1];
+}
+
+export const isTf = (x: unknown): x is Tf => typeof x === 'string' && (TFS as string[]).includes(x);
+
+export interface ScanRow { symbol: string; trends: Record<Tf, Trend>; agree: number; agreeDirection: Trend; events: ScanEvent[]; todayMoveAtr: number | null }
+export interface ScanData { at: number; rows: ScanRow[]; corr: { symbols: string[]; matrix: (number | null)[][] }; problems: string[] }
+export interface KeyLevels { symbol: string; price: number; atrDaily: number; rangeToday: number; usedPct: number; levels: { name: string; price: number; away?: number; awayAtr?: number }[] }

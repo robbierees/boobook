@@ -1,0 +1,467 @@
+// cTrader live feed over the official JSON WebSocket (port 5036). VIEW ONLY.
+// - Every outgoing message goes through guardOutgoing() (see allowlist.ts). There is no order code.
+// - Uses its own connection, separate from the bot's.
+// - Reads the bot's current token from disk on every connect. It NEVER refreshes the token and
+//   NEVER runs the authorisation flow. If the token is rejected it re-reads the file once, and if
+//   that is rejected too it shows LOGIN EXPIRED and stops.
+// - Heartbeat every 8 seconds (the rule is at least every 10).
+// - At most 2 history requests and 10 other requests per second (stricter than cTrader's own 5 / 50).
+import { EventEmitter } from 'node:events';
+import WebSocket from 'ws';
+import { OWN_LABEL, isOwn, type OrderPlan, type VolumeRules } from '../../shared/orders';
+import type { BotDeal, BotPosition, BotTrades, Candle, FeedStatus, SymbolInfo, Tf, Depth } from '../../shared/types';
+import { TF_SECONDS } from '../../shared/timeframes';
+import { marketOpenAt } from '../../shared/sessions';
+import type { Feed } from './types';
+import { guardOutgoing, HANDLED_INCOMING, HISTORY_TYPES, RateLimiter, type OutMsg, BlockedMessageError } from './allowlist';
+import { readCreds, type Creds } from './token';
+
+const HOSTS = { demo: 'demo.ctraderapi.com', live: 'live.ctraderapi.com' } as const;
+const JSON_PORT = 5036;
+const HEARTBEAT_MS = 8000;
+// ProtoOATrendbarPeriod numbers from the official reference
+const PERIOD: Record<Tf, number> = { '1m': 1, '5m': 5, '15m': 7, '1h': 9, '4h': 10, D: 12, W: 13 };
+const PERIOD_TF: Record<number, Tf> = { 1: '1m', 5: '5m', 7: '15m', 9: '1h', 10: '4h', 12: 'D', 13: 'W' };
+const PRICE_SCALE = 100000; // prices arrive in 1/100000 of a unit
+const TOKEN_ERRORS = new Set(['CH_ACCESS_TOKEN_INVALID', 'OA_AUTH_TOKEN_EXPIRED']);
+// first guess at how far back one history request may reach; halved automatically if the server objects
+const WINDOW: Record<Tf, number> = { '1m': 2 * 86400, '5m': 7 * 86400, '15m': 21 * 86400, '1h': 60 * 86400, '4h': 240 * 86400, D: 2 * 365 * 86400, W: 5 * 365 * 86400 };
+
+interface Pending { resolve: (p: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
+type SocketLike = { send(data: string): void; close(): void; readyState: number; on(ev: string, cb: (...a: any[]) => void): void };
+
+export class CTraderFeed extends EventEmitter implements Feed {
+  mode = 'ctrader' as const;
+  private ws: SocketLike | null = null;
+  private state: FeedStatus['state'] = 'stopped';
+  private detail = '';
+  private lastTick = 0;
+  private seq = 0;
+  private pending = new Map<string, Pending>();
+  private hb: NodeJS.Timeout | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
+  private retries = 0;
+  private stopped = true;
+  private rereadDone = false;
+  private accountId = 0;
+  private symbolsByName = new Map<string, { id: number; info: SymbolInfo }>();
+  private symbolsById = new Map<number, string>();
+  private digitsLoaded = new Set<number>();
+  private subs = new Map<string, number>(); // "symbol|tf" -> count
+  private spotSubs = new Set<number>();
+  private bids = new Map<number, number>();
+  private asks = new Map<number, number>();
+  // depth of market: one market at a time, dropped again when nobody has looked for 30 seconds
+  private depthId: number | null = null;
+  private depthBook = new Map<string, { price: number; size: number; side: 'bid' | 'ask' }>();
+  private depthSeen = 0;
+  private depthTimer: ReturnType<typeof setInterval> | null = null;
+  private limitHistory = new RateLimiter(2);
+  private limitOther = new RateLimiter(10);
+  private everConnected = false;
+
+  constructor(private tokenFile: string, private makeSocket: (url: string) => SocketLike = (url) => new WebSocket(url) as unknown as SocketLike) { super(); }
+
+  status(): FeedStatus {
+    return { mode: 'ctrader', state: this.state, detail: this.detail, lastTickAt: this.lastTick, marketOpen: marketOpenAt(Date.now() / 1000), stale: false };
+  }
+  private setState(s: FeedStatus['state'], detail = '') { this.state = s; this.detail = detail; this.emit('status'); }
+
+  async start() { this.stopped = false; this.rereadDone = false; this.retries = 0; await this.connect(); }
+
+  stop() {
+    this.stopped = true;
+    if (this.hb) clearInterval(this.hb);
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.hb = null; this.retryTimer = null;
+    try { this.ws?.close(); } catch { /* ignore */ }
+    this.ws = null;
+    this.failAll(new Error('stopped'));
+    this.setState('stopped');
+  }
+
+  /** The ONLY place anything is written to the cTrader socket. */
+  private rawSend(msg: OutMsg) {
+    const text = guardOutgoing(msg, this.trading); // throws BlockedMessageError for anything not on the allow list
+    if (!this.ws || this.ws.readyState !== 1) throw new Error('not connected');
+    this.ws.send(text);
+  }
+
+  private async request(payloadType: number, payload: Record<string, unknown>, timeoutMs = 20000): Promise<any> {
+    guardOutgoing({ payloadType, payload }, this.trading); // refuse early, before waiting in the queue
+    await (HISTORY_TYPES.has(payloadType) ? this.limitHistory : this.limitOther).wait();
+    const id = `m${++this.seq}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('timeout')); }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      try { this.rawSend({ clientMsgId: id, payloadType, payload }); } catch (e) { clearTimeout(timer); this.pending.delete(id); reject(e as Error); }
+    });
+  }
+
+  private failAll(e: Error) {
+    for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(e); }
+    this.pending.clear();
+  }
+
+  private async connect(): Promise<void> {
+    if (this.stopped) return;
+    let creds: Creds;
+    try { creds = readCreds(this.tokenFile); } // fresh read on every connect
+    catch (e) { this.setState('login-expired', (e as Error).message === 'KEY_FILE_NOT_READABLE' ? "No broker details yet. Add them in Settings, Connections" : "The broker details are incomplete. Check Settings, Connections"); return; }
+    this.setState(this.everConnected ? 'reconnecting' : 'connecting', `cTrader ${creds.env}`);
+    const ws = this.makeSocket(`wss://${HOSTS[creds.env]}:${JSON_PORT}`);
+    this.ws = ws;
+    ws.on('open', () => { this.login(creds).catch((e) => this.onLoginError(e as Error)); });
+    ws.on('message', (data: unknown) => this.onMessage(String(data)));
+    ws.on('error', () => { /* the close event follows */ });
+    ws.on('close', () => { if (this.ws === ws) this.onClose(); });
+  }
+
+  private async login(creds: Creds) {
+    await this.request(2100, { clientId: creds.clientId, clientSecret: creds.clientSecret });
+    this.hb = setInterval(() => { try { this.rawSend({ payloadType: 51, payload: {} }); } catch { /* socket gone; close handler deals with it */ } }, HEARTBEAT_MS);
+    const list = await this.request(2149, { accessToken: creds.accessToken });
+    const accounts: any[] = list.ctidTraderAccount || [];
+    const acct = accounts.find((a) => String(a.traderLogin) === creds.accountLogin) || accounts.find((a) => String(a.ctidTraderAccountId) === creds.accountLogin);
+    if (!acct) throw new Error('ACCOUNT_NOT_FOUND');
+    this.accountId = Number(acct.ctidTraderAccountId);
+    await this.request(2102, { ctidTraderAccountId: this.accountId, accessToken: creds.accessToken });
+    const sy = await this.request(2114, { ctidTraderAccountId: this.accountId, includeArchivedSymbols: false });
+    this.symbolsByName.clear(); this.symbolsById.clear();
+    for (const s of sy.symbol || []) {
+      if (s.enabled === false || !s.symbolName) continue;
+      const old = this.symbolsByName.get(s.symbolName);
+      this.symbolsByName.set(s.symbolName, { id: Number(s.symbolId), info: { name: s.symbolName, description: s.description, digits: old?.info.digits ?? 2 } });
+      this.symbolsById.set(Number(s.symbolId), s.symbolName);
+    }
+    const wasReconnect = this.everConnected;
+    this.everConnected = true; this.retries = 0; this.rereadDone = false;
+    this.lastTick = Date.now();
+    this.envKind = creds.env;
+    this.setState('live', `cTrader ${creds.env}`);
+    // restore live subscriptions
+    this.spotSubs.clear();
+    for (const k of this.subs.keys()) { const [symbol, tf] = k.split('|') as [string, Tf]; this.liveSubscribe(symbol, tf).catch(() => undefined); }
+    if (wasReconnect) this.emit('reconnected'); // the app refills any candles missed while away
+  }
+
+  private onLoginError(e: Error) {
+    const code = (e as any).code || e.message;
+    if (TOKEN_ERRORS.has(code)) return this.tokenRejected();
+    this.detail = `Login failed: ${String(code).slice(0, 60)}`;
+    try { this.ws?.close(); } catch { /* ignore */ }
+  }
+
+  /** Token refused: re-read the bot's file ONCE (the bot may have renewed it). Never renew it ourselves. */
+  private tokenRejected() {
+    if (this.hb) clearInterval(this.hb);
+    this.hb = null;
+    const ws = this.ws; this.ws = null;
+    try { ws?.close(); } catch { /* ignore */ }
+    this.failAll(new Error('token rejected'));
+    if (!this.rereadDone && !this.stopped) {
+      this.rereadDone = true;
+      setTimeout(() => { this.connect().catch(() => undefined); }, 1500);
+      return;
+    }
+    this.stopped = true;
+    this.setState('login-expired', 'cTrader refused the bot\'s current token. Not renewing it (that could break the bot).');
+  }
+
+  private onClose() {
+    this.depthId = null; this.depthBook.clear();
+    if (this.hb) clearInterval(this.hb);
+    this.hb = null; this.ws = null;
+    this.failAll(new Error('connection closed'));
+    if (this.stopped || this.state === 'login-expired') return;
+    this.retries++;
+    const wait = Math.min(30000, 1000 * 2 ** Math.min(this.retries, 5));
+    this.setState('reconnecting', this.detail || 'Connection lost');
+    this.retryTimer = setTimeout(() => { this.connect().catch(() => undefined); }, wait);
+  }
+
+  private onMessage(text: string) {
+    let m: any;
+    try { m = JSON.parse(text); } catch { return; }
+    const type = Number(m.payloadType);
+    if (!Object.prototype.hasOwnProperty.call(HANDLED_INCOMING, type)) return; // not something a viewer needs: dropped unread
+    const p = m.payload || {};
+    if (type === 50 || type === 2142) {
+      const err = Object.assign(new Error(String(p.errorCode || 'ERROR')), { code: String(p.errorCode || 'ERROR') });
+      const pend = m.clientMsgId ? this.pending.get(m.clientMsgId) : undefined;
+      if (pend) { clearTimeout(pend.timer); this.pending.delete(m.clientMsgId); pend.reject(err); }
+      else if (TOKEN_ERRORS.has(err.code)) this.tokenRejected();
+      return;
+    }
+    if (type === 2147) { this.tokenRejected(); return; } // token invalidated (e.g. the bot renewed it)
+    if (type === 2148 || type === 2164) { try { this.ws?.close(); } catch { /* ignore */ } return; }
+    if (type === 2131) { this.onSpot(p); return; }
+    if (type === 2155) { // depth of market changed (field names from the official ProtoOADepthEvent / ProtoOADepthQuote definitions)
+      if (Number(p.symbolId) !== this.depthId) return;
+      for (const id of p.deletedQuotes || []) this.depthBook.delete(String(id));
+      for (const q of p.newQuotes || []) {
+        const side = q.bid != null ? 'bid' : q.ask != null ? 'ask' : null;
+        if (side) this.depthBook.set(String(q.id), { price: Number(side === 'bid' ? q.bid : q.ask) / PRICE_SCALE, size: Number(q.size || 0) / 100, side });
+      }
+      return;
+    }
+    if (type === 2126 || type === 2132) { // the account changed, or the broker refused an order
+      if (Number(p.ctidTraderAccountId) !== this.accountId) return;
+      const pend = m.clientMsgId ? this.pending.get(m.clientMsgId) : undefined;
+      const refused = type === 2132 || p.executionType === 7 || p.executionType === 'ORDER_REJECTED' || p.executionType === 8 || p.executionType === 'ORDER_CANCEL_REJECTED';
+      if (pend) {
+        clearTimeout(pend.timer); this.pending.delete(m.clientMsgId);
+        if (refused) pend.reject(Object.assign(new Error(`The broker refused it: ${String(p.description || p.errorCode || 'no reason given').slice(0, 200)}`), { code: String(p.errorCode || 'REJECTED') }));
+        else pend.resolve(p);
+      }
+      this.emit('trades-changed');
+      return;
+    }
+    if (type === 51) return;
+    const pend = m.clientMsgId ? this.pending.get(m.clientMsgId) : undefined;
+    if (pend) { clearTimeout(pend.timer); this.pending.delete(m.clientMsgId); pend.resolve(p); }
+  }
+
+  private toCandle(tb: any, fallbackClose?: number): Candle | null {
+    if (tb.low == null || tb.utcTimestampInMinutes == null) return null;
+    const low = Number(tb.low);
+    const open = low + Number(tb.deltaOpen || 0), high = low + Number(tb.deltaHigh || 0);
+    const close = tb.deltaClose != null ? low + Number(tb.deltaClose) : fallbackClose ?? open;
+    return { time: Number(tb.utcTimestampInMinutes) * 60, open: open / PRICE_SCALE, high: high / PRICE_SCALE, low: low / PRICE_SCALE, close: close / PRICE_SCALE, volume: Number(tb.volume || 0) };
+  }
+
+  private onSpot(p: any) {
+    const id = Number(p.symbolId);
+    const name = this.symbolsById.get(id);
+    if (!name) return;
+    if (p.bid != null) this.bids.set(id, Number(p.bid));
+    if (p.ask != null) this.asks.set(id, Number(p.ask));
+    const bid = this.bids.get(id);
+    this.lastTick = Date.now();
+    if (bid != null) this.emit('tick', name, bid / PRICE_SCALE);
+    for (const tb of p.trendbar || []) {
+      const tf = PERIOD_TF[Number(tb.period)];
+      if (!tf || !this.subs.has(`${name}|${tf}`)) continue;
+      const c = this.toCandle(tb, bid);
+      if (c) this.emit('bar', name, tf, c);
+    }
+  }
+
+  async symbols(): Promise<SymbolInfo[]> { return [...this.symbolsByName.values()].map((s) => s.info).sort((a, b) => a.name.localeCompare(b.name)); }
+
+  private async ensureDigits(symbol: string) {
+    const s = this.symbolsByName.get(symbol);
+    if (!s || this.digitsLoaded.has(s.id)) return;
+    this.digitsLoaded.add(s.id);
+    try {
+      const r = await this.request(2116, { ctidTraderAccountId: this.accountId, symbolId: [s.id] });
+      const d = r.symbol?.[0]?.digits;
+      if (typeof d === 'number') s.info.digits = d;
+    } catch { this.digitsLoaded.delete(s.id); }
+  }
+
+  async history(symbol: string, tf: Tf, to: number, count: number): Promise<Candle[]> {
+    const s = this.symbolsByName.get(symbol);
+    if (!s || this.state !== 'live') throw new Error(this.state === 'login-expired' ? 'LOGIN EXPIRED' : 'Feed not connected');
+    await this.ensureDigits(symbol);
+    count = Math.min(count, 1000);
+    const toMs = Math.min(to * 1000, Date.now() + TF_SECONDS[tf] * 1000);
+    let window = Math.min(WINDOW[tf], Math.ceil(count * TF_SECONDS[tf] * 1.6));
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        const r = await this.request(2137, { ctidTraderAccountId: this.accountId, fromTimestamp: Math.max(0, toMs - window * 1000), toTimestamp: toMs, period: PERIOD[tf], symbolId: s.id, count });
+        const bars = ((r.trendbar || []) as any[]).map((tb) => this.toCandle(tb)).filter((c): c is Candle => !!c && c.time < to);
+        bars.sort((a, b) => a.time - b.time);
+        const m = 10 ** s.info.digits;
+        for (const c of bars) { c.open = Math.round(c.open * m) / m; c.high = Math.round(c.high * m) / m; c.low = Math.round(c.low * m) / m; c.close = Math.round(c.close * m) / m; }
+        return bars.slice(-count);
+      } catch (e) {
+        if ((e as any).code === 'INCORRECT_BOUNDARIES') { window = Math.floor(window / 2); continue; }
+        throw e;
+      }
+    }
+    return [];
+  }
+
+  /** READ ONLY market data: the broker's depth of market for one market. Subscribes on first use and lets go after 30 quiet seconds. */
+  async depth(symbol: string): Promise<Depth> {
+    if (this.state !== 'live') throw new Error(this.state === 'login-expired' ? 'LOGIN EXPIRED' : 'Feed not connected');
+    const s = this.symbolsByName.get(symbol);
+    if (!s) throw new Error(`Unknown symbol ${symbol}`);
+    this.depthSeen = Date.now();
+    if (this.depthId !== s.id) {
+      const old = this.depthId;
+      this.depthId = s.id; this.depthBook.clear();
+      if (old !== null) this.request(2158, { ctidTraderAccountId: this.accountId, symbolId: [old] }).catch(() => undefined);
+      if (!this.spotSubs.has(s.id)) { this.spotSubs.add(s.id); await this.request(2127, { ctidTraderAccountId: this.accountId, symbolId: [s.id] }).catch(() => undefined); }
+      await this.request(2156, { ctidTraderAccountId: this.accountId, symbolId: [s.id] }).catch((e) => { if ((e as any).code !== 'ALREADY_SUBSCRIBED') { this.depthId = null; throw e; } });
+      if (!this.depthTimer) {
+        this.depthTimer = setInterval(() => {
+          if (this.depthId === null || Date.now() - this.depthSeen < 30000) return;
+          const id = this.depthId; this.depthId = null; this.depthBook.clear();
+          if (this.state === 'live') {
+            this.request(2158, { ctidTraderAccountId: this.accountId, symbolId: [id] }).catch(() => undefined);
+            const name = this.symbolsById.get(id);
+            if (name && ![...this.subs.keys()].some((x) => x.startsWith(`${name}|`))) { this.spotSubs.delete(id); this.request(2129, { ctidTraderAccountId: this.accountId, symbolId: [id] }).catch(() => undefined); }
+          }
+        }, 10000);
+        this.depthTimer.unref?.();
+      }
+    }
+    const rows = [...this.depthBook.values()];
+    const merge = (side: 'bid' | 'ask') => {
+      const m = new Map<number, number>();
+      for (const r of rows) if (r.side === side) m.set(r.price, (m.get(r.price) || 0) + r.size);
+      return [...m].map(([price, size]) => ({ price, size })).sort((a, b) => (side === 'bid' ? b.price - a.price : a.price - b.price)).slice(0, 15);
+    };
+    const bid = this.bids.get(s.id), ask = this.asks.get(s.id);
+    return { symbol, bids: merge('bid'), asks: merge('ask'), bid: bid != null ? bid / PRICE_SCALE : undefined, ask: ask != null ? ask / PRICE_SCALE : undefined, at: Math.floor(Date.now() / 1000) };
+  }
+
+  /** READ ONLY: the bot's open positions, waiting orders and the last week's fills. Field names from the official message reference. */
+  // ---------- orders placed by hand from the chart (only while the owner has trading switched on) ----------
+  trading = false;
+  private rulesCache = new Map<number, VolumeRules>();
+
+  async quote(symbol: string): Promise<{ bid: number; ask: number }> {
+    if (this.state !== 'live') throw new Error(this.state === 'login-expired' ? 'LOGIN EXPIRED' : 'Feed not connected');
+    const s = this.symbolsByName.get(symbol); if (!s) throw new Error(`Unknown symbol ${symbol}`);
+    if (!this.spotSubs.has(s.id)) { this.spotSubs.add(s.id); await this.request(2127, { ctidTraderAccountId: this.accountId, symbolId: [s.id] }).catch(() => undefined); }
+    for (let i = 0; i < 30; i++) {
+      const b = this.bids.get(s.id), a = this.asks.get(s.id);
+      if (b != null && a != null) return { bid: b / PRICE_SCALE, ask: a / PRICE_SCALE };
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error('No live price for this market right now (it may be closed).');
+  }
+
+  async volumeRules(symbol: string): Promise<VolumeRules> {
+    const s = this.symbolsByName.get(symbol); if (!s) throw new Error(`Unknown symbol ${symbol}`);
+    const hit = this.rulesCache.get(s.id); if (hit) return hit;
+    const r = await this.request(2116, { ctidTraderAccountId: this.accountId, symbolId: [s.id] });
+    const y = r.symbol?.[0]; if (!y) throw new Error('The broker did not send the trading rules for this market.');
+    const mode = y.tradingMode;
+    if (mode !== undefined && mode !== 0 && mode !== 'ENABLED') throw new Error('The broker has trading switched off or restricted for this market.');
+    const cents = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? undefined : Number(v) / 100);
+    const rules: VolumeRules = { min: cents(y.minVolume), max: cents(y.maxVolume), step: cents(y.stepVolume), digits: typeof y.digits === 'number' ? y.digits : s.info.digits };
+    this.rulesCache.set(s.id, rules);
+    return rules;
+  }
+
+  /** Field names and units are from the official ProtoOANewOrderReq definition: volume in 0.01 of a unit; a market order takes its stop and target as distances in 1/100000 of a price. */
+  async placeOrder(plan: OrderPlan): Promise<{ status: string; positionId?: string; orderId?: string }> {
+    if (!this.trading) throw new BlockedMessageError(2106);
+    if (this.state !== 'live') throw new Error('Feed not connected');
+    const s = this.symbolsByName.get(plan.symbol); if (!s) throw new Error(`Unknown symbol ${plan.symbol}`);
+    const payload: Record<string, unknown> = {
+      ctidTraderAccountId: this.accountId, symbolId: s.id, tradeSide: plan.side === 'buy' ? 1 : 2, volume: Math.round(plan.volume * 100),
+      orderType: plan.type === 'market' ? 1 : plan.type === 'limit' ? 2 : 3, label: OWN_LABEL, comment: 'Placed by hand from Boobook',
+    };
+    if (plan.type === 'market') {
+      const rel = (a: number, b: number) => Math.round(Math.abs(a - b) * 10 ** plan.digitsHint!) * 10 ** (5 - plan.digitsHint!);
+      payload.relativeStopLoss = rel(plan.entry, plan.stopLoss); payload.relativeTakeProfit = rel(plan.entry, plan.takeProfit);
+    } else {
+      payload[plan.type === 'limit' ? 'limitPrice' : 'stopPrice'] = plan.entry; payload.stopLoss = plan.stopLoss; payload.takeProfit = plan.takeProfit;
+    }
+    const r = await this.request(2106, payload, 15000);
+    const st = String(r.executionType ?? '');
+    return { status: st === '3' || st === 'ORDER_FILLED' ? 'filled' : 'accepted', positionId: r.position?.positionId != null ? `p${r.position.positionId}` : undefined, orderId: r.order?.orderId != null ? `o${r.order.orderId}` : undefined };
+  }
+
+  /** Fields from the official ProtoOAAmendPositionSLTPReq / ProtoOAAmendOrderReq definitions. Both prices are always sent, so neither is dropped by accident. */
+  async amendOwn(id: string, stopLoss: number, takeProfit: number): Promise<{ status: string }> {
+    if (!this.trading) throw new BlockedMessageError(id.startsWith('o') ? 2109 : 2110);
+    const t = await this.trades();
+    const x = t.positions.find((p) => p.id === id);
+    if (!x) throw new Error('That trade is no longer open.');
+    if (!isOwn(x.label)) throw new Error('Boobook only changes trades it placed itself. This one belongs to the bot.');
+    const n = Number(id.slice(1)); if (!Number.isFinite(n)) throw new Error('Bad trade id');
+    if (x.kind === 'position') await this.request(2110, { ctidTraderAccountId: this.accountId, positionId: n, stopLoss, takeProfit }, 15000);
+    else {
+      if (x.orderType !== 'limit' && x.orderType !== 'stop') throw new Error('This kind of waiting order cannot be changed from Boobook.');
+      await this.request(2109, { ctidTraderAccountId: this.accountId, orderId: n, volume: Math.round(x.volume * 100), [x.orderType === 'limit' ? 'limitPrice' : 'stopPrice']: x.price, stopLoss, takeProfit }, 15000);
+    }
+    return { status: 'changed' };
+  }
+
+  async closeOwn(id: string): Promise<{ status: string }> {
+    if (!this.trading) throw new BlockedMessageError(id.startsWith('o') ? 2108 : 2111);
+    const t = await this.trades();
+    const x = t.positions.find((p) => p.id === id);
+    if (!x) throw new Error('That trade is no longer open.');
+    if (!isOwn(x.label)) throw new Error('Boobook only closes trades it placed itself. This one belongs to the bot.');
+    const n = Number(id.slice(1)); if (!Number.isFinite(n)) throw new Error('Bad trade id');
+    if (x.kind === 'order') await this.request(2108, { ctidTraderAccountId: this.accountId, orderId: n }, 15000);
+    else await this.request(2111, { ctidTraderAccountId: this.accountId, positionId: n, volume: Math.round(x.volume * 100) }, 15000);
+    return { status: x.kind === 'order' ? 'cancelled' : 'closing' };
+  }
+
+  private envKind: 'demo' | 'live' = 'demo';
+
+  async trades(): Promise<BotTrades> {
+    if (this.state !== 'live') throw new Error(this.state === 'login-expired' ? 'LOGIN EXPIRED' : 'Feed not connected');
+    const side = (v: unknown): 'buy' | 'sell' => (v === 2 || v === 'SELL' ? 'sell' : 'buy');
+    const ORDER_TYPES: Record<string, string> = { 1: 'market', 2: 'limit', 3: 'stop', 5: 'market', 6: 'stop-limit', MARKET: 'market', LIMIT: 'limit', STOP: 'stop', MARKET_RANGE: 'market', STOP_LIMIT: 'stop-limit' };
+    const num = (v: unknown) => (v == null || !Number.isFinite(Number(v)) || Number(v) === 0 ? undefined : Number(v));
+    const rec = await this.request(2124, { ctidTraderAccountId: this.accountId });
+    const positions: BotPosition[] = [];
+    for (const p of (rec.position || []) as any[]) {
+      const td = p.tradeData || {}; const symbol = this.symbolsById.get(Number(td.symbolId)); const price = num(p.price);
+      if (!symbol || price === undefined) continue;
+      positions.push({ id: `p${p.positionId}`, kind: 'position', symbol, side: side(td.tradeSide), volume: Number(td.volume || 0) / 100, price, stopLoss: num(p.stopLoss), takeProfit: num(p.takeProfit), openedAt: Math.floor(Number(td.openTimestamp || 0) / 1000), label: td.label ? String(td.label).slice(0, 40) : undefined });
+    }
+    for (const o of (rec.order || []) as any[]) {
+      const td = o.tradeData || {}; const symbol = this.symbolsById.get(Number(td.symbolId)); const type = ORDER_TYPES[String(o.orderType)];
+      const price = num(o.limitPrice) ?? num(o.stopPrice);
+      if (!symbol || price === undefined || !type || o.closingOrder) continue; // skip the stop-loss / take-profit helper orders: positions already carry those
+      positions.push({ id: `o${o.orderId}`, kind: 'order', symbol, side: side(td.tradeSide), volume: Number(td.volume || 0) / 100, price, stopLoss: num(o.stopLoss), takeProfit: num(o.takeProfit), openedAt: Math.floor(Number(td.openTimestamp || 0) / 1000), orderType: type, label: td.label ? String(td.label).slice(0, 40) : undefined });
+    }
+    const deals: BotDeal[] = [];
+    try {
+      const now = Date.now();
+      const dl = await this.request(2133, { ctidTraderAccountId: this.accountId, fromTimestamp: now - 7 * 86400 * 1000, toTimestamp: now, maxRows: 500 });
+      for (const d of (dl.deal || []) as any[]) {
+        const symbol = this.symbolsById.get(Number(d.symbolId)); const price = num(d.executionPrice);
+        if (!symbol || price === undefined || !(d.dealStatus === 2 || d.dealStatus === 'FILLED' || d.dealStatus === 3 || d.dealStatus === 'PARTIALLY_FILLED')) continue;
+        deals.push({ id: `d${d.dealId}`, positionId: `p${d.positionId}`, symbol, side: side(d.tradeSide), volume: Number(d.filledVolume || 0) / 100, price, time: Math.floor(Number(d.executionTimestamp || 0) / 1000), closing: !!d.closePositionDetail, entryPrice: num(d.closePositionDetail?.entryPrice) });
+      }
+    } catch { /* fills are a nice-to-have; positions still show */ }
+    let balance: number | undefined;
+    try { // account balance: stored as a whole number with `moneyDigits` decimal places
+      const t = (await this.request(2121, { ctidTraderAccountId: this.accountId })).trader;
+      if (t && Number.isFinite(Number(t.balance))) balance = Number(t.balance) / 10 ** (Number(t.moneyDigits) || 2);
+    } catch { /* balance is a nice-to-have; positions still show */ }
+    return { positions, deals, at: Math.floor(Date.now() / 1000), balance, accountKind: this.envKind };
+  }
+
+  private async liveSubscribe(symbol: string, tf: Tf) {
+    const s = this.symbolsByName.get(symbol);
+    if (!s || this.state !== 'live') return;
+    if (!this.spotSubs.has(s.id)) {
+      this.spotSubs.add(s.id);
+      await this.request(2127, { ctidTraderAccountId: this.accountId, symbolId: [s.id] });
+    }
+    await this.request(2135, { ctidTraderAccountId: this.accountId, period: PERIOD[tf], symbolId: s.id }).catch((e) => { if ((e as any).code !== 'ALREADY_SUBSCRIBED') throw e; });
+  }
+
+  subscribe(symbol: string, tf: Tf) {
+    const k = `${symbol}|${tf}`;
+    const n = this.subs.get(k) || 0;
+    this.subs.set(k, n + 1);
+    if (n === 0) this.liveSubscribe(symbol, tf).catch(() => undefined);
+  }
+
+  unsubscribe(symbol: string, tf: Tf) {
+    const k = `${symbol}|${tf}`;
+    const n = (this.subs.get(k) || 0) - 1;
+    if (n > 0) { this.subs.set(k, n); return; }
+    this.subs.delete(k);
+    const s = this.symbolsByName.get(symbol);
+    if (!s || this.state !== 'live') return;
+    this.request(2136, { ctidTraderAccountId: this.accountId, period: PERIOD[tf], symbolId: s.id }).catch(() => undefined);
+    if (![...this.subs.keys()].some((x) => x.startsWith(`${symbol}|`))) {
+      this.spotSubs.delete(s.id);
+      this.request(2129, { ctidTraderAccountId: this.accountId, symbolId: [s.id] }).catch(() => undefined);
+    }
+  }
+}

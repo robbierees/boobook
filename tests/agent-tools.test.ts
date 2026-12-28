@@ -1,0 +1,211 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Drawing } from '../shared/types';
+
+// The AI's chart tools, driven directly (no AI model involved), to prove the rules are enforced by code.
+let app: any, agent: any, events: any[] = [];
+const fakeRun = (over: any = {}) => ({ id: 'run-1', token: 't', child: null, allowMore: false, mode: 'live', cursor: undefined, symbol: 'AUS200', alias: new Map(), rev: new Map(), analyses: new Map(), n: 0, ...over });
+
+beforeAll(async () => {
+  process.env.MYCHARTS_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mycharts-agent-'));
+  const { App } = await import('../server/app');
+  const { Agent } = await import('../server/agent');
+  app = new App(); app.feed.stop();
+  agent = new Agent(app, 0, (e: any) => events.push(e));
+});
+
+describe('AI agent chart tools', () => {
+  it('offers chart tools only', () => {
+    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'delete_note', 'edit_drawing', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_depth', 'get_key_levels', 'get_news', 'get_outlook', 'get_scan', 'get_time_stats', 'list_alerts', 'list_knowledge', 'read_candles', 'read_drawings', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
+  });
+
+  it('refuses every tool call when no run is active, and checks the one-run token', async () => {
+    agent.run = null;
+    await expect(agent.callTool('get_context', {})).rejects.toThrow();
+    expect(agent.checkToken('anything')).toBe(false);
+    agent.run = fakeRun();
+    expect(agent.checkToken('t')).toBe(true);
+    expect(agent.checkToken('wrong')).toBe(false);
+  });
+
+  it("looks strategies up in the library, with the owner's own playbook first", async () => {
+    agent.run = fakeRun();
+    app.setState('playbook', [{ id: '7', title: 'My ASX open plan', body: 'Only after 10:15 Sydney time.' }]);
+    const list = await agent.callTool('list_knowledge', {});
+    expect(list.users_own_playbook).toEqual([{ id: 'my-7', title: 'My ASX open plan' }]);
+    expect(list.built_in.length).toBeGreaterThan(10);
+    for (const k of list.built_in) expect((await agent.callTool('read_knowledge', { id: k.id })).text.length).toBeGreaterThan(100);
+    expect((await agent.callTool('read_knowledge', { id: 'my-7' })).text).toContain('10:15');
+    await expect(agent.callTool('read_knowledge', { id: 'nope' })).rejects.toThrow();
+  });
+
+  it('remembers and forgets notes, and shows them in its context', async () => {
+    agent.run = fakeRun();
+    await agent.callTool('save_note', { text: 'Only trades AUS200 in the cash session' });
+    expect((await agent.callTool('get_context', {})).notes_you_saved_about_this_user).toEqual(['1. Only trades AUS200 in the cash session']);
+    await expect(agent.callTool('delete_note', { number: 5 })).rejects.toThrow();
+    await agent.callTool('delete_note', { number: 1 });
+    expect(app.aiNotes).toEqual([]);
+    await expect(agent.callTool('save_note', { text: '  ' })).rejects.toThrow();
+  });
+
+  it("sees the bot's trades for the chart's symbol (read-only), but not during replay", async () => {
+    agent.run = fakeRun();
+    const t = await agent.callTool('get_bot_trades', {});
+    expect(t.open.length).toBeGreaterThan(0);
+    expect(t.open[0]).toMatchObject({ kind: 'open position', side: 'buy' });
+    expect(t.fills.every((f: any) => f.what === 'entry' || f.what === 'exit')).toBe(true);
+    agent.run = fakeRun({ mode: 'replay', cursor: Math.floor(Date.now() / 1000) - 86400 });
+    expect((await agent.callTool('get_bot_trades', {})).open).toBeUndefined();
+  });
+
+  it('reads measures and draws from a measured structure, with label, reason, score and invalidation attached', async () => {
+    agent.run = fakeRun();
+    const ctx = await agent.callTool('get_context', {});
+    expect(ctx.symbol).toBe('AUS200');
+    expect(ctx.max_drawings_per_timeframe).toBe(6);
+    const m = await agent.callTool('read_measures', { timeframe: '1h' });
+    expect(m.structures.length).toBeGreaterThan(0);
+    const first = m.structures[0];
+    const r = await agent.callTool('add_drawing', { timeframe: '1h', measure_id: first.id, label: 'Test structure', reason: 'Highest score on 1h' });
+    expect(r.ok).toBe(true);
+    const d: Drawing = app.drawings.find((x: Drawing) => x.id === r.drawing_id);
+    expect(d.owner).toBe('ai');
+    expect(d.label).toBe('Test structure');
+    expect(d.reason).toBe('Highest score on 1h');
+    expect(d.score).toBe(first.score);
+    expect(d.invalidation).toBe(first.invalidation);
+    // every point of the drawing is a measured anchor (or the measured top/bottom), never a made-up price
+    const real = (await app.measure('AUS200', '1h')).measures.find((x: any) => x.id === d.measureId);
+    const okPrices = new Set([...real.anchors.map((a: any) => a.price), real.top, real.bottom, real.level]);
+    for (const p of d.points) expect(okPrices.has(p.price)).toBe(true);
+    // and the call was written to the scorecard log
+    const call = app.calls().at(-1);
+    expect(call).toMatchObject({ drawingId: d.id, symbol: 'AUS200', tf: '1h', mode: 'live', invalidation: first.invalidation });
+    expect(call.time).toBeGreaterThan(0);
+  });
+
+  it('cannot draw from invented prices or unknown ids', async () => {
+    agent.run = fakeRun();
+    await agent.callTool('read_measures', { timeframe: '1h' });
+    await expect(agent.callTool('add_drawing', { timeframe: '1h', measure_id: 'made-up', label: 'x', reason: 'y' })).rejects.toThrow(/not found/);
+    await expect(agent.callTool('add_drawing', { timeframe: '1h', price: 8500, label: 'x', reason: 'y' })).rejects.toThrow();
+    await expect(agent.callTool('add_drawing', { timeframe: '1h', anchor_ids: ['1h-A1', 'nope'], invalidation_anchor_id: '1h-A1', label: 'x', reason: 'y' })).rejects.toThrow();
+    await expect(agent.callTool('add_drawing', { timeframe: '1h', measure_id: '1h-M1' })).rejects.toThrow(/label and reason/);
+  });
+
+  it('stops at 6 drawings per chart unless the user allows more', async () => {
+    app.setState('drawings', []);
+    agent.run = fakeRun();
+    const m = await agent.callTool('read_measures', { timeframe: '15m' });
+    const ids = [...m.structures, ...m.recent_swings].map((x: any) => x.id);
+    expect(ids.length).toBeGreaterThan(7);
+    for (let i = 0; i < 6; i++) await agent.callTool('add_drawing', { timeframe: '15m', measure_id: ids[i], label: `d${i}`, reason: 'r' });
+    await expect(agent.callTool('add_drawing', { timeframe: '15m', measure_id: ids[6], label: 'seventh', reason: 'r' })).rejects.toThrow(/Limit reached/);
+    agent.run.allowMore = true;
+    expect((await agent.callTool('add_drawing', { timeframe: '15m', measure_id: ids[6], label: 'seventh', reason: 'r' })).ok).toBe(true);
+  });
+
+  it("can never change or delete the user's drawings, including ones the user chose to keep", async () => {
+    const mine: Drawing = { id: 'u-1', owner: 'user', symbol: 'AUS200', type: 'hline', points: [{ time: 1, price: 8500 }], createdTf: '15m' };
+    const kept: Drawing = { id: 'k-1', owner: 'user', origin: 'ai', symbol: 'AUS200', type: 'hline', points: [{ time: 1, price: 8400 }], createdTf: '15m' };
+    app.setState('drawings', [...app.drawings, mine, kept]);
+    agent.run = fakeRun();
+    await expect(agent.callTool('remove_drawing', { id: 'u-1' })).rejects.toThrow(/only remove your own/);
+    await expect(agent.callTool('edit_drawing', { id: 'u-1', label: 'hacked' })).rejects.toThrow(/only edit your own/);
+    await expect(agent.callTool('remove_drawing', { id: 'k-1' })).rejects.toThrow();
+    expect(app.drawings.find((d: Drawing) => d.id === 'u-1')).toEqual(mine);
+    const ai = app.drawings.find((d: Drawing) => d.owner === 'ai');
+    expect((await agent.callTool('remove_drawing', { id: ai.id })).ok).toBe(true);
+    expect(app.drawings.some((d: Drawing) => d.id === ai.id)).toBe(false);
+    const seen = await agent.callTool('read_drawings', {});
+    expect(seen.users_read_only.map((d: any) => d.id)).toContain('u-1');
+  });
+
+  it('changes symbol, timeframe, layout and indicators only through its chart tools', async () => {
+    agent.run = fakeRun();
+    const r = await agent.callTool('set_chart', { layout: 2, panel: 2, timeframe: '4h' });
+    expect(r.layout).toBe(2);
+    expect(app.workspace.panels[1].tf).toBe('4h');
+    await agent.callTool('set_chart', { symbol: 'us500' });
+    expect(app.workspace.panels.every((p: any) => p.symbol === 'US500')).toBe(true);
+    await expect(agent.callTool('set_chart', { symbol: 'NOPE' })).rejects.toThrow(/Unknown symbol/);
+    await agent.callTool('toggle_indicator', { plugin: 'rsi', on: true });
+    expect(app.workspace.indicators.some((i: any) => i.plugin === 'rsi' && i.visible)).toBe(true);
+    await expect(agent.callTool('toggle_indicator', { plugin: '../../etc' })).rejects.toThrow(/Unknown indicator/);
+    await expect(agent.callTool('run_shell', { cmd: 'dir' })).rejects.toThrow(/Unknown tool/);
+  });
+
+  it('in replay: symbol and dates are hidden, and nothing after the replay moment is visible', async () => {
+    const cursor = Date.UTC(2026, 9, 21, 3, 20) / 1000;
+    agent.run = fakeRun({ mode: 'replay', cursor });
+    const ctx = await agent.callTool('get_context', {});
+    expect(ctx.symbol).toContain('HIDDEN');
+    const candles = await agent.callTool('read_candles', { timeframe: '15m', count: 50 });
+    const m = await agent.callTool('read_measures', { timeframe: '1h' });
+    const text = JSON.stringify([ctx, candles, m]);
+    expect(text).not.toContain('AUS200');
+    expect(text).not.toMatch(/2026|\/10\/|177\d{7}/); // no year, no date, no raw timestamps
+    for (const c of candles.candles) { expect(typeof c.t).toBe('number'); expect(c.t).toBeLessThan(0); }
+    for (const s of m.structures) { expect(s.known_since).toBeLessThanOrEqual(0); for (const a of s.anchors) expect(a.t).toBeLessThan(0); }
+    await expect(agent.callTool('set_chart', { symbol: 'US500' })).rejects.toThrow(/replay/);
+    const r = await agent.callTool('add_drawing', { timeframe: '1h', measure_id: m.structures[0].id, label: 'replay call', reason: 'r' });
+    const d = app.drawings.find((x: Drawing) => x.id === r.drawing_id);
+    expect(d.replay).toBe(true);
+    for (const p of d.points) expect(p.time).toBeLessThanOrEqual(cursor + 3600);
+    expect(app.calls().at(-1)).toMatchObject({ mode: 'replay', time: cursor });
+  });
+
+  it('scorecard keeps live and replay apart and reports sample sizes with a random baseline', async () => {
+    const s = await app.scorecard();
+    expect(s.live.calls).toBeGreaterThan(0);
+    expect(s.replay.calls).toBeGreaterThan(0);
+    expect(s.live.calls + s.replay.calls).toBe(s.rows.length);
+    expect(typeof s.replay.ai.n).toBe('number');
+    expect(s.replay.baseline.n + s.replay.baseline.neither + s.replay.baseline.untested).toBeGreaterThan(0);
+    expect(s.rules).toEqual({ horizonBars: 20, targetR: 1, baselineSamples: 20 });
+  });
+});
+
+describe('AI watcher tools', () => {
+  const fakeRun = (watch: boolean) => { (agent as any).run = { id: 'w1', token: 't', child: null, allowMore: false, mode: 'live', watch, symbol: app.settings.watchlist[0], alias: new Map(), rev: new Map(), analyses: new Map(), n: 0 }; };
+  it('sets, lists and removes only its own alerts, and never the user\'s', async () => {
+    fakeRun(true);
+    app.setState('alerts', [{ id: 'u1', symbol: 'AUS200', kind: 'price', price: 8000, active: true }]);
+    const c = await app.closedCandles(app.settings.watchlist[0], '5m', 3), px = c[c.length - 1].close;
+    const made = (await agent.callTool('set_alert', { price: Math.round(px * 1.01), note: 'check for a retest' })) as any;
+    expect(made.ok).toBe(true);
+    const list = (await agent.callTool('list_alerts', {})) as any;
+    expect(list.yours).toHaveLength(1); expect(list.users_read_only).toHaveLength(1);
+    expect(app.alerts.find((a: any) => a.id === made.id)?.owner).toBe('ai');
+    await expect(agent.callTool('remove_alert', { id: 'u1' })).rejects.toThrow(/only remove your own/);
+    await expect(agent.callTool('set_alert', { price: px * 2, note: 'x' })).rejects.toThrow(/20%/);
+    await expect(agent.callTool('set_alert', { price: px, note: '' })).rejects.toThrow(/note is required/);
+    await agent.callTool('remove_alert', { id: made.id });
+    expect(app.alerts.map((a: any) => a.id)).toEqual(['u1']);
+    app.setState('alerts', []);
+  });
+  it('in a watch run it can look at favourites only and cannot change the user\'s screen', async () => {
+    fakeRun(true);
+    const before = JSON.stringify(app.workspace.panels);
+    const other = app.settings.watchlist[1];
+    expect(((await agent.callTool('watch_market', { symbol: other })) as any).looking_at).toBe(other);
+    await expect(agent.callTool('watch_market', { symbol: 'NOT-A-MARKET' })).rejects.toThrow(/favourites/);
+    await expect(agent.callTool('set_chart', { layout: 1 })).rejects.toThrow(/watch run/);
+    await expect(agent.callTool('toggle_indicator', { plugin: 'rsi', on: true })).rejects.toThrow(/watch run/);
+    expect(JSON.stringify(app.workspace.panels)).toBe(before);
+    fakeRun(false);
+    await expect(agent.callTool('watch_market', { symbol: other })).rejects.toThrow(/only works in a watch run/);
+  });
+  it('reports a set-up once, needs an invalidation level, and sends it to the phone hook', async () => {
+    fakeRun(true); agent.clearSetups();
+    const sent: string[] = []; agent.notify = (t: string) => { sent.push(t); };
+    await expect(agent.callTool('report_setup', { direction: 'long', timeframe: '1h', quality: 80, title: 'T', summary: 'S' })).rejects.toThrow(/invalidation is required/);
+    await agent.callTool('report_setup', { direction: 'long', timeframe: '1h', quality: 80, title: 'Retest of the range high', summary: 'W, D and 4h agree.', invalidation: 8000, entry: 8100 });
+    expect(agent.listSetups()).toHaveLength(1); expect(sent).toHaveLength(1);
+    await expect(agent.callTool('report_setup', { direction: 'long', timeframe: '1h', quality: 80, title: 'Again', summary: 'S', invalidation: 8000 })).rejects.toThrow(/last 4 hours/);
+    agent.clearSetups(); (agent as any).run = null;
+  });
+});

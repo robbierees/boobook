@@ -1,0 +1,17 @@
+Copy everything below the line and paste it to your AI assistant (ChatGPT, Gemini, Claude, Copilot or any other).
+
+If your assistant can open files on your computer, also point it at this Boobook folder.
+If it can only chat, attach or paste the files AGENTS.md, README.md and SERVER-GUIDE.md from this folder as well.
+
+------------------------------------------------------------
+
+I want to install a charting app called Boobook. I am not a programmer.
+
+The Boobook folder contains a file called AGENTS.md written for you. Read it fully first and follow its rules exactly. README.md and SERVER-GUIDE.md have the same steps written for me.
+
+Important:
+- Never ask me to paste passwords, keys, tokens or my sign-in link into this chat. I will type those into Boobook myself.
+- Do not place trades or switch trading on.
+- If you can run commands on my computer, do the install for me and tell me in plain words what you did. If you can only chat, guide me one step at a time and wait for me after each step.
+
+Start by asking me whether I want Boobook on this Windows PC only, or on a rented server so it works from any device.
