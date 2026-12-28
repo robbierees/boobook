@@ -33,7 +33,7 @@ const plugin: IndicatorPlugin = {
   id: 'trendlines',
   name: 'Trend lines (automatic)',
   params: [
-    { key: 'max', label: 'Lines found on each timeframe', type: 'number', default: 2, min: 1, max: 8 },
+    { key: 'max', label: 'Lines found on each timeframe', type: 'number', default: 1, min: 1, max: 8 },
     { key: 'carry', label: 'Show every higher-timeframe line on the lower charts too, so all charts match', type: 'boolean', default: true },
     { key: 'minScore', label: 'Lowest quality score to show (0-100)', type: 'number', default: 40, min: 0, max: 100 },
     { key: 'labels', label: 'Show labels', type: 'boolean', default: false },
@@ -45,7 +45,7 @@ const plugin: IndicatorPlugin = {
   compute: ({ candles, tf, params, other }) => {
     // One rule for every chart: each timeframe gives its best `n` lines, and every one of them is drawn on that
     // timeframe's chart AND on every lower chart. So a line you see on the weekly is on the daily, 4h, 1h and 15m too.
-    const minScore = Number(params.minScore) || 0, n = Math.max(1, Math.min(8, Number(params.max) || 2));
+    const minScore = Number(params.minScore) || 0, n = Math.max(1, Math.min(8, Number(params.max) || 1));
     const col = (rising: boolean) => String(rising ? params.upColor : params.downColor);
     const segments: SegmentOut[] = [];
     const higher = params.carry === false ? [] : CARRY.filter((t) => TF_SECONDS[t] >= TF_SECONDS[tf]);
