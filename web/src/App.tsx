@@ -1,3 +1,4 @@
+import { DemoUi, IS_DEMO } from './backend';
 import { planOf } from './draw';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { Dashboard } from './Dashboard';
@@ -256,6 +257,7 @@ export function App() {
   const toggle = (on: boolean, label: string, title: string, fn: () => void) => (<button role="menuitemcheckbox" aria-checked={on} title={title} onClick={fn}><span className="tick">{on ? '✓' : ''}</span>{label}</button>);
   return (
     <div className={`app${sideOpen ? '' : ' side-closed'}`}>
+      <DemoUi />
       <div className="topbar">
         <div className="tb-main">
           <span className="brand" title="Boobook"><i />Boobook</span>
@@ -275,13 +277,13 @@ export function App() {
           {toggle(ws.linkSymbol, 'All charts show the same market', 'When on, changing the market changes every chart', () => setWorkspace((w) => { w.linkSymbol = !w.linkSymbol; if (w.linkSymbol) for (const p of w.panels) p.symbol = w.panels[active].symbol; }))}
           {toggle(ws.linkCrosshair, 'Crosshair moves on all charts', 'The crosshair moves on all charts together', () => setWorkspace((w) => { w.linkCrosshair = !w.linkCrosshair; }))}
           {toggle(ws.showAiLayer, 'Show AI drawings', 'Show or hide everything the AI drew', () => setWorkspace((w) => { w.showAiLayer = !w.showAiLayer; }))}
-          {toggle(ws.showBotTrades, 'Show bot trades', "Show or hide the bot's open trades, waiting orders and recent fills (view only)", () => setWorkspace((w) => { w.showBotTrades = !w.showBotTrades; }))}
+          {!IS_DEMO && toggle(ws.showBotTrades, 'Show bot trades', "Show or hide the bot's open trades, waiting orders and recent fills (view only)", () => setWorkspace((w) => { w.showBotTrades = !w.showBotTrades; }))}
           <hr />
           <button role="menuitem" title="Remove every AI drawing on this market (ones you kept stay)" onClick={async () => { close(); if (await askConfirm(`Delete every AI drawing on ${panel.symbol}?`, 'Ones you chose to keep will stay.', 'Delete them', true)) clearAiDrawings(panel.symbol); }}><span className="tick" />Delete AI drawings…</button>
         </>)}</Menu>
         <Menu label="Tools" title="Back-test, journal, playbook and replay">{(close) => (<>
           <button role="menuitem" title="Test a trading rule on past candles of the selected chart, and compare it with random entries" onClick={() => { close(); setModal('backtest'); }}><span className="tick" />Back-test a strategy</button>
-          <button role="menuitem" title="Every bot trade, with the chart conditions when it opened and where the bot wins and loses (view only)" onClick={() => { close(); setModal('journal'); }}><span className="tick" />Bot trade journal</button>
+          {!IS_DEMO && <button role="menuitem" title="Every bot trade, with the chart conditions when it opened and where the bot wins and loses (view only)" onClick={() => { close(); setModal('journal'); }}><span className="tick" />Bot trade journal</button>}
           <button role="menuitem" title="How the AI's calls have really turned out against random levels, live and in blind tests, with a page you can share" onClick={() => { close(); setModal('record'); }}><span className="tick" />AI track record</button>
           <button role="menuitem" title="The AI's strategy library, your own strategies, and what the AI remembers about you" onClick={() => { close(); setModal('playbook'); }}><span className="tick" />Playbook</button>
           <button role="menuitem" title="Your own rules: markets, hours, risk and daily limits. Every order from the chart is checked against them" onClick={() => { close(); setModal('plan'); }}><span className="tick" />Trading plan</button>
@@ -290,7 +292,7 @@ export function App() {
         </>)}</Menu>
         <ReplayBar />
         <span className="spacer" />
-        {botTrades?.balance !== undefined && <span className="balance" title="The bot account's balance (closed trades only; open trades are not counted until they close). View only.">{botTrades.accountKind === 'pretend' ? 'Pretend balance' : botTrades.accountKind === 'live' ? 'Balance (LIVE)' : 'Balance (demo)'} <b className="mono">{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
+        {botTrades?.balance !== undefined && <span className="balance" title={IS_DEMO ? "A pretend balance, so you can try the order ticket. Nothing here is real." : "The bot account's balance (closed trades only; open trades are not counted until they close). View only."}>{botTrades.accountKind === 'pretend' ? 'Pretend balance' : botTrades.accountKind === 'live' ? 'Balance (LIVE)' : 'Balance (demo)'} <b className="mono">{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
         <span className={`feed ${status.mode} ${status.state}`} title={status.detail}><i />{status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `cTrader: ${status.state}`}</span>
         <button onClick={() => setModal('settings')}>Settings</button>
         <button className={`not-phone${sideOpen ? ' on' : ''}`} title={sideOpen ? 'Hide the side panel to give the charts more room' : 'Show the side panel'} onClick={() => setSideOpen(!sideOpen)}>{sideOpen ? 'Panel ▸' : '◂ Panel'}</button>
@@ -524,7 +526,7 @@ function OrderDialog() {
           {myPlan.checklist.map((c) => <label key={c} className="check"><input type="checkbox" checked={ticks.includes(c)} onChange={(e) => setTicks(e.target.checked ? [...ticks, c] : ticks.filter((x) => x !== c))} /> {c}</label>)}
         </>)}
         {!check && Number(size) > 0 && <div className="note">Checking with the server…</div>}
-        <div className="note">Money figures are in the market's own currency and ignore spread, slippage and fees. The stop and target go to the broker with the order. Your trade will sit on the same account as the bot's.</div>
+        <div className="note">Money figures are in the market's own currency and ignore spread, slippage and fees. {IS_DEMO ? 'This is a pretend account: nothing is sent anywhere.' : "The stop and target go to the broker with the order. Your trade will sit on the same account as the bot's."}</div>
         <div className="dialog-buttons">
           <button type="button" onClick={close}>Cancel</button>
           <button type="button" className={buy ? 'primary' : 'danger'} disabled={busy || !check?.ok || planBlocks} onClick={go} title={planBlocks ? 'Tick every line of your checklist first' : undefined}>{busy ? 'Sending…' : planBlocks ? (check?.planCheck?.enforce && check.planCheck.breaches.length ? 'Your plan blocks this' : 'Tick the checklist first') : `Send ${buy ? 'BUY' : 'SELL'} order`}</button>
@@ -584,7 +586,7 @@ function StatusBar() {
     <div className="statusbar">
       <span className={`sb-item sb-feed ${live ? 'live' : status.mode === 'mock' ? 'mock' : 'bad'}`}><i />{status.mode === 'mock' ? 'Fake prices' : live ? 'cTrader live' : `cTrader ${status.state}`}{trades?.accountKind && trades.accountKind !== 'pretend' ? ` · ${trades.accountKind}` : ''}</span>
       <span className="sb-item sb-sessions" title="Which of the world's main trading sessions are open right now">{SESSIONS.map(([name, z, a, b]) => (<span key={name} className={sessionOpen(z, a, b, now) ? 'open' : ''}><i />{name}</span>))}</span>
-      <span className="sb-item">Open trades <b className="mono">{pos.length - mine}</b> bot · <b className="mono">{mine}</b> mine</span>
+      {IS_DEMO ? <span className="sb-item">Open trades <b className="mono">{mine}</b></span> : <span className="sb-item">Open trades <b className="mono">{pos.length - mine}</b> bot · <b className="mono">{mine}</b> mine</span>}
       <span className="sb-item">Alerts <b className="mono">{alerts}</b></span>
       <span className="sb-item">AI runs <b className="mono">{runs}/{maxRuns}</b></span>
       <span className="spacer" />

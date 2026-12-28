@@ -1,0 +1,11 @@
+// The normal app talks to its own server. The public try-it copy swaps this file for demo/backend.tsx
+// (see vite.demo.config.ts), which runs the same app logic inside the browser on fake prices.
+export interface DemoBackend {
+  request(method: string, url: string, body?: unknown): Promise<unknown>;
+  connect(deliver: (m: unknown) => void): void;
+  subs(list: { symbol: string; tf: string }[]): void;
+}
+export const demo: DemoBackend | null = null;
+/** True only in the public try-it copy, where there is no bot and no real account. */
+export const IS_DEMO: boolean = false;
+export function DemoUi(): null { return null; }

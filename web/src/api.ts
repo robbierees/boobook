@@ -1,9 +1,11 @@
 import type { Candle, Tf } from '../../shared/types';
+import { demo } from './backend'; // null in the real app; the try-it copy answers everything inside the browser
 
 export const CLIENT_ID = Math.random().toString(36).slice(2);
 const HEADERS = { 'content-type': 'application/json', 'x-my-charts': '1', 'x-client-id': CLIENT_ID };
 
 export async function get<T>(url: string): Promise<T> {
+  if (demo) { const j: any = await demo.request('GET', url); if (j && j.error) throw new Error(j.error); return j as T; }
   const r = await fetch(url);
   if (r.status === 401) { location.href = '/login'; throw new Error('Please sign in'); }
   const j = await r.json();
@@ -11,6 +13,7 @@ export async function get<T>(url: string): Promise<T> {
   return j as T;
 }
 export async function send<T>(method: 'POST' | 'PUT', url: string, body: unknown): Promise<T> {
+  if (demo) return (await demo.request(method, url, body)) as T;
   const r = await fetch(url, { method, headers: HEADERS, body: JSON.stringify(body) });
   if (r.status === 401) { location.href = '/login'; throw new Error('Please sign in'); }
   return (await r.json()) as T;
@@ -34,10 +37,12 @@ export function onMessage(h: Handler): () => void { handlers.add(h); return () =
 
 export function setSubs(list: { symbol: string; tf: Tf }[]) {
   wanted = list;
+  if (demo) { demo.subs(list); return; }
   if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'subs', list }));
 }
 
 export function connect() {
+  if (demo) { demo.connect((m) => { for (const h of handlers) h(m); }); demo.subs(wanted); for (const h of handlers) h({ t: 'link', up: true }); return; }
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?cid=${CLIENT_ID}`);
   ws.onopen = () => {
     ws!.send(JSON.stringify({ t: 'subs', list: wanted }));

@@ -708,3 +708,12 @@ body { overscroll-behavior: none; }
   .toolbar-v .sep { width: auto; height: 1px; }
   .dropdown { top: 52px; }
 }
+
+/* ---- the public try-it copy only */
+.banner.demo { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px; padding: 5px 10px; font-size: 14px; font-weight: 500; color: #ffffff; background: linear-gradient(90deg, #0b1f4d, #10306e, #0b1f4d); border-bottom: 1px solid var(--blue); }
+.banner.demo button { min-height: 30px; padding: 2px 12px; font-size: 14px; }
+.demo-box .row { justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.demo-box textarea { width: 100%; resize: vertical; }
+.demo-box ul { margin: 6px 0 0 18px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.demo-err { color: #ffffff; background: #7a1020; border-radius: 6px; padding: 6px 10px; }
+@media (max-width: 700px) { .banner.demo { flex-wrap: nowrap; gap: 5px; padding: 4px 6px; font-size: 12.5px; white-space: nowrap; overflow-x: auto; justify-content: flex-start; } .banner.demo button { padding: 2px 9px; font-size: 13px; } }

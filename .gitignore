@@ -5,3 +5,5 @@ data/
 .env
 .env.*
 release/
+demo-site/public/
+demo-site/.firebase/
