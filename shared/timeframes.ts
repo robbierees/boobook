@@ -97,3 +97,15 @@ export function heikinAshi(candles: Candle[]): Candle[] {
   }
   return out;
 }
+
+/**
+ * History from the broker can stop at the last finished candle. If we already hold the candle that is forming right now
+ * (it arrives with live prices), put it on the end so charts and indicators have today's candle from the first moment.
+ * Never adds anything at or after `to`, and never anything older than what the history already ends with.
+ */
+export function withLiveBar(bars: Candle[], live: Candle | undefined, to: number, count: number): Candle[] {
+  if (!live || !bars.length || live.time >= to) return bars;
+  const last = bars[bars.length - 1];
+  if (live.time < last.time) return bars;
+  return (live.time === last.time ? [...bars.slice(0, -1), live] : [...bars, live]).slice(-count);
+}

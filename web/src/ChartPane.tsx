@@ -365,7 +365,7 @@ export function ChartPane({ index }: { index: number }) {
     const fresh = viewKey.current !== key;
     if (fresh) { viewKey.current = key; exhausted.current = false; otherRef.current.clear(); measuresRef.current = null; }
     let cancelled = false;
-    fetchCandles(panel.symbol, panel.tf, { count: 600, asof: replayActive ? cursor : undefined })
+    fetchCandles(panel.symbol, panel.tf, { count: 600, asof: replayActive ? cursor : undefined, live: true })
       .then((data) => {
         if (cancelled) return;
         setErr('');
@@ -391,11 +391,13 @@ export function ChartPane({ index }: { index: number }) {
     if (m.t !== 'bar' || m.symbol !== panel.symbol || m.tf !== panel.tf || live.current.replay?.active) return;
     const c = candlesRef.current, bar = m.bar as Candle, series = seriesRef.current;
     if (!series || !c.length || bar.time < c[c.length - 1].time) return;
-    if (bar.time === c[c.length - 1].time) c[c.length - 1] = bar; else c.push(bar);
+    const isNew = bar.time !== c[c.length - 1].time; // a candle we did not have yet: today's candle arriving, or a new one starting
+    if (isNew) c.push(bar); else c[c.length - 1] = bar;
     if (hkRef.current) { const h = heikinAshi(c); series.update({ ...h[h.length - 1], time: bar.time as UTCTimestamp }); } else series.update({ ...bar, time: bar.time as UTCTimestamp });
     setLast(bar);
     dirty.current++;
-    bumpVerSoon();
+    if (isNew) { if (verTimer.current) { window.clearTimeout(verTimer.current); verTimer.current = 0; } setVer((v) => v + 1); } // indicators catch up at once, not after the usual pause
+    else bumpVerSoon();
   }), [panel.symbol, panel.tf]);
 
   // ---- indicators

@@ -16,10 +16,11 @@ export async function send<T>(method: 'POST' | 'PUT', url: string, body: unknown
   return (await r.json()) as T;
 }
 
-export function fetchCandles(symbol: string, tf: Tf, opts: { to?: number; count?: number; asof?: number } = {}): Promise<Candle[]> {
+export function fetchCandles(symbol: string, tf: Tf, opts: { to?: number; count?: number; asof?: number; live?: boolean } = {}): Promise<Candle[]> {
   const q = new URLSearchParams({ symbol, tf, count: String(opts.count ?? 600) });
   if (opts.to) q.set('to', String(opts.to));
   if (opts.asof) q.set('asof', String(opts.asof));
+  if (opts.live && !opts.asof) q.set('live', '1'); // the main chart: include the candle forming right now
   return get<Candle[]>(`/api/candles?${q}`);
 }
 

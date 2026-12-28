@@ -3,7 +3,7 @@
 import { KEYS_FILE } from './setup';
 import type { Depth } from '../shared/types';
 import { correlation, lastMoveAtr, recentEvents, timeStats, trendOf, type ScanEvent, type TimeStats, type Trend } from '../shared/engine/scan';
-import { mergeCandles } from '../shared/timeframes';
+import { mergeCandles, withLiveBar } from '../shared/timeframes';
 import { backtest, type BacktestResult, type BacktestRule } from '../shared/engine/backtest';
 import { News } from './news';
 import { outlook, type Outlook } from '../shared/engine/outlook';
@@ -47,6 +47,9 @@ export class App extends EventEmitter {
   aiNotes: string[] = load<string[]>('aiNotes', []); // lasting things the AI was told to remember
   feed!: Feed;
   private histCache = new Map<string, Candle[]>();
+  /** The candle forming right now for each market and timeframe being watched live, and when it last changed. */
+  private liveBars = new Map<string, { bar: Candle; at: number }>();
+  private tickAt = new Map<string, number>();
   private tradesCache: { at: number; data: BotTrades } | null = null;
 
   constructor() {
@@ -85,7 +88,9 @@ export class App extends EventEmitter {
     this.histCache.clear(); this.tradesCache = null;
     this.feed = mode === 'ctrader' ? new CTraderFeed(this.settings.tokenFile || KEYS_FILE) : new MockFeed();
     this.feed.trading = !!this.settings.trading?.enabled;
-    this.feed.on('bar', (symbol: string, tf: Tf, bar: Candle) => this.emit('bar', symbol, tf, bar));
+    this.liveBars.clear(); this.tickAt.clear();
+    this.feed.on('tick', (symbol: string) => { this.tickAt.set(symbol, Date.now()); });
+    this.feed.on('bar', (symbol: string, tf: Tf, bar: Candle) => { this.liveBars.set(`${symbol}|${tf}`, { bar, at: Date.now() }); this.emit('bar', symbol, tf, bar); });
     this.feed.on('status', () => this.emit('status', this.status()));
     this.feed.on('reconnected', () => { this.histCache.clear(); this.tradesCache = null; this.emit('reconnected'); });
     this.feed.on('trades-changed', () => { this.tradesCache = null; this.emit('trades'); });
@@ -170,14 +175,33 @@ export class App extends EventEmitter {
     try { return fs.readdirSync(path.join(ROOT, 'shared/indicators/plugins')).filter((f) => f.endsWith('.ts')).map((f) => f.replace(/\.ts$/, '')); } catch { return []; }
   }
 
-  async candles(symbol: string, tf: Tf, to: number, count: number): Promise<Candle[]> {
+  /** A live candle we can trust right now for this market and timeframe, if we hold one. */
+  private freshLiveBar(symbol: string, tf: Tf): Candle | undefined {
+    const lb = this.liveBars.get(`${symbol}|${tf}`), now = Date.now();
+    return lb && now - lb.at < 120000 && lb.bar.time + TF_SECONDS[tf] * 1.5 > now / 1000 ? lb.bar : undefined;
+  }
+  /** Wait a moment for the live candle of a chart that has only just been opened. Gives up quietly: a shut market sends nothing. */
+  private awaitLiveBar(symbol: string, tf: Tf, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => { clearTimeout(timer); this.off('bar', onBar); resolve(); };
+      const onBar = (s: string, t: Tf) => { if (s === symbol && t === tf) done(); };
+      const timer = setTimeout(done, ms);
+      this.on('bar', onBar);
+    });
+  }
+
+  /** `waitLive`: for the chart on screen. If today's candle has not arrived yet, give it up to a second so it is there from the start. */
+  async candles(symbol: string, tf: Tf, to: number, count: number, waitLive = false): Promise<Candle[]> {
     const now = Date.now() / 1000;
     const immutable = to + TF_SECONDS[tf] < now; // entirely in the past: safe to cache
     const key = `${symbol}|${tf}|${to}|${count}`;
     if (immutable) { const hit = this.histCache.get(key); if (hit) return hit; }
     const bars = await this.feed.history(symbol, tf, to, count);
-    if (immutable) { if (this.histCache.size > 400) this.histCache.clear(); this.histCache.set(key, bars); }
-    return bars;
+    if (immutable) { if (this.histCache.size > 400) this.histCache.clear(); this.histCache.set(key, bars); return bars; }
+    // A request that reaches up to now: make sure the candle forming at this moment is on the end (only if it is fresh).
+    // Only wait when this market is sending prices at this moment, so a shut market never slows a chart down.
+    if (waitLive && !this.freshLiveBar(symbol, tf) && Date.now() - (this.tickAt.get(symbol) || 0) < 15000) await this.awaitLiveBar(symbol, tf, 1000);
+    return withLiveBar(bars, this.freshLiveBar(symbol, tf), to, count);
   }
 
   /**
