@@ -2,6 +2,8 @@
 
 Boobook is a private charting app that runs on your own Windows PC. Your copy is yours alone: your broker login, your AI key and everything you draw stay on your computer. Nothing is shared with whoever gave you this.
 
+**Before you start:** Boobook is shared privately for your own personal use (see **LICENSE.md**), and it gives information only, not financial advice (see **DISCLAIMER.md**). Using it means you accept both.
+
 There are two ways to run it. **On your Windows PC** (below) is the quickest. **On a rented server**, so it works from any device and keeps watching while your PC is off, is in **SERVER-GUIDE.md**.
 
 **Prefer to let your AI assistant do it?** Open **GIVE-THIS-TO-YOUR-AI.txt**, copy the message inside and paste it to ChatGPT, Gemini, Claude or whichever you use.

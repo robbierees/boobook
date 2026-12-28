@@ -26,7 +26,8 @@ Boobook is shared either as a **private GitHub repo** or as a zip file. The repo
 5. **Do not edit the app's code** to "fix" an install problem. Report the error and the likely cause instead.
 6. **Do not upload this folder, the zip or any part of the data folder anywhere**, including a public code site.
 7. Stay inside this folder (PC) or the paths named below (server). Do not change other software on the machine beyond what the steps say.
-8. When you finish, say plainly what worked, what you could not check, and what the person still has to do themselves.
+8. Before installing, tell the person that `LICENSE.md` (personal use only, no sharing) and `DISCLAIMER.md` (information only, not financial advice) apply, and suggest they read both.
+9. When you finish, say plainly what worked, what you could not check, and what the person still has to do themselves.
 
 ## Install on a Windows PC
 
