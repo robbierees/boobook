@@ -477,8 +477,9 @@ export function ChartPane({ index }: { index: number }) {
   }, [showMeasures, ver, panel.symbol, panel.tf]);
 
   // ---- "what happened after similar past moments" cone (optional)
+  // leave room to the right for the cone. Only when the switch changes: setting this moves the chart back to the latest candle, so doing it on every price update would undo any scroll back through history
+  useEffect(() => { chartRef.current?.timeScale().applyOptions({ rightOffset: showOutlook ? 26 : 6 }); }, [showOutlook]);
   useEffect(() => {
-    chartRef.current?.timeScale().applyOptions({ rightOffset: showOutlook ? 26 : 6 }); // leave room to the right for the cone
     if (!showOutlook) { outlookRef.current = null; dirty.current++; return; }
     let cancelled = false;
     get<{ outlook: Outlook | null }>(`/api/outlook?symbol=${encodeURIComponent(panel.symbol)}&tf=${panel.tf}${replayActive ? `&asof=${cursor}` : ''}`)
@@ -489,13 +490,17 @@ export function ChartPane({ index }: { index: number }) {
   // ---- linked crosshair
   useEffect(() => {
     const chart = chartRef.current, series = seriesRef.current; if (!chart || !series) return;
-    if (!crosshair || !linkCrosshair) { if (!crosshair || crosshair.from !== index) chart.clearCrosshairPosition(); return; }
-    if (crosshair.from === index) return;
-    const c = candlesRef.current; if (!c.length) return;
-    let lo = 0, hi = c.length - 1;
-    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m].time <= crosshair.time) lo = m; else hi = m - 1; }
-    if (c[lo].time > crosshair.time) { chart.clearCrosshairPosition(); return; }
-    chart.setCrosshairPosition(crosshair.price, c[lo].time as UTCTimestamp, series);
+    // a chart that is not on screen (a phone shows one at a time) has no size, and the chart library throws if asked to place a crosshair on it
+    if (!wrapRef.current?.offsetParent) return;
+    try {
+      if (!crosshair || !linkCrosshair) { if (!crosshair || crosshair.from !== index) chart.clearCrosshairPosition(); return; }
+      if (crosshair.from === index) return;
+      const c = candlesRef.current; if (!c.length) return;
+      let lo = 0, hi = c.length - 1;
+      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m].time <= crosshair.time) lo = m; else hi = m - 1; }
+      if (c[lo].time > crosshair.time) { chart.clearCrosshairPosition(); return; }
+      chart.setCrosshairPosition(crosshair.price, c[lo].time as UTCTimestamp, series);
+    } catch { /* a linked crosshair is a nicety: never let it take the screen down */ }
   }, [crosshair, linkCrosshair]);
 
   useEffect(() => { if (tool === 'cursor') draft.current = null; dirty.current++; }, [tool]);
