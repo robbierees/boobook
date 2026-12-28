@@ -43,8 +43,8 @@ export function Connections() {
       </div>)}
     {s.oanda && (
       <div className="card">
-        <b>OANDA (view-only): {s.oandaReady ? 'details saved' : 'add your OANDA details'}</b>
-        <div className="note">Boobook reads prices, candles, your balance and your trades from OANDA. It cannot place or change orders there. In your OANDA account open My Services, Manage API Access, and make a personal access token. Start with a practice account. The token and account number stay in a private file on the computer running Boobook and are only ever sent to OANDA.</div>
+        <b>OANDA: {s.oandaReady ? 'details saved' : 'add your OANDA details'}</b>
+        <div className="note">Boobook reads prices, candles, your balance and your trades from OANDA. Orders stay off unless you switch Trading on in Settings. In your OANDA account open My Services, Manage API Access, and make a personal access token. Start with a practice account. The token and account number stay in a private file on the computer running Boobook and are only ever sent to OANDA.</div>
         <div className="conn-grid">
           {field('oandaToken', 'OANDA access token', s.oanda.token, 'From Manage API Access')}
           {field('oandaAccount', 'OANDA account number', s.oanda.account, 'Looks like 101-011-1234567-001')}

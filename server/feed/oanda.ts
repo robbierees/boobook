@@ -1,13 +1,14 @@
-// OANDA price feed (v20 REST API). VIEW ONLY: it reads markets, candles, live prices, the balance and open trades.
-// It cannot place, change or close anything: every order method refuses, and `oandaAllowed` below is the complete
-// list of requests this file may ever send. Anything else is blocked before it leaves the computer.
+// OANDA connection (v20 REST API). It reads markets, candles, live prices, the balance and open trades.
+// Orders are OFF unless the owner turns the Trading switch on in Settings; then it may place an order, and change or
+// close ONLY trades Boobook placed itself (tagged "Boobook"). `oandaAllowed` below is the complete list of requests
+// this file may ever send. Anything else is blocked before it leaves the computer.
 //
 // Written from OANDA's own documentation (developer.oanda.com/rest-live-v20): development guide, authentication,
-// pricing endpoints, account endpoints and the instrument, pricing and account definitions.
+// pricing, account, order and trade endpoints and the instrument, pricing, account, order and transaction definitions.
 // The access token is read from the private keys file each time it connects. It is never logged or sent to the browser.
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
-import type { OrderPlan, VolumeRules } from '../../shared/orders';
+import { OWN_LABEL, isOwn, type OrderPlan, type VolumeRules } from '../../shared/orders';
 import type { BotPosition, BotTrades, Candle, Depth, FeedStatus, SymbolInfo, Tf } from '../../shared/types';
 import { TF_SECONDS } from '../../shared/timeframes';
 import { RateLimiter } from './allowlist';
@@ -21,7 +22,7 @@ export const OANDA_HOSTS = {
 /** OANDA's name for each Boobook timeframe (CandlestickGranularity in their docs). */
 export const GRANULARITY: Record<Tf, string> = { '1m': 'M1', '5m': 'M5', '15m': 'M15', '1h': 'H1', '4h': 'H4', D: 'D', W: 'W' };
 
-/** The ONLY requests this feed may send. All are GET (reading). Orders, trades and account changes are not on the list. */
+/** The ONLY requests this feed may send while Trading is off. All are GET (reading). */
 const ALLOWED: RegExp[] = [
   /^\/v3\/accounts\/[0-9-]+$/, // account details: balance, open trades, waiting orders
   /^\/v3\/accounts\/[0-9-]+\/instruments$/, // the market list
@@ -29,8 +30,17 @@ const ALLOWED: RegExp[] = [
   /^\/v3\/accounts\/[0-9-]+\/pricing\/stream$/, // live price stream
   /^\/v3\/accounts\/[0-9-]+\/instruments\/[A-Za-z0-9_]+\/candles$/, // candle history
 ];
-export function oandaAllowed(method: string, path: string): boolean {
-  return method === 'GET' && ALLOWED.some((r) => r.test(path));
+/** The five order requests, allowed ONLY while the Trading switch is on. Account changes and money movements are never on any list. */
+const ORDER_ALLOWED: [string, RegExp][] = [
+  ['POST', /^\/v3\/accounts\/[0-9-]+\/orders$/], // place an order
+  ['PUT', /^\/v3\/accounts\/[0-9-]+\/orders\/\d+$/], // replace a waiting order (new stop and target)
+  ['PUT', /^\/v3\/accounts\/[0-9-]+\/orders\/\d+\/cancel$/], // cancel a waiting order
+  ['PUT', /^\/v3\/accounts\/[0-9-]+\/trades\/\d+\/orders$/], // change an open trade's stop and target
+  ['PUT', /^\/v3\/accounts\/[0-9-]+\/trades\/\d+\/close$/], // close an open trade
+];
+export function oandaAllowed(method: string, path: string, trading = false): boolean {
+  if (method === 'GET') return ALLOWED.some((r) => r.test(path));
+  return trading && ORDER_ALLOWED.some(([m, r]) => m === method && r.test(path));
 }
 export class BlockedRequestError extends Error {
   constructor(method: string, path: string) { super(`Blocked: ${method} ${path.replace(/\/accounts\/[0-9-]+/, '/accounts/…')} is not on the OANDA allow-list`); this.name = 'BlockedRequestError'; }
@@ -58,16 +68,13 @@ const ALIASES: Record<string, string> = {
 
 interface Instrument { name: string; type?: string; displayName?: string; displayPrecision?: number; tradeUnitsPrecision?: number; minimumTradeSize?: string; maximumOrderUnits?: string }
 interface PriceMsg { type?: string; instrument?: string; time?: string; tradeable?: boolean; bids?: { price: string; liquidity?: number }[]; asks?: { price: string; liquidity?: number }[]; closeoutBid?: string; closeoutAsk?: string }
-export type FetchLike = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ status: number; ok: boolean; json: () => Promise<any>; body?: any }>;
+export type FetchLike = (url: string, init?: { method?: string; body?: string; headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ status: number; ok: boolean; json: () => Promise<any>; body?: any }>;
 
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-const VIEW_ONLY = 'The OANDA connection is view-only for now: it shows prices, your balance and your trades, but cannot place or change orders.';
 
 export class OandaFeed extends EventEmitter implements Feed {
   mode = 'oanda' as const;
   trading = false;
-  /** The app checks this before offering an order ticket. */
-  viewOnly = true;
   private state: FeedStatus['state'] = 'stopped';
   private detail = '';
   private creds: OandaCreds | null = null;
@@ -139,12 +146,12 @@ export class OandaFeed extends EventEmitter implements Feed {
   }
 
   /** One gate for every request. Nothing that is not on the allow-list gets past the first line. */
-  private async request(host: 'rest' | 'stream', path: string, query: Record<string, string> = {}, signal?: AbortSignal) {
-    if (!oandaAllowed('GET', path)) throw new BlockedRequestError('GET', path);
+  private async request(host: 'rest' | 'stream', path: string, query: Record<string, string> = {}, signal?: AbortSignal, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown) {
+    if (!oandaAllowed(method, path, this.trading)) throw new BlockedRequestError(method, path);
     if (!this.creds) throw new Error('LOGIN EXPIRED');
     const qs = new URLSearchParams(query).toString();
     const url = OANDA_HOSTS[this.creds.env][host] + path + (qs ? `?${qs}` : '');
-    const send = () => this.fetchImpl(url, { headers: { Authorization: `Bearer ${this.creds!.token}`, 'Accept-Datetime-Format': 'UNIX' }, signal });
+    const send = () => this.fetchImpl(url, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { Authorization: `Bearer ${this.creds!.token}`, 'Accept-Datetime-Format': 'UNIX', ...(method === 'GET' ? {} : { 'Content-Type': 'application/json' }) }, signal });
     let res = await send();
     if (res.status === 401) { // the token was refused: read the keys file once more (it may have just been replaced), then stop
       try { this.creds = readOandaCreds(this.keysFile); res = await send(); } catch { /* fall through */ }
@@ -153,7 +160,7 @@ export class OandaFeed extends EventEmitter implements Feed {
     if (res.status === 429) throw new Error('OANDA says too many requests. Slowing down');
     if (!res.ok) {
       let why = '';
-      try { why = String((await res.json())?.errorMessage || ''); } catch { /* no body */ }
+      try { const b = await res.json(); why = String(b?.errorMessage || b?.orderRejectTransaction?.rejectReason || ''); } catch { /* no body */ }
       throw new Error(`OANDA answered ${res.status}${why ? `: ${why}` : ''}`);
     }
     return res;
@@ -335,7 +342,7 @@ export class OandaFeed extends EventEmitter implements Feed {
     return { symbol, bids: side(p.msg.bids), asks: side(p.msg.asks), bid: p.bid, ask: p.ask, at: Math.floor(this.now() / 1000), note: 'OANDA shows the sizes it quotes at each price, not other traders\' orders.' };
   }
 
-  // ---- the account (read only)
+  // ---- the account
   async trades(): Promise<BotTrades> {
     this.ready();
     await this.otherLimit.wait();
@@ -347,14 +354,14 @@ export class OandaFeed extends EventEmitter implements Feed {
       else if (o.type === 'TAKE_PROFIT' && o.tradeID) targets.set(String(o.tradeID), num(o.price));
       else if ((o.type === 'LIMIT' || o.type === 'STOP' || o.type === 'MARKET_IF_TOUCHED') && o.instrument) {
         const u = num(o.units);
-        positions.push({ id: `o${o.id}`, kind: 'order', symbol: String(o.instrument), side: u < 0 ? 'sell' : 'buy', volume: Math.abs(u), price: num(o.price), openedAt: Math.floor(num(o.createTime)), orderType: String(o.type).toLowerCase().replace(/_/g, ' ') });
+        positions.push({ id: `o${o.id}`, kind: 'order', symbol: String(o.instrument), side: u < 0 ? 'sell' : 'buy', volume: Math.abs(u), price: num(o.price), openedAt: Math.floor(num(o.createTime)), orderType: String(o.type).toLowerCase().replace(/_/g, ' '), stopLoss: num(o.stopLossOnFill?.price) || undefined, takeProfit: num(o.takeProfitOnFill?.price) || undefined, label: o.clientExtensions?.tag });
       }
     }
     for (const t of a.trades || []) {
       const u = num(t.currentUnits);
       if (!u || !t.instrument) continue;
       const id = String(t.id);
-      positions.push({ id: `p${id}`, kind: 'position', symbol: String(t.instrument), side: u < 0 ? 'sell' : 'buy', volume: Math.abs(u), price: num(t.price), stopLoss: stops.get(id), takeProfit: targets.get(id), openedAt: Math.floor(num(t.openTime)) });
+      positions.push({ id: `p${id}`, kind: 'position', symbol: String(t.instrument), side: u < 0 ? 'sell' : 'buy', volume: Math.abs(u), price: num(t.price), stopLoss: stops.get(id), takeProfit: targets.get(id), openedAt: Math.floor(num(t.openTime)), label: t.clientExtensions?.tag });
     }
     return { positions, deals: [], at: Math.floor(this.now() / 1000), balance: a.balance === undefined ? undefined : num(a.balance), accountKind: this.creds?.env === 'live' ? 'live' : 'demo' };
   }
@@ -363,8 +370,64 @@ export class OandaFeed extends EventEmitter implements Feed {
     return { min: num(i.minimumTradeSize) || undefined, max: num(i.maximumOrderUnits) || undefined, step: 10 ** -num(i.tradeUnitsPrecision), digits: this.digits(i) };
   }
 
-  // ---- orders: not part of this connection
-  async placeOrder(_plan: OrderPlan): Promise<{ status: string }> { throw new Error(VIEW_ONLY); }
-  async closeOwn(_id: string): Promise<{ status: string }> { throw new Error(VIEW_ONLY); }
-  async amendOwn(_id: string, _stopLoss: number, _takeProfit: number): Promise<{ status: string }> { throw new Error(VIEW_ONLY); }
+  // ---- orders: only while the Trading switch is on, and only for trades Boobook placed itself
+  // Fields from OANDA's order and trade endpoint pages: MarketOrderRequest, LimitOrderRequest, StopOrderRequest,
+  // StopLossDetails, TakeProfitDetails and ClientExtensions. The tag "Boobook" is how its own trades are recognised.
+  private px(ins: Instrument, v: number) { return v.toFixed(this.digits(ins)); }
+  private orderBody(ins: Instrument, type: 'MARKET' | 'LIMIT' | 'STOP', side: 'buy' | 'sell', volume: number, entry: number, stopLoss: number, takeProfit: number) {
+    const tag = { tag: OWN_LABEL, comment: 'Placed by hand from Boobook' };
+    const units = (side === 'sell' ? -volume : volume).toFixed(Math.max(0, num(ins.tradeUnitsPrecision)));
+    const order: Record<string, unknown> = {
+      type, instrument: ins.name, units, timeInForce: type === 'MARKET' ? 'FOK' : 'GTC', positionFill: 'DEFAULT',
+      clientExtensions: tag, tradeClientExtensions: tag,
+      stopLossOnFill: { price: this.px(ins, stopLoss), timeInForce: 'GTC' }, takeProfitOnFill: { price: this.px(ins, takeProfit), timeInForce: 'GTC' },
+    };
+    if (type !== 'MARKET') order.price = this.px(ins, entry);
+    return { order };
+  }
+  private async send(method: 'POST' | 'PUT', path: string, body: unknown) {
+    if (!this.trading) throw new BlockedRequestError(method, path);
+    this.ready();
+    await this.otherLimit.wait();
+    const r = await (await this.request('rest', path, {}, undefined, method, body)).json();
+    this.emit('trades-changed');
+    return r || {};
+  }
+  private async own(id: string, verb: string) {
+    const x = (await this.trades()).positions.find((p) => p.id === id);
+    if (!x) throw new Error('That trade is no longer open.');
+    if (!isOwn(x.label)) throw new Error(`Boobook only ${verb} trades it placed itself. This one was placed somewhere else.`);
+    if (!/^[op]\d+$/.test(id)) throw new Error('Bad trade id');
+    return x;
+  }
+
+  async placeOrder(plan: OrderPlan): Promise<{ status: string; positionId?: string; orderId?: string }> {
+    if (!this.trading) throw new BlockedRequestError('POST', `${this.acct()}/orders`);
+    const ins = this.resolve(plan.symbol);
+    const type = plan.type === 'market' ? 'MARKET' : plan.type === 'limit' ? 'LIMIT' : 'STOP';
+    const r = await this.send('POST', `${this.acct()}/orders`, this.orderBody(ins, type, plan.side, plan.volume, plan.entry, plan.stopLoss, plan.takeProfit));
+    if (r.orderCancelTransaction) throw new Error(`OANDA cancelled the order: ${String(r.orderCancelTransaction.reason || 'no reason given').replace(/_/g, ' ').toLowerCase()}`);
+    const tradeId = r.orderFillTransaction?.tradeOpened?.tradeID, orderId = r.orderCreateTransaction?.id;
+    return { status: r.orderFillTransaction ? 'filled' : 'accepted', positionId: tradeId != null ? `p${tradeId}` : undefined, orderId: orderId != null ? `o${orderId}` : undefined };
+  }
+
+  /** Both prices are always sent, so neither is dropped by accident. A waiting order is replaced by the same order with the new stop and target. */
+  async amendOwn(id: string, stopLoss: number, takeProfit: number): Promise<{ status: string }> {
+    if (!this.trading) throw new BlockedRequestError('PUT', `${this.acct()}/${id.startsWith('o') ? 'orders' : 'trades'}/${id.slice(1)}`);
+    const x = await this.own(id, 'changes'), ins = this.resolve(x.symbol), n = id.slice(1);
+    if (x.kind === 'position') await this.send('PUT', `${this.acct()}/trades/${n}/orders`, { stopLoss: { price: this.px(ins, stopLoss), timeInForce: 'GTC' }, takeProfit: { price: this.px(ins, takeProfit), timeInForce: 'GTC' } });
+    else {
+      if (x.orderType !== 'limit' && x.orderType !== 'stop') throw new Error('This kind of waiting order cannot be changed from Boobook.');
+      await this.send('PUT', `${this.acct()}/orders/${n}`, this.orderBody(ins, x.orderType === 'limit' ? 'LIMIT' : 'STOP', x.side, x.volume, x.price, stopLoss, takeProfit));
+    }
+    return { status: 'changed' };
+  }
+
+  async closeOwn(id: string): Promise<{ status: string }> {
+    if (!this.trading) throw new BlockedRequestError('PUT', `${this.acct()}/${id.startsWith('o') ? 'orders' : 'trades'}/${id.slice(1)}`);
+    const x = await this.own(id, 'closes'), n = id.slice(1);
+    if (x.kind === 'order') await this.send('PUT', `${this.acct()}/orders/${n}/cancel`, undefined);
+    else await this.send('PUT', `${this.acct()}/trades/${n}/close`, { units: 'ALL' });
+    return { status: x.kind === 'order' ? 'cancelled' : 'closing' };
+  }
 }

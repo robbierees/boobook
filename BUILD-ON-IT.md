@@ -107,7 +107,7 @@ The AI panel runs through Claude Code today. The tools are served through a stan
 **What works out of the box:**
 
 - any broker that offers **cTrader** accounts (Pepperstone, IC Markets, FxPro, Fusion Markets and many more), with orders if you switch them on. You only need the details in README.md section 2;
-- **OANDA**, view-only: prices, candles, your balance and your open trades, with no orders. Details in README.md section 2b.
+- **OANDA**: prices, candles, your balance, your open trades, and orders behind the Trading switch. It is built from OANDA's own documentation and tested against recorded sample answers, but **not yet proven on a real OANDA account**. Use a **practice account** first and check one small order end to end before trusting it. Details in README.md section 2b.
 
 **Any other broker** (for example Capital.com, Interactive Brokers, IG, Alpaca, Binance, or a MetaTrader bridge) needs an adapter: one file that translates between Boobook and that broker. Boobook was built for this. Everything the app needs from a broker is one short contract, `server/feed/types.ts`:
 
@@ -123,12 +123,14 @@ The AI panel runs through Claude Code today. The tools are served through a stan
 
 Steps:
 
-1. Start from **`server/feed/oanda.ts`**. It is a real broker connection in about 300 lines, written to be copied: one allow-list of requests, one gate every request passes through, view-only, with its tests in `tests/oanda.test.ts`. (`server/feed/mock.ts` is the same contract with made-up prices.) Save your copy as, for example, `server/feed/capital.ts`.
+1. Start from **`server/feed/oanda.ts`**. It is a real broker connection in about 370 lines, orders included, written to be copied: one allow-list of requests, one gate every request passes through, view-only, with its tests in `tests/oanda.test.ts`. (`server/feed/mock.ts` is the same contract with made-up prices.) Save your copy as, for example, `server/feed/capital.ts`.
 2. Replace the made-up prices with calls to your broker, following **the broker's own official documentation**. Do not guess message names or fields.
 3. Add your broker's name to `feedMode` in `shared/types.ts` and to `mode` in `server/feed/types.ts`, create it in `useFeed` in `server/app.ts`, and allow it in the `/api/feed` address in `server/index.ts`.
 4. Keys: add the names your broker needs to `server/setup.ts` so they are saved in the private keys file, and add their boxes to `web/src/Connections.tsx`. Add a connect button beside the others in the settings screen (`web/src/panels.tsx`). Search the code for `oanda` to see every place the OANDA connection touched: there are only a handful.
 5. Write tests the way `tests/oanda.test.ts` does, using recorded example answers from the broker's documentation, not a live account.
-6. Try it on the broker's **demo or practice account** first, view-only. Add orders last, and only if you want them.
+6. Try it on the broker's **demo or practice account** first with Trading off. Then add orders the way `oanda.ts` does: a second allow-list that only opens while `this.trading` is on, a tag on every order so `isOwn` can recognise it, and change/close refused for anything without the tag. Test every order method against recorded answers before one real practice order.
+
+**Your connection is yours.** Boobook gives you the contract, a worked example and the safety pattern. A connection you or your AI build, and any orders it sends, are your responsibility: see LICENSE.md and DISCLAIMER.md.
 
 Keep the same safety shape as the cTrader adapter: an explicit list of the requests you allow, everything else refused, a rate limit that respects the broker's rules, orders refused unless trading is switched on, and keys never logged.
 

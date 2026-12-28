@@ -65,7 +65,7 @@ Download the ZIP again (or get the new zip you were sent), then copy your old **
 
 ## 2. Connect your broker (real prices)
 
-Out of the box Boobook talks to **cTrader** accounts (Pepperstone, IC Markets, FxPro and other cTrader brokers) and, view-only, to **OANDA** (section 2b). **Using a different broker?** Boobook is built so a new broker is one adapter file: see **BUILD-ON-IT.md**, Recipe 6, which includes a message to give your AI assistant. Until then it runs on fake prices.
+Out of the box Boobook talks to **cTrader** accounts (Pepperstone, IC Markets, FxPro and other cTrader brokers) and to **OANDA** (section 2b). **Using a different broker?** Boobook is built so a new broker is one adapter file: see **BUILD-ON-IT.md**, Recipe 6, which includes a message to give your AI assistant. Until then it runs on fake prices.
 
 For cTrader: You need four things, all from your own cTrader login:
 
@@ -89,7 +89,7 @@ The AI panel, Analyse button and the Watcher need two things:
 
 The AI can read charts, draw, set its own alerts and report set-ups. It can never place or change a trade.
 
-## 2b. OANDA instead (view-only)
+## 2b. OANDA instead
 
 Boobook can read prices, candles, your balance and your open trades from an OANDA account. It cannot place or change orders there.
 
@@ -97,7 +97,9 @@ Boobook can read prices, candles, your balance and your open trades from an OAND
 2. Sign in to your OANDA account on the web, open **My Services**, then **Manage API Access**, accept the API agreement and press **Generate** to make a personal access token. Copy it straight away: OANDA shows it only once.
 3. Note your **account number**. It looks like `101-011-1234567-001` (v20 accounts only).
 4. In Boobook: **Settings**, the **OANDA** card. Paste the token and the account number, choose Practice or Live, and press **Save OANDA details**.
-5. Press **Connect to OANDA (view-only)**.
+5. Press **Connect to OANDA (real prices)**.
+
+Orders work the same way as with cTrader: off until you switch **Trading** on in Settings, and Boobook only changes or closes trades it placed itself (it tags them "Boobook"). The OANDA connection is built from OANDA's own documentation and tested against recorded sample answers, but **not yet proven on a real OANDA account**. Use a **practice account** first and check one small order end to end before trusting it. If your OANDA account is linked to MetaTrader 4, do not switch Trading on: OANDA says tags must not be used on MT4 accounts.
 
 OANDA uses its own market names, such as `EUR_USD` and `AU200_AUD`. Boobook's usual names (AUDUSD, AUS200, US500 and so on) still work where OANDA has the same market. Only one broker is connected at a time: switch between them in Settings, Price feed.
 

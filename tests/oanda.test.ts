@@ -24,12 +24,13 @@ const candle = (time: number, o: number, h: number, l: number, c: number, comple
 const price = (instrument: string, bid: string, ask: string, time: number, tradeable = true) => JSON.stringify({ type: 'PRICE', instrument, time: `${time}.123456789`, tradeable, bids: [{ price: bid, liquidity: 10000000 }, { price: '1.10000', liquidity: 10000000 }], asks: [{ price: ask, liquidity: 10000000 }], closeoutBid: bid, closeoutAsk: ask });
 
 /** A stand-in for the internet: answers from the tables below and remembers everything it was asked. */
-function fakeOanda(opts: { status?: number; candles?: (q: URLSearchParams, instrument: string) => unknown[]; account?: unknown } = {}) {
-  const calls: { url: string; path: string; q: URLSearchParams; headers: Record<string, string> }[] = [];
+function fakeOanda(opts: { status?: number; candles?: (q: URLSearchParams, instrument: string) => unknown[]; account?: unknown; order?: { status: number; body: unknown } } = {}) {
+  const calls: { url: string; path: string; q: URLSearchParams; headers: Record<string, string>; method: string; body: any }[] = [];
   const stream: { push: (line: string) => void; end: () => void } = { push: () => undefined, end: () => undefined };
   const fetchImpl: FetchLike = async (url, init) => {
     const u = new URL(url);
-    calls.push({ url, path: u.pathname, q: u.searchParams, headers: init?.headers || {} });
+    const method = init?.method || 'GET';
+    calls.push({ url, path: u.pathname, q: u.searchParams, headers: init?.headers || {}, method, body: init?.body ? JSON.parse(init.body) : undefined });
     const json = (body: unknown, status = 200) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
     if (opts.status) return json({ errorMessage: 'Insufficient authorization to perform request.' }, opts.status);
     if (u.pathname.endsWith('/pricing/stream')) {
@@ -39,6 +40,12 @@ function fakeOanda(opts: { status?: number; candles?: (q: URLSearchParams, instr
       init?.signal?.addEventListener('abort', () => { done = true; wake?.(); });
       return { status: 200, ok: true, json: async () => ({}), body: { getReader: () => ({ read: async () => { while (!queue.length && !done) await new Promise<void>((r) => { wake = r; }); return queue.length ? { done: false, value: queue.shift() } : { done: true, value: undefined }; } }) } };
     }
+    if (method === 'POST' && u.pathname.endsWith('/orders')) {
+      if (opts.order) return json(opts.order.body, opts.order.status);
+      const market = JSON.parse(init!.body!).order.type === 'MARKET';
+      return json({ orderCreateTransaction: { id: '900' }, ...(market ? { orderFillTransaction: { id: '901', tradeOpened: { tradeID: '901' } } } : {}), lastTransactionID: '901' }, 201);
+    }
+    if (method === 'PUT') return json({ lastTransactionID: '902' }, u.pathname.endsWith('/orders/21') ? 201 : 200);
     if (u.pathname.endsWith('/instruments')) return json(INSTRUMENTS);
     if (u.pathname.endsWith('/candles')) { const ins = u.pathname.split('/')[5]; return json({ instrument: ins, granularity: u.searchParams.get('granularity'), candles: opts.candles ? opts.candles(u.searchParams, ins) : [] }); }
     if (u.pathname.endsWith('/pricing')) return json({ prices: [JSON.parse(price(u.searchParams.get('instruments')!, '1.13015', '1.13028', 1700000000))], time: '1700000000.000000000' });
@@ -54,17 +61,105 @@ describe('OANDA: only reading is allowed', () => {
     for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) for (const p of [`/v3/accounts/${ACCOUNT}/orders`, `/v3/accounts/${ACCOUNT}/trades/12/close`, `/v3/accounts/${ACCOUNT}/positions/EUR_USD/close`, `/v3/accounts/${ACCOUNT}/configuration`, `/v3/accounts/${ACCOUNT}`]) expect(oandaAllowed(m, p)).toBe(false);
     for (const p of [`/v3/accounts/${ACCOUNT}/orders`, `/v3/accounts/${ACCOUNT}/trades`, `/v3/accounts/${ACCOUNT}/transactions`, `/v3/accounts`, `/v3/accounts/${ACCOUNT}/instruments/EUR_USD/candles/../../orders`]) expect(oandaAllowed('GET', p)).toBe(false);
   });
-  it('refuses every order method and says it is view-only', async () => {
-    const { fetchImpl, calls } = fakeOanda();
-    const feed = new OandaFeed(keysFile(), fetchImpl);
+  it('refuses every order method while Trading is off, and sends nothing', async () => {
+    const net = fakeOanda(); const feed = new OandaFeed(keysFile(), net.fetchImpl);
     await feed.start();
-    expect(feed.viewOnly).toBe(true);
-    const before = calls.length;
-    await expect(feed.placeOrder({} as any)).rejects.toThrow(/view-only/);
-    await expect(feed.closeOwn('p1')).rejects.toThrow(/view-only/);
-    await expect(feed.amendOwn('p1', 1, 2)).rejects.toThrow(/view-only/);
-    expect(calls.length).toBe(before); // nothing was sent
-    expect(calls.every((c) => oandaAllowed('GET', c.path))).toBe(true);
+    const before = net.calls.length;
+    expect(feed.trading).toBe(false);
+    await expect(feed.placeOrder(PLAN)).rejects.toThrow(/Blocked/);
+    await expect(feed.closeOwn('p7')).rejects.toThrow(/Blocked/);
+    await expect(feed.amendOwn('p7', 1, 2)).rejects.toThrow(/Blocked/);
+    expect(net.calls.length).toBe(before);
+    expect(net.calls.every((c) => c.method === 'GET')).toBe(true);
+    feed.stop();
+  });
+});
+
+const PLAN = { ok: true as const, type: 'market' as const, symbol: 'EUR_USD', side: 'buy' as const, volume: 1000, entry: 1.13028, stopLoss: 1.12, takeProfit: 1.15, risk: 10, reward: 20 };
+const TAG = { tag: 'Boobook', comment: 'Placed by hand from Boobook' };
+const MINE_AND_THEIRS = {
+  balance: '1000',
+  trades: [
+    { id: '7', instrument: 'EUR_USD', price: '1.13', openTime: '1700000000.0', currentUnits: '1000', clientExtensions: { tag: 'Boobook' } },
+    { id: '8', instrument: 'EUR_USD', price: '1.13', openTime: '1700000000.0', currentUnits: '-500' },
+  ],
+  orders: [
+    { id: '21', type: 'LIMIT', instrument: 'AU200_AUD', units: '-2.5', price: '8600.0', createTime: '1700000000.0', clientExtensions: { tag: 'Boobook' }, stopLossOnFill: { price: '8650.0' }, takeProfitOnFill: { price: '8500.0' } },
+    { id: '22', type: 'LIMIT', instrument: 'EUR_USD', units: '100', price: '1.1', createTime: '1700000000.0' },
+  ],
+};
+
+describe('OANDA: orders, only with Trading switched on', () => {
+  it('allows the five order requests only when trading is on, and never account changes', () => {
+    const orders: [string, string][] = [['POST', `/v3/accounts/${ACCOUNT}/orders`], ['PUT', `/v3/accounts/${ACCOUNT}/orders/21`], ['PUT', `/v3/accounts/${ACCOUNT}/orders/21/cancel`], ['PUT', `/v3/accounts/${ACCOUNT}/trades/7/orders`], ['PUT', `/v3/accounts/${ACCOUNT}/trades/7/close`]];
+    for (const [m, p] of orders) { expect(oandaAllowed(m, p, true)).toBe(true); expect(oandaAllowed(m, p, false)).toBe(false); expect(oandaAllowed(m, p)).toBe(false); }
+    for (const [m, p] of [['PATCH', `/v3/accounts/${ACCOUNT}/configuration`], ['PUT', `/v3/accounts/${ACCOUNT}/positions/EUR_USD/close`], ['PUT', `/v3/accounts/${ACCOUNT}/orders/21/clientExtensions`], ['DELETE', `/v3/accounts/${ACCOUNT}/orders/21`], ['POST', `/v3/accounts/${ACCOUNT}/trades/7/close`], ['PUT', `/v3/accounts/${ACCOUNT}/trades/7/close/../../configuration`], ['POST', `/v3/accounts`]]) expect(oandaAllowed(m, p, true)).toBe(false);
+  });
+
+  it('places a market order with the stop, target and Boobook tag, in OANDA\'s own field names', async () => {
+    const net = fakeOanda(); const feed = new OandaFeed(keysFile(), net.fetchImpl);
+    await feed.start(); feed.trading = true;
+    const r = await feed.placeOrder(PLAN);
+    expect(r).toEqual({ status: 'filled', positionId: 'p901', orderId: 'o900' });
+    const c = net.calls.at(-1)!;
+    expect(c.method).toBe('POST'); expect(c.path).toBe(`/v3/accounts/${ACCOUNT}/orders`); expect(c.headers['Content-Type']).toBe('application/json');
+    expect(c.body).toEqual({ order: { type: 'MARKET', instrument: 'EUR_USD', units: '1000', timeInForce: 'FOK', positionFill: 'DEFAULT', clientExtensions: TAG, tradeClientExtensions: TAG, stopLossOnFill: { price: '1.12000', timeInForce: 'GTC' }, takeProfitOnFill: { price: '1.15000', timeInForce: 'GTC' } } });
+    feed.stop();
+  });
+
+  it('places a waiting sell order with a price and negative units, using the market\'s own decimals', async () => {
+    const net = fakeOanda(); const feed = new OandaFeed(keysFile(), net.fetchImpl);
+    await feed.start(); feed.trading = true;
+    const r = await feed.placeOrder({ ...PLAN, type: 'limit', symbol: 'AUS200', side: 'sell', volume: 2.5, entry: 8600, stopLoss: 8650.04, takeProfit: 8500 });
+    expect(r.status).toBe('accepted'); expect(r.orderId).toBe('o900'); expect(r.positionId).toBeUndefined();
+    const o = net.calls.at(-1)!.body.order;
+    expect(o).toMatchObject({ type: 'LIMIT', instrument: 'AU200_AUD', units: '-2.5', price: '8600.0', timeInForce: 'GTC', stopLossOnFill: { price: '8650.0' }, takeProfitOnFill: { price: '8500.0' } });
+    feed.stop();
+  });
+
+  it('says why when OANDA cancels or rejects the order', async () => {
+    const a = fakeOanda({ order: { status: 201, body: { orderCreateTransaction: { id: '900' }, orderCancelTransaction: { reason: 'MARKET_HALTED' } } } });
+    const f1 = new OandaFeed(keysFile(), a.fetchImpl); await f1.start(); f1.trading = true;
+    await expect(f1.placeOrder(PLAN)).rejects.toThrow(/cancelled the order: market halted/);
+    f1.stop();
+    const b = fakeOanda({ order: { status: 400, body: { orderRejectTransaction: { rejectReason: 'STOP_LOSS_ON_FILL_LOSS' }, errorMessage: 'The Stop Loss on fill specified would have resulted in an immediate loss' } } });
+    const f2 = new OandaFeed(keysFile(), b.fetchImpl); await f2.start(); f2.trading = true;
+    await expect(f2.placeOrder(PLAN)).rejects.toThrow(/400: The Stop Loss on fill/);
+    f2.stop();
+  });
+
+  it('marks which trades are Boobook\'s own, and only changes or closes those', async () => {
+    const net = fakeOanda({ account: MINE_AND_THEIRS }); const feed = new OandaFeed(keysFile(), net.fetchImpl);
+    await feed.start(); feed.trading = true;
+    const t = await feed.trades();
+    expect(t.positions.map((p) => [p.id, p.label])).toEqual([['o21', 'Boobook'], ['o22', undefined], ['p7', 'Boobook'], ['p8', undefined]]);
+    expect(t.positions[0]).toMatchObject({ stopLoss: 8650, takeProfit: 8500 });
+    const sent = () => net.calls.filter((c) => c.method !== 'GET').length;
+    for (const id of ['p8', 'o22']) {
+      await expect(feed.closeOwn(id)).rejects.toThrow(/only closes trades it placed itself/);
+      await expect(feed.amendOwn(id, 1.1, 1.2)).rejects.toThrow(/only changes trades it placed itself/);
+    }
+    await expect(feed.closeOwn('p999')).rejects.toThrow(/no longer open/);
+    expect(sent()).toBe(0);
+
+    expect(await feed.amendOwn('p7', 1.125, 1.16)).toEqual({ status: 'changed' });
+    let c = net.calls.at(-1)!;
+    expect([c.method, c.path]).toEqual(['PUT', `/v3/accounts/${ACCOUNT}/trades/7/orders`]);
+    expect(c.body).toEqual({ stopLoss: { price: '1.12500', timeInForce: 'GTC' }, takeProfit: { price: '1.16000', timeInForce: 'GTC' } });
+
+    expect(await feed.amendOwn('o21', 8660, 8490)).toEqual({ status: 'changed' });
+    c = net.calls.at(-1)!;
+    expect([c.method, c.path]).toEqual(['PUT', `/v3/accounts/${ACCOUNT}/orders/21`]);
+    expect(c.body.order).toMatchObject({ type: 'LIMIT', instrument: 'AU200_AUD', units: '-2.5', price: '8600.0', clientExtensions: TAG, stopLossOnFill: { price: '8660.0' }, takeProfitOnFill: { price: '8490.0' } });
+
+    expect(await feed.closeOwn('p7')).toEqual({ status: 'closing' });
+    c = net.calls.at(-1)!;
+    expect([c.method, c.path, c.body]).toEqual(['PUT', `/v3/accounts/${ACCOUNT}/trades/7/close`, { units: 'ALL' }]);
+
+    expect(await feed.closeOwn('o21')).toEqual({ status: 'cancelled' });
+    c = net.calls.at(-1)!;
+    expect([c.method, c.path, c.body]).toEqual(['PUT', `/v3/accounts/${ACCOUNT}/orders/21/cancel`, undefined]);
+    expect(sent()).toBe(4);
     feed.stop();
   });
 });

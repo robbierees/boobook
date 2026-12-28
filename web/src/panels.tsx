@@ -868,12 +868,12 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
         <Connections />
         <div className="card">
           <b>Price feed: {status.mode === 'mock' ? 'FAKE PRICES (safe practice mode)' : `${status.mode === 'oanda' ? 'OANDA' : 'cTrader'} (${status.state})`}</b>
-          <div className="note">Real prices come from one broker at a time. cTrader only reads prices and trades unless you switch Trading on below, and it never renews a login token. OANDA is view-only: prices, candles, your balance and your trades, with no orders.</div>
+          <div className="note">Real prices come from one broker at a time. cTrader only reads prices and trades unless you switch Trading on below, and it never renews a login token. OANDA is the same: it only reads unless Trading is switched on.</div>
           {status.mode !== 'mock' && status.state !== 'live' && status.detail && <div className="note"><b>{status.detail}</b></div>}
           <div className="row">
             <button disabled={status.mode === 'mock'} onClick={() => onFeed('mock')}>Use fake prices</button>
             <button disabled={status.mode === 'ctrader'} onClick={async () => { if (await askConfirm('Connect to cTrader for real prices?', 'If another program (such as a trading bot) uses the same login, do this when it has no open trades and check it is still connected afterwards.', 'Connect')) onFeed('ctrader', 'I understand this connects to cTrader'); }}>Connect to cTrader (real prices)</button>
-            <button disabled={status.mode === 'oanda'} onClick={async () => { if (await askConfirm('Connect to OANDA for real prices?', 'This is view-only: Boobook reads prices, candles, your balance and your trades from OANDA. It cannot place or change orders there. Add your OANDA details under Connections first.', 'Connect')) onFeed('oanda', 'I understand this connects to OANDA'); }}>Connect to OANDA (view-only)</button>
+            <button disabled={status.mode === 'oanda'} onClick={async () => { if (await askConfirm('Connect to OANDA for real prices?', 'Boobook reads prices, candles, your balance and your trades from OANDA. It can only send orders if you switch Trading on in Settings. Start with a practice account. Add your OANDA details under Connections first.', 'Connect')) onFeed('oanda', 'I understand this connects to OANDA'); }}>Connect to OANDA (real prices)</button>
           </div>
         </div>
         {GROUPS.map(([title, keys]) => (
