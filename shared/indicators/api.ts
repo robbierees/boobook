@@ -60,6 +60,8 @@ export interface IndicatorPlugin {
   name: string;
   params: ParamDef[];
   needs?: (params: Record<string, number | string | boolean>, tf: Tf) => Tf[];
+  /** How many candles of each needed timeframe this indicator wants (default 1500, or 400 for daily and weekly). */
+  needsCount?: number;
   compute: (ctx: IndicatorCtx) => IndicatorOutput;
 }
 

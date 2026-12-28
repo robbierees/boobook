@@ -138,7 +138,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/candles') {
       const symbol = String(q.get('symbol')), tf = q.get('tf');
       if (!isTf(tf)) { json(res, 400, { error: 'bad timeframe' }); return; }
-      const count = Math.max(1, Math.min(1500, Number(q.get('count')) || 500));
+      const count = Math.max(1, Math.min(3000, Number(q.get('count')) || 500));
       const asof = Number(q.get('asof')) || 0;
       const to = Number(q.get('to')) || Math.floor(Date.now() / 1000) + 10 * 86400;
       try { json(res, 200, asof ? await app.candlesAsOf(symbol, tf, Math.min(asof, to), count) : await app.candles(symbol, tf, to, count, q.get('live') === '1' && !q.get('to'))); }

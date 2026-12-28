@@ -192,6 +192,12 @@ export class App extends EventEmitter {
 
   /** `waitLive`: for the chart on screen. If today's candle has not arrived yet, give it up to a second so it is there from the start. */
   async candles(symbol: string, tf: Tf, to: number, count: number, waitLive = false): Promise<Candle[]> {
+    if (count > 1000) { // the broker gives at most 1000 candles a request: fetch the newest 1000, then the ones before them
+      const recent = await this.candles(symbol, tf, to, 1000, waitLive);
+      if (recent.length < 500) return recent;
+      const older = await this.candles(symbol, tf, recent[0].time, count - 1000);
+      return [...older.filter((c) => c.time < recent[0].time), ...recent];
+    }
     const now = Date.now() / 1000;
     const immutable = to + TF_SECONDS[tf] < now; // entirely in the past: safe to cache
     const key = `${symbol}|${tf}|${to}|${count}`;

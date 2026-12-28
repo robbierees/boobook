@@ -59,7 +59,7 @@ export function ChartPane({ index }: { index: number }) {
   const cleanRef = useRef(false);
   cleanRef.current = clean;
   const segmentsRef = useRef<SegmentOut[]>([]);
-  const otherRef = useRef(new Map<string, { at: number; data: Candle[] }>());
+  const otherRef = useRef(new Map<string, { at: number; count?: number; data: Candle[] }>());
   const measuresRef = useRef<Analysis | null>(null);
   const viewKey = useRef('');
   const loadingMore = useRef(false);
@@ -407,12 +407,12 @@ export function ChartPane({ index }: { index: number }) {
     const key = viewKey.current;
     const on = indicators.filter((i) => i.visible && PLUGINS[i.plugin]);
     (async () => {
-      const need = new Set<Tf>();
-      for (const i of on) for (const t of PLUGINS[i.plugin].needs?.({ ...defaultParams(PLUGINS[i.plugin]), ...i.params }, panel.tf) || []) need.add(t);
-      for (const t of need) {
+      const need = new Map<Tf, number>();
+      for (const i of on) for (const t of PLUGINS[i.plugin].needs?.({ ...defaultParams(PLUGINS[i.plugin]), ...i.params }, panel.tf) || []) need.set(t, Math.max(need.get(t) || 0, PLUGINS[i.plugin].needsCount || (t === 'D' || t === 'W' ? 400 : 1500)));
+      for (const [t, count] of need) {
         const hit = otherRef.current.get(t);
-        if (hit && Date.now() - hit.at < 60000) continue;
-        try { otherRef.current.set(t, { at: Date.now(), data: await fetchCandles(panel.symbol, t, { count: t === 'D' || t === 'W' ? 400 : 1500, asof: replayActive ? cursor : undefined }) }); } catch { otherRef.current.set(t, { at: Date.now(), data: [] }); }
+        if (hit && Date.now() - hit.at < 60000 && (hit.count || 0) >= count) continue;
+        try { otherRef.current.set(t, { at: Date.now(), count, data: await fetchCandles(panel.symbol, t, { count, asof: replayActive ? cursor : undefined }) }); } catch { otherRef.current.set(t, { at: Date.now(), count, data: [] }); }
       }
       if (cancelled || viewKey.current !== key || !chartRef.current) return;
       const wanted = new Map<string, { color: string; pane: number; points: { time: number; value: number }[]; dashed?: boolean; guides?: number[]; title: string }>();
