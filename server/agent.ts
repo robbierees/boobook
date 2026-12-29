@@ -19,6 +19,7 @@ import { App, isTf, type AiCall } from './app';
 import { DATA, ROOT, appendLine, load, log, readLines, save } from './store';
 import { KEYS_FILE, ownsKeys, otherAiKey } from './setup';
 import { runOtherAi } from './agent-other';
+import { cleanRules, screenFilter } from '../shared/screener';
 import type { Alert, WatchSetup } from '../shared/types';
 
 interface Run {
@@ -43,6 +44,7 @@ const TOOL_DEFS = [
   { name: 'get_depth', description: "Depth of market for the symbol being looked at: the broker's resting buy and sell quotes near the price, the spread, and which side is heavier. A CFD broker's book is the broker's own liquidity, not the whole market, so treat it as a hint about spread and nearby liquidity only. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_trading_plan', description: "The user's own trading plan (markets, hours, risk per trade, daily limits, the setups they take, their pre-trade checklist and written rules) and how today stands against it. Read it before describing any trade idea. You cannot change it.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_key_levels', description: "The levels traders watch for the symbol being looked at: today's high, low and open, yesterday's high, low and close, this week's and last week's high and low, each with its distance from price, plus the average daily range and how much of it today has already used. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
+  { name: 'screen_markets', description: "The screener: find which markets match plain yes/no rules on one timeframe, using finished candles only. universe is 'favourites' (default), 'all', or a section: Indices, Forex, Metals, Energy, Crypto, 'Shares and other'. rules is a list of rule ids, and a market must match every one (match 'any' = at least one). Rule ids: above-200, below-200, strong-up, strong-down, cross-up, cross-down, golden, death, st-up, st-down, band-start, high-20, low-20, high-100, low-100, rsi-low, rsi-high, big-up, big-down, squeeze. Each result has the last close, the change, RSI, the 0 to 100 trend score and every rule the market matched. Not available in replay.", inputSchema: { type: 'object', properties: { tf: { type: 'string', enum: ['15m', '1h', '4h', 'D', 'W'] }, rules: { type: 'array', items: { type: 'string' } }, match: { type: 'string', enum: ['all', 'any'] }, universe: { type: 'string' } }, required: ['tf', 'rules'] } },
   { name: 'get_scan', description: "Every market in the user's favourites at a glance: trend on W, D, 4h, 1h and 15m, how many timeframes agree, what just happened (breaks, sweeps, new gaps and order blocks, trend line touches) and how the markets' daily moves correlate. Use it when asked what looks interesting, which market to look at, or how markets relate. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_time_stats', description: 'When the symbol being looked at tends to move: average candle size for each hour of the day, how often the day high or low is made in each hour, what the first hour of the cash session tends to lead to, and average range by weekday. Not available in replay.', inputSchema: { type: 'object', properties: {} } },
   { name: 'get_outlook', description: 'What price did next after the past moments on this chart that looked most like now (plain statistics on closed candles): how often it closed higher after 5, 10 and 20 candles, the typical move and range, the sample size, and the same figures for ANY past moment as a baseline. A description of the past, not a forecast.', inputSchema: { type: 'object', properties: { timeframe: { type: 'string', enum: TFS } }, required: ['timeframe'] } },
@@ -394,6 +396,13 @@ export class Agent {
         const d = await app.news.load(), now = Date.now() / 1000;
         const ev = d.calendar.filter((e) => e.time > now - 6 * 3600 && (!args.high_impact_only || e.impact === 'High')).slice(0, 60);
         return { times_are: app.settings.timezone, events: ev.map((e) => ({ at: formatTime(e.time, app.settings.timezone), minutes_from_now: Math.round((e.time - now) / 60), currency: e.currency, impact: e.impact, title: e.title, forecast: e.forecast || null, previous: e.previous || null })), problems: d.errors };
+      }
+      case 'screen_markets': {
+        if (replay) return { note: 'The screener looks at live markets, so it is not available during replay.' };
+        const rules = cleanRules(args.rules);
+        const r = await app.screen(String(args.universe || 'favourites'), String(args.tf || 'D') as Tf, 40);
+        const rows = screenFilter(r.rows, rules, args.match === 'any' ? 'any' : 'all');
+        return { timeframe: r.tf, universe: r.universe, markets_checked: r.scanned, rules_used: rules, matches: rows.slice(0, 40).map((x) => ({ symbol: x.symbol, section: x.section, close: x.close, change_pct: x.changePct, rsi: x.rsi, trend_score: x.score, matched: x.hits })), note: r.note, problems: r.problems };
       }
       case 'get_news': {
         if (replay) return { note: 'News is hidden during replay.' };

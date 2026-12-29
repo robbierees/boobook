@@ -1,0 +1,107 @@
+// The screener: pick rules, pick a list of markets and a timeframe, and see which markets match.
+import { useEffect, useMemo, useState } from 'react';
+import { SECTIONS } from '../../shared/markets';
+import { SCREEN_RULES, screenFilter, type ScreenResult, type ScreenRow } from '../../shared/screener';
+import { formatTime } from '../../shared/sessions';
+import type { Tf } from '../../shared/types';
+import { get } from './api';
+import { marketMenu, setSymbol, setTf, useStore } from './store';
+
+const TFS: Tf[] = ['15m', '1h', '4h', 'D', 'W'];
+const PRESETS: [string, string[], string][] = [
+  ['Up-trends breaking out', ['above-200', 'high-20'], 'Above the 200 average and at a new 20-candle closing high.'],
+  ['Strong up-trends', ['strong-up'], 'Trend score of 80 or more.'],
+  ['Strong down-trends', ['strong-down'], 'Trend score of 20 or less.'],
+  ['Dips in an up-trend', ['above-200', 'rsi-low'], 'Above the 200 average but RSI under 30.'],
+  ['Fresh turns up', ['st-up'], 'Supertrend flipped up in the last 3 candles.'],
+  ['Coiling', ['squeeze'], 'Gone quiet: a squeeze is on.'],
+];
+const SHORT: Record<string, string> = Object.fromEntries(SCREEN_RULES.map((r) => [r.id, r.name.replace(/ \(.*\)$/, '')]));
+const KEY = 'boobook-screener';
+type Saved = { universe: string; tf: Tf; rules: string[]; match: 'all' | 'any'; limit: number };
+const load = (): Saved => { try { return { universe: 'favourites', tf: 'D', rules: ['above-200', 'high-20'], match: 'all', limit: 60, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { universe: 'favourites', tf: 'D', rules: ['above-200', 'high-20'], match: 'all', limit: 60 }; } };
+type Col = 'symbol' | 'close' | 'changePct' | 'rsi' | 'score' | 'hits';
+
+export function ScreenerPanel() {
+  const replay = useStore((s) => s.workspace.replay?.active);
+  const tz = useStore((s) => s.settings.timezone);
+  const symbols = useStore((s) => s.symbols);
+  const mode = useStore((s) => s.status.mode);
+  const [o, setO] = useState<Saved>(load);
+  const [d, setD] = useState<(ScreenResult & { error?: string }) | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [sort, setSort] = useState<{ col: Col; down: boolean }>({ col: 'hits', down: true });
+  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch { /* private browsing */ } }, [o]);
+  const run = (fresh = false) => {
+    setBusy(true);
+    get<ScreenResult & { error?: string }>(`/api/screener?${new URLSearchParams({ universe: o.universe, tf: o.tf, limit: String(o.limit), ...(fresh ? { fresh: '1' } : {}) })}`)
+      .then(setD).catch((e) => setD({ error: String(e.message) } as any)).finally(() => setBusy(false));
+  };
+  useEffect(() => { if (!replay) run(); }, [o.universe, o.tf, o.limit, replay, mode]); // changing the rules filters what is already loaded: no new scan
+  const rows = useMemo(() => {
+    const list = screenFilter(d?.rows || [], o.rules, o.match);
+    const val = (r: ScreenRow): number | string => (sort.col === 'symbol' ? r.symbol : sort.col === 'hits' ? r.hits.length : r[sort.col] ?? -Infinity);
+    return [...list].sort((a, b) => { const x = val(a), y = val(b); const c = typeof x === 'string' ? x.localeCompare(String(y)) : x - (y as number); return sort.down ? -c : c; });
+  }, [d, o.rules, o.match, sort]);
+  if (replay) return <div className="list"><div className="note">The screener looks at live markets, so it is hidden during replay.</div></div>;
+  const toggle = (id: string) => setO((s) => ({ ...s, rules: s.rules.includes(id) ? s.rules.filter((x) => x !== id) : [...s.rules, id] }));
+  const digits = (n: string) => symbols.find((s) => s.name === n)?.digits ?? 2;
+  const th = (col: Col, label: string, title?: string) => <th title={title} style={{ cursor: 'pointer' }} onClick={() => setSort((s) => ({ col, down: s.col === col ? !s.down : col !== 'symbol' }))}>{label}{sort.col === col ? (sort.down ? ' ▼' : ' ▲') : ''}</th>;
+  const slow = mode === 'crypto' ? 4 : mode === 'mock' ? 50 : 2, secs = Math.max(2, Math.round(o.limit / slow));
+  return (
+    <div className="list screener">
+      <div className="card">
+        <div className="scr-row">
+          <label>Markets <select value={o.universe} onChange={(e) => setO({ ...o, universe: e.target.value })}>
+            <option value="favourites">My favourites</option>
+            {SECTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+            <option value="all">Every market</option>
+          </select></label>
+          <label>Timeframe <span className="seg">{TFS.map((t) => <button key={t} className={o.tf === t ? 'on' : ''} onClick={() => setO({ ...o, tf: t })}>{t}</button>)}</span></label>
+          {o.universe !== 'favourites' && <label title="A broker only hands out a couple of candle requests a second, so a bigger scan takes longer.">Check up to <select value={o.limit} onChange={(e) => setO({ ...o, limit: Number(e.target.value) })}>{[30, 60, 100, 150].map((n) => <option key={n} value={n}>{n} markets</option>)}</select></label>}
+          <button onClick={() => run(true)} disabled={busy}>{busy ? 'Scanning…' : 'Scan again'}</button>
+        </div>
+        <div className="scr-row"><b>Ready-made:</b>{PRESETS.map(([name, rules, about]) => <button key={name} title={about} className={rules.length === o.rules.length && rules.every((r) => o.rules.includes(r)) ? 'on' : ''} onClick={() => setO({ ...o, rules, match: 'all' })}>{name}</button>)}</div>
+        {(['Trend', 'Breakout', 'Momentum', 'Quiet'] as const).map((g) => (
+          <div key={g} className="scr-row"><b>{g}:</b>{SCREEN_RULES.filter((r) => r.group === g).map((r) => <button key={r.id} title={r.about} className={o.rules.includes(r.id) ? 'on' : ''} onClick={() => toggle(r.id)}>{r.name}</button>)}</div>
+        ))}
+        <div className="scr-row">
+          <span className="seg"><button className={o.match === 'all' ? 'on' : ''} onClick={() => setO({ ...o, match: 'all' })}>Match every rule</button><button className={o.match === 'any' ? 'on' : ''} onClick={() => setO({ ...o, match: 'any' })}>Match any rule</button></span>
+          <button onClick={() => setO({ ...o, rules: [] })} disabled={!o.rules.length}>Clear rules</button>
+        </div>
+      </div>
+      {d?.error && <div className="err">{d.error}</div>}
+      {busy && !d?.rows && <div className="note">Scanning… about {secs} seconds for this list.</div>}
+      {d?.rows && (
+        <div className="card">
+          <div className="row"><b>{rows.length} of {d.rows.length} markets match{o.rules.length ? '' : ' (no rules chosen, showing all)'}</b><span className="mono">{d.tf} · {formatTime(d.at, tz)}</span></div>
+          {d.note && <div className="note">{d.note} Favourites are checked first. Raise "Check up to" for more.</div>}
+          {rows.length > 0 && (
+            <table className="bt-t scr-t">
+              <thead><tr>{th('symbol', 'Market')}{th('close', 'Last close')}{th('changePct', 'Change', 'The last finished candle against the one before it')}{th('rsi', 'RSI')}{th('score', 'Trend', 'Trend score, 0 to 100. 80 or more is a strong up-trend, 20 or less a strong down-trend.')}{th('hits', 'Rules matched')}</tr></thead>
+              <tbody>{rows.slice(0, 200).map((r) => (
+                <tr key={r.symbol} title="Click to open this market on the chart at this timeframe" style={{ cursor: 'pointer' }} onClick={() => { setSymbol(r.symbol); setTf(d.tf); }} onContextMenu={(e) => marketMenu(e, r.symbol)}>
+                  <td><b>{r.symbol}</b></td><td>{r.close.toFixed(digits(r.symbol))}</td>
+                  <td className={r.changePct > 0 ? 'pos' : r.changePct < 0 ? 'neg' : ''}>{r.changePct > 0 ? '+' : ''}{r.changePct.toFixed(2)}%</td>
+                  <td>{r.rsi ?? 'n/a'}</td><td>{r.score ?? 'n/a'}</td>
+                  <td className="scr-hits">{r.hits.map((h) => <span key={h} className={o.rules.includes(h) ? 'on' : ''}>{SHORT[h] || h}</span>)}</td>
+                </tr>))}</tbody>
+            </table>)}
+          {!rows.length && <div className="note">Nothing matches right now. Try fewer rules, "Match any rule", another timeframe or a bigger list.</div>}
+          {d.problems.length > 0 && <div className="note">Could not check: {d.problems.join(', ')}</div>}
+          <div className="note">Rules read finished candles only, so a result does not flicker while a candle is forming. A match is something to look at, not advice to trade.</div>
+        </div>)}
+    </div>
+  );
+}
+
+export function ScreenerModal({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+        <div className="row"><h2>Screener</h2><button onClick={onClose}>Close</button></div>
+        <ScreenerPanel />
+      </div>
+    </div>
+  );
+}

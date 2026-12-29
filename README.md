@@ -137,6 +137,12 @@ For people who trade trends on daily and weekly charts (the Australian chartist 
 
 These sit beside the ones already there: Supertrend, Donchian channel, Chandelier exit, Parabolic SAR, Ichimoku, ADX, Aroon and the moving averages. They show what the rules say. They are not advice, and trend-following rules lose money in sideways markets.
 
+## 3c. The screener
+
+**Tools**, then **Screener: find set-ups**. Pick a list of markets (your favourites, one section such as Forex or Indices, or every market), a timeframe, and one or more plain rules: above the 200 average, new 20 or 100-candle high or low, strong trend, averages crossing, Supertrend flipping, band breakout just started, RSI oversold or overbought, a big candle, or a market gone quiet (a squeeze). There are ready-made combinations such as "Up-trends breaking out" and "Dips in an up-trend". The table shows every market that matches; click a row to open its chart, click a heading to sort.
+
+It reads finished candles only, so results do not flicker. A broker only hands out a couple of candle requests a second, so 60 markets takes about half a minute the first time (free crypto prices are quicker). The screener is also a workspace add-on, and the AI can use it when you ask it to find set-ups. A match is something to look at, not advice to trade.
+
 ## 4. Make it yours
 
 Boobook is meant to be a base you build on, not a locked product. **BUILD-ON-IT.md** shows where everything lives and how to:

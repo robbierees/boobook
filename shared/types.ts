@@ -66,7 +66,7 @@ export interface PanelState {
 export interface Theme { primary: string; highlight: string; up: string; down: string; tint: string; accent: string }
 
 /** One add-on (a tile) in a custom workspace. `w` is its width in twelfths of the screen, `h` its height in quarters. */
-export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'news' | 'alerts' | 'ai' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher';
+export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'screener' | 'news' | 'alerts' | 'ai' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher';
 export interface AddOn { id: string; type: AddOnType; w: number; h: number }
 /** The charts a workspace was showing, kept so each workspace has its own. */
 export interface ChartSet { layout: 1 | 2 | 4; panels: PanelState[]; split?: { x: number; y: number } }

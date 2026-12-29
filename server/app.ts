@@ -23,6 +23,8 @@ import { MockFeed } from './feed/mock';
 import { CTraderFeed } from './feed/ctrader';
 import { OandaFeed } from './feed/oanda';
 import { CryptoFeed, CRYPTO_STARTERS } from './feed/crypto';
+import { SCREEN_CANDLES, screenOne, type ScreenResult, type ScreenRow } from '../shared/screener';
+import { SECTIONS, sectionOf } from '../shared/markets';
 import type { Feed } from './feed/types';
 import { ROOT, appendLine, load, log, readLines, save } from './store';
 
@@ -282,6 +284,44 @@ export class App extends EventEmitter {
   readonly news = new News();
 
   private scanCache: { at: number; key: string; data: ScanData } | null = null;
+  private screenCache = new Map<string, ScreenResult>();
+  private screenBusy = new Map<string, Promise<ScreenResult>>();
+  /** The screener: checks every rule on each market of a list (the favourites, one section, or everything), on one timeframe.
+   *  At most `limit` markets a scan, because a broker only hands out a couple of candle requests a second. Kept for 2 minutes. */
+  screen(universe: string, tf: Tf, limit = 60, fresh = false): Promise<ScreenResult> {
+    if (!TFS.includes(tf)) return Promise.reject(new Error('Unknown timeframe'));
+    const uni = universe === 'all' || (SECTIONS as readonly string[]).includes(universe) ? universe : 'favourites';
+    const max = Math.max(5, Math.min(150, Math.round(limit) || 60));
+    const key = `${this.settings.feedMode}|${uni}|${tf}|${max}|${uni === 'favourites' ? this.settings.watchlist.join(',') : ''}`;
+    const hit = this.screenCache.get(key);
+    if (!fresh && hit && Date.now() / 1000 - hit.at < 120) return Promise.resolve(hit);
+    let busy = this.screenBusy.get(key);
+    if (!busy) {
+      busy = this.buildScreen(uni, tf, max).then((r) => { if (this.screenCache.size > 30) this.screenCache.clear(); this.screenCache.set(key, r); return r; }).finally(() => this.screenBusy.delete(key));
+      this.screenBusy.set(key, busy);
+    }
+    return busy;
+  }
+  private async buildScreen(universe: string, tf: Tf, max: number): Promise<ScreenResult> {
+    const all = await this.feed.symbols(), fav = new Set(this.settings.watchlist);
+    const withSection = all.map((s) => ({ name: s.name, section: sectionOf(s.name, s.description) as string }));
+    const pool = universe === 'favourites' ? this.settings.watchlist.map((n) => withSection.find((s) => s.name === n)).filter((s): s is { name: string; section: string } => !!s)
+      : withSection.filter((s) => universe === 'all' || s.section === universe).sort((a, b) => Number(fav.has(b.name)) - Number(fav.has(a.name))); // favourites first, then the broker's own order
+    const list = pool.slice(0, max), rows: ScreenRow[] = [], problems: string[] = [], now = Date.now() / 1000;
+    let next = 0;
+    const worker = async () => {
+      while (next < list.length) {
+        const s = list[next++];
+        try { const row = screenOne(s.name, s.section, await this.candles(s.name, tf, Math.floor(now) + 1, SCREEN_CANDLES), tf, now); if (row) rows.push(row); else problems.push(`${s.name} (not enough candles)`); }
+        catch (e) { problems.push(`${s.name} (${(e as Error).message.slice(0, 60)})`); }
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]); // the feed's own limiter sets the real pace
+    const order = new Map(list.map((s, i) => [s.name, i]));
+    rows.sort((a, b) => order.get(a.symbol)! - order.get(b.symbol)!);
+    return { at: Math.floor(Date.now() / 1000), tf, universe, scanned: list.length, available: pool.length, rows, problems: problems.slice(0, 12), note: pool.length > list.length ? `Checked the first ${list.length} of ${pool.length} markets in this list.` : undefined };
+  }
+
   private scanBusy: Promise<ScanData> | null = null;
   /** Every favourite at a glance: trend on five timeframes, what just happened, and how the markets move together. Kept for 5 minutes. */
   scan(): Promise<ScanData> {

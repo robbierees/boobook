@@ -154,6 +154,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/depth') { try { json(res, 200, await app.depth(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/levels') { try { json(res, 200, await app.levels(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/screener') { try { json(res, 200, await app.screen(String(url.searchParams.get('universe') || 'favourites'), String(url.searchParams.get('tf') || 'D') as Tf, Number(url.searchParams.get('limit')) || 60, url.searchParams.get('fresh') === '1')); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/scan') { try { json(res, 200, await app.scan()); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/timestats') { try { json(res, 200, { stats: await app.timeStats(String(q.get('symbol'))) }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/backtest') {

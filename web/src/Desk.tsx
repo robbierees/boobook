@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AddOn, AddOnType, ChartSet, Desk, Workspace } from '../../shared/types';
+import { ScreenerPanel } from './Screener';
 import { AgentPanel, AlertsPanel, DeskPanel, MarketsPanel, MeasurePanel, NewsPanel, OutlookPanel, ScanPanel, ScorecardPanel, WatchlistPanel } from './panels';
 import { AccountTiles, Agreeing, ComingNews, Headlines, HeatMap, OpenTrades } from './Dashboard';
 import { OrdersPanel } from './Orders';
@@ -16,6 +17,7 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'trades', name: 'Open trades', about: 'Each trade with a stop-to-target bar showing where price is.', w: 4, h: 2 },
   { type: 'orders', name: 'Orders', about: 'Open trades, waiting orders and closed trades in one table. Change or close your own.', w: 8, h: 2 },
   { type: 'account', name: 'Account', about: 'Balance, open trades, closed today, AI runs.', w: 12, h: 1 },
+  { type: 'screener', name: 'Screener', about: 'Find which markets match rules you pick: new highs, strong trends, oversold, coiling.', w: 8, h: 3 },
   { type: 'scan', name: 'Scan', about: 'Trend by timeframe, new events and how markets move together.', w: 4, h: 2 },
   { type: 'calendar', name: 'News coming up', about: 'The next economic releases with a countdown, and where timeframes agree.', w: 4, h: 2 },
   { type: 'headlines', name: 'Headlines', about: 'The latest headlines.', w: 4, h: 2 },
@@ -70,6 +72,7 @@ function body(type: AddOnType, charts: React.ReactNode) {
     case 'markets': return <MarketsPanel />;
     case 'depth': return <DeskPanel />;
     case 'scan': return <ScanPanel />;
+    case 'screener': return <ScreenerPanel />;
     case 'news': return <NewsPanel />;
     case 'alerts': return <AlertsPanel />;
     case 'ai': return <AgentPanel />;
