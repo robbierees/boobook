@@ -29,6 +29,16 @@ How a zone is used: price approaching a strong zone is a place to watch for eith
 Weakens it: many touches in quick succession (the zone is being worn down), or price sitting on it without bouncing.
 Invalidation: a decisive close beyond the far side of the band.`),
 
+  e('trend-rules', 'Trend following', 'Long-term trend following (breakout in, trailing stop out)', 'Get in only after a trend has proved itself, stay in until it actually ends, and accept many small losses for a few large wins.', `
+Conditions:
+- Best on daily and weekly charts. It does badly in sideways markets, so check the trend first.
+- Trend filter: only look for buys while price is above its long average (for example the 200-candle average); below it, stand aside or only look for sells.
+- Entry: a close through a wide band or a new high for many candles (a breakout that proves strength), not a guess at a bottom.
+- Exit: a trailing stop that only moves in the trade's favour (a percentage under the highest close, a closer band, or a multiple of ATR). There is no profit target: the stop decides when the trend is over.
+What to measure on the chart (indicators the user can switch on): trend-filter, band-breakout, percent-trail, ma-ribbon, linreg-trend, trend-score, and also supertrend, donchian, chandelier and adx.
+How to report it: say whether the filter is up or down, whether a breakout trend is running and where its trailing stop sits, and the trend score. If the score is between 20 and 80, say plainly that there is no clear trend.
+Invalidation: a close through the trailing stop, or a close back under the long average.
+`),
   e('trend-pullback', 'Trend following', 'Trend pullback (buy the dip / sell the rally)', 'In a clear trend, wait for price to pull back to value (moving average, prior breakout level or trend line), then look for the trend to resume.', `
 Conditions:
 1. Clear trend on the higher timeframe (structure of higher highs/lows, price on the right side of a rising or falling EMA).

@@ -33,7 +33,7 @@ Boobook is published at https://github.com/robbierees/boobook (public: no accoun
 
 Work from the Boobook folder (`boobook-main` or `Boobook`).
 
-1. Check Node.js: `node -v`. It must be version 20 or newer. If it is missing or older, ask the person to install the LTS version from https://nodejs.org and stop until they have.
+1. Check Node.js: `node -v`. It must be version 20 or newer. If it is missing or older, run `Install Boobook.cmd` (Mac or Linux: `bash install-mac.sh`) instead of the steps below: it downloads the official Node from nodejs.org into `./runtime`, checks its SHA-256 against the published list, and uses that copy without touching the rest of the system. `Start Boobook` then uses `./runtime` too.
 2. Run `npm install --no-fund --no-audit`.
 3. Run `npm run build`. Confirm `dist\index.html` now exists.
 4. Optional check: `npm test`. Every test should pass.
@@ -60,6 +60,12 @@ Needs an Ubuntu 22.04 or 24.04 server with at least 2 GB memory, and ports 22, 8
 4. Verify without the link: `sudo systemctl is-active boobook` should say `active`.
 
 To use the person's own domain, update, make a new sign-in link, back up or remove it, follow the table in `SERVER-GUIDE.md`. Failures: `sudo journalctl -u boobook -n 60 --no-pager`.
+
+## Which AI runs inside Boobook
+
+Boobook's own AI panel uses Claude Code by default. If the person uses a different AI (very likely, if you are not Claude), set it up for them instead: they paste their API key into **Settings, Connections, Another AI** themselves (never ask them to give the key to you), then set `ai.provider` to `other`, `ai.otherUrl` to the service's OpenAI-compatible base address and `ai.otherModel` to a current model that supports tool calling. The README has a table of addresses. The code is `server/agent-other.ts`. It gets the chart tools only, never an order tool.
+
+If the person has no broker account yet, switch on **Free crypto prices (no broker)** in Settings so they see real live prices straight away (`server/feed/crypto.ts`, view only, Binance public market data, not reachable from every country).
 
 ## Changing or extending Boobook
 

@@ -16,7 +16,7 @@ There are three ways to run it. **A rented cloud server is highly recommended:**
 
 ## 1. Install on a Windows PC (about 5 minutes)
 
-1. Install **Node.js** (the LTS version) from https://nodejs.org if you do not have it. Accept the defaults.
+1. Nothing to install first. (Boobook needs a program called Node.js. If your PC does not have it, the installer fetches the official one from nodejs.org into the Boobook folder, checks it, and uses that. It does not change anything else on your PC.)
 2. Get the Boobook folder onto your PC, somewhere you will keep it (for example `C:\Boobook`):
    - **From GitHub:** open https://github.com/robbierees/boobook , press the green **Code** button, then **Download ZIP**, and unzip it. The folder is called `boobook-main`. You do not need a GitHub account.
    - **From a zip you were sent:** unzip it. The folder is called `Boobook`.
@@ -28,13 +28,13 @@ There are three ways to run it. **A rented cloud server is highly recommended:**
 - **As its own app:** with Boobook open in Chrome or Edge, press the **Install** button at the right of the address bar. Boobook gets its own window and its own icon in the Start menu and taskbar, like any other app.
 - **By hand:** double-click **Start Boobook** in the Boobook folder.
 
-To close it completely, run **stop-my-charts.ps1** (right-click, Run with PowerShell).
+To close it completely, open a terminal in the Boobook folder and run `npm stop`.
 
 ## 1b. Install on a Mac (about 5 minutes)
 
-1. Install **Node.js** (the LTS version) from https://nodejs.org . Choose the macOS installer and accept the defaults.
+1. Nothing to install first: if your Mac has no Node.js, the installer fetches the official one into the Boobook folder.
 2. Get the Boobook folder (GitHub: green **Code** button, **Download ZIP**, then double-click the zip to unzip it). Move the folder somewhere you will keep it, for example Documents.
-3. Open **Terminal** (press Cmd+Space, type `Terminal`, press Return).
+3. **Easiest:** double-click **Install Boobook.command** in the folder. (If the Mac says it cannot be opened, right-click it and choose **Open**.) Then skip to "Opening it again later". Or do it by hand: open **Terminal** (press Cmd+Space, type `Terminal`, press Return).
 4. Type `cd ` (the letters c and d, then a space), **drag the Boobook folder onto the Terminal window**, and press Return.
 5. Type this and press Return:
 
@@ -65,6 +65,8 @@ Download the ZIP again (or get the new zip you were sent), then copy your old **
 
 ## 2. Connect your broker (real prices)
 
+**No broker yet? Try free crypto prices first.** In **Settings**, press **Free crypto prices (no broker)**. Boobook then shows real, live Bitcoin, Ethereum and several hundred other crypto markets from Binance's public price data. No account, no key, nothing to sign up for. It is view only: there is no account behind it, so there is nothing to trade. (Binance's public data is not reachable from every country. If Boobook says it is not available from your region, use a broker instead.)
+
 Out of the box Boobook talks to **cTrader** accounts (Pepperstone, IC Markets, FxPro and other cTrader brokers) and to **OANDA** (section 2b). **Using a different broker?** Boobook is built so a new broker is one adapter file: see **BUILD-ON-IT.md**, Recipe 6, which includes a message to give your AI assistant. Until then it runs on fake prices.
 
 For cTrader: You need four things, all from your own cTrader login:
@@ -89,9 +91,26 @@ The AI panel, Analyse button and the Watcher need two things:
 
 The AI can read charts, draw, set its own alerts and report set-ups. It can never place or change a trade.
 
+### Using a different AI (ChatGPT, Gemini, a local model)
+
+Boobook's AI panel is not tied to Claude. Any AI service that speaks the common "OpenAI-compatible" format works, and you do not need Claude Code for it:
+
+1. Get an API key from the AI service you use.
+2. In Boobook: **Settings**, **Connections**, the **Another AI** card. Paste the key and press **Save AI key**. (A model running on your own computer with Ollama needs no key.)
+3. In **Settings**, under **AI agent**, set **AI provider** to `other`, then fill in **Other AI: address** and **Other AI: model name**:
+
+| Service | Address | Example model name |
+|---|---|---|
+| OpenAI (ChatGPT models) | `https://api.openai.com/v1` | `gpt-4o` |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-pro` |
+| OpenRouter (many models, one key) | `https://openrouter.ai/api/v1` | `openai/gpt-4o` |
+| Ollama on your own computer | `http://127.0.0.1:11434/v1` | `llama3.1` |
+
+Model names change often: use whichever current model your service lists, and pick one that supports "tool calling" (most large ones do). The other AI gets exactly the same chart tools as Claude and the same daily run limit, and it also can never place a trade. Two honest limits: web search is a Claude-only extra, and small local models are noticeably worse at reading charts than the large paid ones. To go back, set **AI provider** to `claude`.
+
 ## 2b. OANDA instead
 
-Boobook can read prices, candles, your balance and your open trades from an OANDA account. It cannot place or change orders there.
+Boobook can read prices, candles, your balance and your open trades from an OANDA account, and place orders there once you switch Trading on.
 
 1. Open a free **practice** account at oanda.com (or use your live one later).
 2. Sign in to your OANDA account on the web, open **My Services**, then **Manage API Access**, accept the API agreement and press **Generate** to make a personal access token. Copy it straight away: OANDA shows it only once.
@@ -104,6 +123,19 @@ Orders work the same way as with cTrader: off until you switch **Trading** on in
 OANDA uses its own market names, such as `EUR_USD` and `AU200_AUD`. Boobook's usual names (AUDUSD, AUS200, US500 and so on) still work where OANDA has the same market. Only one broker is connected at a time: switch between them in Settings, Price feed.
 
 Treat the token like a password. To cancel it, press **Revoke** on the same OANDA page.
+
+## 3b. Trend-following tools
+
+For people who trade trends on daily and weekly charts (the Australian chartist style: get in when a trend proves itself, stay in until it actually ends), the **Indicators** button has a trend-following set under **Trend**:
+
+- **Trend filter (long average):** one long average, green above and red below. The usual rule: only buy while price is above it.
+- **Band breakout (trend start and end):** marks where a long trend starts (a close through a wide band) and where it ends (a close back through a closer band).
+- **Percentage trailing stop:** a stop that trails the highest close by a set percentage and never moves back.
+- **Moving-average ribbon:** a quick group and a slow group of averages. Fanned out and apart means a strong trend.
+- **Straight-line trend:** the best-fit line through recent closes, green while rising and red while falling.
+- **Trend score (0 to 100):** five plain checks rolled into one number. 80 or more is a strong up-trend.
+
+These sit beside the ones already there: Supertrend, Donchian channel, Chandelier exit, Parabolic SAR, Ichimoku, ADX, Aroon and the moving averages. They show what the rules say. They are not advice, and trend-following rules lose money in sideways markets.
 
 ## 4. Make it yours
 

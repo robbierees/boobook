@@ -100,7 +100,12 @@ All in `server/agent.ts` and `shared/knowledge.ts`:
 - **What it can do:** each ability is one entry in `TOOL_DEFS` (its name, a description the AI reads, and its inputs) plus the code that answers it in `callTool`. Add a tool by adding both. Add a test in `tests/agent-tools.test.ts`.
 - **How it behaves:** its standing instructions are in the same file. Edit them to change its style, its checklist or its limits.
 
-The AI panel runs through Claude Code today. The tools are served through a standard tool bridge (`server/mcp-charts.mjs`, the Model Context Protocol), so another AI client that speaks that protocol can be pointed at the same tools. Swapping the program that is started is done in the `start` function of `server/agent.ts`.
+The AI panel can run on two kinds of AI, chosen in Settings (`ai.provider`):
+
+- `claude`: Claude Code is started as a separate program and reaches the tools through a standard tool bridge (`server/mcp-charts.mjs`, the Model Context Protocol).
+- `other`: any service that speaks the OpenAI Chat Completions format (OpenAI, Gemini's compatible address, OpenRouter, Ollama, LM Studio). That loop is `server/agent-other.ts`, about 80 lines: it sends the same instructions and the same tool list, runs each tool the model asks for, and sends the result back. It refuses any tool that is not on the list.
+
+Both paths call the same `callTool` in `server/agent.ts`, so a tool you add there works for every AI. To support an AI service with a different format, copy `agent-other.ts` and change the request and reply shapes.
 
 ## Recipe 6: connect your own broker
 
@@ -108,6 +113,8 @@ The AI panel runs through Claude Code today. The tools are served through a stan
 
 - any broker that offers **cTrader** accounts (Pepperstone, IC Markets, FxPro, Fusion Markets and many more), with orders if you switch them on. You only need the details in README.md section 2;
 - **OANDA**: prices, candles, your balance, your open trades, and orders behind the Trading switch. It is built from OANDA's own documentation and tested against recorded sample answers, but **not yet proven on a real OANDA account**. Use a **practice account** first and check one small order end to end before trusting it. Details in README.md section 2b.
+
+- **free crypto prices** with no account at all (`server/feed/crypto.ts`, Binance's public market data, view only). It is also the smallest example of a price source: about 170 lines, one allow-list of four read-only addresses, candles over REST and live candles over a WebSocket.
 
 **Any other broker** (for example Capital.com, Interactive Brokers, IG, Alpaca, Binance, or a MetaTrader bridge) needs an adapter: one file that translates between Boobook and that broker. Boobook was built for this. Everything the app needs from a broker is one short contract, `server/feed/types.ts`:
 

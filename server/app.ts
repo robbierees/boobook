@@ -22,6 +22,7 @@ import { atr as atrCalc } from '../shared/indicators/math';
 import { MockFeed } from './feed/mock';
 import { CTraderFeed } from './feed/ctrader';
 import { OandaFeed } from './feed/oanda';
+import { CryptoFeed, CRYPTO_STARTERS } from './feed/crypto';
 import type { Feed } from './feed/types';
 import { ROOT, appendLine, load, log, readLines, save } from './store';
 
@@ -80,17 +81,37 @@ export class App extends EventEmitter {
     if (process.env.MYCHARTS_TOKEN_FILE) this.settings.tokenFile = process.env.MYCHARTS_TOKEN_FILE; // where the bot's key file is on this machine
     // Safety: start on fake prices. Real prices need an explicit click - unless this is the always-on online copy
     // (MYCHARTS_REMEMBER_FEED=1), which goes back to whatever the owner last chose so a restart does not lose real prices.
-    const remembered = process.env.MYCHARTS_REMEMBER_FEED === '1' && this.settings.feedMode !== 'mock' ? this.settings.feedMode : null;
+    // free crypto prices need no login and cannot trade, so they are safe to pick up again after a restart
+    const remembered = (process.env.MYCHARTS_REMEMBER_FEED === '1' || this.settings.feedMode === 'crypto') && this.settings.feedMode !== 'mock' ? this.settings.feedMode : null;
     if (!remembered && this.settings.feedMode !== 'mock') { this.settings.feedMode = 'mock'; save('settings', this.settings); }
     this.useFeed(remembered || 'mock');
     setInterval(() => this.emit('status', this.status()), 2000).unref();
   }
 
-  useFeed(mode: 'mock' | 'ctrader' | 'oanda') {
+  /** Free crypto has no share indexes or currencies: move charts that are on one to Bitcoin and add a few crypto favourites. */
+  private pointAtCrypto() {
+    const isCrypto = (s: string) => /^[A-Z0-9]{2,15}USDT$/.test(s);
+    for (const p of this.workspace.panels) if (!isCrypto(p.symbol)) p.symbol = CRYPTO_STARTERS[0];
+    save('workspace', this.workspace);
+    const add = CRYPTO_STARTERS.filter((s) => !this.settings.watchlist.includes(s));
+    if (add.length) this.settings.watchlist = [...add, ...this.settings.watchlist];
+  }
+
+  /** Back on a broker or fake prices: a chart left on a crypto-only market would be blank, so move it to the first ordinary favourite. */
+  private pointAwayFromCrypto() {
+    const isCrypto = (s: string) => /^[A-Z0-9]{2,15}USDT$/.test(s);
+    if (!this.workspace.panels.some((p) => isCrypto(p.symbol))) return;
+    const home = this.settings.watchlist.find((s) => !isCrypto(s)) || DEFAULT_SETTINGS.watchlist[0];
+    for (const p of this.workspace.panels) if (isCrypto(p.symbol)) p.symbol = home;
+    save('workspace', this.workspace);
+  }
+
+  useFeed(mode: 'mock' | 'ctrader' | 'oanda' | 'crypto') {
     if (this.feed) { this.feed.removeAllListeners(); this.feed.stop(); }
     this.histCache.clear(); this.tradesCache = null;
     // OANDA details always live in this copy's own keys file, never in a file borrowed from another program
-    this.feed = mode === 'ctrader' ? new CTraderFeed(this.settings.tokenFile || KEYS_FILE) : mode === 'oanda' ? new OandaFeed(KEYS_FILE) : new MockFeed();
+    this.feed = mode === 'ctrader' ? new CTraderFeed(this.settings.tokenFile || KEYS_FILE) : mode === 'oanda' ? new OandaFeed(KEYS_FILE) : mode === 'crypto' ? new CryptoFeed() : new MockFeed();
+    if (mode === 'crypto') this.pointAtCrypto(); else this.pointAwayFromCrypto();
     this.feed.trading = !!this.settings.trading?.enabled;
     this.liveBars.clear(); this.tickAt.clear();
     this.feed.on('tick', (symbol: string) => { this.tickAt.set(symbol, Date.now()); });

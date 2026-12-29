@@ -3,13 +3,37 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 Write-Host 'Boobook set-up' -ForegroundColor Cyan
 
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Write-Host 'Node.js is not installed. Install the LTS version from https://nodejs.org , then run this again.' -ForegroundColor Yellow
-  Start-Process 'https://nodejs.org'
-  exit 1
+# Node.js runs Boobook. If this PC has no recent copy, fetch the official one into this folder (no admin rights,
+# nothing installed system-wide; deleting the Boobook folder removes it). Set BOOBOOK_OWN_NODE=1 to always do that.
+function Test-Node { $c = Get-Command node -ErrorAction SilentlyContinue; if (-not $c) { return $false }; try { return ([int]((& node -v) -replace '^v(\d+).*', '$1') -ge 20) } catch { return $false } }
+$runtime = Join-Path $PSScriptRoot 'runtime'
+if (Test-Path (Join-Path $runtime 'node.exe')) { $env:Path = "$runtime;$env:Path" }
+elseif ($env:BOOBOOK_OWN_NODE -eq '1' -or -not (Test-Node)) {
+  Write-Host 'Fetching Node.js (the engine Boobook runs on) from nodejs.org, about 30 MB...'
+  try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+    $base = 'https://nodejs.org/dist/latest-v22.x'
+    $sums = (Invoke-WebRequest -UseBasicParsing "$base/SHASUMS256.txt").Content
+    $line = ($sums -split "`n") | Where-Object { $_ -match "node-v[\d.]+-win-$arch\.zip\s*$" } | Select-Object -First 1
+    if (-not $line) { throw 'the Node.js download list did not have a Windows build' }
+    $want, $name = ($line.Trim() -split '\s+')
+    $zip = Join-Path $env:TEMP $name
+    Invoke-WebRequest -UseBasicParsing "$base/$name" -OutFile $zip
+    if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $want.ToUpper()) { Remove-Item $zip -Force; throw 'the download did not match its published checksum' }
+    $tmp = Join-Path $PSScriptRoot 'runtime-unpack'
+    if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+    Expand-Archive -Path $zip -DestinationPath $tmp
+    Move-Item (Join-Path $tmp ($name -replace '\.zip$', '')) $runtime
+    Remove-Item $tmp -Recurse -Force; Remove-Item $zip -Force
+    $env:Path = "$runtime;$env:Path"
+  } catch {
+    Write-Host "Could not fetch Node.js by itself ($($_.Exception.Message))." -ForegroundColor Yellow
+    Write-Host 'Install the LTS version from https://nodejs.org , then run this again.' -ForegroundColor Yellow
+    Start-Process 'https://nodejs.org'; exit 1
+  }
 }
-$major = [int]((node -v) -replace '^v(\d+).*', '$1')
-if ($major -lt 20) { Write-Host "Node.js $major is too old. Install the current LTS version from https://nodejs.org , then run this again." -ForegroundColor Yellow; exit 1 }
 
 Write-Host 'Downloading what the app needs (a few minutes the first time)...'
 npm install --no-fund --no-audit

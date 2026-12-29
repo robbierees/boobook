@@ -114,7 +114,7 @@ export interface Alert {
 export interface WatchSetup { id: string; time: number; symbol: string; direction: 'long' | 'short'; tf: string; quality: number; title: string; summary: string; entry?: number; invalidation?: number; target?: number }
 
 export interface Settings {
-  feedMode: 'mock' | 'ctrader' | 'oanda';
+  feedMode: 'mock' | 'ctrader' | 'oanda' | 'crypto';
   defaultSymbol: string;
   watchlist: string[];
   timezone: string; // display timezone
@@ -136,6 +136,10 @@ export interface Settings {
   trading: { enabled: boolean; maxRiskPct: number; maxOpen: number };
   ai: {
     model: string;
+    /** 'claude' = Claude Code on this computer (or an Anthropic key). 'other' = any OpenAI-compatible service: ChatGPT, Gemini, OpenRouter, a local model. */
+    provider: 'claude' | 'other';
+    otherUrl: string;
+    otherModel: string;
     maxDrawingsPerChart: number;
     dailyRun: boolean;
     dailyRunTime: string; // HH:MM in sessionTimezone
@@ -180,7 +184,7 @@ export const DEFAULT_SETTINGS: Settings = {
   alertVolume: 0.6,
   push: { enabled: false, topic: '', alerts: true, news: true, scanEvents: false },
   trading: { enabled: false, maxRiskPct: 1, maxOpen: 3 },
-  ai: { model: 'sonnet', maxDrawingsPerChart: 6, dailyRun: false, dailyRunTime: '09:30', dailyRunSymbol: 'AUS200', maxRunsPerDay: 20, webAccess: true, watch: false, watchEveryMinutes: 60, watchMaxPerDay: 6 },
+  ai: { model: 'sonnet', provider: 'claude', otherUrl: 'https://api.openai.com/v1', otherModel: 'gpt-4o', maxDrawingsPerChart: 6, dailyRun: false, dailyRunTime: '09:30', dailyRunSymbol: 'AUS200', maxRunsPerDay: 20, webAccess: true, watch: false, watchEveryMinutes: 60, watchMaxPerDay: 6 },
   engine: { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2 },
   scoring: { horizonBars: 20, targetR: 1, baselineSamples: 20 },
   tokenFile: '', // blank = this copy's own private keys file (data/keys.env), filled in from Settings
@@ -222,7 +226,7 @@ export interface DepthLevel { price: number; size: number }
 export interface Depth { symbol: string; bids: DepthLevel[]; asks: DepthLevel[]; bid?: number; ask?: number; at: number; note?: string }
 
 export interface FeedStatus {
-  mode: 'mock' | 'ctrader' | 'oanda';
+  mode: 'mock' | 'ctrader' | 'oanda' | 'crypto';
   state: 'connecting' | 'live' | 'reconnecting' | 'down' | 'login-expired' | 'stopped';
   detail?: string;
   lastTickAt: number; // ms epoch

@@ -610,6 +610,12 @@ const IND_INFO: Record<string, [string, string]> = {
   gap: ['Levels', 'The gap between yesterday\'s close and today\'s open.'],
   'volume-profile': ['Volume', 'Where the most trading happened, with the point of control.'],
   vwap: ['Volume', 'The session\'s average price weighted by tick volume.'],
+  'trend-filter': ['Trend', 'One long average, green above and red below. Trend followers only buy while price is above it.'],
+  'band-breakout': ['Trend', 'Marks where a long trend starts (a close through a wide band) and where it ends (a close back through a closer one).'],
+  'percent-trail': ['Trend', 'A stop that trails the highest close by a set percentage and never moves back.'],
+  'ma-ribbon': ['Trend', 'A quick group and a slow group of averages. Fanned out and apart = strong trend. Squeezed together = trend tiring.'],
+  'linreg-trend': ['Trend', 'The best-fit straight line through recent closes. Green while it slopes up, red while it slopes down.'],
+  'trend-score': ['Trend', 'A 0 to 100 score from five plain checks. 80 or more is a strong up-trend, 20 or less a strong down-trend.'],
   supertrend: ['Trend', 'A trailing line under price in an up-trend and over it in a down-trend.'],
   ichimoku: ['Trend', 'Conversion and base lines with the cloud drawn ahead of price.'],
   sma: ['Trend', 'The plain average of the last N closes.'],
@@ -840,7 +846,7 @@ const LABELS: Record<string, string> = {
   'trading.enabled': 'Let me place trades from a buy/sell plan', 'trading.maxRiskPct': 'Most I can risk on one trade (% of balance)', 'trading.maxOpen': 'Most Boobook trades open at once',
   'push.enabled': 'Send notifications to my phone', 'push.alerts': 'My price and line alerts', 'push.news': 'High-impact news 15 minutes before', 'push.scanEvents': 'New events on my favourites (can be busy)',
   'ai.watch': 'Watcher: let the AI look over my favourites by itself', 'ai.watchEveryMinutes': 'Watcher: minutes between looks (15 or more)', 'ai.watchMaxPerDay': 'Watcher: most looks a day',
-  'ai.model': 'AI model (sonnet, opus or haiku)', 'ai.maxDrawingsPerChart': 'Most AI drawings per chart', 'ai.dailyRun': 'Run once a day before the ASX open', 'ai.dailyRunTime': 'Daily run time (Sydney time)', 'ai.dailyRunSymbol': 'Daily run symbol', 'ai.maxRunsPerDay': 'Most AI runs per day', 'ai.webAccess': 'Let the AI search and read the web (off during replay)',
+  'ai.model': 'AI model (sonnet, opus or haiku)', 'ai.provider': 'AI provider (claude or other)', 'ai.otherUrl': 'Other AI: address', 'ai.otherModel': 'Other AI: model name', 'ai.maxDrawingsPerChart': 'Most AI drawings per chart', 'ai.dailyRun': 'Run once a day before the ASX open', 'ai.dailyRunTime': 'Daily run time (Sydney time)', 'ai.dailyRunSymbol': 'Daily run symbol', 'ai.maxRunsPerDay': 'Most AI runs per day', 'ai.webAccess': 'Let the AI search and read the web (off during replay)',
   'engine.swingStrength': 'Swing strength (candles each side)', 'engine.atrPeriod': 'ATR length', 'engine.zoneTolAtr': 'Zone tolerance (× ATR)', 'engine.lineTolAtr': 'Line tolerance (× ATR)', 'engine.minTouches': 'Fewest touches to count',
   'scoring.horizonBars': 'Scorecard: candles that count after a call', 'scoring.targetR': 'Scorecard: win needs this many × risk', 'scoring.baselineSamples': 'Scorecard: random levels per call',
 };
@@ -851,12 +857,12 @@ const GROUPS: [string, string[]][] = [
   ['Theme', ['theme.primary', 'theme.highlight', 'theme.up', 'theme.down', 'theme.tint', 'theme.accent']],
   ['Trading', ['trading.enabled', 'trading.maxRiskPct', 'trading.maxOpen']],
   ['Phone notifications', ['push.enabled', 'push.alerts', 'push.news', 'push.scanEvents']],
-  ['AI agent', ['ai.model', 'ai.maxDrawingsPerChart', 'ai.maxRunsPerDay', 'ai.webAccess', 'ai.watch', 'ai.watchEveryMinutes', 'ai.watchMaxPerDay', 'ai.dailyRun', 'ai.dailyRunTime', 'ai.dailyRunSymbol']],
+  ['AI agent', ['ai.model', 'ai.provider', 'ai.otherUrl', 'ai.otherModel', 'ai.maxDrawingsPerChart', 'ai.maxRunsPerDay', 'ai.webAccess', 'ai.watch', 'ai.watchEveryMinutes', 'ai.watchMaxPerDay', 'ai.dailyRun', 'ai.dailyRunTime', 'ai.dailyRunSymbol']],
   ['Measuring engine', ['engine.swingStrength', 'engine.atrPeriod', 'engine.zoneTolAtr', 'engine.lineTolAtr', 'engine.minTouches']],
   ['Scorecard rules', ['scoring.horizonBars', 'scoring.targetR', 'scoring.baselineSamples']],
 ];
 
-export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed: (mode: 'mock' | 'ctrader' | 'oanda', confirm?: string) => void }) {
+export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed: (mode: 'mock' | 'ctrader' | 'oanda' | 'crypto', confirm?: string) => void }) {
   const s = useStore((x) => x.settings);
   const status = useStore((x) => x.status);
   const read = (path: string) => path.split('.').reduce((o: any, k) => o?.[k], s);
@@ -867,12 +873,13 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
         <h2>Settings <button onClick={onClose}>Close</button></h2>
         <Connections />
         <div className="card">
-          <b>Price feed: {status.mode === 'mock' ? 'FAKE PRICES (safe practice mode)' : `${status.mode === 'oanda' ? 'OANDA' : 'cTrader'} (${status.state})`}</b>
+          <b>Price feed: {status.mode === 'mock' ? 'FAKE PRICES (safe practice mode)' : `${status.mode === 'oanda' ? 'OANDA' : status.mode === 'crypto' ? 'Free crypto prices' : 'cTrader'} (${status.state})`}</b>
           <div className="note">Real prices come from one broker at a time. cTrader only reads prices and trades unless you switch Trading on below, and it never renews a login token. OANDA is the same: it only reads unless Trading is switched on.</div>
           {status.mode !== 'mock' && status.state !== 'live' && status.detail && <div className="note"><b>{status.detail}</b></div>}
           <div className="row">
             <button disabled={status.mode === 'mock'} onClick={() => onFeed('mock')}>Use fake prices</button>
             <button disabled={status.mode === 'ctrader'} onClick={async () => { if (await askConfirm('Connect to cTrader for real prices?', 'If another program (such as a trading bot) uses the same login, do this when it has no open trades and check it is still connected afterwards.', 'Connect')) onFeed('ctrader', 'I understand this connects to cTrader'); }}>Connect to cTrader (real prices)</button>
+            <button disabled={status.mode === 'crypto'} title="Real Bitcoin, Ethereum and other crypto prices from Binance's public data. No account, no key, view only." onClick={() => onFeed('crypto')}>Free crypto prices (no broker)</button>
             <button disabled={status.mode === 'oanda'} onClick={async () => { if (await askConfirm('Connect to OANDA for real prices?', 'Boobook reads prices, candles, your balance and your trades from OANDA. It can only send orders if you switch Trading on in Settings. Start with a practice account. Add your OANDA details under Connections first.', 'Connect')) onFeed('oanda', 'I understand this connects to OANDA'); }}>Connect to OANDA (real prices)</button>
           </div>
         </div>

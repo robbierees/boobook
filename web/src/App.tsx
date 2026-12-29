@@ -195,6 +195,7 @@ function FeedBanner() {
   return null;
 }
 
+const FEED_NAME: Record<string, string> = { oanda: 'OANDA', crypto: 'Crypto', ctrader: 'cTrader' };
 export function App() {
   const ready = useStore((s) => s.ready);
   const ws = useStore((s) => s.workspace);
@@ -293,7 +294,7 @@ export function App() {
         <ReplayBar />
         <span className="spacer" />
         {botTrades?.balance !== undefined && <span className="balance" title={IS_DEMO ? "A pretend balance, so you can try the order ticket. Nothing here is real." : "The bot account's balance (closed trades only; open trades are not counted until they close). View only."}>{botTrades.accountKind === 'pretend' ? 'Pretend balance' : botTrades.accountKind === 'live' ? 'Balance (LIVE)' : 'Balance (demo)'} <b className="mono">{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
-        <span className={`feed ${status.mode} ${status.state}`} title={status.detail}><i />{status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${status.mode === 'oanda' ? 'OANDA' : 'cTrader'}: ${status.state}`}</span>
+        <span className={`feed ${status.mode} ${status.state}`} title={status.detail}><i />{status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${FEED_NAME[status.mode] || 'cTrader'}: ${status.state}`}</span>
         <button onClick={() => setModal('settings')}>Settings</button>
         <button className={`not-phone${sideOpen ? ' on' : ''}`} title={sideOpen ? 'Hide the side panel to give the charts more room' : 'Show the side panel'} onClick={() => setSideOpen(!sideOpen)}>{sideOpen ? 'Panel ▸' : '◂ Panel'}</button>
         </div>
@@ -584,7 +585,7 @@ function StatusBar() {
   const live = status.mode !== 'mock' && status.state === 'live';
   return (
     <div className="statusbar">
-      <span className={`sb-item sb-feed ${live ? 'live' : status.mode === 'mock' ? 'mock' : 'bad'}`}><i />{status.mode === 'mock' ? 'Fake prices' : live ? `${status.mode === 'oanda' ? 'OANDA' : 'cTrader'} live` : `${status.mode === 'oanda' ? 'OANDA' : 'cTrader'} ${status.state}`}{trades?.accountKind && trades.accountKind !== 'pretend' ? ` · ${trades.accountKind}` : ''}</span>
+      <span className={`sb-item sb-feed ${live ? 'live' : status.mode === 'mock' ? 'mock' : 'bad'}`}><i />{status.mode === 'mock' ? 'Fake prices' : live ? `${FEED_NAME[status.mode] || 'cTrader'} live` : `${FEED_NAME[status.mode] || 'cTrader'} ${status.state}`}{trades?.accountKind && trades.accountKind !== 'pretend' ? ` · ${trades.accountKind}` : ''}</span>
       <span className="sb-item sb-sessions" title="Which of the world's main trading sessions are open right now">{SESSIONS.map(([name, z, a, b]) => (<span key={name} className={sessionOpen(z, a, b, now) ? 'open' : ''}><i />{name}</span>))}</span>
       {IS_DEMO ? <span className="sb-item">Open trades <b className="mono">{mine}</b></span> : <span className="sb-item">Open trades <b className="mono">{pos.length - mine}</b> bot · <b className="mono">{mine}</b> mine</span>}
       <span className="sb-item">Alerts <b className="mono">{alerts}</b></span>

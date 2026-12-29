@@ -17,11 +17,12 @@ import { formatTime } from '../shared/sessions';
 import type { Analysis, Measure } from '../shared/engine';
 import { App, isTf, type AiCall } from './app';
 import { DATA, ROOT, appendLine, load, log, readLines, save } from './store';
-import { KEYS_FILE, ownsKeys } from './setup';
+import { KEYS_FILE, ownsKeys, otherAiKey } from './setup';
+import { runOtherAi } from './agent-other';
 import type { Alert, WatchSetup } from '../shared/types';
 
 interface Run {
-  id: string; token: string; child: ChildProcess | null; allowMore: boolean; mode: 'live' | 'replay'; cursor?: number; watch?: boolean;
+  id: string; token: string; child: ChildProcess | null; abort?: AbortController; allowMore: boolean; mode: 'live' | 'replay'; cursor?: number; watch?: boolean;
   symbol: string; alias: Map<string, string>; rev: Map<string, string>; analyses: Map<Tf, Analysis>; n: number;
 }
 
@@ -161,6 +162,8 @@ export class Agent {
     const prompt = opts.watch ? `User: ${userText}` : (transcript ? `Earlier in this chat:\n${transcript}\n\n` : '') + `User: ${userText}`;
     if (!opts.watch) this.history.push({ role: 'user', text: userText }); // watch runs stay out of the chat's memory
 
+    if (this.app.settings.ai.provider === 'other') { this.startOther(run, prompt, userText, used, !!opts.watch); return { ok: true }; }
+
     const cfgFile = path.join(os.tmpdir(), `mycharts-mcp-${run.id}.json`);
     fs.writeFileSync(cfgFile, JSON.stringify({ mcpServers: { charts: { command: process.execPath, args: [path.join(ROOT, 'server', 'mcp-charts.mjs')], env: { MYCHARTS_URL: `http://127.0.0.1:${this.port}`, MYCHARTS_AGENT_TOKEN: run.token } } } }));
     const cwd = path.join(DATA, 'agent-cwd'); // an empty folder: nothing for the agent to see even if it could look
@@ -240,7 +243,23 @@ export class Agent {
     return { ok: true };
   }
 
-  stop() { this.run?.child?.kill(); }
+  /** The same chat, run on any OpenAI-compatible AI service. It gets the chart tools only; it has no web tools. */
+  private startOther(run: Run, prompt: string, userText: string, used: number, watch: boolean) {
+    const ai = this.app.settings.ai, abort = new AbortController();
+    run.abort = abort;
+    this.emit({ kind: 'start', runId: run.id, mode: run.mode, user: userText, runsToday: used + 1 });
+    const timeout = setTimeout(() => { this.emit({ kind: 'error', text: 'Stopped: the agent took longer than 10 minutes.' }); abort.abort(); }, 10 * 60 * 1000);
+    log(`agent: started on another AI service (model ${ai.otherModel}) with ${TOOL_DEFS.length} chart tools`);
+    runOtherAi({
+      baseUrl: ai.otherUrl, key: otherAiKey(), model: ai.otherModel, system: SYSTEM_PROMPT + (watch ? WATCH_PROMPT : ''), prompt, tools: TOOL_DEFS,
+      callTool: (name, args) => { if (this.run !== run) throw new Error('This run has ended'); return this.callTool(name, args); },
+      onText: (text) => this.emit({ kind: 'text', text }), onTool: (name, input) => this.emit({ kind: 'tool', name, input }), signal: abort.signal,
+    }).then((finalText) => { if (finalText && !run.watch) this.history.push({ role: 'assistant', text: finalText }); })
+      .catch((e: Error) => { if (!abort.signal.aborted) this.emit({ kind: 'error', text: e.message }); })
+      .finally(() => { clearTimeout(timeout); this.finish(run, ''); this.emit({ kind: 'done', runId: run.id, runsToday: this.app.runsToday() }); });
+  }
+
+  stop() { this.run?.child?.kill(); this.run?.abort?.abort(); }
 
   private finish(run: Run, cfgFile: string) {
     try { if (cfgFile) fs.unlinkSync(cfgFile); } catch { /* already gone */ }

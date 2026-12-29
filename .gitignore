@@ -7,3 +7,6 @@ data/
 release/
 demo-site/public/
 demo-site/.firebase/
+runtime/
+runtime-unpack/
+runtime-download.tar.gz

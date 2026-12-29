@@ -16,6 +16,12 @@ import hullP, { hull } from '../shared/indicators/plugins/hull';
 import donchianP from '../shared/indicators/plugins/donchian';
 import keltnerP from '../shared/indicators/plugins/keltner';
 import supertrendP, { supertrend } from '../shared/indicators/plugins/supertrend';
+import trendFilterP from '../shared/indicators/plugins/trend-filter';
+import maRibbonP from '../shared/indicators/plugins/ma-ribbon';
+import bandBreakoutP from '../shared/indicators/plugins/band-breakout';
+import percentTrailP from '../shared/indicators/plugins/percent-trail';
+import linregTrendP from '../shared/indicators/plugins/linreg-trend';
+import trendScoreP from '../shared/indicators/plugins/trend-score';
 import ichimokuP from '../shared/indicators/plugins/ichimoku';
 import pivotsP, { pivots } from '../shared/indicators/plugins/pivots';
 import stochasticP, { stochastic } from '../shared/indicators/plugins/stochastic';
@@ -97,6 +103,7 @@ describe('public indicator maths', () => {
 describe('indicators never repaint closed bars', () => {
   const plugins: [IndicatorPlugin, Record<string, unknown>][] = [
     [emaP, {}], [emaP, { source: '15m' }], [emaP, { source: '1h' }], [atrP, {}], [rsiP, {}], [vwapP, {}], [prevP, {}], [firstP, {}], [gapP, {}],
+    [trendFilterP, {}], [trendFilterP, { buffer: 0.2 }], [maRibbonP, {}], [bandBreakoutP, { period: 40, enter: 2, shorts: true }], [percentTrailP, { pct: 1 }], [linregTrendP, {}], [trendScoreP, { fast: 20, slow: 60, look: 40 }],
     [smaP, {}], [hullP, {}], [donchianP, {}], [keltnerP, {}], [supertrendP, {}], [ichimokuP, {}], [pivotsP, {}], [stochasticP, {}], [adxP, {}], [cciP, {}], [williamsP, {}],
   ];
   for (const tf of ['5m', '15m', '1h'] as Tf[]) {

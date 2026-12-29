@@ -4,9 +4,9 @@ import { toast } from './store';
 
 interface Setup {
   own: boolean; broker: { clientId: boolean; clientSecret: boolean; accessToken: boolean; account: boolean }; brokerReady: boolean; env: 'demo' | 'live'; ai: boolean;
-  oanda?: { token: boolean; account: boolean }; oandaReady?: boolean; oandaEnv?: 'practice' | 'live';
+  oanda?: { token: boolean; account: boolean }; oandaReady?: boolean; oandaEnv?: 'practice' | 'live'; aiOther?: boolean;
 }
-const BLANK = { clientId: '', clientSecret: '', accessToken: '', account: '', aiKey: '', oandaToken: '', oandaAccount: '' };
+const BLANK = { clientId: '', clientSecret: '', accessToken: '', account: '', aiKey: '', aiOtherKey: '', oandaToken: '', oandaAccount: '' };
 const CTRADER_KEYS = ['clientId', 'clientSecret', 'accessToken', 'account', 'aiKey'] as const;
 
 /** Your own broker and AI keys. What you type is saved in a private file on the computer running Boobook and never shown again. */
@@ -41,6 +41,12 @@ export function Connections() {
         </div>
         <div className="row"><button className="primary" onClick={() => save({ ...Object.fromEntries(CTRADER_KEYS.map((k) => [k, f[k]])), env }, 'Saved on this computer. Now press "Connect to cTrader" below for real prices.')}>Save</button></div>
       </div>)}
+    <div className="card">
+      <b>Another AI (ChatGPT, Gemini, a local model): {s.aiOther ? 'key saved' : 'optional'}</b>
+      <div className="note">The AI panel uses Claude by default. To use a different AI, paste its API key here, then in Settings under AI agent set <b>AI provider</b> to <b>other</b> and fill in its address and model. Any service that speaks the OpenAI format works: OpenAI <b>https://api.openai.com/v1</b>, Google Gemini <b>https://generativelanguage.googleapis.com/v1beta/openai</b>, OpenRouter <b>https://openrouter.ai/api/v1</b>, or Ollama on this computer <b>http://127.0.0.1:11434/v1</b> (no key needed). It gets the same chart tools and can never place trades. Web search stays a Claude-only extra.</div>
+      <div className="conn-grid">{field('aiOtherKey', 'Key for the other AI', !!s.aiOther, 'From that AI service')}</div>
+      <div className="row"><button onClick={() => save({ aiOtherKey: f.aiOtherKey }, 'Saved. Now set AI provider to "other" in Settings, AI agent.')}>Save AI key</button></div>
+    </div>
     {s.oanda && (
       <div className="card">
         <b>OANDA: {s.oandaReady ? 'details saved' : 'add your OANDA details'}</b>

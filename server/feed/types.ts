@@ -4,7 +4,7 @@ import type { BotTrades, Candle, Depth, FeedStatus, SymbolInfo, Tf } from '../..
 
 /** Events: 'bar' (symbol, tf, candle), 'tick' (symbol, price), 'status' (), 'reconnected' (), 'trades-changed' () */
 export interface Feed extends EventEmitter {
-  mode: 'mock' | 'ctrader' | 'oanda';
+  mode: 'mock' | 'ctrader' | 'oanda' | 'crypto';
   /** True for a connection that only reads: the app then never offers to send, change or close an order. */
   viewOnly?: boolean;
   start(): Promise<void>;

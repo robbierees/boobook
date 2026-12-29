@@ -24,7 +24,10 @@ async function up() {
   try { const r = await fetch(`${url}api/boot`, { signal: AbortSignal.timeout(2000) }); return r.ok; } catch { return false; }
 }
 function npm(...a) {
-  const r = spawnSync('npm', a, { cwd: here, stdio: 'inherit', shell: win }); // npm is a .cmd file on Windows
+  // look beside the Node that is running this first, so Boobook's own copy of Node (the runtime folder) is enough
+  const env = { ...process.env, PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH || process.env.Path || '') };
+  if (win) delete env.Path;
+  const r = spawnSync('npm', a, { cwd: here, stdio: 'inherit', shell: win, env }); // npm is a .cmd file on Windows
   if (r.status !== 0) { say(`"npm ${a.join(' ')}" did not finish. Check your internet connection and try again.`); process.exit(1); }
 }
 function openBrowser() {
@@ -46,7 +49,7 @@ async function start() {
   }
   if (!(await up())) { say('Boobook did not start. Look at data/app.log and data/start.out in this folder to see why.'); process.exit(1); }
   say(`Boobook is running at ${url}`);
-  if (!args.includes('--no-open')) openBrowser();
+  if (!args.includes('--no-open') && process.env.BOOBOOK_NO_OPEN !== '1') openBrowser();
 }
 
 async function stop() {
