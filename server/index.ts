@@ -398,10 +398,15 @@ const server = http.createServer(async (req, res) => {
     // the app itself (built files)
     let rel = decodeURIComponent(p === '/' ? '/index.html' : p);
     let file = path.normalize(path.join(DIST, rel));
-    if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(DIST, 'index.html');
+    const found = file.startsWith(DIST) && fs.existsSync(file) && !fs.statSync(file).isDirectory();
+    // a built file that is gone (the app was updated while a page was open) must not get the page instead: the page reloads itself on this
+    if (!found && rel.startsWith('/assets/')) { res.writeHead(404, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); res.end('not found'); return; }
+    if (!found) file = path.join(DIST, 'index.html');
+    // built files carry a fingerprint in their name, so a browser may keep them for good; the page itself is always fetched fresh
+    const keep = found && rel.startsWith('/assets/');
     if (!fs.existsSync(file)) { res.writeHead(503, { 'content-type': 'text/plain' }); res.end('App not built yet. Run: npm run build'); return; }
     res.writeHead(200, {
-      'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY',
+      'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': keep ? 'private, max-age=31536000, immutable' : 'no-cache', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY',
       'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' " + (PUBLIC ? `wss://${PUBLIC.host}` : `ws://127.0.0.1:${PORT} ws://localhost:${PORT}`),
       ...(PUBLIC ? { 'strict-transport-security': 'max-age=31536000', 'referrer-policy': 'same-origin' } : {}),
     });

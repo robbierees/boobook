@@ -1,9 +1,9 @@
 import { DemoUi, IS_DEMO } from './backend';
-import { ShortcutsModal, SizeModal, TourModal } from './Help';
 import { useShareCloses } from './ShareBits';
 import { findShares, shareSymbol } from '../../shared/sharelists';
 import { planOf } from './draw';
-import { useEffect, useMemo, useState, useRef } from 'react';
+import { Suspense, useEffect, useMemo, useState, useRef } from 'react';
+import { later } from './later';
 import { Dashboard } from './Dashboard';
 import { applyTheme } from './theme';
 import { WatcherPanel } from './Watcher';
@@ -200,11 +200,18 @@ function FeedBanner() {
   return null;
 }
 
-import { ScreenerModal } from './Screener';
-import { InsightsModal } from './Insights';
-import { LibraryModal } from './Library';
-import { MyJournalModal } from './MyJournal';
-import { CompareModal, GrowthModal, HoldingsModal, SetupModal } from './Extras';
+// The Tools windows load only when first opened, so the charts appear sooner.
+const ScreenerModal = later(() => import('./Screener'), 'ScreenerModal');
+const InsightsModal = later(() => import('./Insights'), 'InsightsModal');
+const LibraryModal = later(() => import('./Library'), 'LibraryModal');
+const MyJournalModal = later(() => import('./MyJournal'), 'MyJournalModal');
+const CompareModal = later(() => import('./Extras'), 'CompareModal');
+const GrowthModal = later(() => import('./Extras'), 'GrowthModal');
+const HoldingsModal = later(() => import('./Extras'), 'HoldingsModal');
+const SetupModal = later(() => import('./Extras'), 'SetupModal');
+const ShortcutsModal = later(() => import('./Help'), 'ShortcutsModal');
+const SizeModal = later(() => import('./Help'), 'SizeModal');
+const TourModal = later(() => import('./Help'), 'TourModal');
 const FEED_NAME: Record<string, string> = { oanda: 'OANDA', crypto: 'Crypto', ctrader: 'cTrader' };
 export function App() {
   const ready = useStore((s) => s.ready);
@@ -403,6 +410,7 @@ export function App() {
           </div>
         )}
       </div>
+      <Suspense fallback={<div className="modal-back"><div className="modal"><div className="note">Opening…</div></div></div>}>
       {modal === 'settings' && <SettingsModal onClose={() => setModal(null)} onFeed={async (mode, confirm) => { const r = await send<{ ok?: boolean; error?: string }>('POST', '/api/feed', { mode, confirm }); if (!r.ok) toast(r.error || 'Could not switch feed'); }} />}
       {modal === 'indicators' && <IndicatorsModal onClose={() => setModal(null)} />}
       {modal === 'playbook' && <PlaybookModal onClose={() => setModal(null)} />}
@@ -421,6 +429,7 @@ export function App() {
       {modal === 'screener' && <ScreenerModal onClose={() => setModal(null)} />}
       {modal === 'journal' && <JournalModal onClose={() => setModal(null)} />}
       {modal === 'record' && <TrackRecordModal onClose={() => setModal(null)} />}
+      </Suspense>
       <StatusBar />
       <OrderDialog />
       <ContextMenu />
