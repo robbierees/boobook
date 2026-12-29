@@ -111,18 +111,31 @@ export function rotation(markets: { symbol: string; candles: Candle[] }[]): Rota
 }
 
 // ---------------- the economy ----------------
-export interface EconSeries { id: string; name: string; unit: string; latest: number | null; year: string; prev: number | null; low: number | null; high: number | null; avg: number | null; /** where the latest sits in its own 20-year range, 0 to 100 */ place: number | null; history: { year: string; value: number }[] }
+export type EconFreq = 'monthly' | 'quarterly' | 'yearly';
+/** One figure for one country. `year` is the period of the latest figure: '2025' for a yearly one, '2026-11' for a month or the last month of a quarter. */
+export interface EconSeries { id: string; name: string; unit: string; latest: number | null; year: string; prev: number | null; low: number | null; high: number | null; avg: number | null; /** where the latest sits in the range shown, 0 to 100 */ place: number | null; history: { year: string; value: number }[]; freq?: EconFreq; source?: string }
 export interface EconCountry { code: string; name: string; series: EconSeries[] }
-export interface EconData { at: number; countries: EconCountry[]; source: string; note?: string; problems: string[] }
+export interface EconSource { name: string; ok: boolean; note?: string }
+export interface EconData { at: number; countries: EconCountry[]; source: string; sources?: EconSource[]; note?: string; problems: string[] }
 export const ECON_SERIES = [
   { id: 'NY.GDP.MKTP.KD.ZG', name: 'Economic growth (GDP)', unit: '% a year' },
   { id: 'FP.CPI.TOTL.ZG', name: 'Inflation (consumer prices)', unit: '% a year' },
   { id: 'SL.UEM.TOTL.ZS', name: 'Unemployment', unit: '% of the workforce' },
 ] as const;
-/** Turns one yearly series (newest or oldest first, gaps allowed) into the numbers the gauge shows. */
-export function econSeries(id: string, name: string, unit: string, points: { year: string; value: number | null }[]): EconSeries {
-  const h = points.filter((p): p is { year: string; value: number } => typeof p.value === 'number' && Number.isFinite(p.value)).sort((a, b) => a.year.localeCompare(b.year)).slice(-20);
-  if (!h.length) return { id, name, unit, latest: null, year: '', prev: null, low: null, high: null, avg: null, place: null, history: [] };
+/** How many figures cover about 20 years. */
+export const ECON_KEEP: Record<EconFreq, number> = { monthly: 240, quarterly: 80, yearly: 20 };
+/** Turns one series (any order, gaps allowed) into the numbers the gauge shows. Periods sort as text: '2025', or '2026-11'. */
+export function econSeries(id: string, name: string, unit: string, points: { year: string; value: number | null }[], freq: EconFreq = 'yearly', source?: string): EconSeries {
+  const h = points.filter((p): p is { year: string; value: number } => typeof p.value === 'number' && Number.isFinite(p.value)).sort((a, b) => a.year.localeCompare(b.year)).slice(-ECON_KEEP[freq]);
+  if (!h.length) return { id, name, unit, latest: null, year: '', prev: null, low: null, high: null, avg: null, place: null, history: [], freq, source };
   const v = h.map((p) => p.value), low = Math.min(...v), high = Math.max(...v), last = h[h.length - 1];
-  return { id, name, unit, latest: +last.value.toFixed(2), year: last.year, prev: h.length > 1 ? +h[h.length - 2].value.toFixed(2) : null, low: +low.toFixed(2), high: +high.toFixed(2), avg: +(v.reduce((a, b) => a + b, 0) / v.length).toFixed(2), place: high > low ? Math.round((100 * (last.value - low)) / (high - low)) : 50, history: h.map((p) => ({ year: p.year, value: +p.value.toFixed(2) })) };
+  return { id, name, unit, latest: +last.value.toFixed(2), year: last.year, prev: h.length > 1 ? +h[h.length - 2].value.toFixed(2) : null, low: +low.toFixed(2), high: +high.toFixed(2), avg: +(v.reduce((a, b) => a + b, 0) / v.length).toFixed(2), place: high > low ? Math.round((100 * (last.value - low)) / (high - low)) : 50, history: h.map((p) => ({ year: p.year, value: +p.value.toFixed(2) })), freq, source };
+}
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** '2026-11' -> 'Nov 2026' (or 'Sep quarter 2026' for a quarterly figure); a plain year stays as it is. */
+export function econPeriod(period: string, freq: EconFreq = 'yearly'): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(period);
+  if (!m) return period;
+  const name = MON[Number(m[2]) - 1] || m[2];
+  return freq === 'quarterly' ? `${name} quarter ${m[1]}` : `${name} ${m[1]}`;
 }

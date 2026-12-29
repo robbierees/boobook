@@ -154,7 +154,7 @@ It reads finished candles only, so results do not flicker. A broker only hands o
 | Currency strength | Which of the eight major currencies are strongest and weakest over the last 1, 5 and 20 candles | Every major pair at your broker |
 | Seasons | How the market on your chart has done in each month of the year, and how often each month finished higher | Your broker's daily history (about 12 years where it has it) |
 | Mood and rotation | The share of markets above their 50-day and 200-day averages, new highs against new lows, a 0 to 100 fear and greed style score with last week's beside it, and who is leading, weakening, lagging or improving | Daily candles for the list you pick (up to 60 markets) |
-| The economy | Growth, inflation and unemployment for the countries you choose in Settings, each against its own last 20 years | The World Bank's free public figures. Yearly, so it is the backdrop, not today's news |
+| The economy | Growth, inflation, unemployment and the interest rate for the countries you choose in Settings, each against its own last 20 years | Free official sources, no key needed: the Reserve Bank of Australia's tables (Australia), the US Federal Reserve's FRED service (United States, plus unemployment and a short-term rate for many other countries) and the World Bank (yearly figures for everything else) |
 | Briefings | A morning brief and a week in review written by your AI | Your AI, using the chart tools. Each one uses one AI run |
 
 The screener also has two **Trend scan** buttons: a weekly close at a new 20-week high after a 30% run in a market above its 200 average, and the same run within 5% of the high.

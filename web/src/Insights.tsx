@@ -1,6 +1,7 @@
 // Market read-outs: currency strength, seasons and more. Each one is a small panel; the window puts them behind tabs.
 import { useEffect, useState, type ComponentType } from 'react';
 import type { Breadth, EconData, MoodData, Rotation, SeasonData, StrengthData } from '../../shared/insights';
+import { econPeriod } from '../../shared/insights';
 import { SECTIONS } from '../../shared/markets';
 import { Md } from './Md';
 import { SpeakButton } from './voice';
@@ -148,26 +149,28 @@ function Spark({ h }: { h: { year: string; value: number }[] }) {
 export function EconomyPanel() {
   const countries = useStore((s) => s.settings.economyCountries);
   const [d, reload] = useRead<EconData>('/api/economy', countries);
+  const span = (h: { year: string }[]) => Math.max(1, Number(h[h.length - 1].year.slice(0, 4)) - Number(h[0].year.slice(0, 4)));
   return (
     <div className="list insight">
-      <div className="scr-row"><b>The economy</b><span>Yearly figures for {countries || 'no countries'}. Change the countries in Settings.</span><button onClick={reload}>Refresh</button></div>
+      <div className="scr-row"><b>The economy</b><span>Official figures for {countries || 'no countries'}. Change the countries in Settings.</span><button onClick={reload}>Refresh</button></div>
       {!d && <div className="note">Fetching the figures…</div>}
       {d?.error && <div className="err">{d.error}</div>}
       {d?.note && <div className="note">{d.note}</div>}
       {d?.countries?.map((c) => (
         <div key={c.code} className="card"><b>{c.name}</b>
           <div className="econ-grid">{c.series.map((s) => (
-            <div key={s.id} className="econ" title={s.latest === null ? 'No figure published' : `Lowest ${s.low}, highest ${s.high}, average ${s.avg} over the years shown`}>
+            <div key={s.id} className="econ" title={s.latest === null ? 'No free official source publishes this figure for this country' : `Lowest ${s.low}, highest ${s.high}, average ${s.avg} over the years shown. Source: ${s.source}`}>
               <span>{s.name}</span>
-              {s.latest === null ? <span className="mono big">n/a</span> : (<>
+              {s.latest === null ? (<><span className="mono big">n/a</span><span>No free source for this country</span></>) : (<>
                 <span className="mono big">{s.latest}%</span>
-                <span>{s.year}{s.prev !== null ? ` · ${s.latest > s.prev ? '▲ up' : s.latest < s.prev ? '▼ down' : 'same'} from ${s.prev}%` : ''}</span>
+                <span>{econPeriod(s.year, s.freq)}{s.prev !== null ? ` · ${s.latest > s.prev ? '▲ up' : s.latest < s.prev ? '▼ down' : 'same'} from ${s.prev}%` : ''}</span>
                 <div className="gauge-bar plain"><i style={{ left: `${s.place}%` }} /></div>
-                <span>{s.place! >= 67 ? 'High' : s.place! <= 33 ? 'Low' : 'Middle'} for its last {s.history.length} years</span>
-                <Spark h={s.history} /></>)}
+                <span>{s.place! >= 67 ? 'High' : s.place! <= 33 ? 'Low' : 'Middle'} for its last {span(s.history)} years</span>
+                <Spark h={s.history} />
+                <span>{s.freq === 'yearly' ? 'Yearly' : s.freq === 'quarterly' ? 'Quarterly' : 'Monthly'} · {s.source}</span></>)}
             </div>))}</div>
         </div>))}
-      {d?.countries && d.countries.length > 0 && <div className="note">Source: {d.source}. These are yearly figures and come out months after the year ends, so they are the backdrop, not today's news. For what is due this week use the calendar in the News panel.</div>}
+      {d?.sources && d.sources.length > 0 && <div className="note">Sources: {d.sources.map((x) => `${x.name} ${x.ok ? '✓' : `✗ (${x.note || 'did not answer'})`}`).join(' · ')}. All free and official, no key needed. Australia comes from the Reserve Bank's own tables and the United States from the Federal Reserve's FRED service, both monthly or quarterly. Other countries get what FRED carries, and yearly World Bank figures for the rest.</div>}
       {d?.problems && d.problems.length > 0 && <div className="note">Could not fetch: {d.problems.join('; ')}</div>}
     </div>
   );

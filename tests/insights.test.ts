@@ -48,7 +48,8 @@ describe('seasons', () => {
 });
 
 import { breadth, econSeries, moodLabel, rotation } from '../shared/insights';
-import { cleanCountries, economy, economyUrl } from '../server/economy';
+import { cleanCountries, economy, economyUrl, forgetEconomy, fredUrl, monthEnd, parseFred, parseRba, rbaUrl, yearOnYear } from '../server/economy';
+import { econPeriod } from '../shared/insights';
 
 describe('market mood and rotation', () => {
   const line = (from: number, step: number, n = 260) => bars(Array.from({ length: n }, (_, i) => from + i * step));
@@ -85,23 +86,69 @@ describe('the economy figures', () => {
     expect(s).toMatchObject({ latest: 3, year: '2025', prev: 5, low: 1, high: 5, place: 50 }); expect(s.history.map((h) => h.year)).toEqual(['2022', '2023', '2025']);
     expect(econSeries('x', 'n', '%', []).latest).toBeNull();
   });
-  it('only ever asks the World Bank for the three figures, for two-letter countries', () => {
+  it('only ever asks its three services, at fixed addresses', () => {
     expect(cleanCountries('au, us;GB  xyz 12')).toEqual(['AU', 'US', 'GB']);
     expect(economyUrl(['AU', 'US'], 'FP.CPI.TOTL.ZG')).toBe('https://api.worldbank.org/v2/country/AU;US/indicator/FP.CPI.TOTL.ZG?format=json&per_page=400&mrv=22');
     expect(() => economyUrl(['AU'], 'SOMETHING.ELSE')).toThrow(); expect(() => economyUrl(['../x'], 'FP.CPI.TOTL.ZG')).toThrow(); expect(() => economyUrl([], 'FP.CPI.TOTL.ZG')).toThrow();
+    expect(rbaUrl('h5')).toBe('https://www.rba.gov.au/statistics/tables/csv/h5-data.csv'); expect(() => rbaUrl('../x')).toThrow(); expect(() => rbaUrl('a1')).toThrow();
+    expect(fredUrl('UNRATE', 2005)).toBe('https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATE&cosd=2005-01-01'); expect(() => fredUrl('x&y=1', 2005)).toThrow(); expect(() => fredUrl('UNRATE', 1.5)).toThrow();
   });
-  it('reads the service\'s answer, and reports a failed figure without losing the others', async () => {
+  const RBA_CSV = '\uFEFFH5 LABOUR FORCE\r\nTitle,Labour force,Unemployment rate\r\nDescription,"Labour force, persons",Unemployment rate\r\nSeries ID,GLFSLFSA,GLFSURSA\r\n31/10/2026,15000.1,4.9\r\n30/11/2026,15010.2,4.8\r\n31/12/2026,,\r\n';
+  it('reads a Reserve Bank table by series id and skips months that are not out yet', () => {
+    expect(parseRba(RBA_CSV, 'GLFSURSA')).toEqual([{ year: '2026-10', value: 4.9 }, { year: '2026-11', value: 4.8 }]);
+    expect(() => parseRba(RBA_CSV, 'NOPE')).toThrow();
+  });
+  it('reads a FRED download, works out year-on-year change and month-end values', () => {
+    expect(parseFred('observation_date,UNRATE\n2026-10-01,4.1\n2026-11-01,.\n2026-12-01,4.0\n')).toEqual([{ year: '2026-10', value: 4.1 }, { year: '2026-12', value: 4 }]);
+    expect(yearOnYear([{ year: '2025-11', value: 100 }, { year: '2026-10', value: 102 }, { year: '2026-11', value: 103 }])).toEqual([{ year: '2026-11', value: expect.closeTo(3, 6) }]);
+    expect(monthEnd([{ year: '2026-11', value: 4.5 }, { year: '2026-11', value: 4.25 }, { year: '2026-12', value: 4.25 }])).toEqual([{ year: '2026-11', value: 4.25 }, { year: '2026-12', value: 4.25 }]);
+    expect(econPeriod('2026-11', 'monthly')).toBe('Nov 2026'); expect(econPeriod('2026-09', 'quarterly')).toBe('Sep quarter 2026'); expect(econPeriod('2025')).toBe('2025');
+  });
+  const NOW = Date.UTC(2026, 11, 29);
+  const service = (fail: (url: string) => boolean = () => false) => {
     const asked: string[] = [];
     const fake = (async (url: string) => {
       asked.push(url);
-      if (url.includes('SL.UEM')) return { ok: false, status: 503, json: async () => ({}) };
-      return { ok: true, status: 200, json: async () => [{ page: 1 }, [{ country: { id: 'AU', value: 'Australia' }, date: '2025', value: 2.5 }, { country: { id: 'AU', value: 'Australia' }, date: '2024', value: 3.5 }, { country: { id: 'ZZ', value: 'Nowhere' }, date: '2025', value: 9 }]] };
+      const reply = (status: number, body: string, json?: unknown) => ({ ok: status < 400, status, text: async () => body, json: async () => json });
+      if (fail(url)) return reply(503, '');
+      if (url.includes('worldbank')) return reply(200, '', [{ page: 1 }, ['AU', 'US', 'NZ'].flatMap((c) => { const country = { id: c, value: c === 'AU' ? 'Australia' : c === 'US' ? 'United States' : 'New Zealand' }; return [{ country, date: '2025', value: 2.5 }, { country, date: '2024', value: 3.5 }]; })]);
+      if (url.includes('rba.gov.au')) return reply(200, 'Series ID,GGDPCVGDPY,GCPIAGYP,GLFSURSA,FIRMMCRT\n31/10/2026,1.8,3.8,4.9,4.6\n30/11/2026,1.9,3.9,4.8,4.83\n');
+      if (url.includes('id=CPIAUCSL')) return reply(200, 'observation_date,CPIAUCSL\n2025-11-01,300\n2026-11-01,309\n');
+      if (url.includes('id=IRSTCI01NZ')) return reply(200, 'observation_date,X\n2024-12-01,4.33\n'); // abandoned two years ago
+      if (url.includes('id=LRHUTTTTNZ')) return reply(404, '<html>');
+      if (url.includes('fred.stlouisfed.org')) return reply(200, 'observation_date,X\n2026-10-01,4.1\n2026-11-01,4.0\n');
+      return reply(404, '');
     }) as unknown as typeof fetch;
-    const d = await economy('AU', fake, 1e12);
-    expect(asked).toHaveLength(4); // the failed figure is tried twice expect(asked.every((u) => u.startsWith('https://api.worldbank.org/v2/country/AU/indicator/'))).toBe(true);
-    expect(d.countries).toHaveLength(1); expect(d.countries[0].name).toBe('Australia');
-    expect(d.countries[0].series[0]).toMatchObject({ latest: 2.5, prev: 3.5, year: '2025' }); expect(d.countries[0].series[2].latest).toBeNull();
-    expect(d.problems).toHaveLength(1); expect(d.problems[0]).toMatch(/Unemployment.*503/);
-    expect((await economy('', fake)).note).toMatch(/No countries/);
+    return { asked, fake };
+  };
+  it('Australia comes from the Reserve Bank, the US from FRED, and both are fresher than the yearly figures', async () => {
+    forgetEconomy();
+    const { asked, fake } = service(), d = await economy('AU,US', fake, NOW);
+    const au = d.countries[0], us = d.countries[1];
+    expect(au.name).toBe('Australia'); expect(au.series.map((s) => [s.latest, s.year, s.freq])).toEqual([[1.9, '2026-11', 'quarterly'], [3.9, '2026-11', 'quarterly'], [4.8, '2026-11', 'monthly'], [4.83, '2026-11', 'monthly']]);
+    expect(au.series.every((s) => s.source === 'Reserve Bank of Australia')).toBe(true);
+    expect(us.series[1]).toMatchObject({ latest: 3, year: '2026-11', name: 'Inflation (CPI, year on year)' }); expect(us.series[3]).toMatchObject({ latest: 4, prev: 4.1 });
+    expect(d.problems).toEqual([]); expect(d.sources!.map((s) => `${s.name}:${s.ok}`).sort()).toEqual(['FRED:true', 'Reserve Bank of Australia:true', 'World Bank:true']);
+    expect(asked.filter((u) => u.includes('rba.gov.au'))).toHaveLength(4); // each table once
+    expect(asked.every((u) => /^https:\/\/(api\.worldbank\.org|www\.rba\.gov\.au|fred\.stlouisfed\.org)\//.test(u))).toBe(true);
+    const again = asked.length; await economy('AU,US', fake, NOW + 60000); expect(asked).toHaveLength(again); // kept, not fetched again
+  });
+  it('a country FRED does not cover, or covers with a dead series, falls back to yearly figures and no rate', async () => {
+    forgetEconomy();
+    const d = await economy('NZ', service().fake, NOW), s = d.countries[0].series;
+    expect(s.map((x) => x.freq)).toEqual(['yearly', 'yearly', 'yearly', 'monthly']); expect(s[2]).toMatchObject({ latest: 2.5, year: '2025', source: 'World Bank' });
+    expect(s[3].latest).toBeNull(); expect(d.problems).toEqual([]);
+  });
+  it('when the Reserve Bank is down, Australia still shows yearly figures and the screen says which source failed', async () => {
+    forgetEconomy();
+    const d = await economy('AU', service((u) => u.includes('rba.gov.au')).fake, NOW);
+    expect(d.countries[0].series.slice(0, 3).map((s) => [s.latest, s.source])).toEqual([[2.5, 'World Bank'], [2.5, 'World Bank'], [2.5, 'World Bank']]);
+    expect(d.sources!.find((s) => s.name === 'Reserve Bank of Australia')!.ok).toBe(false); expect(d.problems.length).toBeGreaterThan(0);
+    expect((await economy('', service().fake)).note).toMatch(/No countries/);
+  });
+  it('the try-it site asks the World Bank only', async () => {
+    forgetEconomy();
+    const { asked, fake } = service(); await economy('AU,US', fake, NOW, { yearlyOnly: true });
+    expect(asked).toHaveLength(3); expect(asked.every((u) => u.includes('worldbank'))).toBe(true);
   });
 });
