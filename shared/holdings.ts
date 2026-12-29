@@ -36,7 +36,7 @@ export function exitFor(h: Holding, daily: Candle[], now: number): ExitNow | nul
   }
   price = Number(price.toFixed(4));
   const hit = last.close < price, awayPct = Number((((last.close - price) / last.close) * 100).toFixed(1));
-  return { price, hit, at: last.time, awayPct, text: hit ? `Closed at ${last.close.toFixed(2)}, below your exit of ${price.toFixed(2)} (${what}).` : `Exit at ${price.toFixed(2)} (${what}), ${awayPct}% under the last close.` };
+  return { price, hit, at: last.time, awayPct, text: hit ? `The last finished day closed at ${last.close.toFixed(2)}, below your exit of ${price.toFixed(2)} (${what}).` : `Exit at ${price.toFixed(2)} (${what}), ${awayPct}% under the last finished close of ${last.close.toFixed(2)}.` };
 }
 export const HOLDINGS_MAX = 60;
 /** Checks one holding typed on the screen. Throws a plain-English reason if it cannot be used. */
