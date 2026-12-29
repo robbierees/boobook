@@ -1,5 +1,6 @@
 // One shared state object for the whole screen, saved to the local server as it changes.
 import { useSyncExternalStore } from 'react';
+import { isShareSymbol } from '../../shared/sharelists';
 import type { PlaybookEntry, Alert, BotTrades, Drawing, DrawingType, FeedStatus, Settings, SymbolInfo, Tf, Workspace } from '../../shared/types';
 import { TF_SECONDS } from '../../shared/timeframes';
 import { DEFAULT_PLAN, type TradingPlan } from '../../shared/plan';
@@ -109,7 +110,10 @@ export function setWorkspace(fn: (w: Workspace) => void) {
   syncSubs();
 }
 export function setSymbol(symbol: string, panel = state.active) {
-  setWorkspace((w) => { if (w.linkSymbol) for (const p of w.panels) p.symbol = symbol; else w.panels[panel].symbol = symbol; });
+  setWorkspace((w) => {
+    if (w.linkSymbol) for (const p of w.panels) p.symbol = symbol; else w.panels[panel].symbol = symbol;
+    if (isShareSymbol(symbol)) for (const p of w.panels) if (p.symbol === symbol && p.tf !== 'D' && p.tf !== 'W') p.tf = 'D'; // share charts only have daily and weekly candles
+  });
 }
 export function setTf(tf: Tf, panel = state.active) { setWorkspace((w) => { w.panels[panel].tf = tf; }); }
 export function setSettings(fn: (s: PublicSettings) => void) {
@@ -138,7 +142,7 @@ export async function loadFavourites(fresh = false) {
     if (fresh) state.prevClose = {};
     // markets with an open trade get a starting price too, so a closed market still shows its last price
     for (const symbol of [...new Set([...state.settings.watchlist.slice(0, 30), ...tradeSymbols()])]) {
-      if (state.prevClose[symbol] !== undefined || !state.symbols.some((x) => x.name === symbol)) continue;
+      if (state.prevClose[symbol] !== undefined || (!isShareSymbol(symbol) && !state.symbols.some((x) => x.name === symbol))) continue;
       try {
         const c = await fetchCandles(symbol, 'D', { count: 3 });
         if (c.length >= 2) set({ prevClose: { ...state.prevClose, [symbol]: c[c.length - 2].close }, prices: state.prices[symbol] === undefined ? { ...state.prices, [symbol]: c[c.length - 1].close } : state.prices });

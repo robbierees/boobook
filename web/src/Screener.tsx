@@ -4,9 +4,11 @@ import { SECTIONS } from '../../shared/markets';
 import { SCREEN_RULES, screenFilter, type ScreenResult, type ScreenRow } from '../../shared/screener';
 import { formatTime } from '../../shared/sessions';
 import type { Tf } from '../../shared/types';
-import { get } from './api';
+import { get, send } from './api';
+import { IS_DEMO } from './backend';
+import { BIG_LISTS, isBigList, type SavedScan } from '../../shared/scans';
 import { marketMenu, setSymbol, setTf, useStore } from './store';
-import { isShareList, shareMenu } from '../../shared/sharelists';
+import { isShareList, shareMenu, shareSymbol } from '../../shared/sharelists';
 
 const TFS: Tf[] = ['15m', '1h', '4h', 'D', 'W'];
 const PRESETS: [string, string[], string, Tf?][] = [
@@ -60,11 +62,13 @@ export function ScreenerPanel() {
             {SECTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
             <option value="all">Every market</option>
             <optgroup label="Shares and funds (not your broker)">{shareMenu().map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
+            {!IS_DEMO && <optgroup label="Whole share markets (scanned in the background)">{BIG_LISTS.map((l) => <option key={l.id} value={l.id} title={l.about}>{l.name}</option>)}</optgroup>}
           </select></label>
           <label>Timeframe <span className="seg">{TFS.map((t) => <button key={t} className={o.tf === t ? 'on' : ''} onClick={() => setO({ ...o, tf: t })}>{t}</button>)}</span></label>
-          {o.universe !== 'favourites' && !isShareList(o.universe) && <label title="A broker only hands out a couple of candle requests a second, so a bigger scan takes longer.">Check up to <select value={o.limit} onChange={(e) => setO({ ...o, limit: Number(e.target.value) })}>{[30, 60, 100, 150].map((n) => <option key={n} value={n}>{n} markets</option>)}</select></label>}
-          <button onClick={() => run(true)} disabled={busy}>{busy ? 'Scanning…' : 'Scan again'}</button>
+          {o.universe !== 'favourites' && !isShareList(o.universe) && !isBigList(o.universe) && <label title="A broker only hands out a couple of candle requests a second, so a bigger scan takes longer.">Check up to <select value={o.limit} onChange={(e) => setO({ ...o, limit: Number(e.target.value) })}>{[30, 60, 100, 150].map((n) => <option key={n} value={n}>{n} markets</option>)}</select></label>}
+          {!isBigList(o.universe) && <button onClick={() => run(true)} disabled={busy}>{busy ? 'Scanning…' : 'Scan again'}</button>}
         </div>
+        {isBigList(o.universe) && <BigBar list={o.universe} onDone={() => run()} />}
         <div className="scr-row"><b>Ready-made:</b>{PRESETS.map(([name, rules, about, tf]) => <button key={name} title={about} className={rules.length === o.rules.length && rules.every((r) => o.rules.includes(r)) && (!tf || tf === o.tf) ? 'on' : ''} onClick={() => setO({ ...o, rules, match: 'all', tf: tf || o.tf })}>{name}</button>)}</div>
         {(['Trend', 'Breakout', 'Momentum', 'Quiet'] as const).map((g) => (
           <div key={g} className="scr-row"><b>{g}:</b>{SCREEN_RULES.filter((r) => r.group === g).map((r) => <button key={r.id} title={r.about} className={o.rules.includes(r.id) ? 'on' : ''} onClick={() => toggle(r.id)}>{r.name}</button>)}</div>
@@ -74,17 +78,18 @@ export function ScreenerPanel() {
           <button onClick={() => setO({ ...o, rules: [] })} disabled={!o.rules.length}>Clear rules</button>
         </div>
       </div>
+      <Schedules now={o} />
       {d?.error && <div className="err">{d.error}</div>}
       {busy && !d?.rows && <div className="note">Scanning… about {secs} seconds for this list.</div>}
       {d?.rows && (
         <div className="card">
           <div className="row"><b>{rows.length} of {d.rows.length} markets match{o.rules.length ? '' : ' (no rules chosen, showing all)'}</b><span className="mono">{d.tf} · {formatTime(d.at, tz)}</span></div>
-          {d.note && <div className="note">{d.note} Favourites are checked first. Raise "Check up to" for more.</div>}
+          {d.note && <div className="note">{d.note}{d.shares ? '' : ' Favourites are checked first. Raise "Check up to" for more.'}</div>}
           {rows.length > 0 && (
             <table className="bt-t scr-t">
               <thead><tr>{th('symbol', 'Market')}{th('close', 'Last close')}{th('changePct', 'Change', 'The last finished candle against the one before it')}{th('rsi', 'RSI')}{th('score', 'Trend', 'Trend score, 0 to 100. 80 or more is a strong up-trend, 20 or less a strong down-trend.')}{th('hits', 'Rules matched')}</tr></thead>
               <tbody>{rows.slice(0, 200).map((r) => (
-                <tr key={r.symbol} title={d.shares ? 'From the share-price source, not your broker, so there is no chart to open' : 'Click to open this market on the chart at this timeframe'} style={d.shares ? undefined : { cursor: 'pointer' }} onClick={d.shares ? undefined : () => { setSymbol(r.symbol); setTf(d.tf); }} onContextMenu={d.shares ? undefined : (e) => marketMenu(e, r.symbol)}>
+                <tr key={r.symbol} title={d.shares ? 'Click to open this share as a chart (free daily prices, not your broker)' : 'Click to open this market on the chart at this timeframe'} style={{ cursor: 'pointer' }} onClick={() => { setSymbol(d.shares ? shareSymbol(r.symbol) : r.symbol); setTf(d.tf); }} onContextMenu={d.shares ? undefined : (e) => marketMenu(e, r.symbol)}>
                   <td><b>{r.symbol}</b>{d.shares && d.names?.[r.symbol] ? ` ${d.names[r.symbol]}` : ''}</td><td>{d.shares ? r.close.toFixed(2) : r.close.toFixed(digits(r.symbol))}</td>
                   <td className={r.changePct > 0 ? 'pos' : r.changePct < 0 ? 'neg' : ''}>{r.changePct > 0 ? '+' : ''}{r.changePct.toFixed(2)}%</td>
                   <td>{r.rsi ?? 'n/a'}</td><td>{r.score ?? 'n/a'}</td>
@@ -106,6 +111,77 @@ export function ScreenerModal({ onClose }: { onClose: () => void }) {
         <div className="row"><h2>Screener</h2><button onClick={onClose}>Close</button></div>
         <ScreenerPanel />
       </div>
+    </div>
+  );
+}
+
+interface BigStatus { list: string; name: string; running: boolean; done: number; total: number; at: number; kept: number; note?: string; error?: string }
+/** The controls for a whole-market list: start, progress and stop. */
+function BigBar({ list, onDone }: { list: string; onDone: () => void }) {
+  const tz = useStore((s) => s.settings.timezone);
+  const [st, setSt] = useState<BigStatus | null>(null);
+  useEffect(() => {
+    let was = false, alive = true;
+    const read = () => get<BigStatus>(`/api/bigscan?${new URLSearchParams({ list })}`).then((x) => { if (!alive) return; setSt(x); if (was && !x.running) onDone(); was = x.running; }).catch((e) => alive && setSt({ error: String(e.message) } as BigStatus));
+    read(); const t = window.setInterval(read, 4000);
+    return () => { alive = false; window.clearInterval(t); };
+  }, [list]);
+  if (!st) return null;
+  if (st.error) return <div className="scr-row"><span className="err">{st.error}</span></div>;
+  const go = (what: 'start' | 'stop') => send<BigStatus>('POST', `/api/bigscan/${what}`, { list }).then((x) => what === 'start' && setSt(x)).catch(() => undefined);
+  return (
+    <div className="scr-row">
+      {st.running
+        ? <><b>Reading {st.name.toLowerCase().replace('asx', 'ASX').replace(' us ', ' US ')}: {st.done} of {st.total || '…'}</b><span className="bar"><i style={{ width: `${st.total ? Math.round((st.done / st.total) * 100) : 0}%` }} /></span><button onClick={() => go('stop')}>Stop</button></>
+        : <><button className="primary" onClick={() => go('start')}>Scan the whole market now</button><span>{st.at ? `Last scanned ${formatTime(st.at, tz)}: ${st.kept} shares kept.` : 'Not scanned yet.'} It runs in the background on your server and takes several minutes (about 5 for the ASX, 15 for the US). You can close this window.</span></>}
+    </div>
+  );
+}
+
+/** Scheduled scans: save the set-up on screen so it runs by itself and sends new matches to your phone. */
+function Schedules({ now }: { now: Saved }) {
+  const tz = useStore((s) => s.settings.timezone);
+  const [d, setD] = useState<{ scans: SavedScan[]; phone: boolean; error?: string } | null>(null);
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ name: '', when: 'daily' as 'daily' | 'weekly', time: '17:00' });
+  const [msg, setMsg] = useState('');
+  const read = () => get<{ scans: SavedScan[]; phone: boolean }>('/api/scans').then(setD).catch(() => undefined);
+  useEffect(() => { read(); }, []);
+  useEffect(() => { if (!open) return; const t = window.setInterval(read, 8000); return () => window.clearInterval(t); }, [open]);
+  const post = (url: string, body: unknown) => send<{ scans?: SavedScan[]; error?: string }>('POST', url, body).then((r) => { setMsg(r.error || ''); if (r.scans) setD((x) => ({ phone: !!x?.phone, scans: r.scans! })); return !r.error; }).catch((e) => { setMsg(String(e.message)); return false; });
+  const listName = (u: string) => (u === 'favourites' ? 'My favourites' : u === 'all' ? 'Every market' : shareMenu().find(([id]) => id === u)?.[1] || BIG_LISTS.find((l) => l.id === u)?.name || u);
+  const n = d?.scans.length || 0;
+  return (
+    <div className="card">
+      <div className="row" style={{ cursor: 'pointer' }} onClick={() => setOpen(!open)}><b>{open ? '▾' : '▸'} Scheduled scans ({n})</b><span>Run a set-up by itself and get new matches on your phone</span></div>
+      {open && (
+        <>
+          {d && !d.phone && <div className="note">Phone notifications are off, so a scheduled scan will run and show its matches here but cannot message you. Switch them on in Settings, Phone notifications.</div>}
+          {d?.scans.map((s) => (
+            <div key={s.id} className="sched">
+              <div className="row"><b>{s.name}</b><span className="mono">{s.when === 'daily' ? 'Mon to Fri' : 'Saturdays'} {s.time} · {s.on ? 'on' : 'off'}</span></div>
+              <div>{listName(s.universe)} · {s.tf} · {s.match === 'all' ? 'every rule' : 'any rule'}: {s.rules.map((r) => SHORT[r] || r).join(', ')}</div>
+              <div>{s.lastRun ? `Last ran ${formatTime(s.lastRun, tz)}: ${s.lastNote || ''}` : 'Has not run yet.'}{s.lastHits?.length ? ` Matching now: ${s.lastHits.slice(0, 25).join(', ')}${s.lastHits.length > 25 ? '…' : ''}` : ''}</div>
+              <div className="scr-row">
+                <button onClick={() => post('/api/scans', { scan: { ...s, on: !s.on } })}>{s.on ? 'Switch off' : 'Switch on'}</button>
+                <button onClick={() => { void post('/api/scans/run', { id: s.id }); setMsg('Running now. The result shows here in a moment.'); window.setTimeout(read, 5000); }}>Run now</button>
+                <button onClick={() => post('/api/scans/delete', { id: s.id })}>Delete</button>
+              </div>
+            </div>
+          ))}
+          <div className="sched">
+            <div><b>Schedule the set-up on screen:</b> {listName(now.universe)} · {now.tf} · {now.rules.length ? now.rules.map((r) => SHORT[r] || r).join(', ') : 'no rules chosen yet'}</div>
+            <div className="scr-row">
+              <label>Name <input value={f.name} maxLength={50} placeholder="e.g. ASX buy signals" onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+              <label>Run <select value={f.when} onChange={(e) => setF({ ...f, when: e.target.value as 'daily' | 'weekly' })}><option value="daily">every weekday</option><option value="weekly">every Saturday</option></select></label>
+              <label title={`In your display timezone (${tz})`}>at <input type="time" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} /></label>
+              <button className="primary" onClick={async () => { if (await post('/api/scans', { scan: { ...f, universe: now.universe, tf: now.tf, rules: now.rules, match: now.match, on: true } })) { setF({ ...f, name: '' }); setMsg('Saved. It will run by itself at that time.'); } }}>Save schedule</button>
+            </div>
+            {msg && <div className="note">{msg}</div>}
+            <div className="note">You are told only about matches that are new since the last run. Times are in your display timezone. Daily share prices settle after each market closes, so about 17:00 Brisbane suits ASX shares and about 08:00 suits US shares.</div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

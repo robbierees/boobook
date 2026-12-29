@@ -26,3 +26,21 @@ export function shareTickers(universe: string, mine = ''): [string, string][] {
 }
 /** Every list for a menu: [id, name]. */
 export const shareMenu = (): [string, string][] => [...SHARE_LISTS.map((l): [string, string] => [l.id, l.name]), [MY_SHARES, 'My share list (Settings)']];
+
+// ---- share charts: a share from the free price source opens as a chart under the name "$TICKER", e.g. $BHP.AX
+export const SHARE_PREFIX = '$';
+export const isShareSymbol = (symbol: string): boolean => typeof symbol === 'string' && symbol.startsWith(SHARE_PREFIX) && !!cleanTicker(symbol.slice(1));
+export const shareSymbol = (ticker: string): string => `${SHARE_PREFIX}${cleanTicker(ticker) ?? ''}`;
+export const tickerOf = (symbol: string): string => cleanTicker(symbol.slice(1)) ?? '';
+/** The company or fund name for a ticker in one of the ready-made lists, or '' if it is not in any. */
+export const shareName = (ticker: string): string => { const t = cleanTicker(ticker); for (const l of SHARE_LISTS) for (const [x, n] of l.tickers) if (x === t) return n; return ''; };
+/** Shares whose ticker or name contains the text, for the market search box. */
+export function findShares(text: string, max = 8): [ticker: string, name: string][] {
+  const q = text.trim().replace(/^\$/, '').toLowerCase(), out = new Map<string, string>();
+  if (q.length < 2) return [];
+  for (const l of SHARE_LISTS) for (const [t, n] of l.tickers) if (out.size < max && (t.toLowerCase().startsWith(q) || n.toLowerCase().includes(q))) out.set(t, n);
+  const typed = cleanTicker(q);
+  if (text.trim().startsWith('$') && typed && !out.has(typed)) out.set(typed, '');
+  return [...out.entries()];
+}
+export const SHARE_TF_NOTE = 'Share charts use free daily prices, so only the D and W timeframes work.';

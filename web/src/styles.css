@@ -795,3 +795,19 @@ button.mic { min-width: 44px; } button.mic.on { background: #b3261e; border-colo
 .pack-note pre { white-space: pre-wrap; font: inherit; margin: 4px 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; max-height: 220px; overflow: auto; color: #ffffff; }
 .pack-pick { display: flex; gap: 8px; align-items: center; color: #ffffff; }
 .library input[type="file"] { color: #ffffff; }
+
+.share-tag { font-size: 11px; padding: 1px 7px; border: 1px solid #ffffff; border-radius: 10px; color: #ffffff; white-space: nowrap; margin: 0 4px; }
+
+.sched { border-top: 1px solid #333; padding: 8px 0; display: grid; gap: 5px; color: #ffffff; }
+.sched input, .sched select { margin-left: 4px; }
+.scr-row .bar { flex: 1; min-width: 120px; height: 8px; border: 1px solid #ffffff; border-radius: 5px; overflow: hidden; }
+.scr-row .bar i { display: block; height: 100%; background: #ffffff; }
+
+.hold-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.hold-totals .big { font-size: 26px; font-weight: 600; color: #ffffff; }
+.cmp-chart { height: min(52vh, 460px); min-height: 260px; }
+.chk { border-top: 1px solid #333; padding: 8px 0 8px 10px; border-left: 3px solid #ffffff; margin-top: 6px; color: #ffffff; display: block; }
+.chk > div { margin-top: 3px; }
+.chk.ok { border-left-color: #35c46a; } .chk.warn { border-left-color: #ffb020; } .chk.bad { border-left-color: #ff5c5c; }
+.check-sum { padding: 6px 0; color: #ffffff; font-size: 15px; }
+label.btn { border: 1px solid #ffffff; border-radius: 6px; padding: 5px 10px; cursor: pointer; color: #ffffff; }

@@ -2,7 +2,7 @@
 // moment), saved state, and the scorecard. No network listening here - see index.ts.
 import { KEYS_FILE } from './setup';
 import { SharePrices } from './shares';
-import { MY_SHARES, isShareList, shareTickers } from '../shared/sharelists';
+import { MY_SHARES, SHARE_TF_NOTE, isShareList, isShareSymbol, shareTickers, tickerOf } from '../shared/sharelists';
 import type { Depth } from '../shared/types';
 import { correlation, lastMoveAtr, recentEvents, timeStats, trendOf, type ScanEvent, type TimeStats, type Trend } from '../shared/engine/scan';
 import { mergeCandles, withLiveBar } from '../shared/timeframes';
@@ -240,7 +240,13 @@ export class App extends EventEmitter {
   }
 
   /** `waitLive`: for the chart on screen. If today's candle has not arrived yet, give it up to a second so it is there from the start. */
+  /** A share chart ("$BHP.AX"): daily or weekly candles from the free share-price source, never the broker. */
+  private async shareCandles(symbol: string, tf: Tf, to: number, count: number): Promise<Candle[]> {
+    if (tf !== 'D' && tf !== 'W') throw new Error(SHARE_TF_NOTE);
+    return (await this.shares.candles(tickerOf(symbol), tf)).filter((c) => c.time < to).slice(-count);
+  }
   async candles(symbol: string, tf: Tf, to: number, count: number, waitLive = false): Promise<Candle[]> {
+    if (isShareSymbol(symbol)) return this.shareCandles(symbol, tf, to, count);
     if (count > 1000) { // the broker gives at most 1000 candles a request: fetch the newest 1000, then the ones before them
       const recent = await this.candles(symbol, tf, to, 1000, waitLive);
       if (recent.length < 500) return recent;
@@ -266,6 +272,7 @@ export class App extends EventEmitter {
    */
   async candlesAsOf(symbol: string, tf: Tf, cursor: number, count: number): Promise<Candle[]> {
     const dur = TF_SECONDS[tf];
+    if (isShareSymbol(symbol)) return (await this.shareCandles(symbol, tf, cursor, count + 1)).filter((c) => c.time + dur <= cursor).slice(-count); // finished candles only: there is nothing smaller to rebuild the forming one from
     const raw = await this.candles(symbol, tf, cursor, count + 1);
     const closed = raw.filter((c) => c.time + dur <= cursor);
     const forming = raw.find((c) => c.time < cursor && c.time + dur > cursor);

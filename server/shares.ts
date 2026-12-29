@@ -10,7 +10,7 @@ import { cleanTicker } from '../shared/sharelists';
 export function shareUrl(ticker: string): string {
   const t = cleanTicker(ticker);
   if (!t) throw new Error(`"${String(ticker).slice(0, 20)}" is not a share ticker`);
-  return `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(t)}?range=5y&interval=1d`;
+  return `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(t)}?range=10y&interval=1d`;
 }
 /** Daily candles, oldest first, adjusted for splits and dividends. Days with a missing figure (today, before the close) are left out. */
 export function parseShares(body: unknown): Candle[] {
@@ -36,6 +36,15 @@ export function weekly(daily: Candle[]): Candle[] {
   return out;
 }
 
+/** One ticker's daily candles straight from the service: no keeping, no pacing. Throws a plain reason on failure. */
+export async function fetchShare(ticker: string, fetchImpl: typeof fetch = fetch): Promise<Candle[]> {
+  const r = await fetchImpl(shareUrl(ticker), { headers: { 'user-agent': 'Mozilla/5.0 (Boobook charts)' }, signal: AbortSignal.timeout(20000) });
+  if (r.status === 404) throw new Error('no such ticker');
+  if (r.status === 429) throw new Error('the price service is busy, try again in a few minutes');
+  if (!r.ok) throw new Error(`the price service answered ${r.status}`);
+  return parseShares(await r.json());
+}
+
 const KEEP_MS = 30 * 60 * 1000;
 export class SharePrices {
   private cache = new Map<string, { at: number; candles: Candle[] }>();
@@ -46,17 +55,14 @@ export class SharePrices {
   private async turn() { const wait = Math.max(0, this.last + this.gapMs - this.now()); this.last = this.now() + wait; if (wait) await new Promise((r) => setTimeout(r, wait)); }
   /** Daily candles for one ticker, kept for half an hour. */
   daily(ticker: string): Promise<Candle[]> {
-    const url = shareUrl(ticker), key = cleanTicker(ticker)!, hit = this.cache.get(key);
+    shareUrl(ticker); // throws on anything that is not a ticker
+    const key = cleanTicker(ticker)!, hit = this.cache.get(key);
     if (hit && this.now() - hit.at < KEEP_MS) return Promise.resolve(hit.candles);
     let job = this.busy.get(key);
     if (!job) {
       job = (async () => {
         await this.turn();
-        const r = await this.fetchImpl(url, { headers: { 'user-agent': 'Mozilla/5.0 (Boobook charts)' }, signal: AbortSignal.timeout(20000) });
-        if (r.status === 404) throw new Error('no such ticker');
-        if (r.status === 429) throw new Error('the price service is busy, try again in a few minutes');
-        if (!r.ok) throw new Error(`the price service answered ${r.status}`);
-        const candles = parseShares(await r.json());
+        const candles = await fetchShare(key, this.fetchImpl);
         if (this.cache.size > 400) this.cache.clear();
         this.cache.set(key, { at: this.now(), candles });
         return candles;

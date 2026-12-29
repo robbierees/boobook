@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SharePrices, parseShares, shareUrl, weekly } from '../server/shares';
-import { MY_SHARES, SHARE_LISTS, cleanTicker, isShareList, shareTickers } from '../shared/sharelists';
+import { MY_SHARES, SHARE_LISTS, cleanTicker, findShares, isShareList, isShareSymbol, shareName, shareSymbol, shareTickers, tickerOf } from '../shared/sharelists';
 import { App } from '../server/app';
 
 const DAY = 86400, MON = Date.UTC(2026, 11, 21, 14, 30) / 1000; // Monday 21 Dec 2026
@@ -8,7 +8,7 @@ const answer = (closes: (number | null)[], start = MON, adj?: number[]) => ({ ch
 
 describe('share prices', () => {
   it('only asks one fixed address, for a real-looking ticker', () => {
-    expect(shareUrl('bhp.ax')).toBe('https://query1.finance.yahoo.com/v8/finance/chart/BHP.AX?range=5y&interval=1d');
+    expect(shareUrl('bhp.ax')).toBe('https://query1.finance.yahoo.com/v8/finance/chart/BHP.AX?range=10y&interval=1d');
     expect(shareUrl('BRK-B')).toContain('/chart/BRK-B?');
     for (const bad of ['', '../x', 'A/B', 'AAPL?x=1', 'A B', 'TOOLONGTICKER1']) expect(() => shareUrl(bad)).toThrow();
     expect(cleanTicker(' aapl ')).toBe('AAPL'); expect(cleanTicker('a&b')).toBeNull();
@@ -61,6 +61,17 @@ describe('share lists in the screener and the mood read-out', () => {
     const r = await app.screen('shares-us-sectors', 'W', 60);
     expect(r.shares).toBe(true); expect(r.rows).toHaveLength(10); expect(r.rows.find((x) => x.symbol === 'XLK')!.section).toBe('Technology');
     await expect(app.screen('shares-us-sectors', '1h', 60)).rejects.toThrow(/daily and weekly/);
+  });
+it('a share opens as a chart on daily and weekly candles, and never touches the broker feed', async () => {
+    const d = await app.candles('$XLK', 'D', Math.floor(Date.now() / 1000) + 86400, 100), w = await app.candles('$XLK', 'W', Math.floor(Date.now() / 1000) + 86400, 500);
+    expect(d).toHaveLength(100); expect(d[99].close).toBeGreaterThan(d[0].close); expect(w.length).toBeGreaterThan(50); expect(w.length).toBeLessThan(70);
+    const older = await app.candles('$XLK', 'D', d[0].time, 50); expect(older).toHaveLength(50); expect(older[49].time).toBeLessThan(d[0].time);
+    await expect(app.candles('$XLK', '1h', 0, 10)).rejects.toThrow(/only the D and W/);
+    const cut = d[60].time + 3600, asOf = await app.candlesAsOf('$XLK', 'D', cut, 20);
+    expect(asOf).toHaveLength(20); expect(asOf[19].time + 86400).toBeLessThanOrEqual(cut); // replay: nothing after the cursor
+    expect(isShareSymbol('$BHP.AX')).toBe(true); expect(isShareSymbol('BHP.AX')).toBe(false); expect(isShareSymbol('$../x')).toBe(false);
+    expect(shareSymbol('bhp.ax')).toBe('$BHP.AX'); expect(tickerOf('$BHP.AX')).toBe('BHP.AX'); expect(shareName('XLK')).toBe('Technology');
+    expect(findShares('commonw')).toEqual([['CBA.AX', 'Commonwealth Bank']]); expect(findShares('$zzz')).toEqual([['ZZZ', '']]); expect(findShares('zzz')).toEqual([]); expect(findShares('a')).toEqual([]);
   });
   it('an empty own list says how to fill it, and a dead service says so', async () => {
     expect((await app.screen(MY_SHARES, 'D', 60)).note).toMatch(/Add tickers in Settings/);

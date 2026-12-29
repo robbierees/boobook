@@ -2,6 +2,13 @@
 // On the home PC that is the whole story. For the ONLINE copy (MYCHARTS_PUBLIC_HOST etc. set), a separate
 // HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
 import { saveKeys, setupStatus } from './setup';
+import { runCheckup } from './checkup';
+import { BACKUP_PARTS, readBackup, settingsForBackup, settingsFromBackup, type Backup } from '../shared/backup';
+import { HOLDINGS_MAX, cleanHolding, holdingRows, type Holding } from '../shared/holdings';
+import { BigScan } from './bigscan';
+import { Scans } from './scans';
+import { isBigList } from '../shared/scans';
+import { isShareSymbol } from '../shared/sharelists';
 import { communityPacks } from './library';
 import { checkPlan } from '../shared/plan';
 import { Watch } from './watch';
@@ -16,7 +23,7 @@ import { App, isTf } from './app';
 import { Agent } from './agent';
 import { economy } from './economy';
 import { MyJournal } from './myjournal';
-import { ROOT, log } from './store';
+import { ROOT, load, log, save } from './store';
 import { Auth, authConfig, FAILED_PAGE, LOGIN_PAGE, SENT_PAGE, finishPage } from './auth';
 
 const HOST = '127.0.0.1';
@@ -41,6 +48,20 @@ app.on('bar', (symbol: string, tf: Tf, bar: Candle) => {
 const watch = new Watch(app, () => clients.size > 0);
 agent.journal = () => watch.journal();
 const myJournal = new MyJournal();
+/** The holdings table: each share's latest daily close, profit or loss and trend state. Prices come from the free share-price source. */
+async function holdingsView() {
+  const list = load<Holding[]>('holdings', []), daily: Record<string, Candle[] | string> = {}, now = Date.now() / 1000;
+  for (const t of new Set(list.map((h) => h.ticker))) { try { daily[t] = await app.shares.candles(t, 'D'); } catch (e) { daily[t] = (e as Error).message; } }
+  return { ...holdingRows(list, daily, now), at: Math.floor(now) };
+}
+const bigScan = new BigScan();
+/** One list on one timeframe, for a scheduled scan. A whole-market list is read again first if it is more than 20 hours old. */
+const scans = new Scans(async (u, tf) => {
+  if (!isBigList(u)) return app.screen(u, tf, 150, true);
+  if (tf !== 'D' && tf !== 'W') throw new Error('Share lists only have daily and weekly candles');
+  if (Date.now() / 1000 - bigScan.status(u).at > 20 * 3600) await bigScan.start(u);
+  return bigScan.result(u, tf);
+}, (title, body, key) => { void watch.push(title, body, key, false); });
 agent.myJournal = () => myJournal.list();
 app.on('state', (key: string) => { if (key === 'settings') watch.ensureTopic(); });
 app.on('status', (status) => broadcast({ t: 'status', status }));
@@ -168,6 +189,67 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/economy') { try { json(res, 200, await economy(app.settings.economyCountries)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/strength') { try { json(res, 200, await app.strength(String(q.get('tf') || 'D') as Tf)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/seasons') { try { json(res, 200, await app.seasonsFor(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/screener' && isBigList(String(q.get('universe')))) { const tf = q.get('tf'); json(res, 200, tf === 'D' || tf === 'W' ? bigScan.result(String(q.get('universe')), tf) : { error: 'Share lists only have daily and weekly candles. Pick D or W.' }); return; }
+    if (p === '/api/bigscan' && req.method === 'GET') { const l = String(q.get('list')); json(res, 200, isBigList(l) ? bigScan.status(l) : { error: 'That is not a whole-market list' }); return; }
+    if (p === '/api/bigscan/start' && req.method === 'POST') { const b = (await readBody(req)) as any, l = String(b?.list); if (!isBigList(l)) { json(res, 200, { error: 'That is not a whole-market list' }); return; } bigScan.start(l).then((r) => log(`whole-market scan ${l}: ${r.kept} kept of ${r.done}`), (e) => log(`whole-market scan ${l} failed: ${(e as Error).message}`)); json(res, 200, bigScan.status(l)); return; }
+    if (p === '/api/bigscan/stop' && req.method === 'POST') { const b = (await readBody(req)) as any; bigScan.stop(String(b?.list)); json(res, 200, { ok: true }); return; }
+    if (p === '/api/checkup' && req.method === 'GET') {
+      json(res, 200, await runCheckup({
+        feed: () => app.status(),
+        symbols: async () => (await app.feed.symbols()).length,
+        candles: async () => (await app.candles(app.settings.defaultSymbol, '1h', Math.floor(Date.now() / 1000) + 3600, 50)).length,
+        ai: () => ({ provider: app.settings.ai.provider, keySaved: !!process.env.MYCHARTS_AI_KEY_FILE || setupStatus(app.settings.tokenFile).ai, runsToday: app.runsToday(), maxPerDay: app.settings.ai.maxRunsPerDay, otherUrl: app.settings.ai.otherUrl }),
+        news: async () => { const n = await app.news.load(); return { calendar: n.calendar.length, headlines: n.headlines.length, errors: n.errors }; },
+        phone: () => ({ enabled: !!app.settings.push.enabled, hasTopic: !!app.settings.push.topic }),
+        shares: async () => (await app.shares.candles('SPY', 'D')).length,
+        economy: async () => { const e = await economy(app.settings.economyCountries || 'AU,US'); const src = e.sources || []; return { ok: src.filter((x) => x.ok).map((x) => x.name), failed: src.filter((x) => !x.ok).map((x) => x.name) }; },
+        exchangeLists: async () => (await bigScan.tickers('shares-asx-all')).length,
+        library: async () => (await communityPacks(app.settings.libraryRepo)).packs.length,
+        disk: () => { save('checkup', { at: Date.now() }); },
+        trading: () => !!app.settings.trading.enabled,
+      }));
+      return;
+    }
+    if (p === '/api/backup' && req.method === 'GET') {
+      const backup: Backup = { boobook_backup: 1, madeAt: Math.floor(Date.now() / 1000), parts: { settings: settingsForBackup(app.settings), workspace: app.workspace, drawings: app.drawings.filter((d) => !d.replay), alerts: app.alerts, templates: app.templates, plan: app.plan, playbook: app.playbook, aiNotes: app.aiNotes, myjournal: myJournal.list().entries, scans: scans.list(), holdings: load<Holding[]>('holdings', []) } };
+      json(res, 200, backup); return;
+    }
+    if (p === '/api/backup/restore' && req.method === 'POST') {
+      try {
+        const b = (await readBody(req)) as any, backup = readBackup(b?.backup), want = new Set<string>(Array.isArray(b?.parts) ? b.parts.map(String) : Object.keys(backup.parts)), done: string[] = [], skipped: string[] = [];
+        for (const [k, label] of BACKUP_PARTS) {
+          const v = backup.parts[k];
+          if (v === undefined || !want.has(k)) continue;
+          try {
+            if (k === 'settings') app.setState('settings', { ...settingsFromBackup(v, app.settings), tokenFile: app.settings.tokenFile });
+            else if (k === 'myjournal') { for (const e of (v as unknown[]).slice(0, 2000).reverse()) { try { myJournal.put(e); } catch { /* one bad entry does not stop the rest */ } } }
+            else if (k === 'scans') { for (const old of scans.list()) scans.remove(old.id); for (const x of (v as any[]).slice(0, 12)) { try { scans.put({ ...x, id: undefined }); } catch { /* skip a bad or surplus one */ } } }
+            else if (k === 'holdings') { const out: Holding[] = []; for (const x of (v as any[]).slice(0, HOLDINGS_MAX)) { try { out.push(cleanHolding(x, `h-${Date.now().toString(36)}${out.length}`)); } catch { /* skip a bad one */ } } save('holdings', out); }
+            else app.setState(k, v);
+            done.push(label);
+          } catch (e) { skipped.push(`${label} (${(e as Error).message.slice(0, 80)})`); }
+        }
+        log(`backup restored: ${done.length} parts, ${skipped.length} skipped`);
+        json(res, 200, { ok: true, done, skipped });
+      } catch (e) { json(res, 200, { error: (e as Error).message }); }
+      return;
+    }
+    if (p === '/api/holdings' && req.method === 'GET') { json(res, 200, await holdingsView()); return; }
+    if (p === '/api/holdings' && req.method === 'POST') {
+      try {
+        const b = (await readBody(req)) as any, all = load<Holding[]>('holdings', []), old = all.find((h) => h.id === b?.holding?.id);
+        if (!old && all.length >= HOLDINGS_MAX) throw new Error(`You can track up to ${HOLDINGS_MAX} holdings.`);
+        const h = cleanHolding(b?.holding, old ? old.id : `h-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`);
+        save('holdings', old ? all.map((x) => (x.id === h.id ? h : x)) : [...all, h]);
+        json(res, 200, await holdingsView());
+      } catch (e) { json(res, 200, { error: (e as Error).message }); }
+      return;
+    }
+    if (p === '/api/holdings/delete' && req.method === 'POST') { const b = (await readBody(req)) as any; save('holdings', load<Holding[]>('holdings', []).filter((h) => h.id !== String(b?.id))); json(res, 200, await holdingsView()); return; }
+    if (p === '/api/scans' && req.method === 'GET') { json(res, 200, { scans: scans.list(), phone: !!app.settings.push.enabled, timezone: app.settings.timezone }); return; }
+    if (p === '/api/scans' && req.method === 'POST') { try { const b = (await readBody(req)) as any; json(res, 200, { scan: scans.put(b?.scan), scans: scans.list() }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/scans/delete' && req.method === 'POST') { const b = (await readBody(req)) as any; scans.remove(String(b?.id)); json(res, 200, { scans: scans.list() }); return; }
+    if (p === '/api/scans/run' && req.method === 'POST') { const b = (await readBody(req)) as any; void scans.run(String(b?.id)).catch(() => undefined); json(res, 200, { started: true }); return; }
     if (p === '/api/screener') { try { json(res, 200, await app.screen(String(url.searchParams.get('universe') || 'favourites'), String(url.searchParams.get('tf') || 'D') as Tf, Number(url.searchParams.get('limit')) || 60, url.searchParams.get('fresh') === '1')); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/scan') { try { json(res, 200, await app.scan()); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/timestats') { try { json(res, 200, { stats: await app.timeStats(String(q.get('symbol'))) }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
@@ -285,18 +367,18 @@ server.on('upgrade', (req, socket, head) => {
       if (m.t === 'subs' && Array.isArray(m.list)) {
         const next = new Set<string>();
         for (const s of m.list.slice(0, 48)) if (typeof s.symbol === 'string' && isTf(s.tf)) next.add(`${s.symbol}|${s.tf}`);
-        for (const k of next) if (!c.subs!.has(k)) { const [sy, tf] = k.split('|'); app.feed.subscribe(sy, tf as Tf); }
-        for (const k of c.subs!) if (!next.has(k)) { const [sy, tf] = k.split('|'); app.feed.unsubscribe(sy, tf as Tf); }
+        for (const k of next) if (!c.subs!.has(k)) { const [sy, tf] = k.split('|'); if (!isShareSymbol(sy)) app.feed.subscribe(sy, tf as Tf); }
+        for (const k of c.subs!) if (!next.has(k)) { const [sy, tf] = k.split('|'); if (!isShareSymbol(sy)) app.feed.unsubscribe(sy, tf as Tf); }
         c.subs = next;
       }
     });
-    c.on('close', () => { for (const k of c.subs!) { const [sy, tf] = k.split('|'); app.feed.unsubscribe(sy, tf as Tf); } clients.delete(c); });
+    c.on('close', () => { for (const k of c.subs!) { const [sy, tf] = k.split('|'); if (!isShareSymbol(sy)) app.feed.unsubscribe(sy, tf as Tf); } clients.delete(c); });
   });
 });
 // when the feed is swapped, re-register what each browser tab is watching
 app.on('state', (key: string) => { if (key === 'settings') return; });
 const origUse = app.useFeed.bind(app);
-app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k of c.subs || []) { const [sy, tf] = k.split('|'); app.feed.subscribe(sy, tf as Tf); } };
+app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k of c.subs || []) { const [sy, tf] = k.split('|'); if (!isShareSymbol(sy)) app.feed.subscribe(sy, tf as Tf); } };
 
 // The watcher (off unless switched on in Settings): the AI looks over the favourites on a timer, and straight away when one of its own alerts triggers.
 agent.notify = (title, body, key) => { void watch.push(title, body, key, true); };
@@ -313,6 +395,13 @@ setInterval(() => {
   lastWatch = Date.now(); watchHandled = Math.floor(Date.now() / 1000);
   agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: hit ? { symbol: hit.symbol, reason: `${hit.price}: ${hit.note || ''}` } : {} }).then((r) => log(`watch run${hit ? ` (alert on ${hit.symbol})` : ''}: ${r.ok ? 'started' : r.error}`));
 }, 20000).unref();
+
+// scheduled scans: each runs once on its day at its time (display timezone)
+setInterval(() => {
+  if (app.workspace.replay?.active) return;
+  const d = localDate(app.settings.timezone, Date.now() / 1000);
+  scans.tick({ weekday: d.weekday, h: d.h, min: d.min, day: `${d.y}-${d.m}-${d.d}` });
+}, 25000).unref();
 
 // optional briefings: a morning brief each weekday and a week in review on Saturday, at the time set in Settings (both off unless switched on)
 let lastBrief = '';

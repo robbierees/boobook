@@ -1,4 +1,5 @@
 import { DemoUi, IS_DEMO } from './backend';
+import { findShares, shareSymbol } from '../../shared/sharelists';
 import { planOf } from './draw';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { Dashboard } from './Dashboard';
@@ -39,16 +40,18 @@ function SymbolSearch() {
     if (!t) return symbols.slice(0, 40);
     return symbols.filter((s) => s.name.toLowerCase().includes(t) || (s.description || '').toLowerCase().includes(t)).slice(0, 40);
   }, [q, symbols]);
+  const shares = useMemo(() => (IS_DEMO ? [] : findShares(q)), [q]); // the try-it site runs in the browser, which the share-price service refuses
   const favs = useStore((s) => s.settings.watchlist);
   const fav = favs.includes(current);
   return (
     <div className="search">
       <input id="symbol-search" value={open ? q : current} placeholder="Search any market" onFocus={() => { setOpen(true); setQ(''); }} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) { setSymbol(hits[0].name); (e.target as HTMLInputElement).blur(); } }} />
+        onKeyDown={(e) => { if (e.key === 'Enter' && (hits[0] || shares[0])) { setSymbol(hits[0] ? hits[0].name : shareSymbol(shares[0][0])); (e.target as HTMLInputElement).blur(); } }} />
       {open && (
         <div className="dropdown">
           {hits.map((s) => (<div key={s.name} className="row" onMouseDown={() => setSymbol(s.name)}><b>{s.name}</b> <span>{s.description}</span></div>))}
-          {!hits.length && <div className="row">No match</div>}
+          {shares.map(([t, n]) => (<div key={`$${t}`} className="row" title="A share chart from the free price source: daily and weekly candles only" onMouseDown={() => setSymbol(shareSymbol(t))}><b>${t}</b> <span>{n ? `${n} · ` : ''}share chart, free daily prices</span></div>))}
+          {!hits.length && !shares.length && <div className="row">No match. For a share your broker does not list, type $ and its ticker, e.g. $BHP.AX or $AAPL</div>}
         </div>
       )}
       <button className={`star${fav ? ' on' : ''}`} title={fav ? `Remove ${current} from Favourites` : `Add ${current} to Favourites`} aria-label="Favourite" onClick={() => setSettings((x) => { x.watchlist = fav ? x.watchlist.filter((y) => y !== current) : [...x.watchlist, current]; })}>{fav ? '★' : '☆'}</button>
@@ -199,6 +202,7 @@ import { ScreenerModal } from './Screener';
 import { InsightsModal } from './Insights';
 import { LibraryModal } from './Library';
 import { MyJournalModal } from './MyJournal';
+import { CompareModal, HoldingsModal, SetupModal } from './Extras';
 const FEED_NAME: Record<string, string> = { oanda: 'OANDA', crypto: 'Crypto', ctrader: 'cTrader' };
 export function App() {
   const ready = useStore((s) => s.ready);
@@ -228,7 +232,7 @@ export function App() {
   const [dash, setDash] = useState(false);
   const [aiView, setAiView] = useState<'chat' | 'watch'>('chat');
   const desk = ws?.desk ? (ws.desks || []).find((d) => d.id === ws.desk) || null : null; // ws is not there until the app has loaded
-  const [modal, setModal] = useState<'settings' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | 'library' | null>(null);
+  const [modal, setModal] = useState<'settings' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | 'library' | 'holdings' | 'compare' | 'setup' | null>(null);
 
   const modalRef = useRef(modal);
   modalRef.current = modal;
@@ -291,6 +295,9 @@ export function App() {
           <button role="menuitem" title="Currency strength, how this market behaves through the year, and more" onClick={() => { close(); setModal('insights'); }}><span className="tick" />Market read-outs</button>
           <button role="menuitem" title="Write up a trade or an idea with a picture of the chart, and see which of your set-ups work" onClick={() => { close(); setModal('myjournal'); }}><span className="tick" />My trade journal</button>
           <button role="menuitem" title="Ready-made workspaces, indicator sets, themes, share lists and more. Install with one click, or share your own" onClick={() => { close(); setModal('library'); }}><span className="tick" />Add-on library</button>
+          <button role="menuitem" title="Several markets on one chart as per cent change, or one divided by another" onClick={() => { close(); setModal('compare'); }}><span className="tick" />Compare markets</button>
+          {!IS_DEMO && <button role="menuitem" title="The shares you own and what you paid: value, gain or loss and trend. Typed in by hand, nothing connects to a broker" onClick={() => { close(); setModal('holdings'); }}><span className="tick" />Holdings</button>}
+          {!IS_DEMO && <button role="menuitem" title="Test every part of your set-up and see in plain words what is not working. Also: back up or move everything in one file" onClick={() => { close(); setModal('setup'); }}><span className="tick" />Set-up check and backup</button>}
           <button role="menuitem" title="Test a trading rule on past candles of the selected chart, and compare it with random entries" onClick={() => { close(); setModal('backtest'); }}><span className="tick" />Back-test a strategy</button>
           {!IS_DEMO && <button role="menuitem" title="Every bot trade, with the chart conditions when it opened and where the bot wins and loses (view only)" onClick={() => { close(); setModal('journal'); }}><span className="tick" />Bot trade journal</button>}
           <button role="menuitem" title="How the AI's calls have really turned out against random levels, live and in blind tests, with a page you can share" onClick={() => { close(); setModal('record'); }}><span className="tick" />AI track record</button>
@@ -376,6 +383,9 @@ export function App() {
       {modal === 'plan' && <PlanModal onClose={() => setModal(null)} />}
       {modal === 'backtest' && <BacktestModal onClose={() => setModal(null)} />}
       {modal === 'myjournal' && <MyJournalModal onClose={() => setModal(null)} />}
+      {modal === 'holdings' && <HoldingsModal onClose={() => setModal(null)} />}
+      {modal === 'compare' && <CompareModal onClose={() => setModal(null)} />}
+      {modal === 'setup' && <SetupModal onClose={() => setModal(null)} />}
       {modal === 'insights' && <InsightsModal onClose={() => setModal(null)} />}
       {modal === 'library' && <LibraryModal onClose={() => setModal(null)} />}
       {modal === 'screener' && <ScreenerModal onClose={() => setModal(null)} />}
