@@ -20,6 +20,7 @@ import { communityPacks } from './library';
 import { checkPlan } from '../shared/plan';
 import { Watch } from './watch';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
+import { loadAddons } from './addons';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -316,6 +317,7 @@ const server = http.createServer(async (req, res) => {
       const tf = q.get('tf');
       if (!isTf(tf)) { json(res, 400, { error: 'bad timeframe' }); return; }
       const setup = String(q.get('setup'));
+      await loadAddons();
       if (!SETUPS.some((s) => s.id === setup)) { json(res, 400, { error: 'bad setup' }); return; }
       const dir = q.get('direction');
       const rule = { setup: setup as Setup, direction: (dir === 'long' || dir === 'short' ? dir : 'both') as 'both' | 'long' | 'short', withTrend: q.get('withTrend') === '1', targetR: Number(q.get('targetR')), maxBars: Number(q.get('maxBars')), stopPadAtr: Number(q.get('stopPadAtr')), cost: Number(q.get('cost')) };

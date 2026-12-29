@@ -25,6 +25,9 @@ Work on **fake prices** while you build. Everything works there, including a pre
 | `shared/indicators/plugins/` | **One file per indicator.** Drop a new file here and it appears in the app. |
 | `shared/indicators/api.ts` | The shape an indicator file must have (lines, levels, boxes, segments, marks). |
 | `shared/indicators/math.ts` | Ready-made maths: averages, ATR, RSI and so on. |
+| `shared/strategies/plugins/` | **One file per strategy.** Drop a new file here and it appears in the Back-test window and in the library the AI reads. |
+| `shared/strategies/api.ts` | The shape a strategy file must have (when to get in, where the stop goes). |
+| `shared/catalogue.ts`, `shared/indicators/info.ts` | The catalogue of every indicator and strategy that the AI reads, and the one-line descriptions of the older indicators. |
 | `shared/engine/` | The measuring engine (swings, zones, trend lines, patterns), the back-tester, the outlook and the scanner. Plain code, no AI. |
 | `shared/knowledge.ts` | The strategy library the AI reads. |
 | `shared/plan.ts`, `shared/orders.ts` | Trading-plan checks and order safety checks. |
@@ -61,6 +64,8 @@ import { sma, toPoints } from '../math';
 const plugin: IndicatorPlugin = {
   id: 'my-average',                       // unique, same as the file name
   name: 'My average',                     // what the Indicators window shows
+  group: 'Trend',                         // heading: Structure, Levels, Volume, Trend, Momentum or Volatility
+  about: 'The plain average of the last N closes. Price above it means the trend is up.', // one or two plain lines
   params: [                               // each one becomes a setting in the app, no extra code
     { key: 'period', label: 'Length', type: 'number', default: 30, min: 2, max: 500 },
     { key: 'color', label: 'Colour', type: 'color', default: '#ffd54f' },
@@ -75,6 +80,8 @@ export default plugin;
 ```
 
 Run the quick loop. The indicator is now in the Indicators window with its settings. Nothing else needs editing.
+
+**The AI gets it too, with no extra work.** The AI inside Boobook has two tools that read this folder: `list_library` (every indicator and strategy, with its `about` line and settings) and `read_indicator` (works your indicator out on any market and timeframe and reads back its numbers, whether or not it is on the chart). So write `about` for a reader who has never seen the indicator: what it measures and how to read it. That line is what the AI goes on.
 
 What `compute` may return (any mix): `lines` (on the chart with `pane: 'main'`, or in a panel under it with `pane: 'sub'`), `levels` (horizontal prices), `boxes` (shaded zones), `segments` (straight lines between two points), `marks` (small arrows on candles) and `guides` (fixed lines in the sub panel, such as 30 and 70).
 
@@ -100,15 +107,62 @@ If it needs data the screen does not have yet, add one address in `server/index.
 
 Add an entry to `THEMES` in `web/src/theme.ts`. Keep text bright: Boobook is built so every label stays easy to read. Candle colours are separate, under Settings, Colours.
 
-## Recipe 4: add a rule to the back-tester
+## Recipe 4: add your own strategy
 
-The rules live in `shared/engine/backtest.ts` in the `SETUPS` list. Add your rule there with a name and a plain-English description, and write the entry logic beside the existing ones. The back-test screen and the AI's `run_backtest` tool pick it up from that list. Add a test in `tests/backtest.test.ts`.
+A strategy is one file in `shared/strategies/plugins/`. It only says **when to get in and where the stop goes**. The back-tester does the rest the same way for every strategy: target as a multiple of the risk, time limit, cost per trade, one trade at a time, and the comparison with random entries.
+
+For example `my-breakout.ts`:
+
+```ts
+import type { StrategyPlugin, StrategySignal } from '../api';
+
+const plugin: StrategyPlugin = {
+  id: 'my-breakout',                      // unique, same as the file name
+  name: 'My 10-candle breakout',
+  group: 'Breakout',                      // heading: Trend following, Breakout, Reversal, Mean reversion ...
+  rule: 'A candle closes above the highest high of the 10 candles before it: buy at that close with the stop 2 ATR below. A close below the lowest low of the 10 candles before it: sell with the stop 2 ATR above.',
+  about: 'A short-term breakout. Works in trends, loses in sideways markets.',
+  signals: ({ candles: c, atr }) => {
+    const out: StrategySignal[] = [];
+    for (let i = 10; i < c.length; i++) {
+      const before = c.slice(i - 10, i);
+      if (c[i].close > Math.max(...before.map((k) => k.high))) out.push({ index: i, long: true, entry: c[i].close, stop: c[i].close - 2 * atr[i] });
+      else if (c[i].close < Math.min(...before.map((k) => k.low))) out.push({ index: i, long: false, entry: c[i].close, stop: c[i].close + 2 * atr[i] });
+    }
+    return out;
+  },
+};
+export default plugin;
+```
+
+Run the quick loop. The strategy is now in Tools, Back-test a strategy, under its heading, and the AI can find it with `list_library` and test it with `run_backtest`.
+
+Rules that keep a strategy honest:
+
+- **Never look ahead.** A signal at candle `i` may use candles `0..i` only. `tests/strategy-addons.test.ts` checks this for every file: the signals on the first 70% of the history must be the same ones the full history gives.
+- **Write the rule out exactly** in `rule`: what must be true, where the entry is, where the stop is. The app shows that text to the user and the AI repeats it, so it must match the code.
+- **Check it against its own rule.** In `tests/strategy-addons.test.ts`, add your rule to `RULES`, written again in the plainest way you can (no shared helpers). The test compares it with your file candle by candle. The test fails until you do, on purpose.
+- Set `ownTrend: true` if the rule has its own trend test or trades against the last move; the "only trade with the trend" switch is then ignored for it.
+- A resting order (wait for price to come back to a level) is `resting: true` with `expires` (the last candle it may fill on). `shared/engine/backtest.ts` shows how the built-in order-block rule uses it.
+
+Good files to copy from: `inside-bar.ts` (simplest), `golden-cross.ts` (uses an average), `prev-day-breakout.ts` (one trade a day), `turtle-soup.ts` (a reversal).
+
+### Turning a TradingView (Pine) script into a Boobook file
+
+You may only convert a script you wrote yourself or one whose licence allows it. Many public Pine scripts are "ideas only": you may read how they work and write your own version, but not copy the code.
+
+1. Decide what it is. A script that **draws** (`plot`, `line.new`, `box.new`, `label.new`) becomes an indicator file (Recipe 1). A script that **trades** (`strategy.entry`, `strategy.exit`) becomes a strategy file (this recipe). Some are both: make two files that share the maths.
+2. Carry the maths over. Pine runs once per candle with history behind it (`close[1]` is the candle before); here you loop over `candles` and use `c[i - 1]`. `ta.sma`, `ta.ema`, `ta.rsi`, `ta.atr`, `ta.highest`, `ta.lowest` are `sma`, `ema`, `rsi`, `atr`, `highest`, `lowest` in `shared/indicators/math.ts`; more are in `shared/indicators/extra.ts`. These follow TradingView's way of starting each average.
+3. `input.int`, `input.float`, `input.bool` become entries in `params`. `request.security` (another timeframe) becomes `needs` and `other('D')`.
+4. Pine's `strategy.exit` with a stop becomes the `stop` of the signal. Targets, time limits and costs are the back-tester's settings, not the file's.
+5. **Prove it matches.** Put the same indicator on the same market and timeframe in TradingView and compare the last few values with Boobook's (the AI's `read_indicator` gives the numbers). For a strategy, compare the entry candles. `tests/zone-pine.test.ts` shows the strongest form of this: the original script carried over statement by statement and run beside the Boobook version on the same candles.
 
 ## Recipe 5: change what the AI knows and does
 
 All in `server/agent.ts` and `shared/knowledge.ts`:
 
 - **What it knows:** add entries to the strategy library in `shared/knowledge.ts`, or just write your own in the app under Tools, Playbook (no code needed).
+- **What it can measure and test:** every indicator file and strategy file (Recipes 1 and 4). The AI finds them with `list_library`, reads any indicator's numbers with `read_indicator` and tests any strategy with `run_backtest`. Nothing to wire up.
 - **What it can do:** each ability is one entry in `TOOL_DEFS` (its name, a description the AI reads, and its inputs) plus the code that answers it in `callTool`. Add a tool by adding both. Add a test in `tests/agent-tools.test.ts`.
 - **How it behaves:** its standing instructions are in the same file. Edit them to change its style, its checklist or its limits.
 
@@ -201,7 +255,7 @@ Rules:
 - Add or update a test for what you built.
 - When you finish, tell me in plain words what you changed, which files, and how to see it in the app.
 
-What I want: <describe it here, for example "an indicator that marks every inside bar" or
+What I want: <describe it here, for example "an indicator that marks every inside bar", "turn my Pine script into a strategy file" or
 "a workspace add-on that lists the biggest movers in my favourites">
 ```
 

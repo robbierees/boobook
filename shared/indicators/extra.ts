@@ -53,11 +53,11 @@ export function psar(c: Candle[], step = 0.02, max = 0.2): { value: number; dir:
     sar = sar + af * (ep - sar);
     if (dir === 1) {
       sar = Math.min(sar, c[i - 1].low, c[i - 2].low);
-      if (c[i].low < sar) { dir = -1; sar = ep; ep = c[i].low; af = step; }
+      if (c[i].low < sar) { dir = -1; sar = Math.max(ep, c[i].high); ep = c[i].low; af = step; } // the new dot is never inside the candle that flipped it (TradingView's way)
       else if (c[i].high > ep) { ep = c[i].high; af = Math.min(max, af + step); }
     } else {
       sar = Math.max(sar, c[i - 1].high, c[i - 2].high);
-      if (c[i].high > sar) { dir = 1; sar = ep; ep = c[i].high; af = step; }
+      if (c[i].high > sar) { dir = 1; sar = Math.min(ep, c[i].low); ep = c[i].high; af = step; }
       else if (c[i].low < ep) { ep = c[i].low; af = Math.min(max, af + step); }
     }
     out[i] = { value: sar, dir };

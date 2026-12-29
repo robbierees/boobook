@@ -21,6 +21,7 @@ import { defaultParams } from '../../shared/indicators/api';
 import { formatTime } from '../../shared/sessions';
 import { get, send } from './api';
 import { PLUGINS } from './plugins';
+import { IND_GROUPS, IND_INFO } from '../../shared/indicators/info';
 import { askConfirm, askText, marketMenu, setRiskPct, runAgent, set, setAlerts, setAiNotes, setPlaybook, setSettings, setSymbol, setTemplates, setWorkspace, toast, useStore, type PublicSettings } from './store';
 
 // ---------------- AI agent ----------------
@@ -620,38 +621,6 @@ export function ScorecardPanel() {
 }
 
 // ---------------- Indicators + templates ----------------
-const IND_INFO: Record<string, [string, string]> = {
-  trendlines: ['Structure', 'Draws the best rising and falling lines for you, matched across timeframes.'],
-  smc: ['Structure', 'Fair value gaps and order blocks, with failed ones flipped.'],
-  'prev-levels': ['Levels', 'Yesterday\'s and last week\'s high and low.'],
-  'first-hour': ['Levels', 'The high and low of the first hour of the cash session.'],
-  gap: ['Levels', 'The gap between yesterday\'s close and today\'s open.'],
-  'volume-profile': ['Volume', 'Where the most trading happened, with the point of control.'],
-  vwap: ['Volume', 'The session\'s average price weighted by tick volume.'],
-  'trend-filter': ['Trend', 'One long average, green above and red below. Trend followers only buy while price is above it.'],
-  'band-breakout': ['Trend', 'Marks where a long trend starts (a close through a wide band) and where it ends (a close back through a closer one).'],
-  'percent-trail': ['Trend', 'A stop that trails the highest close by a set percentage and never moves back.'],
-  'ma-ribbon': ['Trend', 'A quick group and a slow group of averages. Fanned out and apart = strong trend. Squeezed together = trend tiring.'],
-  'linreg-trend': ['Trend', 'The best-fit straight line through recent closes. Green while it slopes up, red while it slopes down.'],
-  'trend-score': ['Trend', 'A 0 to 100 score from five plain checks. 80 or more is a strong up-trend, 20 or less a strong down-trend.'],
-  supertrend: ['Trend', 'A trailing line under price in an up-trend and over it in a down-trend.'],
-  ichimoku: ['Trend', 'Conversion and base lines with the cloud drawn ahead of price.'],
-  sma: ['Trend', 'The plain average of the last N closes.'],
-  hull: ['Trend', 'A fast average that lags far less than an EMA.'],
-  donchian: ['Trend', 'Highest high and lowest low of the last N candles. Good for breakouts.'],
-  keltner: ['Trend', 'An average with bands set by the average true range.'],
-  pivots: ['Levels', 'Classic pivot, support and resistance levels from the previous day or week.'],
-  stochastic: ['Momentum', 'Where the close sits in the recent range, 0 to 100.'],
-  adx: ['Momentum', 'How strong the trend is, with +DI and -DI for direction.'],
-  cci: ['Momentum', 'How far price is from its average, in units of its usual spread.'],
-  'williams-r': ['Momentum', 'Where the close sits in the recent range, 0 to -100.'],
-  ema: ['Trend', 'A smoothed average of price. Can be taken from another timeframe.'],
-  bollinger: ['Trend', 'An average with bands that widen when price gets busy.'],
-  macd: ['Momentum', 'Shows when momentum is building or fading.'],
-  rsi: ['Momentum', 'Shows when a move is stretched, on a 0 to 100 scale.'],
-  atr: ['Momentum', 'How far price typically moves per candle.'],
-};
-const IND_GROUPS = ['Structure', 'Levels', 'Volume', 'Trend', 'Momentum', 'Volatility', 'Other'];
 export function IndicatorsModal({ onClose }: { onClose: () => void }) {
   const ws = useStore((s) => s.workspace);
   const templates = useStore((s) => s.templates);
@@ -1034,8 +1003,8 @@ export function BacktestModal({ onClose }: { onClose: () => void }) {
         <h2>Back-test a strategy <button onClick={onClose}>Close</button></h2>
         <div className="note">Tests a rule on past candles of <b>{panel.symbol} {panel.tf}</b> (the chart you have selected). Plain maths, no AI, no future candles. Results are in "R": 1R is the amount risked on a trade, so +2R is a win of twice the risk and -1R is a full loss. Past results are not a promise.</div>
         <div className="card">
-          <label className="bt-f">Setup<select value={rule.setup} onChange={(e) => setRule({ ...rule, setup: e.target.value as BacktestRule['setup'] })}>{SETUPS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-          <div className="note">{SETUPS.find((s) => s.id === rule.setup)!.rule}</div>
+          <label className="bt-f">Setup<select value={rule.setup} onChange={(e) => setRule({ ...rule, setup: e.target.value as BacktestRule['setup'] })}>{[...new Set(SETUPS.map((s) => s.group || 'Built in'))].map((g) => <optgroup key={g} label={g}>{SETUPS.filter((s) => (s.group || 'Built in') === g).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>)}</select></label>
+          <div className="note">{SETUPS.find((s) => s.id === rule.setup)?.rule}{SETUPS.find((s) => s.id === rule.setup)?.about ? <><br />{SETUPS.find((s) => s.id === rule.setup)!.about}</> : null}</div>
           <div className="row wrap">
             <label className="bt-f">Direction<select value={rule.direction} onChange={(e) => setRule({ ...rule, direction: e.target.value as BacktestRule['direction'] })}><option value="both">Buys and sells</option><option value="long">Buys only</option><option value="short">Sells only</option></select></label>
             {num('targetR', 'Target (× risk)', 0.5, 0.5)}

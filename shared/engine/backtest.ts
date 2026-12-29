@@ -18,8 +18,12 @@ import { TF_SECONDS, DAY_ANCHOR } from '../timeframes';
 import { findSwings } from './index';
 import { findFvgs, findOrderBlocks } from './smc';
 
-export type Setup = 'order-block' | 'fvg' | 'sweep' | 'break' | 'ema-pullback' | 'donchian-breakout' | 'donchian-pullback' | 'london-breakout' | 'ny-opening-range' | 'dual-thrust' | 'connors-rsi2' | 'bb-rsi' | 'supertrend-flip' | 'macd-cross' | 'ma-cross';
-export const SETUPS: { id: Setup; name: string; rule: string }[] = [
+import type { StrategyPlugin } from '../strategies/api';
+
+type BuiltIn = 'order-block' | 'fvg' | 'sweep' | 'break' | 'ema-pullback' | 'donchian-breakout' | 'donchian-pullback' | 'london-breakout' | 'ny-opening-range' | 'dual-thrust' | 'connors-rsi2' | 'bb-rsi' | 'supertrend-flip' | 'macd-cross' | 'ma-cross';
+/** A built-in setup, or the id of a strategy add-on file (shared/strategies/plugins). */
+export type Setup = BuiltIn | (string & {});
+export const SETUPS: { id: Setup; name: string; rule: string; group?: string; about?: string }[] = [
   { id: 'order-block', name: 'Order block retest', rule: 'After an order block forms, wait for price to come back to it. Enter at the near edge. Stop beyond the far edge.' },
   { id: 'fvg', name: 'Fair value gap retest', rule: 'After a fair value gap forms, wait for price to come back into it. Enter at the near edge. Stop beyond the far edge.' },
   { id: 'sweep', name: 'Liquidity sweep', rule: 'A candle spikes through a confirmed swing low (high) and closes back inside. Enter at that close. Stop beyond the spike.' },
@@ -38,6 +42,14 @@ export const SETUPS: { id: Setup; name: string; rule: string }[] = [
 ];
 /** Setups that carry their own trend rule, or trade against the last move: the with-trend switch does not apply to them. */
 const OWN_FILTER = new Set<Setup>(['connors-rsi2', 'bb-rsi']);
+/** Strategy add-on files, by id. They join SETUPS when they are registered, so every list in the app shows them. */
+export const STRATEGIES = new Map<string, StrategyPlugin>();
+export function registerStrategy(p: StrategyPlugin): void {
+  if (!p?.id || typeof p.signals !== 'function' || STRATEGIES.has(p.id) || SETUPS.some((s) => s.id === p.id)) return;
+  STRATEGIES.set(p.id, p);
+  SETUPS.push({ id: p.id, name: p.name, rule: p.rule, group: p.group, about: p.about });
+  if (p.ownTrend) OWN_FILTER.add(p.id);
+}
 export interface BacktestRule {
   setup: Setup;
   direction: 'both' | 'long' | 'short';
@@ -85,6 +97,11 @@ function play(c: Candle[], at: number, long: boolean, entry: number, stop: numbe
 
 function signals(c: Candle[], tf: Tf, rule: BacktestRule, A: number[]): Signal[] {
   const out: Signal[] = [];
+  const plug = STRATEGIES.get(rule.setup);
+  if (plug) { // an add-on file: keep only signals that make sense, in time order
+    const ok = (x: Signal) => Number.isInteger(x.index) && x.index >= 0 && x.index < c.length && Number.isFinite(x.entry) && Number.isFinite(x.stop) && Number.isFinite(A[x.index]) && (x.long ? x.stop < x.entry : x.stop > x.entry);
+    return plug.signals({ candles: c, tf, atr: A }).filter(ok).sort((a, b) => a.index - b.index);
+  }
   const swings = findSwings(c, tf, 3);
   const pad = (i: number) => rule.stopPadAtr * A[i];
   if (rule.setup === 'order-block' || rule.setup === 'fvg') {
