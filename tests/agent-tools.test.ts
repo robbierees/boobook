@@ -18,7 +18,7 @@ beforeAll(async () => {
 
 describe('AI agent chart tools', () => {
   it('offers chart tools only', () => {
-    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_my_journal', 'get_news', 'get_outlook', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
+    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_my_journal', 'get_news', 'get_outlook', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
   });
 
   it('refuses every tool call when no run is active, and checks the one-run token', async () => {
@@ -204,30 +204,38 @@ describe('AI watcher tools', () => {
     const sent: string[] = []; agent.notify = (t: string, b: string) => { sent.push(`${t} | ${b}`); };
     const sym = app.settings.watchlist[0], px = (await app.closedCandles(sym, '15m', 5)).pop().close;
     const g: any = await agent.callTool('grade_setup', { direction: 'long' });
-    expect(g.checklist).toHaveLength(8); expect(g.conditions_met).toMatch(/^\d of 8$/); expect(['A', 'B', 'C']).toContain(g.grade);
+    expect(g.checklist).toHaveLength(9); expect(g.conditions_met).toMatch(/^\d of 9$/); expect(['A', 'B', 'C']).toContain(g.grade);
     expect(g.checklist.every((c: any) => typeof c.met === 'boolean' && c.found && c.rule)).toBe(true);
-    expect([g.grade_a_needs, g.grade_b_needs, g.phone_message_needs_grade]).toEqual([7, 5, 'A']);
+    expect([g.grade_a_needs, g.grade_b_needs, g.phone_message_needs_grade]).toEqual([8, 6, 'A']);
     await expect(agent.callTool('grade_setup', { direction: 'long', entry: px, invalidation: px + 20 })).rejects.toThrow(/below the entry/);
     const ranked: any = await agent.callTool('rank_setups', {});
-    expect(ranked.best_first.length).toBeGreaterThan(1); expect(ranked.best_first[0].conditions_met).toMatch(/of 7$/);
+    expect(ranked.best_first.length).toBeGreaterThan(1); expect(ranked.best_first[0].conditions_met).toMatch(/of 8$/);
     const counts = ranked.best_first.map((x: any) => Number(x.conditions_met.split(' ')[0])); expect([...counts].sort((a: number, b: number) => b - a)).toEqual(counts);
     await expect(agent.callTool('report_setup', { direction: 'long', timeframe: '1h', title: 'T', summary: 'S' })).rejects.toThrow(/invalidation is required/);
 
     // nothing counts but reward: a 1-to-1 idea is a C and is refused; the AI cannot pass its own score
     const keep = structuredClone(app.settings.grade);
-    Object.assign(app.settings.grade, { trendHigh: false, trendMid: false, structure: false, value: false, zone: false, sweep: false, session: false, reward: true });
+    Object.assign(app.settings.grade, { trendHigh: false, trendMid: false, structure: false, value: false, reference: false, confluence: false, trigger: false, session: false, reward: true });
     await expect(agent.callTool('report_setup', { direction: 'long', timeframe: '1h', quality: 100, title: 'Weak', summary: 'S', entry: px, invalidation: px - 20, target: px + 20 })).rejects.toThrow(/grades it C \(0 of 1\)/);
     expect(agent.listSetups()).toHaveLength(0);
+    // the AI has to LOOK at the 15-minute chart before it may report: a real picture comes back
+    await expect(agent.callTool('report_setup', { direction: 'long', title: 'Blind', summary: 'S', entry: px, invalidation: px - 20, target: px + 50 })).rejects.toThrow(/Look first: call see_chart on the 15m/);
+    const pic: any = await agent.callTool('see_chart', { timeframe: '15m', entry: px, invalidation: px - 20, target: px + 50 });
+    const png = Buffer.from(pic.__image, 'base64');
+    expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])); expect(png.readUInt32BE(16)).toBe(1200); expect(png.length).toBeGreaterThan(5000);
+    expect(pic.shows.join(' ')).toMatch(/entry .*stop .*target|target .*entry .*stop/); expect(pic.shows.length).toBeGreaterThan(3);
     const ok: any = await agent.callTool('report_setup', { direction: 'long', timeframe: '1h', quality: 1, title: 'Retest of the range high', summary: 'W, D and 4h agree.', entry: px, invalidation: px - 20, target: px + 50 });
     expect([ok.grade, ok.conditions_met]).toEqual(['A', '1 of 1']);
     await expect(agent.callTool('report_setup', { direction: 'long', timeframe: '1h', title: 'Again', summary: 'S', entry: px, invalidation: px - 20, target: px + 60 })).rejects.toThrow(/last 4 hours/);
     expect(agent.listSetups()).toHaveLength(0); expect(sent).toHaveLength(0); // held until the run ends
     const other = app.settings.watchlist[1]; await agent.callTool('watch_market', { symbol: other });
     const px2 = (await app.closedCandles(other, '15m', 5)).pop().close;
+    await agent.callTool('see_chart', { timeframe: '15m' });
     await agent.callTool('report_setup', { direction: 'short', timeframe: '15m', title: 'Second best', summary: 'S', entry: px2, invalidation: px2 + 10, target: px2 - 21 });
     Object.assign(app.settings.grade, keep);
     (agent as any).flushSetups((agent as any).run);
     expect(agent.listSetups().map((s: any) => [s.symbol, s.grade, s.quality, !!s.sent])).toEqual([[sym, 'A', 100, true], [other, 'A', 100, false]]);
+    expect(agent.listSetups().every((s: any) => s.pic === true)).toBe(true); // the picture the AI saw is kept with each one
     expect(agent.listSetups().map((s: any) => s.tf)).toEqual(['15m', '15m']); // whatever the AI typed (one said 1h), the entry chart is the 15-minute one
     expect(sent).toHaveLength(1); expect(sent[0]).toContain(`${sym} LONG · grade A (1 of 1)`); expect(sent[0]).toContain('Every condition met');
     (agent as any).flushSetups((agent as any).run); expect(sent).toHaveLength(1); // nothing is sent twice

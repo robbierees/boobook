@@ -28,6 +28,7 @@ import { formatTime } from '../shared/sessions';
 import type { Analysis, Measure } from '../shared/engine';
 import { App, isTf, type AiCall } from './app';
 import { DATA, ROOT, appendLine, load, log, readLines, save } from './store';
+import { drawChart } from './chartpic';
 import { KEYS_FILE, ownsKeys, otherAiKey } from './setup';
 import { runOtherAi } from './agent-other';
 import { cleanRules, screenFilter } from '../shared/screener';
@@ -37,6 +38,8 @@ import type { JournalEntry as MyEntry, JournalStats } from '../shared/myjournal'
 interface Run {
   id: string; token: string; child: ChildProcess | null; abort?: AbortController; allowMore: boolean; mode: 'live' | 'replay'; cursor?: number; watch?: boolean; brief?: 'day' | 'week';
   symbol: string; alias: Map<string, string>; rev: Map<string, string>; analyses: Map<Tf, Analysis>; n: number; pending?: WatchSetup[];
+  /** Charts the AI has looked at as a picture in this run, as symbol|timeframe. */
+  seen?: Set<string>;
 }
 
 const TOOL_DEFS = [
@@ -75,7 +78,8 @@ const TOOL_DEFS = [
   { name: 'list_alerts', description: "Every alert: yours (owner 'ai', which you may change) and the user's (read-only for you).", inputSchema: { type: 'object', properties: {} } },
   { name: 'set_alert', description: 'Set a price alert of your own on the market being looked at, at a level that came from a tool result (a measured level, key level or zone edge). When price reaches it you are run again on that market to re-check. The note must say what you will check when it triggers. At most 12 of your alerts can be waiting at once.', inputSchema: { type: 'object', properties: { price: { type: 'number' }, note: { type: 'string' } }, required: ['price', 'note'] } },
   { name: 'remove_alert', description: "Remove one of YOUR alerts by id. You can never remove or change the user's alerts.", inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
-  { name: 'grade_setup', description: 'Grade a possible set-up on the market being looked at with the user\'s fixed checklist. Plain code works out each condition from closed candles (trend on W/D and 4h/1h, structure, discount or premium, fair value gap or order block, liquidity sweep, kill zone, reward against risk) and returns which are met, the grade (A, B or C) and anything that blocks it (high-impact news close by, the trading plan). You choose the direction and, from measured prices only, the entry, invalidation and target; you cannot change the grade. Always call this before report_setup, and use it whenever the user asks how good a set-up is.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction'] } },
+  { name: 'see_chart', description: 'LOOK at the chart. Returns a picture of one timeframe of the market being looked at, the way a trader sees it: the candles, with every reference point the measuring code found drawn where it sits (trend lines through their anchor points, channels, support and resistance zones, ranges, fair value gaps, order blocks, swept highs and lows, breakouts, retests and patterns), plus your entry, stop and target if you give them. `shows` lists the same things in words. Use it to judge what numbers cannot tell you: is the move clean or messy, does price respect the line or cut through it, is the entry really at the reference point, is there room to the target. Look at the 4-hour and 1-hour charts for direction and the 15-minute chart for the entry before you grade or report anything.', inputSchema: { type: 'object', properties: { timeframe: { type: 'string', enum: [...TFS] }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['timeframe'] } },
+  { name: 'grade_setup', description: 'Grade a possible set-up on the market being looked at with the user\'s fixed checklist. Plain code works out each condition from closed candles (trend on W/D and 4h/1h, structure, discount or premium, a reference point at the entry such as a trend line, support or resistance zone, channel edge, fair value gap or order block, two kinds of reference point together, a trigger such as a breakout, retest, completed pattern or liquidity sweep, kill zone, reward against risk) and returns which are met, the grade (A, B or C) and anything that blocks it (high-impact news close by, the trading plan). You choose the direction and, from measured prices only, the entry, invalidation and target; you cannot change the grade. Always call this before report_setup, and use it whenever the user asks how good a set-up is.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction'] } },
   { name: 'rank_setups', description: 'The best set-ups right now by the fixed checklist, best first, both directions. With the whole-account scan on it covers every market the broker lists (the app grades them all in the background); otherwise the favourites (reward is left out because there is no stop or target yet). Start a watch run with this, and use it when the user asks where the best set-up is right now. Not available in replay.', inputSchema: { type: 'object', properties: {} } },
   { name: 'report_setup', description: 'Tell the user about ONE set-up on the market being looked at that is ready now. The app grades it itself with the fixed checklist (see grade_setup): grade C, or anything blocked by news or the trading plan, is refused. The entry is always a 15-minute chart entry (direction comes from the 4-hour and 1-hour charts), so give the entry, invalidation and target from measured 15-minute prices. It goes in their Set-ups list with its grade; only the best set-up of the run, and only if it reaches the grade the user chose, is sent to their phone. Information only, never an instruction to trade.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, title: { type: 'string' }, summary: { type: 'string' }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction', 'title', 'summary', 'invalidation'] } },
   { name: 'list_library', description: 'The library of indicators and strategies in this app (well over a hundred). Each item has an id, a name, a heading and a plain line on what it is; indicators list their settings, strategies give their exact rule. Give search words to narrow it (for example "volume", "breakout", "trend strength"), or kind to see only indicators or only strategies. With no search you get the short list (id, name, heading); search or ask for one id to get the full cards. Use it to find the right tool for a question before calling read_indicator or run_backtest.', inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['indicator', 'strategy'] }, search: { type: 'string' }, id: { type: 'string' } } } },
@@ -123,7 +127,9 @@ const WATCH_PROMPT = `
 
 This is a WATCH RUN. Nobody is at the screen; you are looking over the user's favourite markets by yourself to find high-probability set-ups.
 - Start with list_alerts, rank_setups and get_calendar. rank_setups lists the best-graded markets by the user's fixed checklist (every market on the broker account when the whole-account scan is on, otherwise the favourites); work from the top of that list and take at most three markets.
-- For each, call watch_market, then read the measured structures top down and get_key_levels. Direction comes from the 4-hour and 1-hour charts; the entry is made on the 15-minute chart. Choose the entry, the invalidation and the target from measured 15-minute prices only, then call grade_setup. The grade is worked out by code, not by you: report what it says.
+- For each, call watch_market, then read the measured structures top down and get_key_levels. You can SEE the chart: see_chart gives a picture of any timeframe with the measured trend lines, zones, channels, gaps, blocks and patterns drawn on it. Look before you judge, the way a trader does, and say what you see. Direction comes from the 4-hour and 1-hour charts; the entry is made on the 15-minute chart. Choose the entry, the invalidation and the target from measured 15-minute prices only, then call grade_setup. The grade is worked out by code, not by you: report what it says.
+- Then LOOK: see_chart on 4h and 1h for direction, then on 15m with your entry, invalidation and target. If price is cutting through the reference point instead of respecting it, the candles are a mess, or there is no clear room to the target, it is not a set-up: drop it, whatever its grade.
+- Then name the set-up: check it against the strategy library (list_knowledge, read_knowledge), the user's own playbook entries first. Say in the title which set-up it is (for example a liquidity sweep into an order block, a trend pullback, a breakout and retest). If it matches none of them, it is not a set-up: do not report it, whatever its grade.
 - Grade A or B and nothing blocking it: report_setup with the same prices. Only the best set-up of this run reaches the user's phone, so report the best one first and do not pad the list.
 - Grade C, or a set-up that is forming but not ready: set_alert at the measured level where a missing condition would be met, with a note saying which condition to check then. Remove your alerts that no longer make sense.
 - Most watch runs should report nothing. Never report a set-up to have something to say.
@@ -624,6 +630,16 @@ export class Agent {
         app.setState('alerts', app.alerts.filter((y) => y.id !== x.id));
         return { ok: true };
       }
+      case 'see_chart': {
+        if (!isTf(args.timeframe)) throw new Error('timeframe must be one of ' + TFS.join(', '));
+        const tf: Tf = args.timeframe, num = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
+        const candles = await app.closedCandles(run.symbol, tf, 500, run.cursor);
+        if (candles.length < 30) throw new Error('Not enough candles on this timeframe to draw');
+        // in replay the picture carries no symbol name and no dates, like everything else the AI is given
+        const pic = drawChart({ candles, tf, title: `${replay ? 'REPLAY' : run.symbol} ${tf} - finished candles only`, engine: app.settings.engine, entry: num(args.entry), invalidation: num(args.invalidation), target: num(args.target) });
+        (run.seen ??= new Set()).add(`${run.symbol}|${tf}`);
+        return { __image: pic.png.toString('base64'), timeframe: tf, candles_shown: Math.min(candles.length, 160), shows: pic.drawn.length ? pic.drawn : ['Candles only: nothing measured on this timeframe'], colours: 'Blue candle closed up, white closed down. Green is support, red or pink is resistance, light blue a fair value gap, orange an order block, yellow a range or swept highs and lows.', note: 'Every line and box is the measuring code\'s, drawn from its own anchor points. Judge what you see; do not invent levels that are not drawn.' };
+      }
       case 'grade_setup': {
         if (args.direction !== 'long' && args.direction !== 'short') throw new Error('direction must be long or short');
         const num = (v: unknown) => (v === undefined || v === null ? undefined : Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
@@ -659,10 +675,15 @@ export class Agent {
         const g = await gradeMarket(app, run.symbol, { direction: args.direction, entry: num(args.entry), invalidation: inv, target: num(args.target) });
         if (g.blockers.length) throw new Error(`Not reported. Blocked: ${g.blockers.join('; ')}`);
         if (g.grade === 'C') throw new Error(`Not reported: the checklist grades it C (${g.met} of ${g.of}). Not met: ${g.missing.join('; ')}. Set an alert where a missing condition would be met instead.`);
+        if (!run.seen?.has(`${run.symbol}|15m`)) throw new Error('Look first: call see_chart on the 15m timeframe of this market with your entry, invalidation and target (and on 4h and 1h for direction), then report it if it still looks right.');
         const s: WatchSetup = {
           id: crypto.randomUUID(), time: now, symbol: run.symbol, direction: args.direction, tf: '15m', quality: Math.round((100 * g.met) / g.of), title, summary,
           entry: g.entry, invalidation: inv, target: num(args.target), grade: g.grade, met: g.met, of: g.of, rr: g.rr ?? undefined, checks: g.checks.map((c) => ({ name: c.name, met: c.met, detail: c.detail })),
         };
+        try { // keep the picture the AI was looking at, so the user can judge the same thing
+          const pic = drawChart({ candles: await app.closedCandles(run.symbol, '15m', 500), tf: '15m', title: `${run.symbol} 15m ${args.direction} - grade ${g.grade} (${g.met} of ${g.of})`, engine: app.settings.engine, entry: g.entry, invalidation: inv, target: num(args.target) });
+          fs.mkdirSync(path.join(DATA, 'setup-pics'), { recursive: true }); fs.writeFileSync(path.join(DATA, 'setup-pics', `${s.id}.png`), pic.png); s.pic = true;
+        } catch (e) { log(`setup picture failed: ${(e as Error).message}`); }
         waiting.push(s);
         return { ok: true, grade: g.grade, conditions_met: `${g.met} of ${g.of}`, not_met: g.missing, note: 'Listed when this run ends. Only the best set-up of the run goes to the phone, and only at the grade the user chose.' };
       }

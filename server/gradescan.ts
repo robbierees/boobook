@@ -4,15 +4,15 @@
 import type { Candle, Tf } from '../shared/types';
 import { TF_SECONDS } from '../shared/timeframes';
 import { trendOf } from '../shared/engine/scan';
-import { CONDITIONS, gradeBars, trendMet, type Grade } from '../shared/engine/grade';
+import { CONDITIONS, gradeBars, refsOf, trendMet, type Grade, type Ref } from '../shared/engine/grade';
 import { NEED, gradeBlockers, gradeMarket } from './grade';
 import type { App } from './app';
 import { load, log, save } from './store';
 
 export interface ScanRow { symbol: string; at: number; long: Grade; short: Grade; quiet?: boolean }
 type Trend = 'up' | 'down' | 'flat' | 'none';
-interface Kept { bucket: Partial<Record<Tf, number>>; trends: Partial<Record<Tf, Trend>>; h1: Candle[]; next: number; out?: boolean }
-type Saved = Record<string, { b: Partial<Record<Tf, number>>; t: Partial<Record<Tf, Trend>> }>;
+interface Kept { bucket: Partial<Record<Tf, number>>; trends: Partial<Record<Tf, Trend>>; refs: Partial<Record<Tf, Ref[]>>; h1: Candle[]; next: number; out?: boolean }
+type Saved = Record<string, { b: Partial<Record<Tf, number>>; t: Partial<Record<Tf, Trend>>; r?: Partial<Record<Tf, Ref[]>> }>;
 
 export class GradeScan {
   private rows = new Map<string, ScanRow>();
@@ -24,11 +24,11 @@ export class GradeScan {
   constructor(private app: App, private pause = 100, private sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), private clock = () => Date.now() / 1000, private workers = 2) {
     // the slow timeframes (weekly, daily, 4-hour) are remembered across restarts, so a restart does not start the long first trip again
     const had = load<Saved>('gradescan', {});
-    for (const [symbol, v] of Object.entries(had)) if (v && v.b && v.t) this.kept.set(symbol, { bucket: { W: v.b.W, D: v.b.D, '4h': v.b['4h'] }, trends: { W: v.t.W, D: v.t.D, '4h': v.t['4h'] }, h1: [], next: 0 });
+    for (const [symbol, v] of Object.entries(had)) if (v && v.b && v.t && v.r) this.kept.set(symbol, { bucket: { W: v.b.W, D: v.b.D, '4h': v.b['4h'] }, trends: { W: v.t.W, D: v.t.D, '4h': v.t['4h'] }, refs: { W: v.r.W || [], D: v.r.D || [], '4h': v.r['4h'] || [] }, h1: [], next: 0 });
   }
   private remember() {
     const out: Saved = {};
-    for (const [symbol, k] of this.kept) if (k.bucket.W !== undefined && k.bucket.D !== undefined && k.bucket['4h'] !== undefined) out[symbol] = { b: { W: k.bucket.W, D: k.bucket.D, '4h': k.bucket['4h'] }, t: { W: k.trends.W, D: k.trends.D, '4h': k.trends['4h'] } };
+    for (const [symbol, k] of this.kept) if (k.bucket.W !== undefined && k.bucket.D !== undefined && k.bucket['4h'] !== undefined) out[symbol] = { b: { W: k.bucket.W, D: k.bucket.D, '4h': k.bucket['4h'] }, t: { W: k.trends.W, D: k.trends.D, '4h': k.trends['4h'] }, r: { W: k.refs.W, D: k.refs.D, '4h': k.refs['4h'] } };
     save('gradescan', out);
   }
   /** Can either direction still reach the grade that is sent? Both trend conditions are known before the 15-minute candles are asked for. */
@@ -84,7 +84,7 @@ export class GradeScan {
 
   private async one(symbol: string) {
     const now = this.clock();
-    let k = this.kept.get(symbol); if (!k) { k = { bucket: {}, trends: {}, h1: [], next: 0 }; this.kept.set(symbol, k); }
+    let k = this.kept.get(symbol); if (!k) { k = { bucket: {}, trends: {}, refs: {}, h1: [], next: 0 }; this.kept.set(symbol, k); }
     if (now < k.next) return; // a market that is shut is looked at again once an hour
     const need = Object.fromEntries(NEED) as Record<Tf, number>;
     const fetch = async (tf: Tf) => { const c = await this.app.closedCandles(symbol, tf, need[tf]); await this.sleep(this.pause); return c; };
@@ -93,7 +93,10 @@ export class GradeScan {
       const b = Math.floor(now / (tf === 'W' ? 86400 : TF_SECONDS[tf])); // the week's candle is checked once a day
       if (k.bucket[tf] === b) continue;
       const c = await fetch(tf);
-      k.trends[tf] = c.length < 55 ? 'none' : trendOf(c); if (tf === '1h') k.h1 = c; k.bucket[tf] = b;
+      k.trends[tf] = c.length < 55 ? 'none' : trendOf(c);
+      // the trend lines, zones and channel edges of the slow charts are kept with the trend, so the candles need not be
+      if (tf === '1h') k.h1 = c; else k.refs[tf] = refsOf(c, tf, { ...this.app.settings.engine });
+      k.bucket[tf] = b;
     }
     // if neither direction can still reach the grade that is sent, its 15-minute candles are not asked for until the next hour's candle
     if (this.hopeless(k)) { k.out = true; this.rows.delete(symbol); k.next = (Math.floor(now / 3600) + 1) * 3600; return; }
@@ -105,7 +108,7 @@ export class GradeScan {
     const quiet = now - (m15[m15.length - 1].time + 900) > 3 * 3600;
     k.next = quiet ? now + 3600 : 0; k.bucket['15m'] = b15;
     const candles = { '15m': m15, '1h': k.h1 }, trends = { W: k.trends.W, D: k.trends.D, '4h': k.trends['4h'] };
-    const ask = { noReward: true, candles, trends, blockers: [] as string[] };
+    const ask = { noReward: true, candles, trends, refs: { W: k.refs.W || [], D: k.refs.D || [], '4h': k.refs['4h'] || [] }, blockers: [] as string[] };
     this.rows.set(symbol, { symbol, at: Math.floor(now), quiet, long: await gradeMarket(this.app, symbol, { direction: 'long', ...ask }), short: await gradeMarket(this.app, symbol, { direction: 'short', ...ask }) });
   }
 

@@ -32,7 +32,10 @@ rl.on('line', async (line) => {
       send({ jsonrpc: '2.0', id: m.id, result: { tools: r.tools } });
     } else if (m.method === 'tools/call') {
       const r = await call('/agent-tools/call', { name: m.params?.name, args: m.params?.arguments || {} });
-      send({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(r.result ?? { error: r.error }) }], isError: !!r.error } });
+      const out = r.result ?? { error: r.error }, content = [];
+      if (out && typeof out === 'object' && typeof out.__image === 'string') { content.push({ type: 'image', data: out.__image, mimeType: 'image/png' }); delete out.__image; } // a chart picture the AI can look at
+      content.push({ type: 'text', text: JSON.stringify(out) });
+      send({ jsonrpc: '2.0', id: m.id, result: { content, isError: !!r.error } });
     } else {
       send({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } });
     }

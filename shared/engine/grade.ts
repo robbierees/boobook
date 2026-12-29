@@ -1,8 +1,8 @@
-// The set-up checklist: eight fixed conditions, each worked out by plain arithmetic on CLOSED candles.
+// The set-up checklist: nine fixed conditions, each worked out by plain arithmetic on CLOSED candles.
 // The AI proposes a direction, an entry, a stop and a target; this file decides the grade. The AI cannot change it.
 import type { Candle, Tf } from '../types';
 import { atr } from '../indicators/math';
-import { findSwings } from './index';
+import { analyse, findSwings, type EngineCfg, type Measure } from './index';
 import { trendOf } from './scan';
 import { dealingRange, findLiquidity, findStructure } from './structure';
 import { findFvgs, findOrderBlocks } from './smc';
@@ -15,8 +15,9 @@ export const CONDITIONS: Condition[] = [
   { id: 'trendMid', name: '4-hour and 1-hour trend agree', rule: 'The 4-hour trend points your way, and the 1-hour trend is not against it.' },
   { id: 'structure', name: 'Structure broke your way', rule: 'The latest close beyond a swing high or low on the 15-minute chart was in your direction.' },
   { id: 'value', name: 'Buying low or selling high', rule: 'Entry is in the lower half of the latest 1-hour swing range for a buy (discount), the upper half for a sell (premium).' },
-  { id: 'zone', name: 'At a fair value gap or order block', rule: 'Entry is inside, or within half an average candle of, a live 15-minute or 1-hour fair value gap or order block on your side.' },
-  { id: 'sweep', name: 'Liquidity was swept first', rule: 'In the last 30 candles of the 15-minute or 1-hour chart, equal lows were swept before a buy, or equal highs before a sell.' },
+  { id: 'reference', name: 'At a reference point', rule: 'Entry is within half an average 1-hour candle of a measured reference point on your side: a trend line or channel edge (daily or weekly), a support or resistance zone or range edge (daily, 4-hour or 1-hour), or a live fair value gap or order block (1-hour or 15-minute). Support for a buy, resistance for a sell.' },
+  { id: 'confluence', name: 'Two or more reference points line up', rule: 'At least two different kinds of reference point sit at the entry together (for example a trend line and a support zone, or a support zone and an order block).' },
+  { id: 'trigger', name: 'A trigger happened', rule: 'In the last 30 candles of the 15-minute or 1-hour chart: a measured breakout or breakout-and-retest your way, a chart pattern completed your way (double top or bottom, head and shoulders, triangle, wedge, flag), or liquidity was swept (equal lows before a buy, equal highs before a sell).' },
   { id: 'session', name: 'Inside a kill zone', rule: 'The time is inside the London (02:00 to 05:00), New York (07:00 to 10:00) or Asian (20:00 to 24:00) kill zone, New York time, or the first two hours of the market\'s own cash session.' },
   { id: 'reward', name: 'Reward covers the risk', rule: 'The distance to the target is at least the minimum number of times the distance to the stop (2, or the trading plan\'s own minimum).' },
 ];
@@ -43,18 +44,42 @@ export interface GradeInput {
   swingStrength?: number;
   /** Trends already worked out with trendOf on the same closed candles ('none' = too little history), so a whole-account scan need not keep every candle. */
   trends?: Partial<Record<Tf, 'up' | 'down' | 'flat' | 'none'>>;
+  /** Reference points already measured on the weekly, daily and 4-hour charts (see refsOf), for the same reason. */
+  refs?: Partial<Record<Tf, Ref[]>>;
+  engine?: Partial<EngineCfg>;
 }
+
+/** One reference point a trader would mark: where it is now and which side it works on. */
+export interface Ref { kind: 'trend line' | 'channel' | 'zone' | 'range' | 'fair value gap' | 'order block'; tf: Tf; side: 'support' | 'resistance'; top: number; bottom: number; label: string }
+
+const TF_NAME: Partial<Record<Tf, string>> = { W: 'Weekly', D: 'Daily', '4h': '4-hour', '1h': '1-hour', '15m': '15-minute' };
+const PATTERNS = new Set(['double-top', 'double-bottom', 'triangle', 'wedge', 'flag', 'head-shoulders', 'inverse-head-shoulders']);
+
+/** The classic reference points the measuring engine finds on one timeframe: trend lines and channel edges (weekly and daily), zones and range edges. */
+export function refsOf(c: Candle[], tf: Tf, engine: Partial<EngineCfg> = {}): Ref[] {
+  const out: Ref[] = [], name = TF_NAME[tf] || tf;
+  if (c.length < 40) return out;
+  for (const m of analyse(c, tf, engine).measures) {
+    if (m.type === 'trendline') out.push({ kind: 'trend line', tf, side: m.subtype === 'support' ? 'support' : 'resistance', top: m.level, bottom: m.level, label: `${name} ${m.subtype === 'support' ? 'rising' : 'falling'} trend line at ${r(m.level)}` });
+    else if (m.type === 'channel' && m.top !== undefined && m.bottom !== undefined) { out.push({ kind: 'channel', tf, side: 'support', top: m.bottom, bottom: m.bottom, label: `${name} channel floor at ${r(m.bottom)}` }); out.push({ kind: 'channel', tf, side: 'resistance', top: m.top, bottom: m.top, label: `${name} channel ceiling at ${r(m.top)}` }); }
+    else if (m.type === 'zone' && m.top !== undefined && m.bottom !== undefined) out.push({ kind: 'zone', tf, side: m.subtype === 'support' ? 'support' : 'resistance', top: m.top, bottom: m.bottom, label: `${name} ${m.subtype} zone ${r(m.bottom)} to ${r(m.top)} (${m.touches} touches)` });
+    else if (m.type === 'range' && m.top !== undefined && m.bottom !== undefined) { out.push({ kind: 'range', tf, side: 'support', top: m.bottom, bottom: m.bottom, label: `${name} range floor at ${r(m.bottom)}` }); out.push({ kind: 'range', tf, side: 'resistance', top: m.top, bottom: m.top, label: `${name} range ceiling at ${r(m.top)}` }); }
+  }
+  return out;
+}
+/** Breakouts, retests and completed chart patterns the engine measured, with when each became known. */
+export const triggersOf = (c: Candle[], tf: Tf, engine: Partial<EngineCfg> = {}): Measure[] => (c.length < 40 ? [] : analyse(c, tf, engine).measures.filter((m) => m.type === 'breakout' || m.type === 'retest' || PATTERNS.has(m.type)));
 export interface GradeCheck { id: string; name: string; met: boolean; detail: string }
 export interface Grade {
-  direction: 'long' | 'short'; grade: 'A' | 'B' | 'C'; met: number; of: number;
+  direction: 'long' | 'short'; grade: 'A' | 'B' | 'C'; met: number; of: number; refs: Ref[];
   entry: number; rr: number | null; checks: GradeCheck[]; missing: string[]; blockers: string[];
 }
 
-/** How many conditions an A and a B need when `n` are switched on: 7 and 5 of the full 8. */
+/** How many conditions an A and a B need when `n` are switched on: 8 and 6 of the full 9. */
 export const gradeBars = (n: number) => ({ a: Math.ceil(n * 0.85), b: Math.ceil(n * 0.6) });
 export const gradeRank = (g: string) => (g === 'A' ? 2 : g === 'B' ? 1 : 0);
 
-const r = (v: number) => Number(v.toPrecision(7));
+function r(v: number) { return Number(v.toPrecision(7)); }
 
 /** The two trend conditions, from trends alone: the lead timeframe points your way and the other is not against it. */
 export function trendMet(lead: string | undefined, other: string | undefined, long: boolean): boolean {
@@ -93,24 +118,35 @@ export function gradeSetup(inp: GradeInput): Grade {
   const dr = dealingRange(sw1h);
   add('value', !!dr && (long ? entry < dr.mid : entry > dr.mid), dr ? `1-hour range ${r(dr.low.price)} to ${r(dr.high.price)}, middle ${r(dr.mid)}; entry is in the ${entry < dr.mid ? 'lower' : entry > dr.mid ? 'upper' : 'exact middle'}${entry === dr.mid ? '' : ' half'}` : 'No 1-hour swing range yet');
 
-  // 5: a live fair value gap or order block on your side, at the entry
-  let zone = '';
-  for (const [c, at, sw, label] of [[m15, at15, sw15, '15-minute'], [h1, at1h, sw1h, '1-hour']] as const) {
-    if (zone || c.length < 30) continue;
-    const pad = 0.5 * (at[c.length - 1] || 0);
-    const hit = [...findFvgs(c, at, sw), ...findOrderBlocks(c, at, sw)].filter((z) => z.direction === want && entry <= z.top + pad && entry >= z.bottom - pad).pop();
-    if (hit) zone = `${label} ${hit.kind === 'fvg' ? (hit.inverted ? 'inversion gap' : 'fair value gap') : hit.inverted ? 'breaker block' : 'order block'} ${r(hit.bottom)} to ${r(hit.top)}`;
+  // 5 and 6: reference points at the entry, the classic ones and the smart-money ones alike
+  const engine = { ...(inp.engine || {}), swingStrength: n }, side = long ? 'support' : 'resistance';
+  const pad = 0.5 * (at1h[h1.length - 1] || at15[m15.length - 1] || 0);
+  const all: Ref[] = [];
+  for (const tf of ['W', 'D', '4h', '1h'] as Tf[]) all.push(...(inp.refs?.[tf] ?? refsOf(got(tf), tf, engine)).filter((x) => (tf === 'W' ? x.kind === 'trend line' || x.kind === 'channel' : true)));
+  for (const [c, at, sw, tf] of [[m15, at15, sw15, '15m'], [h1, at1h, sw1h, '1h']] as const) {
+    if (c.length < 30) continue;
+    for (const z of [...findFvgs(c, at, sw), ...findOrderBlocks(c, at, sw)]) {
+      const kind = z.kind === 'fvg' ? 'fair value gap' : 'order block';
+      all.push({ kind, tf, side: z.direction === 'up' ? 'support' : 'resistance', top: z.top, bottom: z.bottom, label: `${TF_NAME[tf]} ${z.kind === 'fvg' ? (z.inverted ? 'inversion gap' : 'fair value gap') : z.inverted ? 'breaker block' : 'order block'} ${r(z.bottom)} to ${r(z.top)}` });
+    }
   }
-  add('zone', !!zone, zone || 'No live gap or block on your side at the entry');
+  const here = all.filter((x) => x.side === side && entry <= x.top + pad && entry >= x.bottom - pad);
+  const kinds = [...new Set(here.map((x) => (x.kind === 'channel' ? 'trend line' : x.kind === 'range' ? 'zone' : x.kind)))]; // a channel edge is a trend line, a range edge is a zone
+  const first = (k: string) => here.find((x) => (x.kind === 'channel' ? 'trend line' : x.kind === 'range' ? 'zone' : x.kind) === k)!.label;
+  add('reference', here.length > 0, here.length ? kinds.map(first).join('; ') : `No ${side} trend line, zone, gap or block at the entry`);
+  add('confluence', kinds.length >= 2, kinds.length >= 2 ? `${kinds.length} kinds together: ${kinds.join(', ')}` : kinds.length === 1 ? `Only one kind here: ${kinds[0]}` : 'No reference point here');
 
-  // 6: liquidity taken on the far side first
-  let sweep = '';
-  for (const [c, at, sw, label] of [[m15, at15, sw15, '15-minute'], [h1, at1h, sw1h, '1-hour']] as const) {
-    if (sweep || c.length < 30) continue;
+  // 7: a trigger in the last 30 candles: breakout, retest, completed pattern or liquidity sweep
+  let trig = '';
+  for (const [c, at, sw, tf] of [[m15, at15, sw15, '15m'], [h1, at1h, sw1h, '1h']] as const) {
+    if (trig || c.length < 40) continue;
+    const since = c[c.length - 30].time;
+    const m = triggersOf(c, tf, engine).filter((x) => x.direction === want && x.confirmedAt >= since).sort((a, z) => z.confirmedAt - a.confirmedAt)[0];
+    if (m) { trig = `${TF_NAME[tf]} ${m.type === 'retest' ? 'breakout and retest' : m.type.replace(/-/g, ' ')} ${want} at ${r(m.level)}`; continue; }
     const hit = findLiquidity(c, sw, at).filter((p) => p.kind === (long ? 'low' : 'high') && p.swept && p.takenIndex !== undefined && p.takenIndex >= c.length - 30).pop();
-    if (hit) sweep = `${label} equal ${long ? 'lows' : 'highs'} at ${r(hit.price)} were swept ${c.length - 1 - hit.takenIndex!} candles ago`;
+    if (hit) trig = `${TF_NAME[tf]} equal ${long ? 'lows' : 'highs'} at ${r(hit.price)} were swept ${c.length - 1 - hit.takenIndex!} candles ago`;
   }
-  add('sweep', !!sweep, sweep || `No equal ${long ? 'lows' : 'highs'} swept in the last 30 candles`);
+  add('trigger', !!trig, trig || 'No breakout, retest, completed pattern or liquidity sweep in the last 30 candles');
 
   // 7: time of day
   // a window counts only while the clock is inside it (kill zones run every calendar day, like the kill-zone indicator)
@@ -127,6 +163,6 @@ export function gradeSetup(inp: GradeInput): Grade {
   const met = checks.filter((c) => c.met).length, of = checks.length, bars = gradeBars(of);
   return {
     direction: inp.direction, grade: of > 0 && met >= bars.a ? 'A' : of > 0 && met >= bars.b ? 'B' : 'C', met, of, entry, rr: rr === null ? null : Number(rr.toFixed(2)),
-    checks, missing: checks.filter((c) => !c.met).map((c) => c.name), blockers: inp.blockers || [],
+    checks, missing: checks.filter((c) => !c.met).map((c) => c.name), blockers: inp.blockers || [], refs: here,
   };
 }

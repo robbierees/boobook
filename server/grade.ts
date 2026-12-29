@@ -1,6 +1,6 @@
 // Grades a set-up on one market with the fixed checklist (shared/engine/grade.ts), from the broker's closed candles.
 import type { Candle, Tf } from '../shared/types';
-import { CONDITIONS, gradeSetup, type Grade } from '../shared/engine/grade';
+import { CONDITIONS, gradeSetup, type Grade, type Ref } from '../shared/engine/grade';
 import { currenciesFor } from '../shared/markets';
 import { checkPlan } from '../shared/plan';
 import { formatTime } from '../shared/sessions';
@@ -23,7 +23,7 @@ export async function gradeBlockers(app: App, symbol: string, now: number): Prom
   return out;
 }
 
-export interface GradeAsk { direction: 'long' | 'short'; entry?: number; invalidation?: number; target?: number; noReward?: boolean; asOf?: number; candles?: Partial<Record<Tf, Candle[]>>; blockers?: string[]; trends?: Partial<Record<Tf, 'up' | 'down' | 'flat' | 'none'>> }
+export interface GradeAsk { direction: 'long' | 'short'; entry?: number; invalidation?: number; target?: number; noReward?: boolean; asOf?: number; candles?: Partial<Record<Tf, Candle[]>>; blockers?: string[]; trends?: Partial<Record<Tf, 'up' | 'down' | 'flat' | 'none'>>; refs?: Partial<Record<Tf, Ref[]>> }
 
 export async function gradeMarket(app: App, symbol: string, ask: GradeAsk): Promise<Grade> {
   const st = app.settings, now = ask.asOf ?? Math.floor(Date.now() / 1000);
@@ -33,7 +33,7 @@ export async function gradeMarket(app: App, symbol: string, ask: GradeAsk): Prom
     direction: ask.direction, candles: ask.candles || await gradeCandles(app, symbol, ask.asOf), now, entry: ask.entry, invalidation: ask.invalidation, target: ask.target, off,
     minRR: app.plan.on && app.plan.minRR > 0 ? app.plan.minRR : 2, swingStrength: st.engine.swingStrength,
     cashSession: /^(AUS|ASX|SPI)/i.test(symbol) ? { tz: st.sessionTimezone, open: st.sessionOpen, close: st.sessionClose } : undefined,
-    trends: ask.trends,
+    trends: ask.trends, refs: ask.refs, engine: st.engine,
     blockers: ask.blockers ?? (ask.asOf ? [] : await gradeBlockers(app, symbol, now)),
   });
 }

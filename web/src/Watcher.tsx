@@ -27,6 +27,9 @@ export function WatcherPanel() {
   const sendFrom = useStore((s) => (s.settings.grade?.sendFrom === 'B' ? 'B' : 'A'));
   const [now, setNow] = useState<Now | null>(null);
   const [open, setOpen] = useState<string>('');
+  const [see, setSee] = useState<string>('');
+  const [noPic, setNoPic] = useState(false);
+  const [big, setBig] = useState('');
   const [all, setAll] = useState<{ status: { on: boolean; markets: number; ruledOut?: number; graded: number; trading: number; doneThisPass: number; lastPassAt: number; passes: number; problem: string }; best: { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }[] } | null>(null);
   useEffect(() => {
     let live = true;
@@ -74,6 +77,9 @@ export function WatcherPanel() {
             </div>
             {open === k && <Ticks checks={g.checks} />}
           </div>); })}
+        <div className="row wrap"><span>What the AI sees:</span>{(['4h', '1h', '15m'] as const).map((t) => <button key={t} className={see === t ? 'on' : ''} onClick={() => setSee(see === t ? '' : t)}>{t}</button>)}</div>
+        {see && noPic && <div className="note">Pictures are drawn by the server, so they are not on this try-it site. On your own copy this shows the chart exactly as the AI sees it.</div>}
+        {see && !noPic && <img className="aipic" key={symbol + see} onError={() => setNoPic(true)} title="Press to open full size" onClick={() => setBig(`/api/chartpic?symbol=${encodeURIComponent(symbol)}&tf=${see}`)} src={`/api/chartpic?symbol=${encodeURIComponent(symbol)}&tf=${see}`} alt={`${symbol} ${see} as the AI sees it`} />}
         {now && !now.error && now.long.blockers.length > 0 && <div className="note">Blocked right now: {now.long.blockers.join('; ')}</div>}
         <div className="note">Worked out by plain code from finished candles, the same way every time. Reward against risk is added once there is a stop and a target. Your phone gets the best set-up of each look, from grade {sendFrom} up. Which conditions count is under Settings, Set-up checklist.</div>
       </div>
@@ -94,6 +100,7 @@ export function WatcherPanel() {
           {mine.map((a) => (<div key={a.id} className="ev" style={{ cursor: 'pointer' }} onClick={() => setSymbol(a.symbol)}><span className="cur">{a.symbol}</span><span className="ev-t"><b className="mono">{a.price}</b> {a.note}</span></div>))}
         </div>
       )}
+      {big && <div className="aipicbig" onClick={() => setBig('')} title="Press anywhere to close"><img src={big} alt="The chart as the AI sees it, full size" /></div>}
       <div className="row"><b>Set-ups found</b><span className="spacer" />{setups.length > 0 && <button onClick={async () => { if (await askConfirm('Clear the set-ups list?', 'Only the list is cleared.', 'Clear', true)) { await send('POST', '/api/setups/clear', {}); setD(d ? { ...d, setups: [] } : d); } }}>Clear</button>}</div>
       {!setups.length && <div className="note">Nothing reported yet. Only grade A and B set-ups are listed, so most looks report nothing.</div>}
       {setups.map((s) => { const n = dg(s.symbol); return (
@@ -103,6 +110,7 @@ export function WatcherPanel() {
           <div>{s.summary}</div>
           <div className="row wrap mono">{s.entry !== undefined && <span>Entry area {s.entry.toFixed(n)}</span>}<span>Wrong at {s.invalidation?.toFixed(n)}</span>{s.target !== undefined && <span>Objective {s.target.toFixed(n)}</span>}</div>
           {s.checks && <Ticks checks={s.checks} />}
+          {s.pic && <img className="aipic" title="Press to open full size" onClick={(e) => { e.stopPropagation(); setBig(`/api/chartpic?setup=${s.id}`); }} src={`/api/chartpic?setup=${s.id}`} alt="The 15-minute chart as the AI saw it" />}
           <div className="mono">{formatTime(s.time, tz)}</div>
         </div>); })}
       <div className="note">Set-ups are the AI's reading of the chart, for information only. They are not financial advice and nothing is traded from them.</div>

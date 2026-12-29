@@ -67,6 +67,8 @@ export async function runOtherAi(o: {
         if (args === null || typeof args !== 'object') out = { error: 'The tool arguments were not valid JSON' };
         else { o.onTool(name, args); try { out = await o.callTool(name, args); } catch (e) { out = { error: (e as Error).message }; } }
       }
+      // this kind of connection takes tool results as text only, so a chart picture is left out and its description in words is kept
+      if (out && typeof out === 'object' && '__image' in (out as any)) out = { ...(out as any), __image: undefined, picture: 'This AI connection cannot be sent pictures. Everything drawn is listed in `shows`.' };
       messages.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(out ?? null).slice(0, 60000) });
     }
   }

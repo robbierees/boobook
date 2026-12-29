@@ -25,16 +25,18 @@ import { GradeScan } from './gradescan';
 import { CONDITIONS, gradeBars } from '../shared/engine/grade';
 import { loadAddons } from './addons';
 import http from 'node:http';
+import { drawChart } from './chartpic';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Candle, Tf } from '../shared/types';
+import { TFS } from '../shared/types';
 import { localDate } from '../shared/sessions';
 import { App, isTf } from './app';
 import { Agent } from './agent';
 import { economy } from './economy';
 import { MyJournal } from './myjournal';
-import { ROOT, appendLine, load, log, readLines, save } from './store';
+import { DATA, ROOT, appendLine, load, log, readLines, save } from './store';
 import { Auth, authConfig, FAILED_PAGE, LOGIN_PAGE, SENT_PAGE, finishPage } from './auth';
 
 const HOST = '127.0.0.1';
@@ -395,6 +397,20 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/briefs' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, await agent.start({ prompt: '', analyse: false, allowMore: false, brief: b?.kind === 'week' ? 'week' : 'day' })); return; }
     if (p === '/api/setups' && req.method === 'GET') { json(res, 200, { setups: agent.listSetups(), watch: { on: !!app.settings.ai.watch, runsToday: agent.watchRunsToday(), maxPerDay: app.settings.ai.watchMaxPerDay, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
     if (p === '/api/gradescan' && req.method === 'GET') { json(res, 200, { status: gradeScan.status(), best: (await gradeScan.best(12)).map((x) => ({ symbol: x.symbol, at: x.at, direction: x.grade.direction, grade: x.grade.grade, met: x.grade.met, of: x.grade.of, missing: x.grade.missing, blockers: x.grade.blockers })) }); return; }
+    if (p === '/api/chartpic' && req.method === 'GET') { // what the AI sees: one timeframe as a picture, or the picture kept with a reported set-up
+      try {
+        const id = String(url.searchParams.get('setup') || '');
+        let png: Buffer;
+        if (id) { if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('unknown set-up'); png = fs.readFileSync(path.join(DATA, 'setup-pics', `${id}.png`)); }
+        else {
+          const sym = String(url.searchParams.get('symbol') || ''), tf = String(url.searchParams.get('tf') || '15m') as Tf;
+          if (!sym || !TFS.includes(tf)) throw new Error('symbol and tf are required');
+          png = drawChart({ candles: await app.closedCandles(sym, tf, 500), tf, title: `${sym} ${tf} - what the AI sees`, engine: app.settings.engine }).png;
+        }
+        res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }); res.end(png);
+      } catch (e) { json(res, 404, { error: (e as Error).message }); }
+      return;
+    }
     if (p === '/api/grade' && req.method === 'GET') { // the checklist for one market, both directions, worked out by code (no AI)
       const sym = String(url.searchParams.get('symbol') || '');
       if (!sym || sym.startsWith('$')) { json(res, 400, { error: 'symbol is required (a broker market)' }); return; }

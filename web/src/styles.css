@@ -939,3 +939,7 @@ kbd { display: inline-block; font-family: 'JetBrains Mono', Consolas, monospace;
 .ticks { display: grid; gap: 6px; margin: 6px 0; }
 .tick { display: grid; grid-template-columns: 20px 1fr; gap: 6px; align-items: start; color: #fff; font-size: 13px; line-height: 1.35; }
 .tick .yes { color: var(--up); font-weight: 900; } .tick .no { color: var(--down); font-weight: 900; }
+
+.aipic { display: block; width: 100%; height: auto; margin-top: 6px; border: 1px solid var(--line, #262626); border-radius: 6px; cursor: zoom-in; }
+.aipicbig { position: fixed; inset: 0; z-index: 9999; background: rgba(0, 0, 0, 0.92); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
+.aipicbig img { max-width: 98vw; max-height: 96vh; width: auto; height: auto; image-rendering: auto; }

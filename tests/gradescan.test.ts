@@ -35,9 +35,9 @@ describe('the whole-account checklist scan', () => {
     for (const symbol of all) for (const direction of ['long', 'short']) {
       const alone = await gradeMarket(app, symbol, { direction, noReward: true, blockers: [] });
       const row = (scan as any).rows.get(symbol)?.[direction];
-      if (!row) { expect((scan as any).kept.get(symbol).out, symbol).toBe(true); expect(alone.met, `${symbol} ${direction} was ruled out but would have been an A`).toBeLessThan(6); continue; }
+      if (!row) { expect((scan as any).kept.get(symbol).out, symbol).toBe(true); expect(alone.met, `${symbol} ${direction} was ruled out but would have been an A`).toBeLessThan(7); continue; }
       expect(row.checks, `${symbol} ${direction}`).toEqual(alone.checks);
-      expect([row.grade, row.met, row.of]).toEqual([alone.grade, alone.met, 7]);
+      expect([row.grade, row.met, row.of]).toEqual([alone.grade, alone.met, 8]);
     }
     // sending from grade B lowers the bar, so fewer markets are ruled out
     app.settings.grade.sendFrom = 'B'; const strict = st.ruledOut; (scan as any).kept.clear(); await scan.pass();
@@ -79,7 +79,7 @@ describe('the whole-account checklist scan', () => {
     const ranked: any = await agent.callTool('rank_setups', {});
     expect(ranked.covers).toMatch(/^every market on the broker account: \d+ of \d+ graded/);
     expect(ranked.best_first.map((x: any) => `${x.symbol} ${x.direction}`)).toEqual(best.map((x: any) => `${x.symbol} ${x.grade.direction}`));
-    expect(((await agent.callTool('grade_setup', { direction: 'long' })) as any).checklist).toHaveLength(8); // graded on the market it moved to
+    expect(((await agent.callTool('grade_setup', { direction: 'long' })) as any).checklist).toHaveLength(9); // graded on the market it moved to
     (agent as any).run = null;
   }, 120000);
 

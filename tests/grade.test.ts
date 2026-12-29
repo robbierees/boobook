@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import type { Candle, Tf } from '../shared/types';
 import { CONDITIONS, KILL_ZONES, gradeBars, gradeSetup } from '../shared/engine/grade';
-import { findSwings } from '../shared/engine';
+import { analyse, findSwings } from '../shared/engine';
 import { findStructure, findLiquidity } from '../shared/engine/structure';
 import { findFvgs, findOrderBlocks } from '../shared/engine/smc';
 import { atr } from '../shared/indicators/math';
@@ -55,13 +55,31 @@ function byHand(c: Set, long: boolean, now: number, entry: number, inv?: number,
   const sw1 = h1.length >= 30 ? findSwings(h1, '1h', 3) : [];
   const hi = sw1.filter((s) => s.kind === 'high').sort((a, z) => z.index - a.index)[0], lo = sw1.filter((s) => s.kind === 'low').sort((a, z) => z.index - a.index)[0];
   out.value = !!hi && !!lo && hi.price > lo.price && (long ? entry < (hi.price + lo.price) / 2 : entry > (hi.price + lo.price) / 2);
-  out.zone = false; out.sweep = false;
+  // reference points at the entry: within half an average 1-hour candle, on the right side
+  const pad = 0.5 * ((h1.length ? atr(h1, 14)[h1.length - 1] : 0) || atr(m15, 14)[m15.length - 1] || 0), near = (p: number) => Math.abs(entry - p) <= pad, inside = (lo2: number, hi2: number) => entry >= lo2 - pad && entry <= hi2 + pad;
+  const kinds = new Set<string>();
+  for (const tf of ['W', 'D', '4h', '1h'] as Tf[]) {
+    const cc = c[tf] || []; if (cc.length < 40) continue;
+    for (const m of analyse(cc, tf, { swingStrength: 3 }).measures) {
+      if (m.type === 'trendline' && (m.subtype === 'support') === long && near(m.level)) kinds.add('trend line');
+      if (m.type === 'channel' && near(long ? m.bottom! : m.top!)) kinds.add('trend line');
+      if (tf === 'W') continue; // weekly: trend lines and channels only
+      if (m.type === 'zone' && m.subtype === (long ? 'support' : 'resistance') && inside(m.bottom!, m.top!)) kinds.add('zone');
+      if (m.type === 'range' && near(long ? m.bottom! : m.top!)) kinds.add('zone');
+    }
+  }
+  out.trigger = false;
   for (const [cc, tf] of [[m15, '15m'], [h1, '1h']] as const) {
     if (cc.length < 30) continue;
-    const at = atr(cc, 14), sw = tf === '15m' ? sw15 : sw1, pad = 0.5 * (at[cc.length - 1] || 0);
-    for (const z of [...findFvgs(cc, at, sw), ...findOrderBlocks(cc, at, sw)]) if (z.direction === want && entry >= z.bottom - pad && entry <= z.top + pad) out.zone = true;
-    for (const p of findLiquidity(cc, sw, at)) if (p.kind === (long ? 'low' : 'high') && p.swept === true && p.takenIndex !== undefined && cc.length - 1 - p.takenIndex <= 29) out.sweep = true;
+    const at = atr(cc, 14), sw = tf === '15m' ? sw15 : sw1;
+    for (const z of findFvgs(cc, at, sw)) if (z.direction === want && inside(z.bottom, z.top)) kinds.add('fair value gap');
+    for (const z of findOrderBlocks(cc, at, sw)) if (z.direction === want && inside(z.bottom, z.top)) kinds.add('order block');
+    if (cc.length < 40) continue;
+    const since = cc[cc.length - 30].time, shapes = ['breakout', 'retest', 'double-top', 'double-bottom', 'triangle', 'wedge', 'flag', 'head-shoulders', 'inverse-head-shoulders'];
+    if (analyse(cc, tf, { swingStrength: 3 }).measures.some((m) => shapes.includes(m.type) && m.direction === want && m.confirmedAt >= since)) out.trigger = true;
+    for (const p of findLiquidity(cc, sw, at)) if (p.kind === (long ? 'low' : 'high') && p.swept === true && p.takenIndex !== undefined && cc.length - 1 - p.takenIndex <= 29) out.trigger = true;
   }
+  out.reference = kinds.size >= 1; out.confluence = kinds.size >= 2;
   const m = nyMinutes(now);
   out.session = ((m >= 1200 && m < 1439) || (m >= 120 && m < 300) || (m >= 420 && m < 600));
   out.reward = inv !== undefined && target !== undefined && Math.abs(target - entry) / Math.abs(entry - inv) >= 2 - 1e-9;
@@ -69,11 +87,12 @@ function byHand(c: Set, long: boolean, now: number, entry: number, inv?: number,
 }
 
 describe('the set-up checklist', () => {
-  it('has eight conditions, each with a written rule, and an A needs 7 and a B needs 5', () => {
-    expect(CONDITIONS).toHaveLength(8);
+  it('has nine conditions, each with a written rule, and an A needs 8 and a B needs 6', () => {
+    expect(CONDITIONS).toHaveLength(9);
     for (const c of CONDITIONS) { expect(c.name.length).toBeGreaterThan(8); expect(c.rule.length).toBeGreaterThan(40); }
-    expect(new Set(CONDITIONS.map((c) => c.id)).size).toBe(8);
-    expect(gradeBars(8)).toEqual({ a: 7, b: 5 });
+    expect(new Set(CONDITIONS.map((c) => c.id)).size).toBe(9);
+    expect(gradeBars(9)).toEqual({ a: 8, b: 6 });
+    expect(CONDITIONS.find((c) => c.id === 'reference')!.rule).toMatch(/trend line.*support or resistance zone.*fair value gap or order block/); // not only smart-money levels
     expect(KILL_ZONES.map((z) => z.open)).toEqual(['20:00', '02:00', '07:00']);
   });
 
@@ -89,14 +108,14 @@ describe('the set-up checklist', () => {
         const g = gradeSetup({ direction: long ? 'long' : 'short', candles: c, now, entry, invalidation: inv, target });
         const hand = byHand(c, long, now, entry, inv, target);
         for (const k of g.checks) { expect(`${k.id} ${k.met}`, `${s.name} moment ${i} ${long ? 'long' : 'short'}: ${k.detail}`).toBe(`${k.id} ${hand[k.id]}`); (seen[k.id] ||= [0, 0])[k.met ? 0 : 1]++; }
-        expect(g.of).toBe(8); expect(g.met).toBe(Object.values(hand).filter(Boolean).length);
-        expect(g.grade).toBe(g.met >= 7 ? 'A' : g.met >= 5 ? 'B' : 'C');
+        expect(g.of).toBe(9); expect(g.met).toBe(Object.values(hand).filter(Boolean).length);
+        expect(g.grade).toBe(g.met >= 8 ? 'A' : g.met >= 6 ? 'B' : 'C');
         looked++;
       }
     }
     expect(looked).toBeGreaterThan(60);
     // the check means something only if conditions were seen both met and not met
-    for (const id of ['trendMid', 'structure', 'value', 'zone', 'session']) { expect(seen[id][0], `${s.name}: ${id} never met`).toBeGreaterThan(0); expect(seen[id][1], `${s.name}: ${id} never unmet`).toBeGreaterThan(0); }
+    for (const id of ['trendMid', 'structure', 'value', 'reference', 'confluence', 'trigger', 'session']) { expect(seen[id][0], `${s.name}: ${id} never met`).toBeGreaterThan(0); expect(seen[id][1], `${s.name}: ${id} never unmet`).toBeGreaterThan(0); }
   });
 
   it('turned upside down, a buy grades exactly as the sell did', () => {
@@ -107,7 +126,10 @@ describe('the set-up checklist', () => {
       const px = c['15m']![c['15m']!.length - 1].close;
       const a = gradeSetup({ direction: 'long', candles: c, now, entry: px, invalidation: px - 10, target: px + 25 });
       const b = gradeSetup({ direction: 'short', candles: flip, now, entry: top - px, invalidation: top - px + 10, target: top - px - 25 });
-      expect(b.checks.map((k) => `${k.id} ${k.met}`)).toEqual(a.checks.map((k) => `${k.id} ${k.met}`));
+      // The measuring engine groups swings into zones starting from the lowest price, so its zones are not an exact mirror image
+      // when a chart is turned upside down. The conditions built on those zones are checked against their written rule above instead.
+      const mirror = (g: typeof a) => g.checks.filter((k) => !['reference', 'confluence', 'trigger'].includes(k.id)).map((k) => `${k.id} ${k.met}`);
+      expect(mirror(b)).toEqual(mirror(a));
     }
   });
 
@@ -122,9 +144,9 @@ describe('the set-up checklist', () => {
     const s = sets[0], now = s.m15[5000].time + 900, c = asOf(s, now), px = c['15m']![c['15m']!.length - 1].close;
     expect(() => gradeSetup({ direction: 'long', candles: c, now, entry: px, invalidation: px + 5 })).toThrow(/below/);
     expect(() => gradeSetup({ direction: 'short', candles: c, now, entry: px, target: px + 5 })).toThrow(/below/);
-    const all = gradeSetup({ direction: 'long', candles: c, now }), some = gradeSetup({ direction: 'long', candles: c, now, off: ['sweep', 'session', 'reward'] });
+    const all = gradeSetup({ direction: 'long', candles: c, now }), some = gradeSetup({ direction: 'long', candles: c, now, off: ['confluence', 'trigger', 'session', 'reward'] });
     expect(all.checks.find((k) => k.id === 'reward')!.met).toBe(false); // no stop and target given
-    expect(some.of).toBe(5); expect(some.checks.map((k) => k.id)).toEqual(['trendHigh', 'trendMid', 'structure', 'value', 'zone']);
+    expect(some.of).toBe(5); expect(some.checks.map((k) => k.id)).toEqual(['trendHigh', 'trendMid', 'structure', 'value', 'reference']);
     expect(gradeBars(5)).toEqual({ a: 5, b: 3 });
     const only = gradeSetup({ direction: 'long', candles: c, now, entry: px, invalidation: px - 10, target: px + 30, off: CONDITIONS.map((k) => k.id).filter((k) => k !== 'reward') });
     expect([only.of, only.met, only.grade, only.rr]).toEqual([1, 1, 'A', 3]);

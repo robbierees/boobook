@@ -117,7 +117,9 @@ export interface Alert {
 /** A set-up the AI watcher reported. Information only: nothing is ever traded from it. */
 export interface WatchSetup { id: string; time: number; symbol: string; direction: 'long' | 'short'; tf: string; quality: number; title: string; summary: string; entry?: number; invalidation?: number; target?: number;
   /** From the fixed checklist (shared/engine/grade.ts), worked out by code. */
-  grade?: 'A' | 'B' | 'C'; met?: number; of?: number; rr?: number; checks?: { name: string; met: boolean; detail: string }[]; sent?: boolean }
+  grade?: 'A' | 'B' | 'C'; met?: number; of?: number; rr?: number; checks?: { name: string; met: boolean; detail: string }[]; sent?: boolean;
+  /** A picture of the 15-minute chart as the AI saw it when it reported, kept on the server. */
+  pic?: boolean }
 
 export interface Settings {
   feedMode: 'mock' | 'ctrader' | 'oanda' | 'crypto';
@@ -171,7 +173,7 @@ export interface Settings {
     watchMaxPerDay: number;
   };
   /** The set-up checklist: which conditions count, and the lowest grade that is sent to the phone (A or B). */
-  grade: { sendFrom: string; allMarkets: boolean; trendHigh: boolean; trendMid: boolean; structure: boolean; value: boolean; zone: boolean; sweep: boolean; session: boolean; reward: boolean };
+  grade: { sendFrom: string; allMarkets: boolean; trendHigh: boolean; trendMid: boolean; structure: boolean; value: boolean; reference: boolean; confluence: boolean; trigger: boolean; session: boolean; reward: boolean };
   engine: {
     swingStrength: number; // bars each side
     atrPeriod: number;
@@ -211,7 +213,7 @@ export const DEFAULT_SETTINGS: Settings = {
   push: { enabled: false, topic: '', alerts: true, news: true, scanEvents: false, digest: true, digestTime: '08:00', backupUrl: '' },
   trading: { enabled: false, maxRiskPct: 1, maxOpen: 3 },
   ai: { model: 'sonnet', provider: 'claude', otherUrl: 'https://api.openai.com/v1', otherModel: 'gpt-4o', maxDrawingsPerChart: 6, brief: false, briefTime: '08:30', weekReview: false, dailyRun: false, dailyRunTime: '09:30', dailyRunSymbol: 'AUS200', maxRunsPerDay: 20, webAccess: true, watch: false, watchEveryMinutes: 60, watchMaxPerDay: 6 },
-  grade: { sendFrom: 'A', allMarkets: true, trendHigh: true, trendMid: true, structure: true, value: true, zone: true, sweep: true, session: true, reward: true },
+  grade: { sendFrom: 'A', allMarkets: true, trendHigh: true, trendMid: true, structure: true, value: true, reference: true, confluence: true, trigger: true, session: true, reward: true },
   engine: { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2 },
   scoring: { horizonBars: 20, targetR: 1, baselineSamples: 20 },
   tokenFile: '', // blank = this copy's own private keys file (data/keys.env), filled in from Settings
