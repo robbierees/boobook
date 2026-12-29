@@ -298,23 +298,37 @@ export function App() {
           <hr />
           <button role="menuitem" title="Remove every AI drawing on this market (ones you kept stay)" onClick={async () => { close(); if (await askConfirm(`Delete every AI drawing on ${panel.symbol}?`, 'Ones you chose to keep will stay.', 'Delete them', true)) clearAiDrawings(panel.symbol); }}><span className="tick" />Delete AI drawings…</button>
         </>)}</Menu>
-        <Menu label="Tools" title="Back-test, journal, playbook and replay">{(close) => (<>
-          <button role="menuitem" title="Find which markets match rules you pick: new highs, strong trends, oversold, coiling and more" onClick={() => { close(); setModal('screener'); }}><span className="tick" />Screener: find set-ups</button>
-          <button role="menuitem" title="Currency strength, how this market behaves through the year, and more" onClick={() => { close(); setModal('insights'); }}><span className="tick" />Market read-outs</button>
-          <button role="menuitem" title="Write up a trade or an idea with a picture of the chart, and see which of your set-ups work" onClick={() => { close(); setModal('myjournal'); }}><span className="tick" />My trade journal</button>
-          <button role="menuitem" title="Ready-made workspaces, indicator sets, themes, share lists and more. Install with one click, or share your own" onClick={() => { close(); setModal('library'); }}><span className="tick" />Add-on library</button>
-          <button role="menuitem" title="Several markets on one chart as per cent change, or one divided by another" onClick={() => { close(); setModal('compare'); }}><span className="tick" />Compare markets</button>
-          <button role="menuitem" title="How many to buy or sell so a stop-out loses only what you chose to risk" onClick={() => { close(); setModal('size'); }}><span className="tick" />Position size</button>
-          {!IS_DEMO && <button role="menuitem" title="Your account balance over time, the worst dip, month by month, and your own journal's results" onClick={() => { close(); setModal('growth'); }}><span className="tick" />Account growth</button>}
-          {!IS_DEMO && <button role="menuitem" title="The shares you own and what you paid: value, gain or loss and trend. Typed in by hand, nothing connects to a broker" onClick={() => { close(); setModal('holdings'); }}><span className="tick" />Holdings</button>}
-          {!IS_DEMO && <button role="menuitem" title="Test every part of your set-up and see in plain words what is not working. Also: back up or move everything in one file" onClick={() => { close(); setModal('setup'); }}><span className="tick" />Set-up check and backup</button>}
-          <button role="menuitem" title="Test a trading rule on past candles of the selected chart, and compare it with random entries" onClick={() => { close(); setModal('backtest'); }}><span className="tick" />Back-test a strategy</button>
-          {!IS_DEMO && <button role="menuitem" title="Every bot trade, with the chart conditions when it opened and where the bot wins and loses (view only)" onClick={() => { close(); setModal('journal'); }}><span className="tick" />Bot trade journal</button>}
-          <button role="menuitem" title="How the AI's calls have really turned out against random levels, live and in blind tests, with a page you can share" onClick={() => { close(); setModal('record'); }}><span className="tick" />AI track record</button>
-          <button role="menuitem" title="The AI's strategy library, your own strategies, and what the AI remembers about you" onClick={() => { close(); setModal('playbook'); }}><span className="tick" />Playbook</button>
-          <button role="menuitem" title="Your own rules: markets, hours, risk and daily limits. Every order from the chart is checked against them" onClick={() => { close(); setModal('plan'); }}><span className="tick" />Trading plan</button>
-          <button role="menuitem" title="Every keyboard shortcut on one sheet (or press ?)" onClick={() => { close(); setModal('keys'); }}><span className="tick" />Keyboard shortcuts</button>
-          <button role="menuitem" title="A two-minute look at where things are" onClick={() => { close(); setModal('tour'); }}><span className="tick" />Quick tour</button>
+        <Menu label="Tools" title="Screener, holdings, journal, back-test, replay and help">{(close) => (<>
+          <div className="menu-groups">
+            <div className="menu-group" role="group" aria-label="Find">
+              <b>Find</b>
+              <button role="menuitem" title="Find which markets match rules you pick: new highs, strong trends, oversold, coiling and more" onClick={() => { close(); setModal('screener'); }}><span className="tick" />Screener: find set-ups</button>
+              <button role="menuitem" title="Currency strength, how this market behaves through the year, and more" onClick={() => { close(); setModal('insights'); }}><span className="tick" />Market read-outs</button>
+              <button role="menuitem" title="Several markets on one chart as per cent change, or one divided by another" onClick={() => { close(); setModal('compare'); }}><span className="tick" />Compare markets</button>
+              <button role="menuitem" title="Test a trading rule on past candles of the selected chart, and compare it with random entries" onClick={() => { close(); setModal('backtest'); }}><span className="tick" />Back-test a strategy</button>
+            </div>
+            <div className="menu-group" role="group" aria-label="My money">
+              <b>My money</b>
+              <button role="menuitem" title="How many to buy or sell so a stop-out loses only what you chose to risk" onClick={() => { close(); setModal('size'); }}><span className="tick" />Position size</button>
+              {!IS_DEMO && <button role="menuitem" title="The shares you own and what you paid: value, gain or loss and trend. Typed in by hand, nothing connects to a broker" onClick={() => { close(); setModal('holdings'); }}><span className="tick" />Holdings</button>}
+              {!IS_DEMO && <button role="menuitem" title="Your account balance over time, the worst dip, month by month, and your own journal's results" onClick={() => { close(); setModal('growth'); }}><span className="tick" />Account growth</button>}
+              <button role="menuitem" title="Your own rules: markets, hours, risk and daily limits. Every order from the chart is checked against them" onClick={() => { close(); setModal('plan'); }}><span className="tick" />Trading plan</button>
+            </div>
+            <div className="menu-group" role="group" aria-label="Review">
+              <b>Review</b>
+              <button role="menuitem" title="Write up a trade or an idea with a picture of the chart, and see which of your set-ups work" onClick={() => { close(); setModal('myjournal'); }}><span className="tick" />My trade journal</button>
+              {!IS_DEMO && <button role="menuitem" title="Every bot trade, with the chart conditions when it opened and where the bot wins and loses (view only)" onClick={() => { close(); setModal('journal'); }}><span className="tick" />Bot trade journal</button>}
+              <button role="menuitem" title="How the AI's calls have really turned out against random levels, live and in blind tests, with a page you can share" onClick={() => { close(); setModal('record'); }}><span className="tick" />AI track record</button>
+              <button role="menuitem" title="The AI's strategy library, your own strategies, and what the AI remembers about you" onClick={() => { close(); setModal('playbook'); }}><span className="tick" />Playbook</button>
+            </div>
+            <div className="menu-group" role="group" aria-label="Set-up and help">
+              <b>Set-up and help</b>
+              <button role="menuitem" title="Ready-made workspaces, indicator sets, themes, share lists and more. Install with one click, or share your own" onClick={() => { close(); setModal('library'); }}><span className="tick" />Add-on library</button>
+              {!IS_DEMO && <button role="menuitem" title="Test every part of your set-up and see in plain words what is not working. Also: back up or move everything in one file" onClick={() => { close(); setModal('setup'); }}><span className="tick" />Set-up check and backup</button>}
+              <button role="menuitem" title="Every keyboard shortcut on one sheet (or press ?)" onClick={() => { close(); setModal('keys'); }}><span className="tick" />Keyboard shortcuts</button>
+              <button role="menuitem" title="A two-minute look at where things are" onClick={() => { close(); setModal('tour'); }}><span className="tick" />Quick tour</button>
+            </div>
+          </div>
           <hr />
           <ReplayStart close={close} />
         </>)}</Menu>

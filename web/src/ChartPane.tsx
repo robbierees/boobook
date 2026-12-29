@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
+import { noteFor, saveNote } from './notes';
 import { NoteTag, ShareTag } from './ShareBits';
 import { isShareSymbol, shareName, tickerOf } from '../../shared/sharelists';
 import { CandlestickSeries, LineSeries, createChart, type IChartApi, type ISeriesApi, type Logical, type UTCTimestamp } from 'lightweight-charts';
@@ -343,6 +344,7 @@ export function ChartPane({ index }: { index: number }) {
         { label: fav ? `★ Remove ${sym} from Favourites` : `☆ Add ${sym} to Favourites`, fn: () => setSettings((z) => { z.watchlist = fav ? z.watchlist.filter((n) => n !== sym) : [...z.watchlist, sym]; }) },
       );
       if (!L.replay?.active) items.push({ sep: true }, { label: 'Ask the AI to analyse this market', fn: () => { void runAgent('', true, false); toast('The AI is analysing. Open the AI tab to follow it.'); } });
+      if (!L.replay?.active) items.push({ label: noteFor(sym) ? 'Change your note on this market…' : 'Add a note on this market…', fn: () => { void askText(`Your note on ${sym.replace(/^\$/, '')} (leave blank to clear)`, noteFor(sym), 'Save').then((t) => { if (t !== null) saveNote(sym, t).catch((err) => toast(String(err.message))); }); } });
       openMenu(e.clientX, e.clientY, items, `${sym} ${L.panel.tf}`);
     };
     el.addEventListener('contextmenu', context);

@@ -22,3 +22,4 @@ export async function saveNote(symbol: string, text: string): Promise<void> {
   else { const r = await send<{ notes?: Record<string, string> }>('POST', '/api/notes', { symbol, text: t }); if (r.notes) notes = r.notes; }
   emit();
 }
+export const noteFor = (symbol: string): string => notes[symbol] || '';

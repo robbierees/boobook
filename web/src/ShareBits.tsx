@@ -78,7 +78,7 @@ export function NoteTag({ symbol }: { symbol: string }) {
   return (
     <button className={`note-tag${note ? ' has' : ''}`} title={note ? `${note}\n\nClick to change or clear your note.` : `Add a note on ${symbol.replace(/^\$/, '')}. It shows here whenever you open this market, and your AI can read it.`}
       onClick={async (e) => { e.stopPropagation(); const t = await askText(`Your note on ${symbol.replace(/^\$/, '')} (leave blank to clear)`, note, 'Save'); if (t !== null) saveNote(symbol, t).catch((err) => toast(String(err.message))); }}>
-      ✎{note ? ` ${note}` : ''}
+      {note ? `✎ ${note}` : '+ note'}
     </button>
   );
 }
