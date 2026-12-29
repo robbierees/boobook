@@ -114,3 +114,13 @@ describe('phone messages when the service is busy', () => {
     watch.post = real;
   });
 });
+
+describe('scan events are bundled', () => {
+  it('puts a round of new events in one message', async () => {
+    const { scanBundle } = await import('../server/watch');
+    expect(scanBundle([{ symbol: 'HK50', tf: '15m', text: 'Flag (bull)' }])).toEqual({ title: 'HK50 15m', body: 'Flag (bull)' });
+    expect(scanBundle([{ symbol: 'HK50', tf: '15m', text: 'Flag (bull)' }, { symbol: 'HK50', tf: '1h', text: 'Breakout' }])).toEqual({ title: 'HK50: 2 new events', body: '15m: Flag (bull)\n1h: Breakout' });
+    const many = Array.from({ length: 14 }, (_, i) => ({ symbol: i % 2 ? 'HK50' : 'JPN225', tf: '15m', text: `event ${i}` })), m = scanBundle(many);
+    expect(m.title).toBe('14 new events on 2 markets'); expect(m.body.split('\n')).toHaveLength(13); expect(m.body).toContain('JPN225 15m: event 0'); expect(m.body.endsWith('and 2 more')).toBe(true);
+  });
+});

@@ -17,6 +17,14 @@ import { currenciesFor } from '../shared/markets';
 import { formatTime, sessionFor } from '../shared/sessions';
 
 interface JournalFile { entries: JournalEntry[]; seen: string[]; own?: string[] }
+/** One phone message for all the new chart events of a round. */
+export function scanBundle(ev: { symbol: string; tf: string; text: string }[]): { title: string; body: string } {
+  const markets = [...new Set(ev.map((e) => e.symbol))];
+  if (ev.length === 1) return { title: `${ev[0].symbol} ${ev[0].tf}`, body: ev[0].text };
+  const lines = ev.slice(0, 12).map((e) => (markets.length === 1 ? `${e.tf}: ${e.text}` : `${e.symbol} ${e.tf}: ${e.text}`));
+  if (ev.length > 12) lines.push(`and ${ev.length - 12} more`);
+  return { title: markets.length === 1 ? `${markets[0]}: ${ev.length} new events` : `${ev.length} new events on ${markets.length} markets`, body: lines.join('\n') };
+}
 const NTFY = 'https://ntfy.sh', RETRY_MIN = [1, 5, 15, 30, 60];
 /** The request for the backup channel, or null if none is set or the address is not one we know how to post to.
  *  Discord "Execute Webhook": POST JSON { content } (2,000 characters at most), answers 204. Slack incoming webhook: POST JSON { text }, answers 200 "ok". */
@@ -242,7 +250,10 @@ export class Watch {
       }
       if (p.scanEvents) {
         const d = await this.app.scan();
-        for (const r of d.rows) for (const e of r.events) { const key = `scan:${r.symbol}:${e.tf}:${e.kind}:${e.time}`; if (!this.scanSeeded) { this.pushed.add(key); continue; } await this.push(`${r.symbol} ${e.tf}`, e.text, key); }
+        // every new event of one round goes in ONE message: a message each used up the free service's allowance in bursts
+        const fresh: { symbol: string; tf: string; text: string }[] = [];
+        for (const r of d.rows) for (const e of r.events) { const key = `scan:${r.symbol}:${e.tf}:${e.kind}:${e.time}`; if (this.pushed.has(key)) continue; this.pushed.add(key); if (this.scanSeeded) fresh.push({ symbol: r.symbol, tf: e.tf, text: e.text }); }
+        if (fresh.length) { save('pushed', [...this.pushed].slice(-500)); const m = scanBundle(fresh); await this.push(m.title, m.body); }
         this.scanSeeded = true;
       } else this.scanSeeded = false;
     } catch (e) { log(`watch: ${(e as Error).message}`); }
