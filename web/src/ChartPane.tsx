@@ -65,7 +65,8 @@ export function ChartPane({ index }: { index: number }) {
   cleanRef.current = clean;
   const segmentsRef = useRef<SegmentOut[]>([]);
   const marksRef = useRef<MarkOut[]>([]);
-  const otherRef = useRef(new Map<string, { at: number; count?: number; data: Candle[] }>());
+  const loadedKey = useRef(''); // which market and timeframe the candles in memory belong to
+  const otherRef = useRef(new Map<string, { at: number; count?: number; data: Candle[]; symbol?: string }>());
   const measuresRef = useRef<Analysis | null>(null);
   const viewKey = useRef('');
   const loadingMore = useRef(false);
@@ -387,6 +388,10 @@ export function ChartPane({ index }: { index: number }) {
       .then((data) => {
         if (cancelled) return;
         setErr('');
+        // "fresh" must be judged against the candles really in memory: if the market changed and this load was restarted
+        // before the first one came back, the candles in memory are still the old market's and must not be merged in
+        const fresh = loadedKey.current !== key;
+        loadedKey.current = key;
         const keepOlder = !fresh && candlesRef.current.length ? candlesRef.current.filter((c) => data.length && c.time < data[0].time) : [];
         const merged = replayActive ? mergeCandles(keepOlder, data) : fresh ? data : mergeCandles(candlesRef.current, data); // refill after a gap keeps what we had and adds what was missed
         candlesRef.current = merged;
@@ -400,7 +405,7 @@ export function ChartPane({ index }: { index: number }) {
         otherRef.current.clear();
         setVer((v) => v + 1);
       })
-      .catch((e) => { if (!cancelled) { setErr(String(e.message || e)); if (fresh) { candlesRef.current = []; series.setData([]); setLast(null); } } });
+      .catch((e) => { if (!cancelled) { setErr(String(e.message || e)); if (loadedKey.current !== key) { loadedKey.current = key; candlesRef.current = []; series.setData([]); setLast(null); } } });
     return () => { cancelled = true; };
   }, [panel.symbol, panel.tf, replayActive, cursor, feedEpoch]);
 
@@ -423,14 +428,19 @@ export function ChartPane({ index }: { index: number }) {
     const chart = chartRef.current, candles = candlesRef.current; if (!chart) return;
     let cancelled = false;
     const key = viewKey.current;
+    if (loadedKey.current !== key) return; // the new market's candles are still loading: wait for them, never draw from the old market's
     const on = indicators.filter((i) => i.visible && PLUGINS[i.plugin]);
     (async () => {
       const need = new Map<Tf, number>();
       for (const i of on) for (const t of PLUGINS[i.plugin].needs?.({ ...defaultParams(PLUGINS[i.plugin]), ...i.params }, panel.tf) || []) need.set(t, Math.max(need.get(t) || 0, PLUGINS[i.plugin].needsCount || (t === 'D' || t === 'W' ? 400 : 1500)));
       for (const [t, count] of need) {
         const hit = otherRef.current.get(t);
-        if (hit && Date.now() - hit.at < 60000 && (hit.count || 0) >= count) continue;
-        try { otherRef.current.set(t, { at: Date.now(), count, data: await fetchCandles(panel.symbol, t, { count, asof: replayActive ? cursor : undefined }) }); } catch { otherRef.current.set(t, { at: Date.now(), count, data: [] }); }
+        if (hit && hit.symbol === panel.symbol && Date.now() - hit.at < 60000 && (hit.count || 0) >= count) continue;
+        let data: Candle[] = [];
+        try { data = await fetchCandles(panel.symbol, t, { count, asof: replayActive ? cursor : undefined }); } catch { /* drawn without this timeframe */ }
+        // the market or timeframe changed while this was loading: these candles belong to the old chart, so they must not be kept
+        if (cancelled || viewKey.current !== key) return;
+        otherRef.current.set(t, { at: Date.now(), count, data, symbol: panel.symbol });
       }
       if (cancelled || viewKey.current !== key || !chartRef.current) return;
       const wanted = new Map<string, { color: string; pane: number; points: { time: number; value: number }[]; dashed?: boolean; guides?: number[]; title: string }>();

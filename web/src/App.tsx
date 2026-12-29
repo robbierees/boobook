@@ -385,6 +385,7 @@ export function App() {
           <div className="side" style={{ width: sideW }}>
             <div className="side-grip" title="Drag to make the panel wider or narrower" onPointerDown={dragSide} />
             <button className="side-close" onClick={() => setSideOpen(false)}>✕ Close panel</button>
+            <button className="side-hide not-phone" title="Hide this panel (bring it back with Panel at the top right)" aria-label="Hide the side panel" onClick={() => setSideOpen(false)}>▸</button>
             <div className="tabs" role="tablist">
               {([['ai', 'AI'], ['markets', 'Markets'], ['scan', 'Scan'], ['news', 'News'], ['alerts', 'Alerts'], ['analysis', 'Analysis']] as const).map(([id, label]) => (
                 <button key={id} role="tab" aria-selected={tab === id} className={`${tab === id ? 'on' : ''}${id === 'markets' ? ' only-phone' : ''}`} onClick={() => setTab(id)}>{ICONS[id]}{label}</button>

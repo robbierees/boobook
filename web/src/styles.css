@@ -924,3 +924,7 @@ kbd { display: inline-block; font-family: 'JetBrains Mono', Consolas, monospace;
   .topbar .search input { width: 100px; }
   .topbar .feed { padding-left: 8px; padding-right: 8px; letter-spacing: 0; }
 }
+/* a hide button on the right panel itself, matching the one on the markets column */
+.side { position: relative; }
+.side-hide { position: absolute; left: -15px; top: 50%; transform: translateY(-50%); z-index: 7; width: 16px; height: 56px; padding: 0; min-height: 0; border-radius: 8px 0 0 8px; background: #16213d; border: 1px solid #3a4666; border-right: 0; color: #ffffff; font-size: 12px; cursor: pointer; }
+.side-hide:hover { background: var(--blue, #2962ff); }
