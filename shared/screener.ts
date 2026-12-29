@@ -26,6 +26,8 @@ export const SCREEN_RULES: ScreenRule[] = [
   { id: 'low-20', group: 'Breakout', side: 'down', name: 'New 20-candle closing low', about: 'The last close is the lowest close of the last 20 candles.' },
   { id: 'high-100', group: 'Breakout', side: 'up', name: 'New 100-candle closing high', about: 'The last close is the highest close of the last 100 candles.' },
   { id: 'low-100', group: 'Breakout', side: 'down', name: 'New 100-candle closing low', about: 'The last close is the lowest close of the last 100 candles.' },
+  { id: 'strong-run', group: 'Breakout', side: 'up', name: 'Strong run (up 30%+ over 20 candles)', about: 'The last close is at least 30% above the close 20 candles ago. On the weekly chart that is about five months.' },
+  { id: 'near-high', group: 'Breakout', side: 'up', name: 'Within 5% under its 20-candle high', about: 'Not at a new closing high yet, but no more than 5% under the highest close of the last 20 candles.' },
   { id: 'rsi-low', group: 'Momentum', side: 'either', name: 'RSI under 30 (oversold)', about: 'The 14-candle RSI is under 30.' },
   { id: 'rsi-high', group: 'Momentum', side: 'either', name: 'RSI over 70 (overbought)', about: 'The 14-candle RSI is over 70.' },
   { id: 'big-up', group: 'Momentum', side: 'up', name: 'Big up candle', about: 'The last candle closed up by more than 1.5 times the usual candle size (ATR).' },
@@ -76,6 +78,9 @@ export function screenOne(symbol: string, section: string, candles: Candle[], tf
   hit('st-up', flip(1)); hit('st-down', flip(-1));
   hit('band-start', !!band && band.state[i] === 1 && band.events.some((e) => e.kind === 'start-up' && e.i > i - 5));
   hit('high-20', top(20)); hit('low-20', bottom(20)); hit('high-100', top(100)); hit('low-100', bottom(100));
+  const hi20 = i >= 20 ? Math.max(...cl.slice(i - 19, i + 1)) : NaN;
+  hit('strong-run', i >= 20 && cl[i - 20] > 0 && last >= 1.3 * cl[i - 20]);
+  hit('near-high', Number.isFinite(hi20) && last < hi20 && last >= 0.95 * hi20);
   hit('rsi-low', Number.isFinite(r[i]) && r[i] < 30); hit('rsi-high', Number.isFinite(r[i]) && r[i] > 70);
   const move = last - cl[i - 1];
   hit('big-up', Number.isFinite(a[i - 1]) && move > 1.5 * a[i - 1]); hit('big-down', Number.isFinite(a[i - 1]) && -move > 1.5 * a[i - 1]);

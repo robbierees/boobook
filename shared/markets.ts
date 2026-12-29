@@ -10,6 +10,7 @@ export function sectionOf(name: string, description = ''): Section {
   if (/^X(AU|AG|PT|PD)/.test(n) || /^(GOLD|SILVER|COPPER|PLATINUM|PALLADIUM)/.test(n) || /\b(gold|silver|copper|platinum|palladium)\b/.test(d)) return 'Metals';
   if (/OIL|WTI|BRENT|NATGAS|NGAS|^XTI|^XBR|^XNG|CRUDE|GASOLINE/.test(n) || /crude|brent|natural gas/.test(d)) return 'Energy';
   if (n.length === 6 && CCY.has(n.slice(0, 3)) && CCY.has(n.slice(3))) return 'Forex';
+  if (/\.[A-Z]{2}(-\d+)?$/i.test(name.trim())) return 'Shares and other'; // AAPL.US, AAPL.US-24, BHP.AX: a share with its exchange after the dot
   if (/^[A-Z]{2,7}\d{2,4}$/.test(n) || /^(VIX|USDX|DXY|DAX|FTSE|NIKKEI)/.test(n) || /\bindex\b|\bindices\b/.test(d)) return 'Indices';
   return 'Shares and other';
 }

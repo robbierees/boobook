@@ -13,6 +13,7 @@ import type { Candle, Tf } from '../shared/types';
 import { localDate } from '../shared/sessions';
 import { App, isTf } from './app';
 import { Agent } from './agent';
+import { economy } from './economy';
 import { ROOT, log } from './store';
 import { Auth, authConfig, FAILED_PAGE, LOGIN_PAGE, SENT_PAGE, finishPage } from './auth';
 
@@ -154,6 +155,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/depth') { try { json(res, 200, await app.depth(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/levels') { try { json(res, 200, await app.levels(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/mood') { try { json(res, 200, await app.mood(String(q.get('universe') || 'favourites'), Number(q.get('limit')) || 60)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/economy') { try { json(res, 200, await economy(app.settings.economyCountries)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/strength') { try { json(res, 200, await app.strength(String(q.get('tf') || 'D') as Tf)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/seasons') { try { json(res, 200, await app.seasonsFor(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/screener') { try { json(res, 200, await app.screen(String(url.searchParams.get('universe') || 'favourites'), String(url.searchParams.get('tf') || 'D') as Tf, Number(url.searchParams.get('limit')) || 60, url.searchParams.get('fresh') === '1')); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/scan') { try { json(res, 200, await app.scan()); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/timestats') { try { json(res, 200, { stats: await app.timeStats(String(q.get('symbol'))) }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
@@ -231,6 +236,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (p === '/api/plan/today' && req.method === 'GET') { const day = await app.planDay(); json(res, 200, { day, check: checkPlan(app.plan, Math.floor(Date.now() / 1000), day) }); return; }
+    if (p === '/api/briefs' && req.method === 'GET') { json(res, 200, { briefs: agent.listBriefs(), problem: agent.briefProblem, busy: agent.busy(), on: { day: !!app.settings.ai.brief, week: !!app.settings.ai.weekReview, time: app.settings.ai.briefTime }, runsToday: app.runsToday(), maxPerDay: app.settings.ai.maxRunsPerDay }); return; }
+    if (p === '/api/briefs' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, await agent.start({ prompt: '', analyse: false, allowMore: false, brief: b?.kind === 'week' ? 'week' : 'day' })); return; }
     if (p === '/api/setups' && req.method === 'GET') { json(res, 200, { setups: agent.listSetups(), watch: { on: !!app.settings.ai.watch, runsToday: agent.watchRunsToday(), maxPerDay: app.settings.ai.watchMaxPerDay, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
     if (p === '/api/setups/clear' && req.method === 'POST') { agent.clearSetups(); json(res, 200, { ok: true }); return; }
     if (p === '/api/agent/watch' && req.method === 'POST') { const r = await agent.start({ prompt: '', analyse: false, allowMore: false, watch: {} }); json(res, 200, r); return; }
@@ -296,6 +303,19 @@ setInterval(() => {
   if (!hit && !due) return;
   lastWatch = Date.now(); watchHandled = Math.floor(Date.now() / 1000);
   agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: hit ? { symbol: hit.symbol, reason: `${hit.price}: ${hit.note || ''}` } : {} }).then((r) => log(`watch run${hit ? ` (alert on ${hit.symbol})` : ''}: ${r.ok ? 'started' : r.error}`));
+}, 20000).unref();
+
+// optional briefings: a morning brief each weekday and a week in review on Saturday, at the time set in Settings (both off unless switched on)
+let lastBrief = '';
+setInterval(() => {
+  const ai = app.settings.ai;
+  if ((!ai.brief && !ai.weekReview) || agent.busy() || app.workspace.replay?.active) return;
+  const d = localDate(app.settings.timezone, Date.now() / 1000);
+  const day = `${d.y}-${d.m}-${d.d}`, hm = `${String(d.h).padStart(2, '0')}:${String(d.min).padStart(2, '0')}`;
+  const kind = d.weekday === 'Sat' ? (ai.weekReview ? 'week' : null) : d.weekday === 'Sun' ? null : ai.brief ? 'day' : null;
+  if (!kind || hm !== ai.briefTime || lastBrief === day) return;
+  lastBrief = day;
+  agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, brief: kind }).then((r) => log(`${kind === 'week' ? 'week in review' : 'morning brief'}: ${r.ok ? 'started' : r.error}`));
 }, 20000).unref();
 
 // optional once-a-day run before the ASX open (off unless switched on in Settings)

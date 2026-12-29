@@ -143,6 +143,24 @@ These sit beside the ones already there: Supertrend, Donchian channel, Chandelie
 
 It reads finished candles only, so results do not flicker. A broker only hands out a couple of candle requests a second, so 60 markets takes about half a minute the first time (free crypto prices are quicker). The screener is also a workspace add-on, and the AI can use it when you ask it to find set-ups. A match is something to look at, not advice to trade.
 
+## 3d. Market read-outs and briefings
+
+**Tools, Market read-outs** opens five screens. Each is also an add-on you can put on your own workspace.
+
+| Screen | What it shows | Where the numbers come from |
+|---|---|---|
+| Currency strength | Which of the eight major currencies are strongest and weakest over the last 1, 5 and 20 candles | Every major pair at your broker |
+| Seasons | How the market on your chart has done in each month of the year, and how often each month finished higher | Your broker's daily history (about 12 years where it has it) |
+| Mood and rotation | The share of markets above their 50-day and 200-day averages, new highs against new lows, a 0 to 100 fear and greed style score with last week's beside it, and who is leading, weakening, lagging or improving | Daily candles for the list you pick (up to 60 markets) |
+| The economy | Growth, inflation and unemployment for the countries you choose in Settings, each against its own last 20 years | The World Bank's free public figures. Yearly, so it is the backdrop, not today's news |
+| Briefings | A morning brief and a week in review written by your AI | Your AI, using the chart tools. Each one uses one AI run |
+
+The screener also has two **Trend scan** buttons: a weekly close at a new 20-week high after a 30% run in a market above its 200 average, and the same run within 5% of the high.
+
+Briefings are off until you switch them on: **Settings, AI agent, Morning brief** (each weekday at the time you set) and **Week in review** (each Saturday). They go to your phone if phone notifications are on. You can also press a button on the Briefings screen to have one written now.
+
+All of these describe what has happened. None of them is a forecast or advice.
+
 ## 4. Make it yours
 
 Boobook is meant to be a base you build on, not a locked product. **BUILD-ON-IT.md** shows where everything lives and how to:

@@ -25,6 +25,7 @@ import { OandaFeed } from './feed/oanda';
 import { CryptoFeed, CRYPTO_STARTERS } from './feed/crypto';
 import { SCREEN_CANDLES, screenOne, type ScreenResult, type ScreenRow } from '../shared/screener';
 import { SECTIONS, sectionOf } from '../shared/markets';
+import { MAJORS, STRENGTH_WINDOWS, breadth, currencyStrength, majorPair, rotation, seasons, type Major, type MoodData, type SeasonData, type StrengthData } from '../shared/insights';
 import type { Feed } from './feed/types';
 import { ROOT, appendLine, load, log, readLines, save } from './store';
 
@@ -284,6 +285,51 @@ export class App extends EventEmitter {
   readonly news = new News();
 
   private scanCache: { at: number; key: string; data: ScanData } | null = null;
+  // ---- read-outs from the broker's own candles (shared/insights.ts)
+  private insightCache = new Map<string, { at: number; data: unknown }>();
+  private insightBusy = new Map<string, Promise<unknown>>();
+  /** Runs `build` once at a time per key and keeps the answer for `keepSecs`. */
+  private kept<T>(key: string, keepSecs: number, build: () => Promise<T>): Promise<T> {
+    const k = `${this.settings.feedMode}|${key}`, hit = this.insightCache.get(k);
+    if (hit && Date.now() / 1000 - hit.at < keepSecs) return Promise.resolve(hit.data as T);
+    let busy = this.insightBusy.get(k) as Promise<T> | undefined;
+    if (!busy) {
+      busy = build().then((data) => { if (this.insightCache.size > 60) this.insightCache.clear(); this.insightCache.set(k, { at: Date.now() / 1000, data }); return data; }).finally(() => this.insightBusy.delete(k));
+      this.insightBusy.set(k, busy);
+    }
+    return busy;
+  }
+  /** Runs `job` over a list a few at a time; the feed's own limiter sets the real pace. */
+  private async each<T>(list: T[], job: (item: T) => Promise<void>, workers = 4) {
+    let next = 0;
+    await Promise.all(Array.from({ length: workers }, async () => { while (next < list.length) await job(list[next++]); }));
+  }
+
+  /** Currency strength: how each major currency has moved against the others, from every major pair the broker lists. Kept 5 minutes. */
+  strength(tf: Tf = 'D'): Promise<StrengthData> {
+    if (!['1h', '4h', 'D', 'W'].includes(tf)) return Promise.reject(new Error('Currency strength works on 1h, 4h, D and W'));
+    return this.kept(`strength|${tf}`, 300, async () => {
+      const seen = new Map<string, { name: string; base: Major; quote: Major }>();
+      for (const s of await this.feed.symbols()) { const p = majorPair(s.name); if (!p) continue; const key = p.join(''); const had = seen.get(key); if (!had || s.name.length < had.name.length) seen.set(key, { name: s.name, base: p[0], quote: p[1] }); } // the plain name wins over a suffixed copy
+      const list = [...seen.values()], pairs: { base: Major; quote: Major; candles: Candle[]; name: string }[] = [], problems: string[] = [];
+      await this.each(list, async (p) => { try { const c = await this.closedCandles(p.name, tf, 30); if (c.length > 21) pairs.push({ ...p, candles: c }); else problems.push(`${p.name} (not enough candles)`); } catch (e) { problems.push(`${p.name} (${(e as Error).message.slice(0, 50)})`); } });
+      const rows = currencyStrength(pairs);
+      const data: StrengthData = { at: Math.floor(Date.now() / 1000), tf, windows: [...STRENGTH_WINDOWS], rows, pairsUsed: pairs.length, problems: problems.slice(0, 8) };
+      if (!pairs.length) data.note = `This price source lists no pairs made of two major currencies (${MAJORS.join(', ')}), so there is nothing to measure.`;
+      else if (rows.length >= 2) {
+        const by = [...rows].sort((a, b) => b.scores[1] - a.scores[1]), top = by[0], low = by[by.length - 1];
+        const p = pairs.find((x) => (x.base === top.currency && x.quote === low.currency) || (x.base === low.currency && x.quote === top.currency));
+        if (p) data.best = { pair: p.name, text: `${top.currency} is the strongest and ${low.currency} the weakest over 5 candles, so ${p.name} is the pair where that gap shows most (${p.base === top.currency ? 'it has been rising' : 'it has been falling'}).` };
+      }
+      return data;
+    });
+  }
+
+  /** Seasons: how a market has done in each calendar month, from as many daily candles as the broker has (up to about 12 years). Kept 6 hours. */
+  seasonsFor(symbol: string): Promise<SeasonData> {
+    return this.kept(`seasons|${symbol}`, 6 * 3600, async () => seasons(symbol, await this.deepCandles(symbol, 'D', 3200), Date.now() / 1000));
+  }
+
   private screenCache = new Map<string, ScreenResult>();
   private screenBusy = new Map<string, Promise<ScreenResult>>();
   /** The screener: checks every rule on each market of a list (the favourites, one section, or everything), on one timeframe.
@@ -302,11 +348,33 @@ export class App extends EventEmitter {
     }
     return busy;
   }
-  private async buildScreen(universe: string, tf: Tf, max: number): Promise<ScreenResult> {
+  /** The markets in a list: 'favourites', 'all', or one of the broker's sections. Favourites come first. */
+  private async marketList(universe: string): Promise<{ name: string; section: string }[]> {
     const all = await this.feed.symbols(), fav = new Set(this.settings.watchlist);
     const withSection = all.map((s) => ({ name: s.name, section: sectionOf(s.name, s.description) as string }));
-    const pool = universe === 'favourites' ? this.settings.watchlist.map((n) => withSection.find((s) => s.name === n)).filter((s): s is { name: string; section: string } => !!s)
+    return universe === 'favourites' ? this.settings.watchlist.map((n) => withSection.find((s) => s.name === n)).filter((s): s is { name: string; section: string } => !!s)
       : withSection.filter((s) => universe === 'all' || s.section === universe).sort((a, b) => Number(fav.has(b.name)) - Number(fav.has(a.name))); // favourites first, then the broker's own order
+  }
+
+  /** Market mood and rotation for a list of markets, from their finished daily candles. Kept 30 minutes. */
+  mood(universe = 'favourites', limit = 60): Promise<MoodData> {
+    if (universe !== 'favourites' && universe !== 'all' && !(SECTIONS as readonly string[]).includes(universe)) return Promise.reject(new Error(`Unknown list "${universe}"`));
+    const max = Math.max(5, Math.min(150, Math.floor(limit) || 60));
+    return this.kept(`mood|${universe}|${max}`, 1800, async () => {
+      const pool = await this.marketList(universe), list = pool.slice(0, max), sets: { symbol: string; candles: Candle[] }[] = [], problems: string[] = [];
+      await this.each(list, async (s) => { try { const c = await this.closedCandles(s.name, 'D', 270); if (c.length >= 60) sets.push({ symbol: s.name, candles: c }); else problems.push(`${s.name} (not enough candles)`); } catch (e) { problems.push(`${s.name} (${(e as Error).message.slice(0, 50)})`); } });
+      const order = new Map(list.map((s, i) => [s.name, i]));
+      sets.sort((a, b) => order.get(a.symbol)! - order.get(b.symbol)!);
+      const now = breadth(sets.map((s) => s.candles));
+      const data: MoodData = { at: Math.floor(Date.now() / 1000), universe, scanned: list.length, available: pool.length, now, weekAgo: breadth(sets.map((s) => s.candles), 5), rotation: rotation(sets), problems: problems.slice(0, 8) };
+      if (!now) data.note = 'A mood reading needs at least 5 markets with 60 days of history. Pick a bigger list.';
+      else if (now.markets < 20) data.note = `Only ${now.markets} markets are in this reading, so one or two of them can swing it. A bigger list gives a steadier picture.`;
+      return data;
+    });
+  }
+
+  private async buildScreen(universe: string, tf: Tf, max: number): Promise<ScreenResult> {
+    const pool = await this.marketList(universe);
     const list = pool.slice(0, max), rows: ScreenRow[] = [], problems: string[] = [], now = Date.now() / 1000;
     let next = 0;
     const worker = async () => {

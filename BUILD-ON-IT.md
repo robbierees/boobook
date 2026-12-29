@@ -33,6 +33,7 @@ Work on **fake prices** while you build. Everything works there, including a pre
 | `server/index.ts` | The small web server: every address the screen calls is listed here in one place. |
 | `server/app.ts` | The app's brain: candles, replay, scanning, orders, saved state. |
 | `server/feed/` | Where prices come from. `mock.ts` is fake prices, `ctrader.ts` is cTrader, `types.ts` is the contract a new broker must follow, `allowlist.ts` is the list of messages that may ever be sent to the broker. |
+| `shared/insights.ts` | The maths behind Market read-outs: currency strength, seasons, mood, rotation and the economy gauges. Plain functions on finished candles, tested in `tests/insights.test.ts`. The server side is in `server/app.ts` (`strength`, `seasonsFor`, `mood`) and `server/economy.ts`; the screens are in `web/src/Insights.tsx`. To add a read-out: one function here, one method and address on the server, one panel and one line in `TABS`. |
 | `shared/screener.ts` | The screener's rules. Each rule is one line in `SCREEN_RULES` and one `hit(...)` line in `screenOne`; add both and it appears on the screen and in the AI's tool. Tests in `tests/screener.test.ts`. |
 | `server/agent.ts` | The AI: the tools it may use, its instructions, and how it is started. |
 | `server/watch.ts` | The watcher, alerts and phone notifications. |

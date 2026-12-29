@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { AddOn, AddOnType, ChartSet, Desk, Workspace } from '../../shared/types';
 import { ScreenerPanel } from './Screener';
+import { BriefsPanel, EconomyPanel, MoodPanel, SeasonsPanel, StrengthPanel } from './Insights';
 import { AgentPanel, AlertsPanel, DeskPanel, MarketsPanel, MeasurePanel, NewsPanel, OutlookPanel, ScanPanel, ScorecardPanel, WatchlistPanel } from './panels';
 import { AccountTiles, Agreeing, ComingNews, Headlines, HeatMap, OpenTrades } from './Dashboard';
 import { OrdersPanel } from './Orders';
@@ -18,6 +19,11 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'orders', name: 'Orders', about: 'Open trades, waiting orders and closed trades in one table. Change or close your own.', w: 8, h: 2 },
   { type: 'account', name: 'Account', about: 'Balance, open trades, closed today, AI runs.', w: 12, h: 1 },
   { type: 'screener', name: 'Screener', about: 'Find which markets match rules you pick: new highs, strong trends, oversold, coiling.', w: 8, h: 3 },
+  { type: 'strength', name: 'Currency strength', about: 'Which major currencies are strongest and weakest right now.', w: 4, h: 2 },
+  { type: 'seasons', name: 'Seasons', about: 'How the selected market has done in each month of the year.', w: 6, h: 2 },
+  { type: 'mood', name: 'Mood and rotation', about: 'How many markets are taking part, a fear and greed score, and who is leading.', w: 6, h: 3 },
+  { type: 'economy', name: 'The economy', about: 'Growth, inflation and unemployment for the countries you pick.', w: 6, h: 2 },
+  { type: 'briefs', name: 'Briefings', about: 'The AI\'s morning brief and week in review.', w: 4, h: 3 },
   { type: 'scan', name: 'Scan', about: 'Trend by timeframe, new events and how markets move together.', w: 4, h: 2 },
   { type: 'calendar', name: 'News coming up', about: 'The next economic releases with a countdown, and where timeframes agree.', w: 4, h: 2 },
   { type: 'headlines', name: 'Headlines', about: 'The latest headlines.', w: 4, h: 2 },
@@ -73,6 +79,11 @@ function body(type: AddOnType, charts: React.ReactNode) {
     case 'depth': return <DeskPanel />;
     case 'scan': return <ScanPanel />;
     case 'screener': return <ScreenerPanel />;
+    case 'strength': return <StrengthPanel />;
+    case 'seasons': return <SeasonsPanel />;
+    case 'mood': return <MoodPanel />;
+    case 'economy': return <EconomyPanel />;
+    case 'briefs': return <BriefsPanel />;
     case 'news': return <NewsPanel />;
     case 'alerts': return <AlertsPanel />;
     case 'ai': return <AgentPanel />;

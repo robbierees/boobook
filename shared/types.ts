@@ -66,7 +66,7 @@ export interface PanelState {
 export interface Theme { primary: string; highlight: string; up: string; down: string; tint: string; accent: string }
 
 /** One add-on (a tile) in a custom workspace. `w` is its width in twelfths of the screen, `h` its height in quarters. */
-export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'screener' | 'news' | 'alerts' | 'ai' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher';
+export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'screener' | 'strength' | 'seasons' | 'mood' | 'economy' | 'briefs' | 'news' | 'alerts' | 'ai' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher';
 export interface AddOn { id: string; type: AddOnType; w: number; h: number }
 /** The charts a workspace was showing, kept so each workspace has its own. */
 export interface ChartSet { layout: 1 | 2 | 4; panels: PanelState[]; split?: { x: number; y: number } }
@@ -119,6 +119,8 @@ export interface Settings {
   watchlist: string[];
   timezone: string; // display timezone
   sessionTimezone: string; // exchange timezone for the cash session
+  /** Countries on the economy read-out: two-letter codes, e.g. AU,US,GB */
+  economyCountries: string;
   sessionOpen: string; // HH:MM in sessionTimezone
   sessionClose: string;
   showSession: boolean;
@@ -141,6 +143,10 @@ export interface Settings {
     otherUrl: string;
     otherModel: string;
     maxDrawingsPerChart: number;
+    /** Briefings: the AI writes a short morning brief on your favourites at this time each weekday, and a week in review on Saturday. Off until switched on. */
+    brief: boolean;
+    briefTime: string; // HH:MM in the display timezone
+    weekReview: boolean;
     dailyRun: boolean;
     dailyRunTime: string; // HH:MM in sessionTimezone
     dailyRunSymbol: string;
@@ -172,6 +178,7 @@ export const DEFAULT_SETTINGS: Settings = {
   watchlist: ['AUS200', 'US500', 'JPN225', 'HK50'],
   timezone: 'Australia/Brisbane',
   sessionTimezone: 'Australia/Sydney',
+  economyCountries: 'AU,US',
   sessionOpen: '10:00',
   sessionClose: '16:00',
   showSession: false,
@@ -184,7 +191,7 @@ export const DEFAULT_SETTINGS: Settings = {
   alertVolume: 0.6,
   push: { enabled: false, topic: '', alerts: true, news: true, scanEvents: false },
   trading: { enabled: false, maxRiskPct: 1, maxOpen: 3 },
-  ai: { model: 'sonnet', provider: 'claude', otherUrl: 'https://api.openai.com/v1', otherModel: 'gpt-4o', maxDrawingsPerChart: 6, dailyRun: false, dailyRunTime: '09:30', dailyRunSymbol: 'AUS200', maxRunsPerDay: 20, webAccess: true, watch: false, watchEveryMinutes: 60, watchMaxPerDay: 6 },
+  ai: { model: 'sonnet', provider: 'claude', otherUrl: 'https://api.openai.com/v1', otherModel: 'gpt-4o', maxDrawingsPerChart: 6, brief: false, briefTime: '08:30', weekReview: false, dailyRun: false, dailyRunTime: '09:30', dailyRunSymbol: 'AUS200', maxRunsPerDay: 20, webAccess: true, watch: false, watchEveryMinutes: 60, watchMaxPerDay: 6 },
   engine: { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2 },
   scoring: { horizonBars: 20, targetR: 1, baselineSamples: 20 },
   tokenFile: '', // blank = this copy's own private keys file (data/keys.env), filled in from Settings
@@ -237,3 +244,6 @@ export interface FeedStatus {
 
 /** One of the owner's own strategies or rules, written in the Playbook screen. The AI reads these before the built-in library. */
 export interface PlaybookEntry { id: string; title: string; body: string; updatedAt: number }
+
+/** A briefing the AI wrote: the morning brief or the week in review. */
+export interface Brief { id: string; kind: 'day' | 'week'; time: number; text: string }

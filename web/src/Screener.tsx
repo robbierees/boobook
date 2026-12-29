@@ -8,7 +8,9 @@ import { get } from './api';
 import { marketMenu, setSymbol, setTf, useStore } from './store';
 
 const TFS: Tf[] = ['15m', '1h', '4h', 'D', 'W'];
-const PRESETS: [string, string[], string][] = [
+const PRESETS: [string, string[], string, Tf?][] = [
+  ['Trend scan: buy signal', ['high-20', 'strong-run', 'above-200'], 'The trend-follower\'s weekly rule: a weekly close at a new 20-week high after a run of 30% or more, in a market above its 200 average. Sets the timeframe to weekly.', 'W'],
+  ['Trend scan: close to a signal', ['near-high', 'strong-run', 'above-200'], 'The same strong run, and within 5% under the high. Sets the timeframe to weekly.', 'W'],
   ['Up-trends breaking out', ['above-200', 'high-20'], 'Above the 200 average and at a new 20-candle closing high.'],
   ['Strong up-trends', ['strong-up'], 'Trend score of 80 or more.'],
   ['Strong down-trends', ['strong-down'], 'Trend score of 20 or less.'],
@@ -61,7 +63,7 @@ export function ScreenerPanel() {
           {o.universe !== 'favourites' && <label title="A broker only hands out a couple of candle requests a second, so a bigger scan takes longer.">Check up to <select value={o.limit} onChange={(e) => setO({ ...o, limit: Number(e.target.value) })}>{[30, 60, 100, 150].map((n) => <option key={n} value={n}>{n} markets</option>)}</select></label>}
           <button onClick={() => run(true)} disabled={busy}>{busy ? 'Scanning…' : 'Scan again'}</button>
         </div>
-        <div className="scr-row"><b>Ready-made:</b>{PRESETS.map(([name, rules, about]) => <button key={name} title={about} className={rules.length === o.rules.length && rules.every((r) => o.rules.includes(r)) ? 'on' : ''} onClick={() => setO({ ...o, rules, match: 'all' })}>{name}</button>)}</div>
+        <div className="scr-row"><b>Ready-made:</b>{PRESETS.map(([name, rules, about, tf]) => <button key={name} title={about} className={rules.length === o.rules.length && rules.every((r) => o.rules.includes(r)) && (!tf || tf === o.tf) ? 'on' : ''} onClick={() => setO({ ...o, rules, match: 'all', tf: tf || o.tf })}>{name}</button>)}</div>
         {(['Trend', 'Breakout', 'Momentum', 'Quiet'] as const).map((g) => (
           <div key={g} className="scr-row"><b>{g}:</b>{SCREEN_RULES.filter((r) => r.group === g).map((r) => <button key={r.id} title={r.about} className={o.rules.includes(r.id) ? 'on' : ''} onClick={() => toggle(r.id)}>{r.name}</button>)}</div>
         ))}

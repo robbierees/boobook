@@ -20,10 +20,10 @@ import { DATA, ROOT, appendLine, load, log, readLines, save } from './store';
 import { KEYS_FILE, ownsKeys, otherAiKey } from './setup';
 import { runOtherAi } from './agent-other';
 import { cleanRules, screenFilter } from '../shared/screener';
-import type { Alert, WatchSetup } from '../shared/types';
+import type { Alert, Brief, WatchSetup } from '../shared/types';
 
 interface Run {
-  id: string; token: string; child: ChildProcess | null; abort?: AbortController; allowMore: boolean; mode: 'live' | 'replay'; cursor?: number; watch?: boolean;
+  id: string; token: string; child: ChildProcess | null; abort?: AbortController; allowMore: boolean; mode: 'live' | 'replay'; cursor?: number; watch?: boolean; brief?: 'day' | 'week';
   symbol: string; alias: Map<string, string>; rev: Map<string, string>; analyses: Map<Tf, Analysis>; n: number;
 }
 
@@ -44,7 +44,10 @@ const TOOL_DEFS = [
   { name: 'get_depth', description: "Depth of market for the symbol being looked at: the broker's resting buy and sell quotes near the price, the spread, and which side is heavier. A CFD broker's book is the broker's own liquidity, not the whole market, so treat it as a hint about spread and nearby liquidity only. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_trading_plan', description: "The user's own trading plan (markets, hours, risk per trade, daily limits, the setups they take, their pre-trade checklist and written rules) and how today stands against it. Read it before describing any trade idea. You cannot change it.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_key_levels', description: "The levels traders watch for the symbol being looked at: today's high, low and open, yesterday's high, low and close, this week's and last week's high and low, each with its distance from price, plus the average daily range and how much of it today has already used. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
-  { name: 'screen_markets', description: "The screener: find which markets match plain yes/no rules on one timeframe, using finished candles only. universe is 'favourites' (default), 'all', or a section: Indices, Forex, Metals, Energy, Crypto, 'Shares and other'. rules is a list of rule ids, and a market must match every one (match 'any' = at least one). Rule ids: above-200, below-200, strong-up, strong-down, cross-up, cross-down, golden, death, st-up, st-down, band-start, high-20, low-20, high-100, low-100, rsi-low, rsi-high, big-up, big-down, squeeze. Each result has the last close, the change, RSI, the 0 to 100 trend score and every rule the market matched. Not available in replay.", inputSchema: { type: 'object', properties: { tf: { type: 'string', enum: ['15m', '1h', '4h', 'D', 'W'] }, rules: { type: 'array', items: { type: 'string' } }, match: { type: 'string', enum: ['all', 'any'] }, universe: { type: 'string' } }, required: ['tf', 'rules'] } },
+  { name: 'screen_markets', description: "The screener: find which markets match plain yes/no rules on one timeframe, using finished candles only. universe is 'favourites' (default), 'all', or a section: Indices, Forex, Metals, Energy, Crypto, 'Shares and other'. rules is a list of rule ids, and a market must match every one (match 'any' = at least one). Rule ids: above-200, below-200, strong-up, strong-down, cross-up, cross-down, golden, death, st-up, st-down, band-start, high-20, low-20, high-100, low-100, strong-run (up 30%+ over 20 candles), near-high (within 5% under the 20-candle high), rsi-low, rsi-high, big-up, big-down, squeeze. Each result has the last close, the change, RSI, the 0 to 100 trend score and every rule the market matched. Not available in replay.", inputSchema: { type: 'object', properties: { tf: { type: 'string', enum: ['15m', '1h', '4h', 'D', 'W'] }, rules: { type: 'array', items: { type: 'string' } }, match: { type: 'string', enum: ['all', 'any'] }, universe: { type: 'string' } }, required: ['tf', 'rules'] } },
+  { name: 'get_currency_strength', description: 'Which major currencies (USD, EUR, GBP, JPY, AUD, NZD, CAD, CHF) are strongest and weakest: each one\'s average move against the others over the last 1, 5 and 20 finished candles, from every major pair the broker lists. Not available in replay.', inputSchema: { type: 'object', properties: { tf: { type: 'string', enum: ['1h', '4h', 'D', 'W'], description: 'Default D' } } } },
+  { name: 'get_seasons', description: 'How one market has done in each calendar month over the broker\'s daily history: average change, how often the month finished higher, and whether it leaned the same way in both halves of the history. Background only. Not available in replay.', inputSchema: { type: 'object', properties: { symbol: { type: 'string', description: 'Default: the market on the chart' } } } },
+  { name: 'get_market_mood', description: "Market mood (breadth) and rotation for a list of markets: the share above their 50-day and 200-day averages, new highs against new lows, a 0 to 100 fear/greed style score with last week's for comparison, and which markets are leading, weakening, lagging or improving against the list. universe is 'favourites' (default), 'all', or a section name. Not available in replay.", inputSchema: { type: 'object', properties: { universe: { type: 'string' } } } },
   { name: 'get_scan', description: "Every market in the user's favourites at a glance: trend on W, D, 4h, 1h and 15m, how many timeframes agree, what just happened (breaks, sweeps, new gaps and order blocks, trend line touches) and how the markets' daily moves correlate. Use it when asked what looks interesting, which market to look at, or how markets relate. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_time_stats', description: 'When the symbol being looked at tends to move: average candle size for each hour of the day, how often the day high or low is made in each hour, what the first hour of the cash session tends to lead to, and average range by weekday. Not available in replay.', inputSchema: { type: 'object', properties: {} } },
   { name: 'get_outlook', description: 'What price did next after the past moments on this chart that looked most like now (plain statistics on closed candles): how often it closed higher after 5, 10 and 20 candles, the typical move and range, the sample size, and the same figures for ANY past moment as a baseline. A description of the past, not a forecast.', inputSchema: { type: 'object', properties: { timeframe: { type: 'string', enum: TFS } }, required: ['timeframe'] } },
@@ -104,7 +107,30 @@ This is a WATCH RUN. Nobody is at the screen; you are looking over the user's fa
 - Do not use set_chart or toggle_indicator: the user's screen is theirs. You may add drawings for a market you report.
 - Finish with two or three plain sentences: what you checked, which alerts you set or removed, and what (if anything) you reported.`;
 
+const BRIEF_PROMPT = `
+
+You are writing a BRIEFING for the user to read on their phone or over coffee. Nobody is at the screen.
+- Use get_scan, get_calendar and get_news first. Then get_currency_strength, get_market_mood and (for one or two markets that matter most) get_key_levels. Read candles only where you need a number.
+- Do not draw, do not use set_chart or toggle_indicator, and do not set alerts: this run only writes.
+- Every number you give must come from a tool in this run. If a tool gave nothing, say so in a few words and move on. No forecasts and no advice: say what has happened and what to watch.
+- Plain English, short sentences, no jargon without a few words of explanation. No more than about 250 words.
+- Morning brief layout: "Overnight" (what moved and by how much), "Today" (news and data due, with times), "Worth watching" (at most three markets, each with the level that matters and why), "Mood" (one line).
+- Week in review layout: "The week" (what moved most, up and down, using weekly and daily candles), "What changed" (trends that started, ended or broke), "Next week" (what is on the calendar), "One thing to remember".`;
+
 export class Agent {
+  private briefs: Brief[] = load<Brief[]>('briefs', []);
+  listBriefs() { return this.briefs; }
+  /** Why the last briefing did not get written, if it did not. */
+  briefProblem = '';
+  /** A run has ended with this final text: chat runs go into the chat's memory, briefings into the briefings list. */
+  private ended(run: Run, finalText: string) {
+    if (!finalText) { if (run.brief && !this.briefProblem) this.briefProblem = 'The AI stopped without writing anything.'; return; }
+    if (run.brief) {
+      this.briefs = [{ id: run.id, kind: run.brief, time: Math.floor(Date.now() / 1000), text: finalText }, ...this.briefs].slice(0, 40);
+      save('briefs', this.briefs);
+      this.notify?.(run.brief === 'week' ? 'Week in review' : 'Morning brief', finalText.replace(/[#*_`]/g, '').replace(/\s+/g, ' ').slice(0, 280), `brief:${run.id}`);
+    } else if (!run.watch) this.history.push({ role: 'assistant', text: finalText });
+  }
   /** Set by the server: sends a phone notification if the owner switched those on. */
   notify: ((title: string, body: string, key: string) => void) | null = null;
   private setups: WatchSetup[] = load<WatchSetup[]>('setups', []);
@@ -119,7 +145,10 @@ export class Agent {
   /** Set by the server once the background journal exists. */
   journal: (() => { entries: import('../shared/journal').JournalEntry[]; closed: number; open: number; overall: unknown; groups: unknown; practice: boolean }) | null = null;
   private history: { role: 'user' | 'assistant'; text: string }[] = [];
-  constructor(private app: App, private port: number, private emit: (ev: Record<string, unknown>) => void) {}
+  private emit: (ev: Record<string, unknown>) => void;
+  constructor(private app: App, private port: number, emit: (ev: Record<string, unknown>) => void) {
+    this.emit = (ev) => { if (ev.kind === 'error' && this.run?.brief) this.briefProblem = String(ev.text || ''); emit(ev); }; // a briefing that fails says why on the Briefings screen too
+  }
 
   busy() { return !!this.run; }
   toolDefs() { return TOOL_DEFS; }
@@ -141,7 +170,7 @@ export class Agent {
     throw new Error('Claude Code is not installed on this computer');
   }
 
-  async start(opts: { prompt: string; analyse: boolean; allowMore: boolean; scheduled?: boolean; watch?: { symbol?: string; reason?: string } }): Promise<{ ok: boolean; error?: string }> {
+  async start(opts: { prompt: string; analyse: boolean; allowMore: boolean; scheduled?: boolean; watch?: { symbol?: string; reason?: string }; brief?: 'day' | 'week' }): Promise<{ ok: boolean; error?: string }> {
     if (this.run) return { ok: false, error: 'The agent is already running' };
     const used = this.app.runsToday();
     if (used >= this.app.settings.ai.maxRunsPerDay) return { ok: false, error: `Daily limit reached (${used} runs today)` };
@@ -149,22 +178,26 @@ export class Agent {
     const replay = ws.replay?.active ? ws.replay : null;
     const run: Run = {
       id: crypto.randomUUID(), token: crypto.randomBytes(24).toString('hex'), child: null, allowMore: opts.allowMore,
-      mode: replay ? 'replay' : 'live', cursor: replay?.cursor, watch: !!opts.watch, symbol: opts.watch?.symbol || ws.panels[0].symbol, alias: new Map(), rev: new Map(), analyses: new Map(), n: 0,
+      mode: replay ? 'replay' : 'live', cursor: replay?.cursor, watch: !!opts.watch, brief: opts.brief, symbol: opts.watch?.symbol || ws.panels[0].symbol, alias: new Map(), rev: new Map(), analyses: new Map(), n: 0,
     };
     this.run = run;
-    appendLine('ai-runs.jsonl', { id: run.id, time: Math.floor(Date.now() / 1000), mode: run.mode, analyse: opts.analyse, scheduled: !!opts.scheduled, watch: !!opts.watch || undefined });
+    appendLine('ai-runs.jsonl', { id: run.id, time: Math.floor(Date.now() / 1000), mode: run.mode, analyse: opts.analyse, scheduled: !!opts.scheduled, watch: !!opts.watch || undefined, brief: opts.brief });
 
     if (opts.watch && replay) { this.finish(run, ''); return { ok: false, error: 'The watcher does not run during replay' }; }
-    const userText = opts.watch
+    if (opts.brief) this.briefProblem = '';
+    if (opts.brief && replay) { this.finish(run, ''); return { ok: false, error: 'Briefings are about live markets, so they do not run during replay' }; }
+    const quiet = !!opts.watch || !!opts.brief; // these runs stay out of the chat's memory
+    const extra = opts.watch ? WATCH_PROMPT : opts.brief ? BRIEF_PROMPT : '';
+    const userText = opts.brief === 'week' ? 'Write the week in review for my favourite markets.' : opts.brief ? 'Write this morning\'s brief for my favourite markets.' : opts.watch
       ? (opts.watch.symbol ? `Watch run: your alert on ${opts.watch.symbol} just triggered (${opts.watch.reason || 'no note'}). Re-check that market first, then the rest if worthwhile.` : 'Watch run: look over my favourite markets for high-probability set-ups.')
       : opts.analyse
       ? 'Analyse the chart the user has open, top down (W, D, 4h, 1h, 15m). Remove any of your earlier drawings that no longer apply, draw the clearest measured structures, then summarise.'
       : opts.prompt;
     const transcript = this.history.slice(-8).map((h) => `${h.role === 'user' ? 'User' : 'You'}: ${h.text}`).join('\n\n');
-    const prompt = opts.watch ? `User: ${userText}` : (transcript ? `Earlier in this chat:\n${transcript}\n\n` : '') + `User: ${userText}`;
-    if (!opts.watch) this.history.push({ role: 'user', text: userText }); // watch runs stay out of the chat's memory
+    const prompt = quiet ? `User: ${userText}` : (transcript ? `Earlier in this chat:\n${transcript}\n\n` : '') + `User: ${userText}`;
+    if (!quiet) this.history.push({ role: 'user', text: userText });
 
-    if (this.app.settings.ai.provider === 'other') { this.startOther(run, prompt, userText, used, !!opts.watch); return { ok: true }; }
+    if (this.app.settings.ai.provider === 'other') { this.startOther(run, prompt, userText, used, extra); return { ok: true }; }
 
     const cfgFile = path.join(os.tmpdir(), `mycharts-mcp-${run.id}.json`);
     fs.writeFileSync(cfgFile, JSON.stringify({ mcpServers: { charts: { command: process.execPath, args: [path.join(ROOT, 'server', 'mcp-charts.mjs')], env: { MYCHARTS_URL: `http://127.0.0.1:${this.port}`, MYCHARTS_AGENT_TOKEN: run.token } } } }));
@@ -190,7 +223,7 @@ export class Agent {
       '--strict-mcp-config', '--mcp-config', cfgFile, // only the chart tools
       '--allowedTools', ['mcp__charts__*', ...(web ? WEB_TOOLS : [])].join(','),
       '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence',
-      '--system-prompt', SYSTEM_PROMPT + (web ? WEB_PROMPT : '') + (opts.watch ? WATCH_PROMPT : ''), '--model', this.app.settings.ai.model,
+      '--system-prompt', SYSTEM_PROMPT + (web ? WEB_PROMPT : '') + extra, '--model', this.app.settings.ai.model,
     ];
     let exe: string;
     try { exe = this.claudePath(); } catch (e) { this.finish(run, cfgFile); return { ok: false, error: (e as Error).message }; }
@@ -238,7 +271,7 @@ export class Agent {
     child.on('close', (code) => {
       clearTimeout(timeout);
       if (code !== 0 && !finalText && !failed) this.emit({ kind: 'error', text: `Claude Code exited (code ${code}). ${errText.split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300)}` });
-      if (finalText && !run.watch) this.history.push({ role: 'assistant', text: finalText });
+      this.ended(run, finalText);
       this.finish(run, cfgFile);
       this.emit({ kind: 'done', runId: run.id, runsToday: this.app.runsToday() });
     });
@@ -246,17 +279,17 @@ export class Agent {
   }
 
   /** The same chat, run on any OpenAI-compatible AI service. It gets the chart tools only; it has no web tools. */
-  private startOther(run: Run, prompt: string, userText: string, used: number, watch: boolean) {
+  private startOther(run: Run, prompt: string, userText: string, used: number, extra: string) {
     const ai = this.app.settings.ai, abort = new AbortController();
     run.abort = abort;
     this.emit({ kind: 'start', runId: run.id, mode: run.mode, user: userText, runsToday: used + 1 });
     const timeout = setTimeout(() => { this.emit({ kind: 'error', text: 'Stopped: the agent took longer than 10 minutes.' }); abort.abort(); }, 10 * 60 * 1000);
     log(`agent: started on another AI service (model ${ai.otherModel}) with ${TOOL_DEFS.length} chart tools`);
     runOtherAi({
-      baseUrl: ai.otherUrl, key: otherAiKey(), model: ai.otherModel, system: SYSTEM_PROMPT + (watch ? WATCH_PROMPT : ''), prompt, tools: TOOL_DEFS,
+      baseUrl: ai.otherUrl, key: otherAiKey(), model: ai.otherModel, system: SYSTEM_PROMPT + extra, prompt, tools: TOOL_DEFS,
       callTool: (name, args) => { if (this.run !== run) throw new Error('This run has ended'); return this.callTool(name, args); },
       onText: (text) => this.emit({ kind: 'text', text }), onTool: (name, input) => this.emit({ kind: 'tool', name, input }), signal: abort.signal,
-    }).then((finalText) => { if (finalText && !run.watch) this.history.push({ role: 'assistant', text: finalText }); })
+    }).then((finalText) => this.ended(run, finalText))
       .catch((e: Error) => { if (!abort.signal.aborted) this.emit({ kind: 'error', text: e.message }); })
       .finally(() => { clearTimeout(timeout); this.finish(run, ''); this.emit({ kind: 'done', runId: run.id, runsToday: this.app.runsToday() }); });
   }
@@ -403,6 +436,21 @@ export class Agent {
         const r = await app.screen(String(args.universe || 'favourites'), String(args.tf || 'D') as Tf, 40);
         const rows = screenFilter(r.rows, rules, args.match === 'any' ? 'any' : 'all');
         return { timeframe: r.tf, universe: r.universe, markets_checked: r.scanned, rules_used: rules, matches: rows.slice(0, 40).map((x) => ({ symbol: x.symbol, section: x.section, close: x.close, change_pct: x.changePct, rsi: x.rsi, trend_score: x.score, matched: x.hits })), note: r.note, problems: r.problems };
+      }
+      case 'get_currency_strength': {
+        if (replay) return { note: 'Currency strength looks at live markets, so it is hidden during replay.' };
+        const d = await app.strength((['1h', '4h', 'D', 'W'].includes(String(args.tf)) ? String(args.tf) : 'D') as Tf);
+        return { timeframe: d.tf, pairs_measured: d.pairsUsed, average_move_against_the_other_majors_pct: d.rows.map((r) => ({ currency: r.currency, last_candle: r.scores[0], last_5_candles: r.scores[1], last_20_candles: r.scores[2] })), widest_gap: d.best?.text, note: d.note || 'Finished candles only. This describes what has happened, not what happens next.' };
+      }
+      case 'get_seasons': {
+        if (replay) return { note: 'Seasons uses the whole history, so it is hidden during replay.' };
+        const d = await app.seasonsFor(String(args.symbol || run.symbol));
+        return { symbol: d.symbol, years_of_history: d.years, normal_month_pct: d.normalPct, months: d.months.filter((m) => m.years).map((m) => ({ month: m.month + 1, average_change_pct: m.avgPct, finished_higher_pct_of_years: m.upPct, years: m.years, same_lean_in_both_halves_of_history: m.holds })), note: d.note || 'With this few years many months look special by luck alone. Background only, never a reason for a trade by itself.' };
+      }
+      case 'get_market_mood': {
+        if (replay) return { note: 'Market mood looks at live markets, so it is hidden during replay.' };
+        const d = await app.mood(String(args.universe || 'favourites'), 60);
+        return { list: d.universe, markets_measured: d.now?.markets ?? 0, mood_score_0_to_100: d.now?.score ?? null, mood: d.now?.label ?? null, a_week_ago: d.weekAgo ? { score: d.weekAgo.score, mood: d.weekAgo.label } : null, signals: d.now?.signals.map((s) => ({ name: s.name, score: s.score })), rotation: d.rotation.slice(0, 30).map((r) => ({ symbol: r.symbol, rotation: r.rotation, month_change_vs_the_list_pct: r.strength, month_change_pct: r.month, week_change_pct: r.week })), note: d.note || "Boobook's own gauge from the broker's daily candles. It is not any published index." };
       }
       case 'get_news': {
         if (replay) return { note: 'News is hidden during replay.' };

@@ -43,6 +43,17 @@ describe('screener rules', () => {
     expect(screenOne('X', 'Indices', c, 'D', later(c))!.hits).toContain('big-up');
     expect(screenOne('X', 'Indices', bars([1, 2, 3]), 'D', 1e12)).toBeNull();
   });
+  it('trend scan: a strong run at a new high is a buy signal; the same run just under the high is "close to a signal"', () => {
+    const base = Array.from({ length: 260 }, (_, i) => 50 + i * 0.05), run = Array.from({ length: 20 }, (_, i) => 64 + i * 1.2); // +30% and more in 20 candles
+    const atHigh = hits([...base, ...run]);
+    for (const id of ['strong-run', 'high-20', 'above-200']) expect(atHigh).toContain(id);
+    expect(atHigh).not.toContain('near-high');
+    const dipped = hits([...base, ...run, run[run.length - 1] * 0.97]);
+    for (const id of ['strong-run', 'near-high', 'above-200']) expect(dipped).toContain(id);
+    expect(dipped).not.toContain('high-20');
+    expect(hits([...base, ...run, run[run.length - 1] * 0.9])).not.toContain('near-high');
+    expect(hits(Array.from({ length: 330 }, (_, i) => 100 + i * 0.1))).not.toContain('strong-run');
+  });
   it('gives the numbers for the table', () => {
     const r = screenOne('X', 'Forex', bars(Array.from({ length: 330 }, (_, i) => 100 + i)), 'D', 1e12)!;
     expect(r).toMatchObject({ symbol: 'X', section: 'Forex', close: 429, score: 100 });

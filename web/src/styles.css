@@ -734,3 +734,30 @@ body { overscroll-behavior: none; }
 .scr-t th:last-child { text-align: left; }
 .scr-hits span { display: inline-block; margin: 1px 4px 1px 0; padding: 1px 7px; border: 1px solid #ffffff66; border-radius: 10px; font-size: 12px; color: #ffffff; }
 .scr-hits span.on { background: #ffffff; color: #000000; border-color: #ffffff; font-weight: 600; }
+
+/* ---- Market read-outs ---- */
+.insight .scr-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; color: #ffffff; }
+.modal .scr-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; color: #ffffff; }
+.insight .seg { display: inline-flex; }
+.str-t td.pos { color: #3ee08f; } .str-t td.neg { color: #ff6b81; }
+.str-t th.str-bar-h { text-align: center; }
+.str-t td.str-bar { position: relative; width: 45%; min-width: 140px; height: 22px; background: linear-gradient(#ffffff55, #ffffff55) center / 1px 100% no-repeat; }
+.str-t td.str-bar i { position: absolute; top: 4px; bottom: 4px; border-radius: 3px; }
+.str-t td.str-bar i.up { background: #3ee08f; } .str-t td.str-bar i.down { background: #ff6b81; }
+.season-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 8px 0; }
+.season { border: 1px solid #ffffff44; border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 2px; color: #ffffff; }
+.season.now { border: 2px solid #ffffff; }
+.season .big { font-size: 17px; font-weight: 600; }
+@media (max-width: 700px) { .season-grid { grid-template-columns: repeat(3, 1fr); } }
+.insight td.pos { color: #3ee08f; } .insight td.neg { color: #ff6b81; }
+.gauges { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0; }
+.gauge { flex: 1 1 200px; border: 1px solid #ffffff44; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 3px; color: #ffffff; }
+.gauge .big, .econ .big { font-size: 26px; font-weight: 600; }
+.gauge-bar { position: relative; height: 8px; border-radius: 4px; margin: 6px 0 2px; background: linear-gradient(90deg, #ff6b81, #ffd166 50%, #3ee08f); }
+.gauge-bar.plain { background: #ffffff33; }
+.gauge-bar i { position: absolute; top: -4px; width: 4px; height: 16px; margin-left: -2px; border-radius: 2px; background: #ffffff; }
+.rot { padding: 1px 8px; border-radius: 10px; border: 1px solid #ffffff; color: #ffffff; }
+.rot-leading { background: #1f7a4d; } .rot-improving { background: #1d4f91; } .rot-weakening { background: #8a6a12; } .rot-lagging { background: #8f2f41; }
+.econ-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+.econ { border: 1px solid #ffffff44; border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 2px; color: #ffffff; }
+@media (max-width: 700px) { .econ-grid { grid-template-columns: 1fr; } }

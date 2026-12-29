@@ -18,7 +18,7 @@ beforeAll(async () => {
 
 describe('AI agent chart tools', () => {
   it('offers chart tools only', () => {
-    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'delete_note', 'edit_drawing', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_depth', 'get_key_levels', 'get_news', 'get_outlook', 'get_scan', 'get_time_stats', 'get_trading_plan', 'list_alerts', 'list_knowledge', 'read_candles', 'read_drawings', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
+    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'delete_note', 'edit_drawing', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_key_levels', 'get_market_mood', 'get_news', 'get_outlook', 'get_scan', 'get_seasons', 'get_time_stats', 'get_trading_plan', 'list_alerts', 'list_knowledge', 'read_candles', 'read_drawings', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
   });
 
   it('refuses every tool call when no run is active, and checks the one-run token', async () => {
