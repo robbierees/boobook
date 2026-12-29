@@ -100,7 +100,8 @@ describe('AI agent chart tools', () => {
     app.setState('drawings', []);
     agent.run = fakeRun();
     const m = await agent.callTool('read_measures', { timeframe: '15m' });
-    const ids = [...m.structures, ...m.recent_swings].map((x: any) => x.id);
+    const all = [...m.structures, ...m.recent_swings].map((x: any) => x.id);
+    const ids = [...new Set(all)];   // a swing can be listed under both headings; the limit counts each measured thing once
     expect(ids.length).toBeGreaterThan(7);
     for (let i = 0; i < 6; i++) await agent.callTool('add_drawing', { timeframe: '15m', measure_id: ids[i], label: `d${i}`, reason: 'r' });
     await expect(agent.callTool('add_drawing', { timeframe: '15m', measure_id: ids[6], label: 'seventh', reason: 'r' })).rejects.toThrow(/Limit reached/);

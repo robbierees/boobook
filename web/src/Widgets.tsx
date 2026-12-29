@@ -6,6 +6,7 @@ import { positionSize } from '../../shared/sizing';
 import type { PlanCheck, PlanDay } from '../../shared/plan';
 import type { JournalStats } from '../../shared/myjournal';
 import type { ScreenResult } from '../../shared/screener';
+import type { Costs, CotContract, CotView, VolView } from '../../shared/positioning';
 import { CITIES, cityClock, span, weekMinute, zoneClocks, type Face } from '../../shared/widgets';
 import { fetchCandles, get } from './api';
 import { PlanLines } from './Plan';
@@ -14,7 +15,7 @@ import { setSymbol, useStore } from './store';
 /** What every widget is handed: itself, how much room it has, the market it shows, and a way to save its own choices. */
 export interface WidgetProps { a: AddOn; face: Face; symbol: string; save: (fn: (a: AddOn) => void) => void }
 /** Widgets that show one market. They follow the chart unless pinned from their title bar. */
-export const FOLLOWS_MARKET: AddOnType[] = ['checklist', 'aipic', 'levels', 'range', 'size', 'minichart'];
+export const FOLLOWS_MARKET: AddOnType[] = ['checklist', 'aipic', 'levels', 'range', 'size', 'minichart', 'vol', 'costs', 'cot'];
 
 // Two widgets asking the same thing (key levels and the day's range, say) share one request, and an answer is reused for 20 seconds.
 const asked = new Map<string, { at: number; p: Promise<unknown> }>();
@@ -26,7 +27,7 @@ function ask<T>(url: string): Promise<T> {
   return p;
 }
 /** Asks the server again every so often. Keeps the last answer on screen while the next one loads. */
-function usePoll<T>(url: string | null, seconds: number): { d: T | null; failed: boolean } {
+export function usePoll<T>(url: string | null, seconds: number): { d: T | null; failed: boolean } {
   const replay = useStore((s) => s.workspace.replay?.active);
   const [d, setD] = useState<T | null>(null);
   const [failed, setFailed] = useState(false);
@@ -40,9 +41,9 @@ function usePoll<T>(url: string | null, seconds: number): { d: T | null; failed:
   }, [url, seconds, replay]);
   return { d, failed };
 }
-const Wait = ({ failed, what }: { failed: boolean; what: string }) => <div className="wg-note">{failed ? `Could not load ${what}. It will try again.` : `Loading ${what}…`}</div>;
-const useDigits = (symbol: string) => useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits ?? 2);
-const px = (n: number | null | undefined, digits: number) => (typeof n === 'number' && Number.isFinite(n) ? n.toFixed(digits) : '–');
+export const Wait = ({ failed, what }: { failed: boolean; what: string }) => <div className="wg-note">{failed ? `Could not load ${what}. It will try again.` : `Loading ${what}…`}</div>;
+export const useDigits = (symbol: string) => useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits ?? 2);
+export const px = (n: number | null | undefined, digits: number) => (typeof n === 'number' && Number.isFinite(n) ? n.toFixed(digits) : '–');
 const Grade = ({ g }: { g: string }) => <span className={`wg-grade g-${g}`}>{g}</span>;
 const Open = ({ symbol }: { symbol: string }) => <button className="wg-link" title={`Open ${symbol} on the chart`} onClick={() => setSymbol(symbol)}>{symbol}</button>;
 
@@ -309,6 +310,101 @@ function NotesWidget({ a, save }: WidgetProps) {
   return <textarea className="wg-notes" aria-label="Note" placeholder="Type a note. It is saved as you type." maxLength={4000} value={a.text || ''} onChange={(e) => save((x) => { x.text = e.target.value.slice(0, 4000); })} />;
 }
 
+// ---- Correlation grid ----
+interface ScanCorr { corr: { symbols: string[]; matrix: (number | null)[][] }; error?: string }
+function CorrWidget({ face }: WidgetProps) {
+  const { d, failed } = usePoll<ScanCorr>('/api/scan', 300);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d?.corr) return <Wait failed={failed} what="how your favourites move together" />;
+  const { symbols, matrix } = d.corr;
+  if (symbols.length < 2) return <div className="wg-note">Star at least two markets and this shows how closely they move together.</div>;
+  const pairs: { a: string; b: string; v: number }[] = [];
+  symbols.forEach((a, i) => symbols.forEach((b, j) => { const v = matrix[i]?.[j]; if (j > i && typeof v === 'number') pairs.push({ a, b, v }); }));
+  pairs.sort((x, y) => Math.abs(y.v) - Math.abs(x.v));
+  const words = (v: number) => (v >= 0.7 ? 'move together' : v <= -0.7 ? 'move opposite ways' : Math.abs(v) < 0.3 ? 'are close to unrelated' : v > 0 ? 'loosely move together' : 'loosely move opposite ways');
+  if (face === 'small') { const t = pairs[0]; return <div className="wg">{t ? <><div className="wg-head"><b className="wg-big mono">{t.v.toFixed(2)}</b><span>{t.a} and {t.b}</span></div><div className="wg-foot">The most linked pair of your favourites: they {words(t.v)}.</div></> : <div className="wg-note">Not enough history yet.</div>}</div>; }
+  const cell = (v: number | null | undefined) => (typeof v !== 'number' ? {} : { background: v >= 0 ? `color-mix(in srgb, var(--up) ${Math.round(Math.abs(v) * 55)}%, transparent)` : `color-mix(in srgb, var(--down) ${Math.round(Math.abs(v) * 55)}%, transparent)` });
+  return (
+    <div className="wg">
+      <div className="wg-scroll"><table className="wg-corr"><thead><tr><th />{symbols.map((x) => <th key={x}>{x}</th>)}</tr></thead>
+        <tbody>{symbols.map((a, i) => <tr key={a}><th>{a}</th>{symbols.map((b, j) => { const v = matrix[i]?.[j]; return <td key={b} style={i === j ? {} : cell(v)} title={i === j ? a : typeof v === 'number' ? `${a} and ${b} ${words(v)}` : 'Not enough history'}>{i === j ? '·' : typeof v === 'number' ? v.toFixed(2) : '–'}</td>; })}</tr>)}</tbody></table></div>
+      <div className="wg-foot">Daily moves. +1 means they always move together, −1 always opposite, 0 unrelated. Two trades in markets near +1 are really one bigger trade.</div>
+    </div>
+  );
+}
+
+// ---- Volatility gauge ----
+const VOL_WORD = { quiet: 'Quiet', normal: 'Normal', busy: 'Busy', wild: 'Wild' } as const;
+function Gauge({ rank, label }: { rank: number; label: string }) { return <div className="wg-bar" role="img" aria-label={label}><i style={{ width: `${Math.max(2, Math.min(100, rank))}%` }} className={rank >= 90 ? 'full' : ''} /></div>; }
+function VolWidget({ face, symbol }: WidgetProps) {
+  const { d, failed } = usePoll<{ own: VolView | null; fear: { level: number; view: VolView | null } | null; error?: string }>(symbol ? `/api/volatility?symbol=${encodeURIComponent(symbol)}` : null, 300);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d) return <Wait failed={failed} what={`how jumpy ${symbol} is`} />;
+  return (
+    <div className="wg">
+      {d.own ? <>
+        <div className="wg-head"><b className="wg-big">{VOL_WORD[d.own.label]}</b><span className="mono">{d.own.atrPct}% a day</span></div>
+        <Gauge rank={d.own.rank} label={`${symbol} is jumpier than on ${d.own.rank} per cent of the last ${d.own.days} days`} />
+        {face !== 'small' && <div className="wg-foot">{symbol}'s usual daily range is {d.own.atrPct}% of its price. That is bigger than on {d.own.rank}% of its last {d.own.days} days.</div>}
+      </> : <div className="wg-note">Not enough daily history for {symbol} yet.</div>}
+      {face !== 'small' && (d.fear ? <>
+        <div className="wg-head wg-sep"><b className="mono">VIX {d.fear.level.toFixed(1)}</b><span>{d.fear.view ? `${VOL_WORD[d.fear.view.label].toLowerCase()} for the last year` : ''}</span></div>
+        {d.fear.view && <Gauge rank={d.fear.view.rank} label={`The VIX is higher than on ${d.fear.view.rank} per cent of the last year`} />}
+        {face === 'large' && <div className="wg-foot">The VIX is the US share market's expected swings. Above 20 traders are nervous, above 30 they are frightened.</div>}
+      </> : <div className="wg-foot">The VIX (US share market fear index) could not be loaded just now.</div>)}
+    </div>
+  );
+}
+
+// ---- Spread and overnight costs ----
+const UNIT = { pips: 'pips', percent: '% a year', points: 'points' } as const;
+function CostsWidget({ face, symbol }: WidgetProps) {
+  const digits = useDigits(symbol);
+  const { d, failed } = usePoll<Costs & { error?: string }>(symbol ? `/api/costs?symbol=${encodeURIComponent(symbol)}` : null, 30);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d || typeof d.spread !== 'number') return <Wait failed={failed} what={`the costs for ${symbol}`} />;
+  const sw = d.swap, signed = (n: number) => `${n > 0 ? '+' : ''}${n}`;
+  return (
+    <div className="wg">
+      <div className="wg-head"><b className="wg-big mono">{px(d.spread, digits)}</b><span>spread ({d.spreadPct}% of price)</span></div>
+      {face !== 'small' && <div className="wg-row"><span>Sell at</span><b className="mono">{px(d.bid, digits)}</b><span className="spacer" /><span>Buy at</span><b className="mono">{px(d.ask, digits)}</b></div>}
+      {sw ? <>
+        <div className="wg-row"><span>Hold a buy overnight</span><span className="spacer" /><b className={`mono ${sw.long >= 0 ? 'up' : 'down'}`}>{signed(sw.long)} {UNIT[sw.unit]}</b></div>
+        <div className="wg-row"><span>Hold a sell overnight</span><span className="spacer" /><b className={`mono ${sw.short >= 0 ? 'up' : 'down'}`}>{signed(sw.short)} {UNIT[sw.unit]}</b></div>
+        {face !== 'small' && <div className="wg-foot">A minus is charged to you, a plus is paid to you. These are the broker's own figures.{sw.tripleDay ? ` Charged three times over on ${sw.tripleDay}s, to cover the weekend.` : ''}</div>}
+      </> : face !== 'small' && <div className="wg-foot">{d.note || 'No overnight charge is published for this market.'}</div>}
+    </div>
+  );
+}
+
+// ---- Positioning ----
+const big = (n: number) => { const a = Math.abs(n); return `${n < 0 ? '−' : ''}${a >= 1e6 ? `${(a / 1e6).toFixed(2)}m` : a >= 1e3 ? `${(a / 1e3).toFixed(1)}k` : String(a)}`; };
+function CotWidget({ face, symbol }: WidgetProps) {
+  const { d, failed } = usePoll<{ rows: (CotContract & { view: CotView | null; problem?: string })[]; source: string; note?: string; error?: string }>(symbol ? `/api/positioning?symbol=${encodeURIComponent(symbol)}` : null, 3600);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d?.rows) return <Wait failed={failed} what={`the positioning report for ${symbol}`} />;
+  if (!d.rows.length) return <div className="wg-note">{d.note}</div>;
+  return (
+    <div className="wg">
+      {d.rows.slice(0, face === 'small' ? 1 : 2).map((r) => { const v = r.view; return (
+        <div key={r.code} className="wg-side">
+          <div className="wg-head"><b>{r.name}</b>{v && <span className={`mono ${v.specNet >= 0 ? 'up' : 'down'}`}>{v.specNet >= 0 ? 'net long' : 'net short'} {big(Math.abs(v.specNet))}</span>}</div>
+          {!v && <div className="wg-note">{r.problem || 'No report found.'}</div>}
+          {v && v.rank !== null && <Gauge rank={v.rank} label={`Speculators are more long than in ${v.rank} per cent of the last ${v.weeks} weeks`} />}
+          {v && face !== 'small' && <>
+            <div className="wg-foot">{v.read}</div>
+            <div className="wg-row"><span>Big speculators</span><span className="spacer" /><span className="mono">{big(v.specLong)} long, {big(v.specShort)} short</span></div>
+            {v.specNetChange !== null && <div className="wg-row"><span>Change in a week</span><span className="spacer" /><b className={`mono ${v.specNetChange >= 0 ? 'up' : 'down'}`}>{v.specNetChange >= 0 ? '+' : ''}{big(v.specNetChange)}</b></div>}
+            <div className="wg-row"><span>Open interest</span><span className="spacer" /><span className="mono">{big(v.openInterest)} ({v.oiChange >= 0 ? '+' : ''}{big(v.oiChange)})</span></div>
+            {face === 'large' && <div className="wg-row"><span>Hedgers (commercials)</span><span className="spacer" /><span className="mono">net {big(v.commNet)}</span></div>}
+            {r.note && <div className="wg-foot">{r.note}</div>}
+            <div className="wg-foot">Futures market, as at {v.date.split('-').reverse().join('/')}. Published weekly.</div>
+          </>}
+        </div>); })}
+    </div>
+  );
+}
+
 /** The new widgets by type. `Desk.tsx` draws the frame around whichever one this returns. */
 export function widgetBody(p: WidgetProps): React.ReactNode | undefined {
   switch (p.a.type) {
@@ -325,6 +421,10 @@ export function widgetBody(p: WidgetProps): React.ReactNode | undefined {
     case 'movers': return <MoversWidget {...p} />;
     case 'journal': return <JournalWidget {...p} />;
     case 'notes': return <NotesWidget {...p} />;
+    case 'corr': return <CorrWidget {...p} />;
+    case 'vol': return <VolWidget {...p} />;
+    case 'costs': return <CostsWidget {...p} />;
+    case 'cot': return <CotWidget {...p} />;
     default: return undefined;
   }
 }

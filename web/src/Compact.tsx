@@ -1,0 +1,199 @@
+// The small face of the older add-ons: when one is shrunk to a small box it shows its headline here in place of the full panel.
+// Make the widget bigger, or press its full-screen button, and the full panel is back.
+import type { AddOnType, Brief, Depth } from '../../shared/types';
+import type { EconData, MoodData, SeasonData, StrengthData } from '../../shared/insights';
+import type { Outlook } from '../../shared/engine/outlook';
+import type { Analysis } from '../../shared/engine';
+import type { ScreenResult } from '../../shared/screener';
+import type { Costs } from '../../shared/positioning';
+import { SECTIONS, sectionOf } from '../../shared/markets';
+import { span } from '../../shared/widgets';
+import { Wait, px, useDigits, usePoll } from './Widgets';
+import { setSymbol, useStore } from './store';
+
+interface NewsData { calendar: { title: string; currency: string; time: number; impact: string }[]; headlines: { source: string; title: string; time: number }[] }
+interface ScanData { rows: { symbol: string; trends: Record<string, 'up' | 'down' | 'flat'>; agree: number; agreeDirection: 'up' | 'down' | 'flat' }[]; error?: string }
+const Line = ({ big, rest, tone }: { big: React.ReactNode; rest?: React.ReactNode; tone?: 'up' | 'down' }) => <div className="wg-head"><b className={`wg-big mono ${tone || ''}`}>{big}</b>{rest && <span>{rest}</span>}</div>;
+const Foot = ({ children }: { children: React.ReactNode }) => <div className="wg-foot">{children}</div>;
+const ARROW = { up: '▲', down: '▼', flat: '–' } as const;
+
+function Favourites() {
+  const list = useStore((s) => s.settings.watchlist), prices = useStore((s) => s.prices), prev = useStore((s) => s.prevClose), symbols = useStore((s) => s.symbols);
+  if (!list.length) return <div className="wg-note">No favourites yet. Star a market to see it here.</div>;
+  return <div className="wg">{list.slice(0, 4).map((n) => { const p = prices[n], c = prev[n], pct = p !== undefined && c ? ((p - c) / c) * 100 : null; return (
+    <div key={n} className="wg-row"><button className="wg-link" onClick={() => setSymbol(n)}>{n}</button><span className="spacer" /><span className="mono wg-wide">{px(p, symbols.find((x) => x.name === n)?.digits ?? 2)}</span>{pct !== null && <b className={`mono ${pct >= 0 ? 'up' : 'down'}`}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</b>}</div>); })}
+    {list.length > 4 && <Foot>and {list.length - 4} more</Foot>}</div>;
+}
+function Markets() {
+  const symbols = useStore((s) => s.symbols);
+  const counts = SECTIONS.map((sec) => [sec, symbols.filter((x) => sectionOf(x.name, x.description) === sec).length] as const).filter(([, n]) => n > 0);
+  return <div className="wg"><Line big={symbols.length.toLocaleString('en-AU')} rest="markets on your broker" /><Foot>{counts.map(([s, n]) => `${s} ${n}`).join(' · ')}</Foot></div>;
+}
+function DepthSmall({ symbol }: { symbol: string }) {
+  const digits = useDigits(symbol), { d, failed } = usePoll<Costs & { error?: string }>(symbol ? `/api/costs?symbol=${encodeURIComponent(symbol)}` : null, 30);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d || typeof d.bid !== 'number') return <Wait failed={failed} what={`${symbol} prices`} />;
+  return <div className="wg"><div className="wg-row"><span>Sell at</span><b className="mono down">{px(d.bid, digits)}</b><span className="spacer" /><span>Buy at</span><b className="mono up">{px(d.ask, digits)}</b></div><Foot>{symbol} spread {px(d.spread, digits)}</Foot></div>;
+}
+function useScan() { return usePoll<ScanData>('/api/scan', 300); }
+function ScanSmall({ symbol }: { symbol: string }) {
+  const { d, failed } = useScan();
+  if (!d?.rows) return <Wait failed={failed} what="the scan" />;
+  const r = d.rows.find((x) => x.symbol === symbol) || d.rows[0];
+  if (!r) return <div className="wg-note">Star a market and its trend on every timeframe shows here.</div>;
+  return <div className="wg"><div className="wg-head"><b>{r.symbol}</b><span>{r.agree} timeframes agree{r.agreeDirection !== 'flat' ? ` ${r.agreeDirection}` : ''}</span></div>
+    <div className="wg-row">{Object.entries(r.trends).map(([tf, t]) => <span key={tf} className={`mono ${t === 'up' ? 'up' : t === 'down' ? 'down' : ''}`} title={`${tf} trend is ${t}`}>{tf} {ARROW[t]}</span>)}</div></div>;
+}
+function HeatSmall() {
+  const { d, failed } = useScan();
+  if (!d?.rows) return <Wait failed={failed} what="your favourites" />;
+  const up = d.rows.filter((r) => r.agreeDirection === 'up').length, down = d.rows.filter((r) => r.agreeDirection === 'down').length;
+  return <div className="wg"><div className="wg-head"><b className="wg-big mono up">{up} ▲</b><b className="wg-big mono down">{down} ▼</b></div><Foot>Of {d.rows.length} favourites, by where most timeframes point.</Foot></div>;
+}
+function ScreenerSmall() {
+  const { d, failed } = usePoll<ScreenResult & { error?: string }>('/api/screener?universe=favourites&tf=D&limit=60', 300);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d?.rows) return <Wait failed={failed} what="the screener" />;
+  const top = [...d.rows].filter((r) => r.score !== null).sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0];
+  if (!top) return <div className="wg-note">Nothing scanned yet.</div>;
+  return <div className="wg"><div className="wg-head"><button className="wg-link" onClick={() => setSymbol(top.symbol)}>{top.symbol}</button><span>strongest trend of your favourites</span></div><Foot>Trend score {top.score}. Make this bigger to set your own rules.</Foot></div>;
+}
+function StrengthSmall() {
+  const { d, failed } = usePoll<StrengthData & { error?: string }>('/api/strength?tf=D', 300);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d?.rows) return <Wait failed={failed} what="currency strength" />;
+  const rows = [...d.rows].filter((r) => Number.isFinite(r.scores?.[1])).sort((a, b) => b.scores[1] - a.scores[1]);
+  if (rows.length < 2) return <div className="wg-note">{d.note || 'Not enough currency pairs on this broker to compare.'}</div>;
+  return <div className="wg"><div className="wg-row"><span>Strongest</span><span className="spacer" /><b className="mono up">{rows[0].currency}</b></div><div className="wg-row"><span>Weakest</span><span className="spacer" /><b className="mono down">{rows[rows.length - 1].currency}</b></div></div>;
+}
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function SeasonsSmall({ symbol }: { symbol: string }) {
+  const { d, failed } = usePoll<SeasonData & { error?: string }>(symbol ? `/api/seasons?symbol=${encodeURIComponent(symbol)}` : null, 3600);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d?.months) return <Wait failed={failed} what={`${symbol}'s seasons`} />;
+  const now = new Date().getMonth(), m = d.months.find((x) => x.month === now); // months are numbered 0 (January) to 11, as the full panel reads them
+  if (!m || !m.years) return <div className="wg-note">{d.note || 'Not enough years of history.'}</div>;
+  return <div className="wg"><Line big={`${m.avgPct >= 0 ? '+' : ''}${m.avgPct.toFixed(1)}%`} tone={m.avgPct >= 0 ? 'up' : 'down'} rest={`${symbol} in a usual ${MONTHS[m.month]}`} /><Foot>Up in {Math.round(m.upPct)}% of {m.years} years.</Foot></div>;
+}
+function MoodSmall() {
+  const { d, failed } = usePoll<MoodData & { error?: string }>('/api/mood?universe=favourites&limit=60', 600);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d) return <Wait failed={failed} what="the mood" />;
+  if (!d.now) return <div className="wg-note">{d.note || 'Not enough markets to read a mood.'}</div>;
+  return <div className="wg"><Line big={Math.round(d.now.score)} rest={d.now.label} /><div className="wg-bar" role="img" aria-label={`Mood score ${Math.round(d.now.score)} out of 100`}><i style={{ width: `${Math.max(2, Math.min(100, d.now.score))}%` }} /></div><Foot>0 is fear, 100 is greed.{d.weekAgo ? ` A week ago: ${Math.round(d.weekAgo.score)}.` : ''}</Foot></div>;
+}
+function EconomySmall() {
+  const { d, failed } = usePoll<EconData & { error?: string }>('/api/economy', 3600);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d?.countries) return <Wait failed={failed} what="the economy" />;
+  const c = d.countries[0];
+  if (!c) return <div className="wg-note">Pick countries in Settings to see their figures.</div>;
+  return <div className="wg"><div className="wg-head"><b>{c.name}</b></div>{c.series.slice(0, 3).map((s) => <div key={s.id} className="wg-row"><span>{s.name}</span><span className="spacer" /><b className="mono">{s.latest === null ? '–' : `${s.latest}${s.unit.startsWith('%') ? '%' : ''}`}</b></div>)}</div>;
+}
+function BriefsSmall() {
+  const { d, failed } = usePoll<{ briefs: Brief[] }>('/api/briefs', 300);
+  if (!d?.briefs) return <Wait failed={failed} what="the briefings" />;
+  const b = d.briefs[0];
+  if (!b) return <div className="wg-note">No briefing written yet. Make this bigger to ask for one.</div>;
+  return <div className="wg"><div className="wg-head"><b>{b.kind === 'week' ? 'Week in review' : 'Morning brief'}</b><span className="mono">{new Date(b.time * 1000).toLocaleDateString('en-AU')}</span></div><div className="wg-clip">{b.text.replace(/[#*_>`]/g, '').trim().slice(0, 260)}</div></div>;
+}
+function useNews() { return usePoll<NewsData>('/api/news', 300); }
+function CalendarSmall() {
+  const { d, failed } = useNews();
+  if (!d?.calendar) return <Wait failed={failed} what="the calendar" />;
+  const now = Date.now() / 1000, next = d.calendar.filter((e) => e.time > now && e.impact === 'High').sort((a, b) => a.time - b.time)[0] || d.calendar.filter((e) => e.time > now).sort((a, b) => a.time - b.time)[0];
+  if (!next) return <div className="wg-note">Nothing more on the calendar this week.</div>;
+  return <div className="wg"><Line big={span((next.time - now) / 60)} rest={`until the next ${next.impact === 'High' ? 'big ' : ''}release`} /><Foot>{next.currency} {next.title}</Foot></div>;
+}
+function HeadlinesSmall() {
+  const { d, failed } = useNews();
+  if (!d?.headlines) return <Wait failed={failed} what="the headlines" />;
+  const h = [...d.headlines].sort((a, b) => b.time - a.time).slice(0, 2);
+  if (!h.length) return <div className="wg-note">No headlines just now.</div>;
+  return <div className="wg">{h.map((x) => <div key={x.title} className="wg-clip two"><b>{x.source}:</b> {x.title}</div>)}</div>;
+}
+function AlertsSmall() {
+  const alerts = useStore((s) => s.alerts), prices = useStore((s) => s.prices);
+  if (!alerts.length) return <div className="wg-note">No alerts set. Right-click a price on a chart to add one.</div>;
+  const near = alerts.filter((a) => typeof a.price === 'number' && prices[a.symbol]).map((a) => ({ a, pct: (Math.abs(a.price! - prices[a.symbol]) / prices[a.symbol]) * 100 })).sort((x, y) => x.pct - y.pct)[0];
+  return <div className="wg"><Line big={alerts.length} rest={alerts.length === 1 ? 'alert set' : 'alerts set'} />{near && <Foot>Nearest: {near.a.symbol} at {near.a.price}, {near.pct.toFixed(2)}% away.</Foot>}</div>;
+}
+function AiSmall() {
+  const agent = useStore((s) => s.agent), max = useStore((s) => s.settings.ai.maxRunsPerDay);
+  const last = [...agent.log].reverse().find((m) => m.kind === 'text');
+  return <div className="wg"><div className="wg-head"><b>{agent.busy ? 'The AI is working…' : 'AI'}</b><span className="mono">{agent.runsToday} of {max} runs today</span></div><div className="wg-clip">{last ? last.text.replace(/[#*_>`]/g, '').slice(0, 260) : 'Make this bigger to ask the AI or run Analyse.'}</div></div>;
+}
+function WatcherSmall() {
+  const { d, failed } = usePoll<{ setups: { symbol: string; direction?: string; grade?: string }[]; watch: { on: boolean; runsToday: number; maxPerDay: number }; looks?: { reported: string[] }[] }>('/api/setups', 60);
+  if (!d?.watch) return <Wait failed={failed} what="the watcher" />;
+  const s = d.setups[0];
+  return <div className="wg"><div className="wg-head"><b className={d.watch.on ? 'up' : ''}>{d.watch.on ? 'Watching' : 'Watcher is off'}</b><span className="mono">{d.watch.runsToday} of {d.watch.maxPerDay} looks today</span></div><Foot>{s ? `Latest set-up: ${s.symbol}${s.direction ? ` ${s.direction}` : ''}${s.grade ? `, grade ${s.grade}` : ''}.` : 'No set-up reported yet.'}</Foot></div>;
+}
+function OutlookSmall({ symbol, tf }: { symbol: string; tf: string }) {
+  const { d, failed } = usePoll<{ outlook: Outlook | null; error?: string }>(symbol ? `/api/outlook?symbol=${encodeURIComponent(symbol)}&tf=${tf}` : null, 300);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d) return <Wait failed={failed} what="the outlook" />;
+  const h = d.outlook?.horizons?.[0];
+  if (!d.outlook || !h) return <div className="wg-note">Not enough similar past moments to say anything.</div>;
+  return <div className="wg"><Line big={`${Math.round(h.higherPct)}%`} tone={h.lean === 'up' ? 'up' : h.lean === 'down' ? 'down' : undefined} rest={`closed higher ${h.bars} candles later`} /><Foot>{symbol} {tf}: {d.outlook.sample} similar past moments. Usually {Math.round(h.baselineHigherPct)}%.{h.lean === 'none' ? ' No real lean.' : ''}</Foot></div>;
+}
+function MeasureSmall({ symbol, tf }: { symbol: string; tf: string }) {
+  const { d, failed } = usePoll<Analysis & { error?: string }>(symbol ? `/api/measure?symbol=${encodeURIComponent(symbol)}&tf=${tf}` : null, 300);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d?.measures) return <Wait failed={failed} what="the measurements" />;
+  const by = new Map<string, number>(); for (const m of d.measures) by.set(m.type, (by.get(m.type) || 0) + 1);
+  return <div className="wg"><Line big={d.measures.length} rest={`things measured on ${symbol} ${tf}`} /><Foot>{[...by].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([t, n]) => `${n} ${t.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').toLowerCase()}`).join(' · ') || 'Nothing clear.'}</Foot></div>;
+}
+function TradesSmall() {
+  const t = useStore((s) => s.botTrades);
+  if (!t) return <div className="wg-note">Loading your trades…</div>;
+  const open = t.positions.filter((p) => p.kind === 'position'), waiting = t.positions.filter((p) => p.kind === 'order');
+  return <div className="wg"><Line big={open.length} rest={open.length === 1 ? 'trade open' : 'trades open'} /><Foot>{open.slice(0, 3).map((p) => `${p.symbol} ${p.side}`).join(' · ') || 'Nothing open.'}{waiting.length ? ` ${waiting.length} waiting.` : ''}</Foot></div>;
+}
+function OrdersSmall() {
+  const t = useStore((s) => s.botTrades);
+  if (!t) return <div className="wg-note">Loading your orders…</div>;
+  const open = t.positions.filter((p) => p.kind === 'position').length, waiting = t.positions.filter((p) => p.kind === 'order').length, closed = t.deals.filter((d) => d.closing).length;
+  return <div className="wg"><div className="wg-row"><span>Open</span><b className="mono">{open}</b><span className="spacer" /><span>Waiting</span><b className="mono">{waiting}</b><span className="spacer" /><span>Closed</span><b className="mono">{closed}</b></div></div>;
+}
+function AccountSmall() {
+  const t = useStore((s) => s.botTrades);
+  if (!t) return <div className="wg-note">Loading your account…</div>;
+  return <div className="wg"><Line big={t.balance === undefined ? '–' : t.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} rest={t.accountKind === 'live' ? 'balance' : t.accountKind === 'demo' ? 'balance (demo)' : 'pretend balance'} /><Foot>Closed trades only. {t.positions.filter((p) => p.kind === 'position').length} open.</Foot></div>;
+}
+function ScoresSmall() {
+  const { d, failed } = usePoll<{ live?: { ai: Record<string, number>; calls: number }; error?: boolean }>('/api/scorecard', 600);
+  if (!d) return <Wait failed={failed} what="the AI's scores" />;
+  const g = d.live, win = g?.ai.win || 0, loss = g?.ai.loss || 0;
+  if (!g || win + loss === 0) return <div className="wg-note">No AI calls have finished yet, so there is no score.</div>;
+  return <div className="wg"><Line big={`${Math.round((100 * win) / (win + loss))}%`} rest={`of the AI's calls reached target`} /><Foot>{win} reached target, {loss} were invalidated first, of {g.calls} live calls.</Foot></div>;
+}
+
+/** The headline view of an older add-on, or undefined when it has none (the charts) and should show in full. */
+export function compactBody(type: AddOnType, symbol: string, tf: string): React.ReactNode | undefined {
+  switch (type) {
+    case 'favourites': return <Favourites />;
+    case 'markets': return <Markets />;
+    case 'depth': return <DepthSmall symbol={symbol} />;
+    case 'scan': return <ScanSmall symbol={symbol} />;
+    case 'heat': return <HeatSmall />;
+    case 'screener': return <ScreenerSmall />;
+    case 'strength': return <StrengthSmall />;
+    case 'seasons': return <SeasonsSmall symbol={symbol} />;
+    case 'mood': return <MoodSmall />;
+    case 'economy': return <EconomySmall />;
+    case 'briefs': return <BriefsSmall />;
+    case 'calendar': return <CalendarSmall />;
+    case 'headlines': case 'news': return <HeadlinesSmall />;
+    case 'alerts': return <AlertsSmall />;
+    case 'ai': return <AiSmall />;
+    case 'watcher': return <WatcherSmall />;
+    case 'outlook': return <OutlookSmall symbol={symbol} tf={tf} />;
+    case 'measure': return <MeasureSmall symbol={symbol} tf={tf} />;
+    case 'trades': return <TradesSmall />;
+    case 'orders': return <OrdersSmall />;
+    case 'account': return <AccountSmall />;
+    case 'scores': return <ScoresSmall />;
+    default: return undefined;
+  }
+}

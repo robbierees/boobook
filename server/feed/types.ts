@@ -21,6 +21,8 @@ export interface Feed extends EventEmitter {
   depth(symbol: string): Promise<Depth>;
   /** Set by the app from Settings. While false, every order message is refused before it reaches the broker. */
   trading: boolean;
+  /** The broker's overnight charge for holding a trade, where the broker publishes it. Read-only. */
+  swap?(symbol: string): Promise<import('../../shared/positioning').SwapInfo | null>;
   /** Current sell (bid) and buy (ask) price. */
   quote(symbol: string): Promise<{ bid: number; ask: number }>;
   /** Smallest, largest and step size for a market, in units. */

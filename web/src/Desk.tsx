@@ -9,6 +9,7 @@ import { WatcherPanel } from './Watcher';
 import { askConfirm, askText, getState, openMenu, set, setWorkspace, toast, useStore } from './store';
 import { COLS, ROWS, arrange, faceOf, freeSpot, moveTo, resizeTo, settle, type Box, type Face } from '../../shared/widgets';
 import { FOLLOWS_MARKET, widgetBody } from './Widgets';
+import { compactBody } from './Compact';
 
 /** Every add-on a workspace can hold. To offer a new one, add a line here and a case in `render` below. */
 /** `w` is columns out of 12. `h` is quarter-screens (the older unit, still used by packs); `rows`, when given, is the exact height in twelfths of a screen. */
@@ -50,6 +51,10 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'movers', name: 'Biggest movers', about: 'Top risers and fallers in your favourites or a section of the broker.', w: 3, h: 2, rows: 6 },
   { type: 'journal', name: 'My journal stats', about: 'Win rate and average result, by set-up and by market.', w: 4, h: 2, rows: 5 },
   { type: 'notes', name: 'Notes', about: 'A plain sticky note, saved as you type.', w: 3, h: 1, rows: 4 },
+  { type: 'corr', name: 'Correlation grid', about: 'Which of your favourites move together, so two trades are not secretly one.', w: 4, h: 2, rows: 6 },
+  { type: 'vol', name: 'Volatility gauge', about: 'How jumpy this market is against its own past, and the VIX fear index.', w: 3, h: 2, rows: 5 },
+  { type: 'costs', name: 'Spread and overnight costs', about: 'The spread right now and what the broker charges to hold a trade overnight.', w: 3, h: 2, rows: 5 },
+  { type: 'cot', name: 'Positioning', about: 'How the big speculators are placed in the futures market, from the weekly US report.', w: 4, h: 2, rows: 6 },
 ];
 const nameOf = (t: AddOnType) => ADDONS.find((a) => a.type === t)?.name || t;
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -139,6 +144,7 @@ export function DeskView({ desk, charts }: { desk: Desk; charts: React.ReactNode
   const [gridW, setGridW] = useState(1200); // the board's width, to know which widgets are too narrow for a one-line title bar
   useEffect(() => { const g = grid.current; if (!g || typeof ResizeObserver === 'undefined') return; const ro = new ResizeObserver(() => setGridW(g.clientWidth)); ro.observe(g); setGridW(g.clientWidth); return () => ro.disconnect(); }, []);
   const chartSymbol = useStore((s) => s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol || '');
+  const chartTf = useStore((s) => s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.tf || '15m');
   const placed = useMemo(() => arrange(desk.addons), [desk.addons]);
   // a workspace made before widgets could be dragged gets its spots saved the first time it is opened
   useEffect(() => { if (desk.addons.some((a) => !Number.isFinite(a.x) || !Number.isFinite(a.y))) edit(desk.id, (d) => { d.addons = arrange(d.addons); }); }, [desk.id]);
@@ -226,7 +232,7 @@ export function DeskView({ desk, charts }: { desk: Desk; charts: React.ReactNode
                   {!desk.locked && !big && <button className="danger" aria-label="Close this widget" title="Close this widget" onClick={() => edit(desk.id, (d) => { d.addons = settle(arrange(d.addons).filter((x) => x.id !== a.id)); })}>✕</button>}
                 </span>
               </div>
-              {!a.min && <div className="addon-body">{widgetBody({ a, face, symbol, save }) ?? body(a.type, charts)}</div>}
+              {!a.min && <div className="addon-body">{widgetBody({ a, face, symbol, save }) ?? (face === 'small' && !narrow ? compactBody(a.type, chartSymbol, chartTf) : undefined) ?? body(a.type, charts)}</div>}
               {canArrange && !a.min && !big && <div className="addon-size" title="Drag to resize" aria-hidden="true" onPointerDown={(e) => grab(e, a, 'size')} />}
             </div>
           );

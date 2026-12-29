@@ -1,5 +1,6 @@
 // The app's brain on the server side: which feed is running, candles (live and "as of" a replay
 // moment), saved state, and the scorecard. No network listening here - see index.ts.
+import { volView, type Costs, type SwapInfo, type VolView } from '../shared/positioning';
 import { KEYS_FILE } from './setup';
 import { cleanListName, cleanLists } from '../shared/watchlists';
 import { SharePrices } from './shares';
@@ -459,6 +460,19 @@ export class App extends EventEmitter {
     const wk = w[w.length - 1];
     if (wk && t.time >= wk.time && t.time < wk.time + 7 * 86400) { wk.high = Math.max(wk.high, t.high); wk.low = Math.min(wk.low, t.low); wk.close = t.close; }
     else if (wk && t.time >= wk.time + 7 * 86400) w.push({ ...t });
+  }
+  /** What a trade costs right now: the spread, and the broker's overnight charge where it publishes one. */
+  async costs(symbol: string): Promise<Costs> {
+    const q = await this.feed.quote(symbol), spread = q.ask - q.bid, mid = (q.ask + q.bid) / 2;
+    let swap: SwapInfo | null = null, note: string | undefined;
+    if (this.feed.swap) { try { swap = await this.feed.swap(symbol); } catch (e) { note = `The overnight charge could not be read: ${(e as Error).message}`; } }
+    else note = 'This connection does not publish its overnight charge.';
+    return { symbol, bid: q.bid, ask: q.ask, spread, spreadPct: mid > 0 ? +((100 * spread) / mid).toFixed(4) : 0, swap, note: note ?? (swap ? undefined : 'The broker sent no overnight charge for this market.') };
+  }
+  /** How jumpy a market is now against its own last 300 days. */
+  async volatility(symbol: string): Promise<VolView | null> {
+    const d = (await this.candles(symbol, 'D', Math.ceil(Date.now() / 1000) + 86400, 330)).slice(0, -1), a = atrCalc(d, 14);
+    return volView(d.map((c, i) => (Number.isFinite(a[i]) && c.close > 0 ? (100 * a[i]) / c.close : NaN)).slice(-300));
   }
   async levels(symbol: string): Promise<KeyLevels> {
     const now = Date.now() / 1000;

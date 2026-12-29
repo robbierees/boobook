@@ -6,6 +6,7 @@
 //   that is rejected too it shows LOGIN EXPIRED and stops.
 // - Heartbeat every 8 seconds (the rule is at least every 10).
 // - At most 2 history requests and 10 other requests per second (stricter than cTrader's own 5 / 50).
+import { swapFromCtrader, type SwapInfo } from '../../shared/positioning';
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
 import { OWN_LABEL, isOwn, type OrderPlan, type VolumeRules } from '../../shared/orders';
@@ -360,6 +361,16 @@ export class CTraderFeed extends EventEmitter implements Feed {
       await new Promise((r) => setTimeout(r, 100));
     }
     throw new Error('No live price for this market right now (it may be closed).');
+  }
+
+  private swapCache = new Map<number, { at: number; v: SwapInfo | null }>();
+  /** The overnight charge from the symbol details (message 2116, already on the allowed list). Kept for an hour. */
+  async swap(symbol: string): Promise<SwapInfo | null> {
+    const s = this.symbolsByName.get(symbol); if (!s) throw new Error(`Unknown symbol ${symbol}`);
+    const hit = this.swapCache.get(s.id); if (hit && Date.now() - hit.at < 3600000) return hit.v;
+    const r = await this.request(2116, { ctidTraderAccountId: this.accountId, symbolId: [s.id] });
+    const v = swapFromCtrader(r.symbol?.[0]); this.swapCache.set(s.id, { at: Date.now(), v });
+    return v;
   }
 
   async volumeRules(symbol: string): Promise<VolumeRules> {

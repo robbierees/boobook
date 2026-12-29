@@ -160,6 +160,8 @@ export class MockFeed extends EventEmitter implements Feed {
   trading = false;
   private mine: BotTrades['positions'] = [];
   private mineSeq = 100;
+  /** Pretend overnight charges, steady for each market. */
+  async swap(symbol: string) { const s = this.sym(symbol), k = (s.seed % 7) + 1; return { long: -(k * 0.9), short: k * 0.35 - 1, unit: 'pips' as const, tripleDay: 'Wednesday', everyHours: 24, weekends: false }; }
   async quote(symbol: string) { const d = await this.depth(symbol); return { bid: d.bid!, ask: d.ask! }; }
   async volumeRules(symbol: string): Promise<VolumeRules> { return { min: 0.1, max: 500, step: 0.1, digits: this.sym(symbol).digits }; }
   async placeOrder(plan: OrderPlan) {

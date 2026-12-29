@@ -9,6 +9,7 @@ import { growthStats, rCurve, worthNoting } from '../shared/growth';
 import { digestText, type DigestInput } from '../shared/digest';
 import type { HoldingRow, HoldingTotals } from '../shared/holdings';
 import { ShareDetailSource } from './sharedetails';
+import { Outside } from './outside';
 import { runCheckup } from './checkup';
 import { BACKUP_PARTS, readBackup, settingsForBackup, settingsFromBackup, type Backup } from '../shared/backup';
 import { HOLDINGS_MAX, cleanHolding, holdingRows, type Holding } from '../shared/holdings';
@@ -81,6 +82,7 @@ async function dividendView() {
 }
 const bigScan = new BigScan();
 const shareDetails = new ShareDetailSource();
+const outside = new Outside();
 agent.extras = { bigResult: (l, tf) => bigScan.result(l, tf), holdings: () => holdingsView(), details: (t) => shareDetails.details(t), note: (sym) => load<Record<string, string>>('marketNotes', {})[sym] };
 /** One list on one timeframe, for a scheduled scan. A whole-market list is read again first if it is more than 20 hours old. */
 const scans = new Scans(async (u, tf) => {
@@ -209,6 +211,9 @@ const server = http.createServer(async (req, res) => {
       const before = watch.queued(), ok = await watch.push('Boobook test', 'Phone notifications are working.'), queued = watch.queued() > before;
       json(res, 200, { ok: ok && !queued, queued, error: queued ? `${watch.lastPushError} The test is waiting and will be tried again by itself.` : ok ? '' : watch.lastPushError || 'Notifications are switched off, or too many were sent this hour.' }); return;
     }
+    if (p === '/api/costs') { try { json(res, 200, await app.costs(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/positioning') { try { json(res, 200, await outside.positioning(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/volatility') { try { const [own, fear] = await Promise.all([app.volatility(String(q.get('symbol'))), outside.fearIndex()]); json(res, 200, { symbol: String(q.get('symbol')), own, fear }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/depth') { try { json(res, 200, await app.depth(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/levels') { try { json(res, 200, await app.levels(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/mood') { try { json(res, 200, await app.mood(String(q.get('universe') || 'favourites'), Number(q.get('limit')) || 60)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
