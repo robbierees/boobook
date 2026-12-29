@@ -1,6 +1,8 @@
 // The app's brain on the server side: which feed is running, candles (live and "as of" a replay
 // moment), saved state, and the scorecard. No network listening here - see index.ts.
 import { KEYS_FILE } from './setup';
+import { SharePrices } from './shares';
+import { MY_SHARES, isShareList, shareTickers } from '../shared/sharelists';
 import type { Depth } from '../shared/types';
 import { correlation, lastMoveAtr, recentEvents, timeStats, trendOf, type ScanEvent, type TimeStats, type Trend } from '../shared/engine/scan';
 import { mergeCandles, withLiveBar } from '../shared/timeframes';
@@ -42,6 +44,10 @@ function merge<T>(base: T, over: any): T {
   for (const k of Object.keys(over)) out[k] = k in (base as any) ? merge((base as any)[k], over[k]) : over[k];
   return out;
 }
+
+const SHARES_DOWN = 'The share-price service did not answer for any ticker in this list. It is a free public service and is sometimes busy: try again in a few minutes. (The try-it site cannot fetch share prices at all; your own copy can.)';
+/** Drops the last candle while its day or week is still running. */
+const finishedShares = (c: Candle[], tf: 'D' | 'W'): Candle[] => (c.length && c[c.length - 1].time + (tf === 'W' ? 7 : 1) * 86400 > Date.now() / 1000 ? c.slice(0, -1) : c);
 
 export class App extends EventEmitter {
   settings: Settings = merge(DEFAULT_SETTINGS, load<Partial<Settings>>('settings', {}));
@@ -289,6 +295,8 @@ export class App extends EventEmitter {
   private insightCache = new Map<string, { at: number; data: unknown }>();
   private insightBusy = new Map<string, Promise<unknown>>();
   /** Runs `build` once at a time per key and keeps the answer for `keepSecs`. */
+  /** Share and fund prices that are not on the trading account (screener and mood lists only). Tests swap this for a stand-in. */
+  shares = new SharePrices();
   private kept<T>(key: string, keepSecs: number, build: () => Promise<T>): Promise<T> {
     const k = `${this.settings.feedMode}|${key}`, hit = this.insightCache.get(k);
     if (hit && Date.now() / 1000 - hit.at < keepSecs) return Promise.resolve(hit.data as T);
@@ -336,9 +344,10 @@ export class App extends EventEmitter {
    *  At most `limit` markets a scan, because a broker only hands out a couple of candle requests a second. Kept for 2 minutes. */
   screen(universe: string, tf: Tf, limit = 60, fresh = false): Promise<ScreenResult> {
     if (!TFS.includes(tf)) return Promise.reject(new Error('Unknown timeframe'));
-    const uni = universe === 'all' || (SECTIONS as readonly string[]).includes(universe) ? universe : 'favourites';
+    const uni = universe === 'all' || (SECTIONS as readonly string[]).includes(universe) || isShareList(universe) ? universe : 'favourites';
+    if (isShareList(uni) && tf !== 'D' && tf !== 'W') return Promise.reject(new Error('Share lists only have daily and weekly candles. Pick D or W.'));
     const max = Math.max(5, Math.min(150, Math.round(limit) || 60));
-    const key = `${this.settings.feedMode}|${uni}|${tf}|${max}|${uni === 'favourites' ? this.settings.watchlist.join(',') : ''}`;
+    const key = `${this.settings.feedMode}|${uni}|${tf}|${max}|${uni === 'favourites' ? this.settings.watchlist.join(',') : uni === MY_SHARES ? this.settings.shareTickers : ''}`;
     const hit = this.screenCache.get(key);
     if (!fresh && hit && Date.now() / 1000 - hit.at < 120) return Promise.resolve(hit);
     let busy = this.screenBusy.get(key);
@@ -350,6 +359,7 @@ export class App extends EventEmitter {
   }
   /** The markets in a list: 'favourites', 'all', or one of the broker's sections. Favourites come first. */
   private async marketList(universe: string): Promise<{ name: string; section: string }[]> {
+    if (isShareList(universe)) return shareTickers(universe, this.settings.shareTickers).map(([t, n]) => ({ name: t, section: n || 'Shares' }));
     const all = await this.feed.symbols(), fav = new Set(this.settings.watchlist);
     const withSection = all.map((s) => ({ name: s.name, section: sectionOf(s.name, s.description) as string }));
     return universe === 'favourites' ? this.settings.watchlist.map((n) => withSection.find((s) => s.name === n)).filter((s): s is { name: string; section: string } => !!s)
@@ -358,15 +368,17 @@ export class App extends EventEmitter {
 
   /** Market mood and rotation for a list of markets, from their finished daily candles. Kept 30 minutes. */
   mood(universe = 'favourites', limit = 60): Promise<MoodData> {
-    if (universe !== 'favourites' && universe !== 'all' && !(SECTIONS as readonly string[]).includes(universe)) return Promise.reject(new Error(`Unknown list "${universe}"`));
-    const max = Math.max(5, Math.min(150, Math.floor(limit) || 60));
-    return this.kept(`mood|${universe}|${max}`, 1800, async () => {
+    if (universe !== 'favourites' && universe !== 'all' && !(SECTIONS as readonly string[]).includes(universe) && !isShareList(universe)) return Promise.reject(new Error(`Unknown list "${universe}"`));
+    const max = Math.max(5, Math.min(150, Math.floor(limit) || 60)), shares = isShareList(universe);
+    return this.kept(`mood|${universe}|${max}|${universe === MY_SHARES ? this.settings.shareTickers : ''}`, 1800, async () => {
       const pool = await this.marketList(universe), list = pool.slice(0, max), sets: { symbol: string; candles: Candle[] }[] = [], problems: string[] = [];
-      await this.each(list, async (s) => { try { const c = await this.closedCandles(s.name, 'D', 270); if (c.length >= 60) sets.push({ symbol: s.name, candles: c }); else problems.push(`${s.name} (not enough candles)`); } catch (e) { problems.push(`${s.name} (${(e as Error).message.slice(0, 50)})`); } });
+      await this.each(list, async (s) => { try { const c = shares ? finishedShares(await this.shares.candles(s.name, 'D'), 'D').slice(-270) : await this.closedCandles(s.name, 'D', 270); if (c.length >= 60) sets.push({ symbol: s.name, candles: c }); else problems.push(`${s.name} (not enough candles)`); } catch (e) { problems.push(`${s.name} (${(e as Error).message.slice(0, 50)})`); } });
       const order = new Map(list.map((s, i) => [s.name, i]));
       sets.sort((a, b) => order.get(a.symbol)! - order.get(b.symbol)!);
       const now = breadth(sets.map((s) => s.candles));
       const data: MoodData = { at: Math.floor(Date.now() / 1000), universe, scanned: list.length, available: pool.length, now, weekAgo: breadth(sets.map((s) => s.candles), 5), rotation: rotation(sets), problems: problems.slice(0, 8) };
+      if (shares) { data.shares = true; data.names = Object.fromEntries(list.map((s) => [s.name, s.section])); if (!pool.length) data.note = 'Your share list is empty. Add tickers in Settings, for example BHP.AX, CBA.AX, AAPL.'; else if (!sets.length) throw new Error(SHARES_DOWN); }
+      if (data.note) return data;
       if (!now) data.note = 'A mood reading needs at least 5 markets with 60 days of history. Pick a bigger list.';
       else if (now.markets < 20) data.note = `Only ${now.markets} markets are in this reading, so one or two of them can swing it. A bigger list gives a steadier picture.`;
       return data;
@@ -375,19 +387,20 @@ export class App extends EventEmitter {
 
   private async buildScreen(universe: string, tf: Tf, max: number): Promise<ScreenResult> {
     const pool = await this.marketList(universe);
-    const list = pool.slice(0, max), rows: ScreenRow[] = [], problems: string[] = [], now = Date.now() / 1000;
+    const list = pool.slice(0, max), rows: ScreenRow[] = [], problems: string[] = [], now = Date.now() / 1000, shares = isShareList(universe);
     let next = 0;
     const worker = async () => {
       while (next < list.length) {
         const s = list[next++];
-        try { const row = screenOne(s.name, s.section, await this.candles(s.name, tf, Math.floor(now) + 1, SCREEN_CANDLES), tf, now); if (row) rows.push(row); else problems.push(`${s.name} (not enough candles)`); }
+        try { const row = screenOne(s.name, s.section, shares ? (await this.shares.candles(s.name, tf as 'D' | 'W')).slice(-SCREEN_CANDLES) : await this.candles(s.name, tf, Math.floor(now) + 1, SCREEN_CANDLES), tf, now); if (row) rows.push(row); else problems.push(`${s.name} (not enough candles)`); }
         catch (e) { problems.push(`${s.name} (${(e as Error).message.slice(0, 60)})`); }
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]); // the feed's own limiter sets the real pace
     const order = new Map(list.map((s, i) => [s.name, i]));
     rows.sort((a, b) => order.get(a.symbol)! - order.get(b.symbol)!);
-    return { at: Math.floor(Date.now() / 1000), tf, universe, scanned: list.length, available: pool.length, rows, problems: problems.slice(0, 12), note: pool.length > list.length ? `Checked the first ${list.length} of ${pool.length} markets in this list.` : undefined };
+    if (shares && list.length && !rows.length) throw new Error(SHARES_DOWN);
+    return { at: Math.floor(Date.now() / 1000), tf, universe, scanned: list.length, available: pool.length, rows, problems: problems.slice(0, 12), note: shares && !pool.length ? 'Your share list is empty. Add tickers in Settings, for example BHP.AX, CBA.AX, AAPL.' : pool.length > list.length ? `Checked the first ${list.length} of ${pool.length} markets in this list.` : undefined, ...(shares ? { shares: true, names: Object.fromEntries(list.map((s) => [s.name, s.section])) } : {}) };
   }
 
   private scanBusy: Promise<ScanData> | null = null;

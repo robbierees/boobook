@@ -1,0 +1,69 @@
+// Daily prices for shares and funds that are not on the trading account, for the screener and the mood/rotation read-out.
+// Source: Yahoo Finance's public chart address. It needs no key or account, but it is not an official, documented service:
+// Yahoo can change or limit it without notice, so every failure is reported per ticker and nothing else depends on it.
+// Answer shape checked against the live service on 29/12/2026:
+//   { chart: { result: [ { meta, timestamp: number[], indicators: { quote: [ { open, high, low, close, volume } ], adjclose: [ { adjclose } ] } } ], error } }
+// Read-only: this file can only GET the one address built by shareUrl.
+import type { Candle } from '../shared/types';
+import { cleanTicker } from '../shared/sharelists';
+
+export function shareUrl(ticker: string): string {
+  const t = cleanTicker(ticker);
+  if (!t) throw new Error(`"${String(ticker).slice(0, 20)}" is not a share ticker`);
+  return `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(t)}?range=5y&interval=1d`;
+}
+/** Daily candles, oldest first, adjusted for splits and dividends. Days with a missing figure (today, before the close) are left out. */
+export function parseShares(body: unknown): Candle[] {
+  const r = (body as any)?.chart?.result?.[0], q = r?.indicators?.quote?.[0], adj = r?.indicators?.adjclose?.[0]?.adjclose;
+  if (!r || !Array.isArray(r.timestamp) || !q) throw new Error(String((body as any)?.chart?.error?.description || 'no prices in the answer').slice(0, 80));
+  const out: Candle[] = [], num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
+  for (let i = 0; i < r.timestamp.length; i++) {
+    const o = q.open?.[i], h = q.high?.[i], l = q.low?.[i], c = q.close?.[i];
+    if (!num(o) || !num(h) || !num(l) || !num(c) || !num(r.timestamp[i])) continue;
+    const k = num(adj?.[i]) ? adj[i] / c : 1;
+    out.push({ time: r.timestamp[i], open: o * k, high: h * k, low: l * k, close: c * k, volume: typeof q.volume?.[i] === 'number' ? q.volume[i] : 0 });
+  }
+  return out;
+}
+/** Daily candles -> weekly ones (Monday to Friday, UTC weeks), stamped Monday 00:00 UTC. */
+export function weekly(daily: Candle[]): Candle[] {
+  const out: Candle[] = [], WEEK = 7 * 86400, start = (t: number) => Math.floor((t - 4 * 86400) / WEEK) * WEEK + 4 * 86400; // 1 Jan 1970 was a Thursday
+  for (const d of daily) {
+    const w = start(d.time), last = out[out.length - 1];
+    if (last && last.time === w) { last.high = Math.max(last.high, d.high); last.low = Math.min(last.low, d.low); last.close = d.close; last.volume += d.volume; }
+    else out.push({ ...d, time: w });
+  }
+  return out;
+}
+
+const KEEP_MS = 30 * 60 * 1000;
+export class SharePrices {
+  private cache = new Map<string, { at: number; candles: Candle[] }>();
+  private busy = new Map<string, Promise<Candle[]>>();
+  private last = 0;
+  constructor(private fetchImpl: typeof fetch = fetch, private now: () => number = () => Date.now(), private gapMs = 250) {}
+  /** At most four requests a second, whoever is asking. */
+  private async turn() { const wait = Math.max(0, this.last + this.gapMs - this.now()); this.last = this.now() + wait; if (wait) await new Promise((r) => setTimeout(r, wait)); }
+  /** Daily candles for one ticker, kept for half an hour. */
+  daily(ticker: string): Promise<Candle[]> {
+    const url = shareUrl(ticker), key = cleanTicker(ticker)!, hit = this.cache.get(key);
+    if (hit && this.now() - hit.at < KEEP_MS) return Promise.resolve(hit.candles);
+    let job = this.busy.get(key);
+    if (!job) {
+      job = (async () => {
+        await this.turn();
+        const r = await this.fetchImpl(url, { headers: { 'user-agent': 'Mozilla/5.0 (Boobook charts)' }, signal: AbortSignal.timeout(20000) });
+        if (r.status === 404) throw new Error('no such ticker');
+        if (r.status === 429) throw new Error('the price service is busy, try again in a few minutes');
+        if (!r.ok) throw new Error(`the price service answered ${r.status}`);
+        const candles = parseShares(await r.json());
+        if (this.cache.size > 400) this.cache.clear();
+        this.cache.set(key, { at: this.now(), candles });
+        return candles;
+      })().finally(() => this.busy.delete(key));
+      this.busy.set(key, job);
+    }
+    return job;
+  }
+  async candles(ticker: string, tf: 'D' | 'W'): Promise<Candle[]> { const d = await this.daily(ticker); return tf === 'W' ? weekly(d) : d; }
+}

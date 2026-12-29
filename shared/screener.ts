@@ -46,7 +46,7 @@ export interface ScreenRow {
   atrPct: number | null;
   hits: string[];
 }
-export interface ScreenResult { at: number; tf: Tf; universe: string; scanned: number; available: number; rows: ScreenRow[]; problems: string[]; note?: string }
+export interface ScreenResult { at: number; tf: Tf; universe: string; scanned: number; available: number; rows: ScreenRow[]; problems: string[]; note?: string; /** true when the list is shares from the share-price source, not the broker: no chart to open */ shares?: boolean; names?: Record<string, string> }
 
 /** How many candles a scan asks for: enough for the 200 average and the trend score to be ready. */
 export const SCREEN_CANDLES = 330;

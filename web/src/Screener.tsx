@@ -6,6 +6,7 @@ import { formatTime } from '../../shared/sessions';
 import type { Tf } from '../../shared/types';
 import { get } from './api';
 import { marketMenu, setSymbol, setTf, useStore } from './store';
+import { isShareList, shareMenu } from '../../shared/sharelists';
 
 const TFS: Tf[] = ['15m', '1h', '4h', 'D', 'W'];
 const PRESETS: [string, string[], string, Tf?][] = [
@@ -58,9 +59,10 @@ export function ScreenerPanel() {
             <option value="favourites">My favourites</option>
             {SECTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
             <option value="all">Every market</option>
+            <optgroup label="Shares and funds (not your broker)">{shareMenu().map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
           </select></label>
           <label>Timeframe <span className="seg">{TFS.map((t) => <button key={t} className={o.tf === t ? 'on' : ''} onClick={() => setO({ ...o, tf: t })}>{t}</button>)}</span></label>
-          {o.universe !== 'favourites' && <label title="A broker only hands out a couple of candle requests a second, so a bigger scan takes longer.">Check up to <select value={o.limit} onChange={(e) => setO({ ...o, limit: Number(e.target.value) })}>{[30, 60, 100, 150].map((n) => <option key={n} value={n}>{n} markets</option>)}</select></label>}
+          {o.universe !== 'favourites' && !isShareList(o.universe) && <label title="A broker only hands out a couple of candle requests a second, so a bigger scan takes longer.">Check up to <select value={o.limit} onChange={(e) => setO({ ...o, limit: Number(e.target.value) })}>{[30, 60, 100, 150].map((n) => <option key={n} value={n}>{n} markets</option>)}</select></label>}
           <button onClick={() => run(true)} disabled={busy}>{busy ? 'Scanning…' : 'Scan again'}</button>
         </div>
         <div className="scr-row"><b>Ready-made:</b>{PRESETS.map(([name, rules, about, tf]) => <button key={name} title={about} className={rules.length === o.rules.length && rules.every((r) => o.rules.includes(r)) && (!tf || tf === o.tf) ? 'on' : ''} onClick={() => setO({ ...o, rules, match: 'all', tf: tf || o.tf })}>{name}</button>)}</div>
@@ -82,8 +84,8 @@ export function ScreenerPanel() {
             <table className="bt-t scr-t">
               <thead><tr>{th('symbol', 'Market')}{th('close', 'Last close')}{th('changePct', 'Change', 'The last finished candle against the one before it')}{th('rsi', 'RSI')}{th('score', 'Trend', 'Trend score, 0 to 100. 80 or more is a strong up-trend, 20 or less a strong down-trend.')}{th('hits', 'Rules matched')}</tr></thead>
               <tbody>{rows.slice(0, 200).map((r) => (
-                <tr key={r.symbol} title="Click to open this market on the chart at this timeframe" style={{ cursor: 'pointer' }} onClick={() => { setSymbol(r.symbol); setTf(d.tf); }} onContextMenu={(e) => marketMenu(e, r.symbol)}>
-                  <td><b>{r.symbol}</b></td><td>{r.close.toFixed(digits(r.symbol))}</td>
+                <tr key={r.symbol} title={d.shares ? 'From the share-price source, not your broker, so there is no chart to open' : 'Click to open this market on the chart at this timeframe'} style={d.shares ? undefined : { cursor: 'pointer' }} onClick={d.shares ? undefined : () => { setSymbol(r.symbol); setTf(d.tf); }} onContextMenu={d.shares ? undefined : (e) => marketMenu(e, r.symbol)}>
+                  <td><b>{r.symbol}</b>{d.shares && d.names?.[r.symbol] ? ` ${d.names[r.symbol]}` : ''}</td><td>{d.shares ? r.close.toFixed(2) : r.close.toFixed(digits(r.symbol))}</td>
                   <td className={r.changePct > 0 ? 'pos' : r.changePct < 0 ? 'neg' : ''}>{r.changePct > 0 ? '+' : ''}{r.changePct.toFixed(2)}%</td>
                   <td>{r.rsi ?? 'n/a'}</td><td>{r.score ?? 'n/a'}</td>
                   <td className="scr-hits">{r.hits.map((h) => <span key={h} className={o.rules.includes(h) ? 'on' : ''}>{SHORT[h] || h}</span>)}</td>

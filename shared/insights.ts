@@ -63,7 +63,7 @@ export interface MoodSignal { name: string; score: number; about: string }
 export interface Breadth { markets: number; above50: number; above200: number; highs: number; lows: number; rising: number; score: number; label: string; signals: MoodSignal[] }
 export type Rotation = 'leading' | 'weakening' | 'lagging' | 'improving';
 export interface RotationRow { symbol: string; rotation: Rotation; strength: number; momentum: number; month: number; week: number; above50: boolean; above200: boolean | null }
-export interface MoodData { at: number; universe: string; scanned: number; available: number; now: Breadth | null; weekAgo: Breadth | null; rotation: RotationRow[]; problems: string[]; note?: string }
+export interface MoodData { at: number; universe: string; scanned: number; available: number; now: Breadth | null; weekAgo: Breadth | null; rotation: RotationRow[]; problems: string[]; note?: string; /** true when the list is shares from the share-price source, not the broker */ shares?: boolean; names?: Record<string, string> }
 
 export const MOOD_MIN = 60; // finished daily candles a market needs before it is counted
 export const moodLabel = (s: number) => (s < 25 ? 'Extreme fear' : s < 45 ? 'Fear' : s <= 55 ? 'Neutral' : s <= 75 ? 'Greed' : 'Extreme greed');

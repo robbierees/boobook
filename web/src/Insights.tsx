@@ -2,6 +2,7 @@
 import { useEffect, useState, type ComponentType } from 'react';
 import type { Breadth, EconData, MoodData, Rotation, SeasonData, StrengthData } from '../../shared/insights';
 import { econPeriod } from '../../shared/insights';
+import { shareMenu } from '../../shared/sharelists';
 import { SECTIONS } from '../../shared/markets';
 import { Md } from './Md';
 import { SpeakButton } from './voice';
@@ -113,6 +114,7 @@ export function MoodPanel() {
       <div className="scr-row"><b>Market mood</b>
         <select value={uni} onChange={(e) => pick(e.target.value)} title="Which markets to measure. Bigger lists take longer the first time: about 2 markets a second on cTrader.">
           <option value="favourites">My favourites</option><option value="all">Every market (first 60)</option>{SECTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+          <optgroup label="Shares and funds (not your broker)">{shareMenu().map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
         </select>
         <button onClick={reload}>Refresh</button>{d?.at ? <span className="mono">{formatTime(d.at, tz)}</span> : null}</div>
       {!d && <div className="note">Reading daily candles for up to 60 markets… up to half a minute the first time.</div>}
@@ -122,17 +124,17 @@ export function MoodPanel() {
         <div className="gauges"><Gauge b={d.now} title={`Now · ${d.now.markets} markets`} />{d.weekAgo && <Gauge b={d.weekAgo} title="A week ago" />}</div>
         <table className="bt-t"><thead><tr><th>Signal</th><th>Score (0 to 100)</th></tr></thead>
           <tbody>{d.now.signals.map((s) => <tr key={s.name} title={s.about}><td>{s.name}</td><td className="mono">{s.score}</td></tr>)}</tbody></table>
-        <div className="note">{d.now.above50}% of these markets are above their 50-day average and {d.now.above200}% above their 200-day. {d.now.highs}% closed at a one-year high, {d.now.lows}% at a one-year low. This is Boobook's own gauge from your broker's daily prices. It is not any published index.</div>
+        <div className="note">{d.now.above50}% of these markets are above their 50-day average and {d.now.above200}% above their 200-day. {d.now.highs}% closed at a one-year high, {d.now.lows}% at a one-year low. This is Boobook's own gauge from {d.shares ? 'daily share prices' : "your broker's daily prices"}. It is not any published index.</div>
       </>)}
       {d?.rotation && d.rotation.length > 0 && (<>
         <div className="scr-row"><b>Rotation: who is leading this list</b></div>
         <table className="bt-t scr-t"><thead><tr><th>Market</th><th>Rotation</th><th title="Its change over 20 days minus the list's middle change">Against the list, month</th><th>Week</th><th>Month</th><th>50-day</th><th>200-day</th></tr></thead>
           <tbody>{d.rotation.map((r) => (
-            <tr key={r.symbol} style={{ cursor: 'pointer' }} title={`${ROT_ABOUT[r.rotation]}. Click to open the daily chart.`} onClick={() => { setSymbol(r.symbol); setTf('D'); }} onContextMenu={(e) => marketMenu(e, r.symbol)}>
-              <td><b>{r.symbol}</b></td><td><span className={`rot rot-${r.rotation}`}>{r.rotation}</span></td>
+            <tr key={r.symbol} style={d.shares ? undefined : { cursor: 'pointer' }} title={d.shares ? ROT_ABOUT[r.rotation] : `${ROT_ABOUT[r.rotation]}. Click to open the daily chart.`} onClick={d.shares ? undefined : () => { setSymbol(r.symbol); setTf('D'); }} onContextMenu={d.shares ? undefined : (e) => marketMenu(e, r.symbol)}>
+              <td><b>{r.symbol}</b>{d.shares && d.names?.[r.symbol] ? ` ${d.names[r.symbol]}` : ''}</td><td><span className={`rot rot-${r.rotation}`}>{r.rotation}</span></td>
               <td className={r.strength > 0 ? 'pos' : 'neg'}>{signed(r.strength)}%</td><td className={r.week > 0 ? 'pos' : 'neg'}>{signed(r.week)}%</td><td className={r.month > 0 ? 'pos' : 'neg'}>{signed(r.month)}%</td>
               <td>{r.above50 ? 'above' : 'below'}</td><td>{r.above200 === null ? 'n/a' : r.above200 ? 'above' : 'below'}</td></tr>))}</tbody></table>
-        <div className="note">Leading: strong and still gaining. Weakening: strong but fading. Lagging: weak and falling behind. Improving: weak but turning up. Strength is measured against the middle market of this list, so pick a list of things worth comparing (indices, or sector funds if your broker has them).</div>
+        <div className="note">Leading: strong and still gaining. Weakening: strong but fading. Lagging: weak and falling behind. Improving: weak but turning up. Strength is measured against the middle market of this list, so pick a list of things worth comparing: indices, or the US sector funds list for true sector rotation.{d.shares ? ' This list comes from a free public share-price source, not your broker: daily prices, adjusted for splits and dividends, and there is no chart to open.' : ''}</div>
       </>)}
       {d?.problems && d.problems.length > 0 && <div className="note">Could not read: {d.problems.join(', ')}</div>}
     </div>
