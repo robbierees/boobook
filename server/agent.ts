@@ -21,6 +21,7 @@ import { KEYS_FILE, ownsKeys, otherAiKey } from './setup';
 import { runOtherAi } from './agent-other';
 import { cleanRules, screenFilter } from '../shared/screener';
 import type { Alert, Brief, WatchSetup } from '../shared/types';
+import type { JournalEntry as MyEntry, JournalStats } from '../shared/myjournal';
 
 interface Run {
   id: string; token: string; child: ChildProcess | null; abort?: AbortController; allowMore: boolean; mode: 'live' | 'replay'; cursor?: number; watch?: boolean; brief?: 'day' | 'week';
@@ -48,6 +49,7 @@ const TOOL_DEFS = [
   { name: 'get_currency_strength', description: 'Which major currencies (USD, EUR, GBP, JPY, AUD, NZD, CAD, CHF) are strongest and weakest: each one\'s average move against the others over the last 1, 5 and 20 finished candles, from every major pair the broker lists. Not available in replay.', inputSchema: { type: 'object', properties: { tf: { type: 'string', enum: ['1h', '4h', 'D', 'W'], description: 'Default D' } } } },
   { name: 'get_seasons', description: 'How one market has done in each calendar month over the broker\'s daily history: average change, how often the month finished higher, and whether it leaned the same way in both halves of the history. Background only. Not available in replay.', inputSchema: { type: 'object', properties: { symbol: { type: 'string', description: 'Default: the market on the chart' } } } },
   { name: 'get_market_mood', description: "Market mood (breadth) and rotation for a list of markets: the share above their 50-day and 200-day averages, new highs against new lows, a 0 to 100 fear/greed style score with last week's for comparison, and which markets are leading, weakening, lagging or improving against the list. universe is 'favourites' (default), 'all', or a section name. Not available in replay.", inputSchema: { type: 'object', properties: { universe: { type: 'string' } } } },
+  { name: 'get_my_journal', description: "The user's own trade journal: their latest entries (market, side, result, set-up tag, note) and their win rate and average result overall, by set-up and by market. Use it when asked how they are trading, what works for them, or to review a trade. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_scan', description: "Every market in the user's favourites at a glance: trend on W, D, 4h, 1h and 15m, how many timeframes agree, what just happened (breaks, sweeps, new gaps and order blocks, trend line touches) and how the markets' daily moves correlate. Use it when asked what looks interesting, which market to look at, or how markets relate. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_time_stats', description: 'When the symbol being looked at tends to move: average candle size for each hour of the day, how often the day high or low is made in each hour, what the first hour of the cash session tends to lead to, and average range by weekday. Not available in replay.', inputSchema: { type: 'object', properties: {} } },
   { name: 'get_outlook', description: 'What price did next after the past moments on this chart that looked most like now (plain statistics on closed candles): how often it closed higher after 5, 10 and 20 candles, the typical move and range, the sample size, and the same figures for ANY past moment as a baseline. A description of the past, not a forecast.', inputSchema: { type: 'object', properties: { timeframe: { type: 'string', enum: TFS } }, required: ['timeframe'] } },
@@ -120,6 +122,8 @@ You are writing a BRIEFING for the user to read on their phone or over coffee. N
 export class Agent {
   private briefs: Brief[] = load<Brief[]>('briefs', []);
   listBriefs() { return this.briefs; }
+  /** Set by the server: the user's own trade journal. */
+  myJournal: (() => { entries: MyEntry[]; stats: JournalStats }) | null = null;
   /** Why the last briefing did not get written, if it did not. */
   briefProblem = '';
   /** A run has ended with this final text: chat runs go into the chat's memory, briefings into the briefings list. */
@@ -389,6 +393,12 @@ export class Agent {
         const d = await app.depth(run.symbol); await new Promise((r) => setTimeout(r, 1500)); const b = await app.depth(run.symbol);
         const sb = b.bids.reduce((a, x) => a + x.size, 0), sa = b.asks.reduce((a, x) => a + x.size, 0);
         return { bid: b.bid ?? d.bid, ask: b.ask, spread: b.bid !== undefined && b.ask !== undefined ? r1(b.ask - b.bid) : null, buy_quotes: b.bids.slice(0, 10), sell_quotes: b.asks.slice(0, 10), total_buy_size: r1(sb), total_sell_size: r1(sa), heavier_side: sb + sa === 0 ? 'no depth offered for this market' : sb > sa * 1.25 ? 'buyers' : sa > sb * 1.25 ? 'sellers' : 'balanced', note: b.note || "This is the broker's own book, not the whole market." };
+      }
+      case 'get_my_journal': {
+        if (replay) return { note: 'The journal is hidden during replay.' };
+        const j = this.myJournal?.();
+        if (!j || !j.entries.length) return { entries: 0, note: 'The user has not written any journal entries yet (Tools, My trade journal).' };
+        return { entries: j.stats.entries, finished_trades: j.stats.overall, by_setup: j.stats.bySetup.slice(0, 12), by_market: j.stats.bySymbol.slice(0, 12), latest: j.entries.slice(0, 15).map((e) => ({ time: e.time, symbol: e.symbol, timeframe: e.tf, side: e.side, result: e.result, result_in_risk_multiples: e.r, setup: e.setup, note: e.note.slice(0, 400) })), note: 'Written by the user about their own trades. Fewer than 30 finished trades in a group is too few to draw conclusions from.' };
       }
       case 'get_trading_plan': {
         if (!app.plan.on) return { in_use: false, note: 'The user has not switched a trading plan on (Tools, Trading plan).' };

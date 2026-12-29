@@ -3,6 +3,7 @@ import { useEffect, useState, type ComponentType } from 'react';
 import type { Breadth, EconData, MoodData, Rotation, SeasonData, StrengthData } from '../../shared/insights';
 import { SECTIONS } from '../../shared/markets';
 import { Md } from './Md';
+import { SpeakButton } from './voice';
 import { formatTime } from '../../shared/sessions';
 import type { Brief, Tf } from '../../shared/types';
 import { get, send } from './api';
@@ -199,7 +200,7 @@ export function BriefsPanel() {
       {!d?.busy && d?.problem && <div className="err">The last briefing was not written: {d.problem}</div>}
       {d?.on && <div className="note">{d.on.day ? `A morning brief is written by itself each weekday at ${d.on.time}.` : 'The automatic morning brief is off.'} {d.on.week ? `A week in review is written each Saturday at ${d.on.time}.` : 'The automatic week in review is off.'} Switch them in Settings, under AI agent. Each one uses one AI run, and goes to your phone if phone notifications are on.</div>}
       {d?.briefs && d.briefs.length > 1 && <div className="scr-row">{d.briefs.slice(0, 12).map((b) => <button key={b.id} className={shown?.id === b.id ? 'on' : ''} onClick={() => setOpen(b.id)}>{b.kind === 'week' ? 'Week · ' : ''}{formatTime(b.time, tz)}</button>)}</div>}
-      {shown ? <div className="card"><b>{shown.kind === 'week' ? 'Week in review' : 'Morning brief'} · {formatTime(shown.time, tz)}</b><Md text={shown.text} /><div className="note">Written by the AI from the chart tools. Information only, not advice.</div></div>
+      {shown ? <div className="card"><b>{shown.kind === 'week' ? 'Week in review' : 'Morning brief'} · {formatTime(shown.time, tz)}</b><Md text={shown.text} /><div className="scr-row"><SpeakButton text={shown.text} /></div><div className="note">Written by the AI from the chart tools. Information only, not advice.</div></div>
         : d?.briefs ? <div className="note">No briefings yet. Press a button above to have the AI write one.</div> : null}
     </div>
   );

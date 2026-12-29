@@ -41,6 +41,8 @@ Work from the Boobook folder (`boobook-main` or `Boobook`).
 6. Verify: `http://127.0.0.1:4780/api/setup` should return JSON containing `"own":true`.
 7. Ask the person whether Boobook should start by itself when they sign in. If yes: `npm run autostart` (undo with `npm run autostart-off`). Tell them they can also press the browser's **Install** button to get Boobook as its own app, or double-click **Start Boobook** in the folder.
 
+To update an existing copy, follow `UPDATE-WITH-YOUR-AI.txt`: back up `data`, merge the new version with the person's own changes, rebuild, run the tests, start. Never overwrite `data`.
+
 `Install Boobook.cmd` does steps 2 to 7 by itself if the person would rather double-click. If it does not start, read `data\app.log` and `data\start.out` and explain the cause. To stop it: `npm stop`.
 
 ## Install on a Mac (or a Linux desktop)

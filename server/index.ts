@@ -14,6 +14,7 @@ import { localDate } from '../shared/sessions';
 import { App, isTf } from './app';
 import { Agent } from './agent';
 import { economy } from './economy';
+import { MyJournal } from './myjournal';
 import { ROOT, log } from './store';
 import { Auth, authConfig, FAILED_PAGE, LOGIN_PAGE, SENT_PAGE, finishPage } from './auth';
 
@@ -38,6 +39,8 @@ app.on('bar', (symbol: string, tf: Tf, bar: Candle) => {
 });
 const watch = new Watch(app, () => clients.size > 0);
 agent.journal = () => watch.journal();
+const myJournal = new MyJournal();
+agent.myJournal = () => myJournal.list();
 app.on('state', (key: string) => { if (key === 'settings') watch.ensureTopic(); });
 app.on('status', (status) => broadcast({ t: 'status', status }));
 app.on('state', (key: string, value: unknown, from?: unknown) => broadcast({ t: 'state', key, value: key === 'settings' ? publicSettings() : value }, from));
@@ -147,6 +150,10 @@ const server = http.createServer(async (req, res) => {
       catch (e) { json(res, 200, { error: (e as Error).message }); }
       return;
     }
+    if (p === '/api/myjournal' && req.method === 'GET') { json(res, 200, myJournal.list()); return; }
+    if (p === '/api/myjournal' && req.method === 'POST') { try { const b = (await readBody(req)) as any; json(res, 200, { ok: true, entry: myJournal.put(b?.entry, b?.image), ...myJournal.list() }); } catch (e) { json(res, 200, { ok: false, error: (e as Error).message }); } return; }
+    if (p === '/api/myjournal/delete' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, { ok: myJournal.remove(String(b?.id || '')), ...myJournal.list() }); return; }
+    if (p === '/api/myjournal/shot') { const img = myJournal.shot(String(q.get('id') || '')); if (!img) { json(res, 404, { error: 'no picture' }); return; } res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=60', 'x-content-type-options': 'nosniff' }); res.end(img); return; }
     if (p === '/api/journal') { json(res, 200, watch.journal()); return; }
     if (p === '/api/push/test' && req.method === 'POST') {
       watch.ensureTopic();

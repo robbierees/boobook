@@ -1,0 +1,53 @@
+Copy everything below the line and paste it to your AI assistant (ChatGPT, Gemini, Claude, Copilot or any other)
+when you want the newest version of Boobook. There is no update button on purpose: your AI does it, checks it,
+and keeps your own changes.
+
+If your assistant can open files on your computer, point it at this Boobook folder.
+If it can only chat, it will walk you through it one step at a time.
+
+------------------------------------------------------------
+
+Please update my copy of Boobook (a charting app) to the newest version. I am not a programmer.
+
+The newest version is at https://github.com/robbierees/boobook . My copy is in the folder I am pointing you at.
+Read AGENTS.md in my folder first and follow its rules.
+
+Do it in this order, and tell me in plain words what you are doing:
+
+1. BACK UP FIRST. Copy my whole "data" folder to a new folder beside it named "data-backup-" plus today's date.
+   My keys, settings, drawings, journal and layouts all live in "data". Never delete, overwrite or share anything
+   in it, and never print what is inside the keys file.
+
+2. STOP BOOBOOK. In my folder run:  npm stop   (on a server: sudo systemctl stop boobook, if that is how it runs).
+
+3. SEE WHAT I HAVE CHANGED. If my folder is a git copy, run "git status" and "git diff --stat". If it is not
+   (I downloaded a zip), download the newest version into a NEW folder beside mine and compare the two, leaving
+   out "data" and "node_modules". Tell me which files I, or an AI working for me, have changed.
+
+4. BRING IN THE NEW VERSION WITHOUT LOSING MY CHANGES.
+   - Git copy with no changes of mine:  git pull
+   - Git copy with my changes: commit them first, then  git pull . If files clash, keep my change AND the new
+     code where both make sense. If you cannot tell which should win, stop and ask me, showing both versions.
+   - Zip copy: copy my "data" folder into the new folder. Then carry my changed files across one at a time,
+     merging them into the new versions instead of replacing the new files with my old ones.
+   Add-ons I made (my own files in shared/indicators/plugins) are separate files: just carry them across.
+
+5. REBUILD.   npm install --no-fund --no-audit     then     npm run build
+
+6. CHECK IT BEFORE I USE IT.   npx tsc --noEmit     then     npx vitest run
+   Every test should pass. If one fails, find out whether the new version or my change caused it, and tell me.
+   Do not delete or weaken a test to make it pass.
+
+7. START IT.   npm start   and confirm http://127.0.0.1:4780/healthz answers. Then open the app and check that
+   my drawings, favourites, workspaces and settings are still there and that prices are moving.
+
+8. TELL ME what is new in this version (read the README and the list of changes), which of my changes you
+   kept, and anything that needs a decision from me.
+
+If anything goes wrong: stop Boobook, put the old folder back (or "git reset --hard" to the commit from before
+the pull, after showing me what that would discard), copy "data-backup-..." back over "data", and start it again.
+
+Important:
+- Never ask me to paste passwords, keys, tokens or my sign-in link into this chat.
+- Do not place trades, and do not switch trading on.
+- Do not send my files or my data anywhere.

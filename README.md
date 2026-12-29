@@ -61,7 +61,9 @@ Everything below (broker, AI, things to know) is the same on Windows and Mac. On
 
 ### Getting a newer version later
 
-Download the ZIP again (or get the new zip you were sent), then copy your old **data** folder into the new folder before running **Install Boobook.cmd** again. Your keys, drawings and settings live in `data`, so nothing is lost. If you know git, `git clone` and `git pull` work too: run `npm install` and `npm run build` after each pull.
+**The easy way: ask your AI.** Open **UPDATE-WITH-YOUR-AI.txt** in this folder, copy the text under the line and paste it to your AI assistant. It backs up your data, brings in the new version, keeps any changes you have made, runs the tests and starts Boobook again. There is no update button on purpose: an AI can merge your own changes, a button cannot.
+
+By hand: download the ZIP again (or get the new zip you were sent), then copy your old **data** folder into the new folder before running **Install Boobook.cmd** again. Your keys, drawings and settings live in `data`, so nothing is lost. If you know git, `git clone` and `git pull` work too: run `npm install` and `npm run build` after each pull.
 
 ## 2. Connect your broker (real prices)
 
@@ -160,6 +162,12 @@ The screener also has two **Trend scan** buttons: a weekly close at a new 20-wee
 Briefings are off until you switch them on: **Settings, AI agent, Morning brief** (each weekday at the time you set) and **Week in review** (each Saturday). They go to your phone if phone notifications are on. You can also press a button on the Briefings screen to have one written now.
 
 All of these describe what has happened. None of them is a forecast or advice.
+
+## 3e. Your trade journal and voice
+
+**Tools, My trade journal.** After a trade, or when you see an idea you did not take, open it and fill in the short form: side, result, your own name for the set-up, and a note. A picture of the chart you were looking at, with your drawings on it, is attached by itself. The journal then shows your win rate and average result overall, by set-up and by market, so you can see which of your set-ups work. Results are in **R**: a multiple of what you risked (2 means you made twice your risk, -1 means you lost it). Your AI can read the journal when you ask it how you are trading.
+
+**Voice.** A microphone button sits beside the AI chat box and the journal note: tap it and speak instead of typing. Briefings have a **Read aloud** button. Both use what your browser has built in (Chrome, Edge, and Safari on a phone), so there is nothing to install. The button does not appear in a browser that cannot do it.
 
 ## 4. Make it yours
 

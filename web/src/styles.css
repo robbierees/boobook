@@ -761,3 +761,18 @@ body { overscroll-behavior: none; }
 .econ-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
 .econ { border: 1px solid #ffffff44; border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 2px; color: #ffffff; }
 @media (max-width: 700px) { .econ-grid { grid-template-columns: 1fr; } }
+
+/* ---- My trade journal and voice ---- */
+.jr-form { display: grid; grid-template-columns: 1fr 320px; gap: 12px; align-items: start; margin-top: 6px; }
+.jr-preview { width: 100%; border: 1px solid #ffffff44; border-radius: 8px; }
+.jr-note { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0; }
+.jr-note textarea { flex: 1; min-height: 70px; color: #ffffff; }
+.jr-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.jr-entry { display: grid; grid-template-columns: 220px 1fr; gap: 12px; align-items: start; }
+.jr-entry img { width: 100%; border: 1px solid #ffffff44; border-radius: 6px; cursor: zoom-in; }
+.jr-nopic { border: 1px dashed #ffffff66; border-radius: 6px; padding: 24px 8px; text-align: center; color: #ffffff; }
+.jr-text { white-space: pre-wrap; color: #ffffff; margin-top: 4px; }
+.jr-big { position: fixed; inset: 0; z-index: 400; background: #000000ee; display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
+.jr-big img { max-width: 96vw; max-height: 94vh; }
+button.mic { min-width: 44px; } button.mic.on { background: #b3261e; border-color: #ffffff; color: #ffffff; }
+@media (max-width: 760px) { .jr-form, .jr-entry { grid-template-columns: 1fr; } }

@@ -12,6 +12,7 @@ import { OWN_LABEL, isOwn } from '../../shared/orders';
 import { PLUGINS } from './plugins';
 import { currenciesFor } from '../../shared/markets';
 import { POINTS_NEEDED, hitTest, paintDrawing, type View } from './draw';
+import { registerChart } from './shots';
 import { addDrawing, getState, set, setWorkspace, snapshotDrawings, updateDrawing, useStore, askText, askConfirm, keepAiDrawing, lineValueAt, openMenu, removeDrawing, runAgent, setAlerts, setSettings, toast, type MenuItem } from './store';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -147,6 +148,7 @@ export function ChartPane({ index }: { index: number }) {
     });
     const series = chart.addSeries(CandlestickSeries, { upColor: settings.colors.up, downColor: settings.colors.down, borderVisible: false, wickUpColor: settings.colors.up, wickDownColor: settings.colors.down });
     chartRef.current = chart; seriesRef.current = series;
+    const unregisterShot = registerChart(index, chart, () => canvasRef.current);
 
     // inside a workspace on a touch screen the chart is one box in a long page: an up or down swipe must scroll the page, not get stuck on the chart
     if (el.closest('.addon') && matchMedia('(pointer: coarse)').matches) chart.applyOptions({ handleScroll: { vertTouchDrag: false } });
@@ -356,7 +358,7 @@ export function ChartPane({ index }: { index: number }) {
       cancelAnimationFrame(raf);
       el.removeEventListener('pointerdown', down, true); el.removeEventListener('pointermove', move, true); el.removeEventListener('pointerup', up, true); el.removeEventListener('pointercancel', up, true);
       el.removeEventListener('touchstart', touch, true); el.removeEventListener('touchmove', touch, true);
-      chart.remove(); chartRef.current = null; seriesRef.current = null; indSeries.current.clear(); subSig.current = '';
+      unregisterShot(); chart.remove(); chartRef.current = null; seriesRef.current = null; indSeries.current.clear(); subSig.current = '';
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

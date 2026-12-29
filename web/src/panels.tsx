@@ -1,4 +1,5 @@
 import { Connections } from './Connections';
+import { MicButton } from './voice';
 import { THEMES } from './theme';
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { KNOWLEDGE } from '../../shared/knowledge';
@@ -51,6 +52,7 @@ export function AgentPanel() {
       </div>
       <div className="agent-input">
         <textarea value={text} placeholder="Ask about the chart…" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } }} />
+        <MicButton onText={(t) => setText((x) => (x ? `${x} ${t}` : t))} title="Speak your question" />
         <button disabled={agent.busy || !text.trim()} onClick={ask}>Send</button>
       </div>
     </div>
