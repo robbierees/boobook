@@ -9,6 +9,9 @@ import { analyse, DEFAULT_ENGINE } from '../../engine';
 // so the charts match each other.
 /** Timeframes whose best lines are carried down onto every lower-timeframe chart, so the same line is seen everywhere. */
 export const CARRY: Tf[] = ['W', 'D', '4h', '1h'];
+/** With "weekly and daily only" on, these are the only timeframes that make lines. */
+export const MAJOR: Tf[] = ['W', 'D'];
+const makers = (p: Record<string, unknown>): Tf[] => (p.majorOnly === false ? CARRY : MAJOR);
 
 function found(c: Candle[], tf: Tf, minScore: number, max: number) {
   if (c.length < 40) return [];
@@ -36,6 +39,7 @@ const plugin: IndicatorPlugin = {
   name: 'Trend lines (automatic)',
   params: [
     { key: 'max', label: 'Lines found on each timeframe', type: 'number', default: 1, min: 1, max: 8 },
+    { key: 'majorOnly', label: 'Weekly and daily lines only (the lower charts show those same lines and make none of their own)', type: 'boolean', default: true },
     { key: 'carry', label: 'Show every higher-timeframe line on the lower charts too, so all charts match', type: 'boolean', default: true },
     { key: 'minScore', label: 'Lowest quality score to show (0-100)', type: 'number', default: 40, min: 0, max: 100 },
     { key: 'labels', label: 'Show labels', type: 'boolean', default: false },
@@ -43,17 +47,18 @@ const plugin: IndicatorPlugin = {
     { key: 'downColor', label: 'Falling line colour', type: 'color', default: '#ff5252' },
   ],
   // the chart's own timeframe is asked for too, so this chart and the lower ones work from the very same candles
-  needs: (p, tf) => (p.carry === false ? [] : CARRY.filter((t) => TF_SECONDS[t] >= TF_SECONDS[tf])),
+  needs: (p, tf) => (p.carry === false ? [] : makers(p).filter((t) => TF_SECONDS[t] >= TF_SECONDS[tf])),
   compute: ({ candles, tf, params, other }) => {
     // One rule for every chart: each timeframe gives its best `n` lines, and every one of them is drawn on that
     // timeframe's chart AND on every lower chart. So a line you see on the weekly is on the daily, 4h, 1h and 15m too.
     const minScore = Number(params.minScore) || 0, n = Math.max(1, Math.min(8, Number(params.max) || 1));
     const col = (rising: boolean) => String(rising ? params.upColor : params.downColor);
     const segments: SegmentOut[] = [];
-    const higher = params.carry === false ? [] : CARRY.filter((t) => TF_SECONDS[t] >= TF_SECONDS[tf]);
+    const higher = params.carry === false ? [] : makers(params).filter((t) => TF_SECONDS[t] >= TF_SECONDS[tf]);
+    const own = params.majorOnly === false || MAJOR.includes(tf); // does this chart make lines of its own?
     const c = candles.slice(0, -1); // leave out the candle that may still be forming
     // this chart's own lines, from the very same candles the lower charts use for it
-    for (const m of found(higher.includes(tf) ? other(tf).slice(0, -1) : c, tf, minScore, n)) {
+    for (const m of own ? found(higher.includes(tf) ? other(tf).slice(0, -1) : c, tf, minScore, n) : []) {
       const rising = m.anchors[1].price >= m.anchors[0].price;
       segments.push({ from: m.anchors[0], to: m.anchors[1], extend: true, color: col(rising), label: params.labels ? `${rising ? 'Rising' : 'Falling'} trend line · ${m.touches} touches` : '' });
     }

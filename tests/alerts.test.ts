@@ -65,7 +65,8 @@ describe('trend lines match across timeframes', () => {
   });
   it('returns nothing when the anchors are not in the candles, and asks only for higher timeframes', () => {
     expect(carryDown(days, { time: 5, price: 1 }, { time: 2 * day, price: 2 }, day)).toEqual([]);
-    expect(tl.needs!({ carry: true }, '15m')).toEqual(CARRY);
+    expect(tl.needs!({ carry: true }, '15m')).toEqual(['W', 'D']); // weekly and daily only, unless switched off
+    expect(tl.needs!({ carry: true, majorOnly: false }, '15m')).toEqual(CARRY);
     expect(tl.needs!({ carry: true }, 'D')).toEqual(['W', 'D']);
     expect(tl.needs!({ carry: true }, 'W')).toEqual(['W']);
     expect(tl.needs!({ carry: false }, '15m')).toEqual([]);
