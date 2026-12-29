@@ -444,10 +444,27 @@ export class App extends EventEmitter {
   /** Depth of market for one market (view only). */
   depth(symbol: string): Promise<Depth> { return this.feed.depth(symbol); }
   /** The levels traders watch: today, yesterday, this week, last week, and how much of an average day has been used. */
+  /**
+   * The broker's daily history can stop at yesterday for a market nobody is streaming, which would make "today" a day old.
+   * When the newest daily candle is not the current day's, today's is built here from the 1-hour candles since the day began
+   * (the day begins at the same clock time as the broker's own daily candles), and this week's candle takes it in.
+   */
+  addToday(d: Candle[], w: Candle[], h1: Candle[], now: number): void {
+    const last = d[d.length - 1], off = ((last.time % 86400) + 86400) % 86400, start = Math.floor((now - off) / 86400) * 86400 + off;
+    if (last.time >= start) return;
+    const part = h1.filter((c) => c.time >= start && c.time < start + 86400);
+    if (!part.length) return; // nothing has traded today: yesterday really is the latest
+    const t: Candle = { time: start, open: part[0].open, high: Math.max(...part.map((c) => c.high)), low: Math.min(...part.map((c) => c.low)), close: part[part.length - 1].close, volume: part.reduce((n, c) => n + (c.volume || 0), 0) };
+    d.push(t);
+    const wk = w[w.length - 1];
+    if (wk && t.time >= wk.time && t.time < wk.time + 7 * 86400) { wk.high = Math.max(wk.high, t.high); wk.low = Math.min(wk.low, t.low); wk.close = t.close; }
+    else if (wk && t.time >= wk.time + 7 * 86400) w.push({ ...t });
+  }
   async levels(symbol: string): Promise<KeyLevels> {
     const now = Date.now() / 1000;
     const d = await this.candles(symbol, 'D', Math.ceil(now) + 86400, 40), w = await this.candles(symbol, 'W', Math.ceil(now) + 7 * 86400, 4);
     if (d.length < 16) throw new Error('Not enough history');
+    this.addToday(d, w, await this.candles(symbol, '1h', Math.ceil(now) + 3600, 30), now);
     const a = atrCalc(d.slice(0, -1), 14), A = a[a.length - 1], today = d[d.length - 1], prev = d[d.length - 2], price = today.close;
     const rows: KeyLevels['levels'] = [
       { name: "Today's high", price: today.high }, { name: "Today's open", price: today.open }, { name: "Today's low", price: today.low },

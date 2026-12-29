@@ -95,4 +95,47 @@ describe('the whole-account checklist scan', () => {
     expect(((await agent.callTool('rank_setups', {})) as any).covers).toBe('the favourites only');
     app.settings.grade.allMarkets = true; (agent as any).run = null;
   }, 120000);
+  it('hands a market to the AI the moment it reaches the grade that is sent, best first, once, and not when it has slipped back', async () => {
+    const sc = new GradeScan(app, 0, async () => {}, () => clock, 1), g = (grade: string, met: number) => ({ grade, met, of: 8 });
+    const row = (symbol: string, long: any, short: any, quiet = false) => ({ symbol, at: clock, quiet, long, short });
+    const put = (r: any) => { const before = sc.rows.get(r.symbol); sc.rows.set(r.symbol, r); sc.note(r.symbol, before, r, clock); };
+    expect(sc.takeReady()).toBe(null);
+    put(row('AAA', g('B', 5), g('C', 2)));                      // not high enough: nothing
+    expect(sc.waiting()).toBe(0);
+    put(row('AAA', g('A', 7), g('C', 2)));                      // just reached A
+    put(row('BBB', g('C', 1), g('A', 8)));                      // a better one, the other way
+    put(row('CCC', g('A', 8), g('C', 1), true));                // grade A but the market is shut: not raised
+    expect(sc.waiting()).toBe(2); expect(sc.status().waitingForAi).toBe(2);
+    expect(sc.takeReady()).toEqual({ symbol: 'BBB', direction: 'short', met: 8, of: 8 }); // best first
+    const restarted = new GradeScan(app, 0, async () => {}, () => clock, 1); restarted.rows.set('BBB', row('BBB', g('C', 1), g('A', 8))); restarted.note('BBB', undefined, restarted.rows.get('BBB'), clock);
+    expect(restarted.waiting()).toBe(0); // after a restart it remembers BBB was already handed over
+    put(row('AAA', g('B', 6), g('C', 2)));                      // AAA slipped back before the AI got to it
+    expect(sc.takeReady()).toBe(null);
+    put(row('BBB', g('C', 1), g('A', 8)));                      // still A on the next candle: not raised a second time
+    expect(sc.waiting()).toBe(0);
+    put(row('BBB', g('C', 1), g('B', 6))); put(row('BBB', g('C', 1), g('A', 7))); // fell away and came back inside four hours: still quiet
+    expect(sc.waiting()).toBe(0);
+    clock += 4 * 3600 + 1; put(row('BBB', g('C', 1), g('B', 6))); put(row('BBB', g('C', 1), g('A', 7))); // after four hours it may be raised again
+    expect(sc.takeReady()).toEqual({ symbol: 'BBB', direction: 'short', met: 7, of: 8 });
+    put(row('DDD', g('A', 7), g('C', 1))); clock += 46 * 60;    // nobody looked for 46 minutes: too old to act on
+    expect(sc.takeReady()).toBe(null);
+    app.settings.grade.sendFrom = 'B'; put(row('EEE', g('B', 6), g('C', 1))); // sending from B: a B counts
+    expect(sc.takeReady()).toEqual({ symbol: 'EEE', direction: 'long', met: 6, of: 8 }); app.settings.grade.sendFrom = 'A';
+  });
+  it('a straight-away look is told which market and direction, and is counted apart from the timed looks', async () => {
+    (agent as any).run = null; const before = [agent.watchRunsToday(), agent.instantRunsToday()];
+    let said = ''; const keep = (agent as any).emit; (agent as any).emit = (e: any) => { if (e.kind === 'start') said = e.user; };
+    const r = await agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: { symbol: app.settings.watchlist[1], instant: { direction: 'short', met: 8, of: 8 } } }).catch((e: Error) => ({ ok: false, error: e.message }));
+    (agent as any).emit = keep; void r;
+    try { (agent as any).run?.child?.kill(); (agent as any).run?.abort?.abort(); } catch { /* nothing was started */ }
+    (agent as any).run = null;
+    expect([agent.watchRunsToday(), agent.instantRunsToday()]).toEqual([before[0], before[1] + 1]);
+    expect(said).toContain(`${app.settings.watchlist[1]} SHORT at 8 of 8`); expect(said).toContain('THIS market only');
+    // and every look leaves a line the user can read, whether or not it reported anything
+    const run = { id: 'look-1', watch: true, label: 'Straight away: XYZ short reached 8 of 8', pending: [] };
+    (agent as any).ended(run, 'Not reported. **Price** is cutting through the trend line.');
+    expect(agent.looks[0]).toMatchObject({ id: 'look-1', what: 'Straight away: XYZ short reached 8 of 8', reported: [], said: 'Not reported. Price is cutting through the trend line.' });
+    (agent as any).ended({ id: 'look-2', watch: true, pending: [{ symbol: 'XYZ', direction: 'short', grade: 'A' }] }, '');
+    expect(agent.looks[0]).toMatchObject({ what: 'Timed look', reported: ['XYZ short grade A'], said: 'The AI stopped without saying anything.' });
+  });
 });

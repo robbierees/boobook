@@ -40,6 +40,8 @@ interface Run {
   symbol: string; alias: Map<string, string>; rev: Map<string, string>; analyses: Map<Tf, Analysis>; n: number; pending?: WatchSetup[];
   /** Charts the AI has looked at as a picture in this run, as symbol|timeframe. */
   seen?: Set<string>;
+  /** For a watcher look: what set it off, in a few words. */
+  label?: string;
 }
 
 const TOOL_DEFS = [
@@ -155,6 +157,11 @@ export class Agent {
   briefProblem = '';
   /** A run has ended with this final text: chat runs go into the chat's memory, briefings into the briefings list. */
   private ended(run: Run, finalText: string) {
+    if (run.watch) { // every look leaves a line the user can read: what it looked at and what it concluded, reported or not
+      const said = (finalText || 'The AI stopped without saying anything.').replace(/[#*_`]/g, '').replace(/\s+/g, ' ').trim();
+      this.looks = [{ id: run.id, time: Math.floor(Date.now() / 1000), what: run.label || 'Timed look', reported: (run.pending || []).map((s) => `${s.symbol} ${s.direction} grade ${s.grade}`), said: said.slice(0, 600) }, ...this.looks].slice(0, 30);
+      save('looks', this.looks);
+    }
     if (!finalText) { if (run.brief && !this.briefProblem) this.briefProblem = 'The AI stopped without writing anything.'; return; }
     if (run.brief) {
       this.briefs = [{ id: run.id, kind: run.brief, time: Math.floor(Date.now() / 1000), text: finalText }, ...this.briefs].slice(0, 40);
@@ -162,6 +169,8 @@ export class Agent {
       this.notify?.(run.brief === 'week' ? 'Week in review' : 'Morning brief', finalText.replace(/[#*_`]/g, '').replace(/\s+/g, ' ').slice(0, 280), `brief:${run.id}`);
     } else if (!run.watch) this.history.push({ role: 'assistant', text: finalText });
   }
+  /** The last watcher looks, newest first. */
+  looks: { id: string; time: number; what: string; reported: string[]; said: string }[] = load('looks', []);
   /** Set by the server: sends a phone notification if the owner switched those on. */
   notify: ((title: string, body: string, key: string) => void) | null = null;
   /** The whole-account checklist scan, when the server runs one. */
@@ -174,7 +183,12 @@ export class Agent {
   /** How many watch runs started today (in the owner's timezone). */
   watchRunsToday(): number {
     const tz = this.app.settings.timezone, day = (t: number) => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: tz }), today = day(Date.now() / 1000);
-    return readLines<{ time: number; watch?: boolean }>('ai-runs.jsonl').filter((r) => r.watch && day(r.time) === today).length;
+    return readLines<{ time: number; watch?: boolean; instant?: boolean }>('ai-runs.jsonl').filter((r) => r.watch && !r.instant && day(r.time) === today).length;
+  }
+  /** How many straight-away looks (woken by the background scan) started today. */
+  instantRunsToday(): number {
+    const tz = this.app.settings.timezone, day = (t: number) => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: tz }), today = day(Date.now() / 1000);
+    return readLines<{ time: number; instant?: boolean }>('ai-runs.jsonl').filter((r) => r.instant && day(r.time) === today).length;
   }
   private run: Run | null = null;
   /** Set by the server once the background journal exists. */
@@ -205,7 +219,7 @@ export class Agent {
     throw new Error('Claude Code is not installed on this computer');
   }
 
-  async start(opts: { prompt: string; analyse: boolean; allowMore: boolean; scheduled?: boolean; watch?: { symbol?: string; reason?: string }; brief?: 'day' | 'week' }): Promise<{ ok: boolean; error?: string }> {
+  async start(opts: { prompt: string; analyse: boolean; allowMore: boolean; scheduled?: boolean; watch?: { symbol?: string; reason?: string; instant?: { direction: 'long' | 'short'; met: number; of: number } }; brief?: 'day' | 'week' }): Promise<{ ok: boolean; error?: string }> {
     if (this.run) return { ok: false, error: 'The agent is already running' };
     const used = this.app.runsToday();
     if (used >= this.app.settings.ai.maxRunsPerDay) return { ok: false, error: `Daily limit reached (${used} runs today)` };
@@ -216,7 +230,8 @@ export class Agent {
       mode: replay ? 'replay' : 'live', cursor: replay?.cursor, watch: !!opts.watch, brief: opts.brief, symbol: opts.watch?.symbol || ws.panels[0].symbol, alias: new Map(), rev: new Map(), analyses: new Map(), n: 0,
     };
     this.run = run;
-    appendLine('ai-runs.jsonl', { id: run.id, time: Math.floor(Date.now() / 1000), mode: run.mode, analyse: opts.analyse, scheduled: !!opts.scheduled, watch: !!opts.watch || undefined, brief: opts.brief });
+    if (opts.watch) run.label = opts.watch.instant ? `Straight away: ${opts.watch.symbol} ${opts.watch.instant.direction} reached ${opts.watch.instant.met} of ${opts.watch.instant.of}` : opts.watch.symbol ? `AI alert on ${opts.watch.symbol}` : 'Timed look';
+    appendLine('ai-runs.jsonl', { id: run.id, time: Math.floor(Date.now() / 1000), mode: run.mode, analyse: opts.analyse, scheduled: !!opts.scheduled, watch: !!opts.watch || undefined, instant: !!opts.watch?.instant || undefined, brief: opts.brief });
 
     if (opts.watch && replay) { this.finish(run, ''); return { ok: false, error: 'The watcher does not run during replay' }; }
     if (opts.brief) this.briefProblem = '';
@@ -224,7 +239,8 @@ export class Agent {
     const quiet = !!opts.watch || !!opts.brief; // these runs stay out of the chat's memory
     const extra = opts.watch ? WATCH_PROMPT : opts.brief ? BRIEF_PROMPT : '';
     const userText = opts.brief === 'week' ? 'Write the week in review for my favourite markets.' : opts.brief ? 'Write this morning\'s brief for my favourite markets.' : opts.watch
-      ? (opts.watch.symbol ? `Watch run: your alert on ${opts.watch.symbol} just triggered (${opts.watch.reason || 'no note'}). Re-check that market first, then the rest if worthwhile.` : 'Watch run: look over my favourite markets for high-probability set-ups.')
+      ? opts.watch.instant ? `Watch run: the background checklist scan has just graded ${opts.watch.symbol} ${opts.watch.instant.direction.toUpperCase()} at ${opts.watch.instant.met} of ${opts.watch.instant.of} conditions (before reward against risk is counted). Look at THIS market only, do not go through the others. Check get_calendar for it, then see_chart on 4h and 1h for direction and on 15m; pick the entry, invalidation and target from measured 15-minute prices; see_chart on 15m again with them; grade_setup; and report_setup only if it grades high enough AND the picture looks clean. If it does not hold up, say why in one line and report nothing.`
+      : (opts.watch.symbol ? `Watch run: your alert on ${opts.watch.symbol} just triggered (${opts.watch.reason || 'no note'}). Re-check that market first, then the rest if worthwhile.` : 'Watch run: look over my favourite markets for high-probability set-ups.')
       : opts.analyse
       ? 'Analyse the chart the user has open, top down (W, D, 4h, 1h, 15m). Remove any of your earlier drawings that no longer apply, draw the clearest measured structures, then summarise.'
       : opts.prompt;

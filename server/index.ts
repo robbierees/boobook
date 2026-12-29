@@ -395,7 +395,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/plan/today' && req.method === 'GET') { const day = await app.planDay(); json(res, 200, { day, check: checkPlan(app.plan, Math.floor(Date.now() / 1000), day) }); return; }
     if (p === '/api/briefs' && req.method === 'GET') { json(res, 200, { briefs: agent.listBriefs(), problem: agent.briefProblem, busy: agent.busy(), on: { day: !!app.settings.ai.brief, week: !!app.settings.ai.weekReview, time: app.settings.ai.briefTime }, runsToday: app.runsToday(), maxPerDay: app.settings.ai.maxRunsPerDay }); return; }
     if (p === '/api/briefs' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, await agent.start({ prompt: '', analyse: false, allowMore: false, brief: b?.kind === 'week' ? 'week' : 'day' })); return; }
-    if (p === '/api/setups' && req.method === 'GET') { json(res, 200, { setups: agent.listSetups(), watch: { on: !!app.settings.ai.watch, runsToday: agent.watchRunsToday(), maxPerDay: app.settings.ai.watchMaxPerDay, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
+    if (p === '/api/setups' && req.method === 'GET') { json(res, 200, { setups: agent.listSetups(), looks: agent.looks.slice(0, 8), watch: { on: !!app.settings.ai.watch, runsToday: agent.watchRunsToday(), maxPerDay: app.settings.ai.watchMaxPerDay, instant: app.settings.ai.watchInstant !== false && app.settings.grade.allMarkets, instantToday: agent.instantRunsToday(), instantPerDay: app.settings.ai.watchInstantPerDay ?? 8, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
     if (p === '/api/gradescan' && req.method === 'GET') { json(res, 200, { status: gradeScan.status(), best: (await gradeScan.best(12)).map((x) => ({ symbol: x.symbol, at: x.at, direction: x.grade.direction, grade: x.grade.grade, met: x.grade.met, of: x.grade.of, missing: x.grade.missing, blockers: x.grade.blockers })) }); return; }
     if (p === '/api/chartpic' && req.method === 'GET') { // what the AI sees: one timeframe as a picture, or the picture kept with a reported set-up
       try {
@@ -477,12 +477,26 @@ app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k o
 const gradeScan = new GradeScan(app);
 agent.allMarkets = gradeScan; gradeScan.start();
 agent.notify = (title, body, key) => { void watch.push(title, body, key, true); };
-let lastWatch = Date.now(), watchHandled = Math.floor(Date.now() / 1000);
+let lastWatch = Date.now(), lastInstant = 0, watchHandled = Math.floor(Date.now() / 1000);
 setInterval(() => {
   const ai = app.settings.ai;
   if (!ai.watch || agent.busy() || app.workspace.replay?.active) return;
   const u = new Date(), dow = u.getUTCDay();
   if (dow === 6 || (dow === 0 && u.getUTCHours() < 21)) return; // markets are shut for the weekend
+  // straight away: the background scan has just graded a market high enough to be sent, so the AI looks at that one chart now
+  if (ai.watchInstant !== false && app.settings.grade.allMarkets && Date.now() - lastInstant >= 10 * 60000 && gradeScan.waiting() > 0) {
+    if (agent.instantRunsToday() < Math.max(0, ai.watchInstantPerDay ?? 8) && app.runsToday() < ai.maxRunsPerDay) {
+      const r = gradeScan.takeReady();
+      if (r) {
+        lastInstant = Date.now();
+        void gradeBlockers(app, r.symbol, Math.floor(Date.now() / 1000)).then((blocked) => {
+          if (blocked.length) { log(`instant look skipped, ${r.symbol} is blocked: ${blocked.join('; ')}`); return; }
+          return agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: { symbol: r.symbol, instant: { direction: r.direction, met: r.met, of: r.of } } }).then((x) => log(`instant look at ${r.symbol} ${r.direction} (${r.met} of ${r.of}): ${x.ok ? 'started' : x.error}`));
+        }).catch((e) => log(`instant look failed: ${(e as Error).message}`));
+        return;
+      }
+    }
+  }
   if (agent.watchRunsToday() >= Math.max(1, ai.watchMaxPerDay)) return;
   const hit = app.alerts.find((a) => a.owner === 'ai' && !a.active && (a.triggeredAt ?? 0) > watchHandled);
   const due = Date.now() - lastWatch >= Math.max(15, ai.watchEveryMinutes) * 60000;

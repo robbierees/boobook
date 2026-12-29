@@ -109,9 +109,36 @@ export class GradeScan {
     k.next = quiet ? now + 3600 : 0; k.bucket['15m'] = b15;
     const candles = { '15m': m15, '1h': k.h1 }, trends = { W: k.trends.W, D: k.trends.D, '4h': k.trends['4h'] };
     const ask = { noReward: true, candles, trends, refs: { W: k.refs.W || [], D: k.refs.D || [], '4h': k.refs['4h'] || [] }, blockers: [] as string[] };
-    this.rows.set(symbol, { symbol, at: Math.floor(now), quiet, long: await gradeMarket(this.app, symbol, { direction: 'long', ...ask }), short: await gradeMarket(this.app, symbol, { direction: 'short', ...ask }) });
+    const before = this.rows.get(symbol), row: ScanRow = { symbol, at: Math.floor(now), quiet, long: await gradeMarket(this.app, symbol, { direction: 'long', ...ask }), short: await gradeMarket(this.app, symbol, { direction: 'short', ...ask }) };
+    this.rows.set(symbol, row); this.note(symbol, before, row, now);
   }
 
+  /** Markets that have just reached the grade that is sent, waiting for the AI to look: symbol|direction to when and how many conditions. */
+  private ready = new Map<string, { symbol: string; direction: 'long' | 'short'; met: number; of: number; at: number }>();
+  /** When each symbol|direction was last handed over, so the same one is not raised again for four hours. */
+  private raised = new Map<string, number>(Object.entries(load<Record<string, number>>('gradescan-raised', {}))); // kept on disk, so an update or restart does not raise the same market again
+  private sendable(g: Grade) { return g.grade === 'A' || (g.grade === 'B' && this.app.settings.grade.sendFrom === 'B'); }
+  private note(symbol: string, before: ScanRow | undefined, row: ScanRow, now: number) {
+    for (const d of ['long', 'short'] as const) {
+      const key = `${symbol}|${d}`, g = row[d];
+      if (row.quiet || !this.sendable(g)) { this.ready.delete(key); continue; }
+      if (before && !before.quiet && this.sendable(before[d])) continue; // it already was: only the moment it gets there counts
+      if (now - (this.raised.get(key) ?? 0) < 4 * 3600) continue;
+      this.ready.set(key, { symbol, direction: d, met: g.met, of: g.of, at: Math.floor(now) });
+    }
+  }
+  /** The best market that has just reached the sent grade and is still there, or null. Taking it means it is not offered again for four hours. */
+  takeReady(now = this.clock()): { symbol: string; direction: 'long' | 'short'; met: number; of: number } | null {
+    for (const [key, r] of this.ready) { const row = this.rows.get(r.symbol); if (now - r.at > 45 * 60 || !row || row.quiet || !this.sendable(row[r.direction])) this.ready.delete(key); } // gone stale
+    const best = [...this.ready.entries()].sort((a, z) => z[1].met / z[1].of - a[1].met / a[1].of || a[1].at - z[1].at)[0];
+    if (!best) return null;
+    this.ready.delete(best[0]); this.raised.set(best[0], now);
+    for (const [k, t] of this.raised) if (now - t > 4 * 3600) this.raised.delete(k);
+    save('gradescan-raised', Object.fromEntries(this.raised));
+    const row = this.rows.get(best[1].symbol)![best[1].direction];
+    return { symbol: best[1].symbol, direction: best[1].direction, met: row.met, of: row.of };
+  }
+  waiting() { return this.ready.size; }
   has(symbol: string) { return this.rows.has(symbol); }
   /** Best first: the better direction of every market that is trading. Blockers (news, trading plan) are looked up for the ones returned. */
   async best(most = 10): Promise<{ symbol: string; at: number; grade: Grade }[]> {
@@ -122,6 +149,6 @@ export class GradeScan {
   }
   status() {
     const live = [...this.rows.values()].filter((r) => !r.quiet).length;
-    return { on: this.on, markets: this.total, ruledOut: [...this.kept.values()].filter((k) => k.out).length, graded: this.rows.size, trading: live, doneThisPass: this.done, lastPassAt: this.passAt, passes: this.passes, problem: this.problem };
+    return { on: this.on, markets: this.total, ruledOut: [...this.kept.values()].filter((k) => k.out).length, graded: this.rows.size, trading: live, waitingForAi: this.ready.size, doneThisPass: this.done, lastPassAt: this.passAt, passes: this.passes, problem: this.problem };
   }
 }

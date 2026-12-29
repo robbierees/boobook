@@ -13,7 +13,7 @@ function Ticks({ checks }: { checks: Check[] }) {
   return <div className="ticks">{checks.map((c) => (<div key={c.name} className="tick" title={c.detail}><span className={c.met ? 'yes' : 'no'}>{c.met ? '✓' : '✗'}</span><span><b>{c.name}</b><br />{c.detail}</span></div>))}</div>;
 }
 
-interface Data { setups: WatchSetup[]; watch: { on: boolean; runsToday: number; maxPerDay: number; everyMinutes: number; aiAlerts: number } }
+interface Data { looks?: { id: string; time: number; what: string; reported: string[]; said: string }[]; setups: WatchSetup[]; watch: { on: boolean; runsToday: number; maxPerDay: number; everyMinutes: number; aiAlerts: number; instant?: boolean; instantToday?: number; instantPerDay?: number } }
 
 /** The AI watcher: it looks over your favourites by itself, sets its own alerts and lists the set-ups it finds. It never trades. */
 export function WatcherPanel() {
@@ -62,7 +62,7 @@ export function WatcherPanel() {
     <div className="list watcher">
       <div className={`card watch-status${on ? ' on' : ''}`}>
         <div className="row"><span className={`dot ${on ? 'ok' : ''}`} /><b>{on ? 'Watcher is ON' : 'Watcher is off'}</b><span className="spacer" /><button className={on ? '' : 'primary'} onClick={toggle}>{on ? 'Switch off' : 'Switch on'}</button></div>
-        <div className="row wrap mono"><span>{d ? `${d.watch.runsToday}/${d.watch.maxPerDay} looks today` : '…'}</span><span>every {d?.watch.everyMinutes ?? '…'} min</span><span>{mine.length} AI alert{mine.length === 1 ? '' : 's'} waiting</span></div>
+        <div className="row wrap mono"><span>{d ? `${d.watch.runsToday}/${d.watch.maxPerDay} looks today` : '…'}</span><span>every {d?.watch.everyMinutes ?? '…'} min</span>{d?.watch.instant && <span title="The moment any market reaches the grade you are sent, the AI looks at that chart straight away">{d.watch.instantToday}/{d.watch.instantPerDay} straight-away looks</span>}<span>{mine.length} AI alert{mine.length === 1 ? '' : 's'} waiting</span></div>
         <div className="row"><button disabled={busy} onClick={runNow}>{busy ? 'The AI is busy…' : 'Look now'}</button></div>
         <div className="note">The AI checks your favourites top down, sets its own alerts at measured levels, and comes back when price gets there. How often and how many times a day are under Settings, AI agent. It can never place a trade.</div>
       </div>
@@ -113,6 +113,15 @@ export function WatcherPanel() {
           {s.pic && <img className="aipic" title="Press to open full size" onClick={(e) => { e.stopPropagation(); setBig(`/api/chartpic?setup=${s.id}`); }} src={`/api/chartpic?setup=${s.id}`} alt="The 15-minute chart as the AI saw it" />}
           <div className="mono">{formatTime(s.time, tz)}</div>
         </div>); })}
+      {(d?.looks?.length ?? 0) > 0 && <div className="card">
+        <div className="row"><b>Recent looks</b></div>
+        {d!.looks!.map((l) => (
+          <div key={l.id} style={{ marginTop: 8 }}>
+            <div className="row wrap mono"><span>{formatTime(l.time, tz)}</span><span>{l.what}</span><span className="spacer" /><b>{l.reported.length ? 'REPORTED' : 'Nothing reported'}</b></div>
+            <div>{l.said}</div>
+          </div>))}
+        <div className="note">Every look is listed, including the ones that found nothing, with the AI's reason.</div>
+      </div>}
       <div className="note">Set-ups are the AI's reading of the chart, for information only. They are not financial advice and nothing is traded from them.</div>
     </div>
   );
