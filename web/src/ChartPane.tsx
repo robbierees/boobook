@@ -24,6 +24,19 @@ export function visibleDrawings(all: Drawing[], symbol: string, tf: Tf, showAi: 
   return all.filter((d) => d.symbol === symbol && (!d.showOn?.length || d.showOn.includes(tf)) && (d.owner !== 'ai' || (showAi && !!d.replay === replay)));
 }
 
+// The higher-timeframe candles an indicator asks for are the same for every chart of one market, so the charts share
+// one load for a minute. Four charts then ask the broker once, not four times, and the lines appear sooner.
+const shared = new Map<string, { at: number; p: Promise<Candle[]> }>();
+function sharedCandles(symbol: string, tf: Tf, count: number, asof?: number): Promise<Candle[]> {
+  const key = `${symbol}|${tf}|${count}|${asof ?? ''}`, hit = shared.get(key);
+  if (hit && Date.now() - hit.at < 60000) return hit.p;
+  if (shared.size > 60) shared.clear();
+  const p = fetchCandles(symbol, tf, { count, asof });
+  shared.set(key, { at: Date.now(), p });
+  p.catch(() => { if (shared.get(key)?.p === p) shared.delete(key); });
+  return p;
+}
+
 export function ChartPane({ index }: { index: number }) {
   const panel = useStore((s) => s.workspace.panels[index]);
   const replay = useStore((s) => s.workspace.replay);
@@ -382,7 +395,15 @@ export function ChartPane({ index }: { index: number }) {
     const series = seriesRef.current, chart = chartRef.current; if (!series || !chart) return;
     const key = `${panel.symbol}|${panel.tf}|${replayActive}`;
     const fresh = viewKey.current !== key;
-    if (fresh) { viewKey.current = key; exhausted.current = false; otherRef.current.clear(); measuresRef.current = null; }
+    if (fresh) {
+      viewKey.current = key; exhausted.current = false; otherRef.current.clear(); measuresRef.current = null;
+      // a new market or timeframe: take the old one's indicator lines, boxes and levels off at once, so they are never
+      // left sitting on the new chart at the wrong prices while the new ones are worked out
+      levelsRef.current = []; boxesRef.current = []; segmentsRef.current = []; marksRef.current = [];
+      for (const sr of indSeries.current.values()) sr.setData([]);
+      series.setData([]); // and the old market's candles, so the new name never sits above the old market's prices
+      dirty.current++;
+    }
     let cancelled = false;
     fetchCandles(panel.symbol, panel.tf, { count: 600, asof: replayActive ? cursor : undefined, live: true })
       .then((data) => {
@@ -437,9 +458,10 @@ export function ChartPane({ index }: { index: number }) {
         const hit = otherRef.current.get(t);
         if (hit && hit.symbol === panel.symbol && Date.now() - hit.at < 60000 && (hit.count || 0) >= count) continue;
         let data: Candle[] = [];
-        try { data = await fetchCandles(panel.symbol, t, { count, asof: replayActive ? cursor : undefined }); } catch { /* drawn without this timeframe */ }
+        try { data = await sharedCandles(panel.symbol, t, count, replayActive ? cursor : undefined); } catch { /* drawn without this timeframe */ }
         // the market or timeframe changed while this was loading: these candles belong to the old chart, so they must not be kept
-        if (cancelled || viewKey.current !== key) return;
+        // (a run that was only overtaken by a newer one on the SAME chart still keeps what it loaded, or a busy market would never finish)
+        if (viewKey.current !== key) return;
         otherRef.current.set(t, { at: Date.now(), count, data, symbol: panel.symbol });
       }
       if (cancelled || viewKey.current !== key || !chartRef.current) return;
