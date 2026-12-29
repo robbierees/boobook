@@ -228,6 +228,7 @@ describe('AI watcher tools', () => {
     Object.assign(app.settings.grade, keep);
     (agent as any).flushSetups((agent as any).run);
     expect(agent.listSetups().map((s: any) => [s.symbol, s.grade, s.quality, !!s.sent])).toEqual([[sym, 'A', 100, true], [other, 'A', 100, false]]);
+    expect(agent.listSetups().map((s: any) => s.tf)).toEqual(['15m', '15m']); // whatever the AI typed (one said 1h), the entry chart is the 15-minute one
     expect(sent).toHaveLength(1); expect(sent[0]).toContain(`${sym} LONG · grade A (1 of 1)`); expect(sent[0]).toContain('Every condition met');
     (agent as any).flushSetups((agent as any).run); expect(sent).toHaveLength(1); // nothing is sent twice
 

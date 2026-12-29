@@ -56,6 +56,7 @@ describe('the whole-account checklist scan', () => {
   });
 
   it('remembers the weekly, daily and 4-hour results across a restart', async () => {
+    (scan as any).kept.clear(); await scan.pass(); // a clean trip at the real time (earlier tests wound the clock forward and back)
     const n = scan.status().markets, again = new GradeScan(app, 0, async () => {}, () => clock, 2);
     calls = []; await again.pass();
     expect(calls.filter((c) => /\|(W|D|4h)$/.test(c))).toHaveLength(0);
