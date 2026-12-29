@@ -18,8 +18,16 @@ const plugin: IndicatorPlugin = {
   compute: ({ candles, tf, params }) => {
     const c = candles.slice(0, -1);
     if (c.length < 30) return {};
-    const r = dealingRange(findSwings(c, tf, Math.max(2, Math.min(30, Math.round(Number(params.strength)) || 8))));
-    if (!r) return {};
+    const r0 = dealingRange(findSwings(c, tf, Math.max(2, Math.min(30, Math.round(Number(params.strength)) || 8))));
+    if (!r0) return {};
+    // Price may have gone on past the last confirmed swing. The range then stretches to the newest extreme, so the
+    // latest price is always inside its own range (premium and discount mean nothing for a price outside it).
+    let hi = { time: r0.high.time, price: r0.high.price, index: r0.high.index }, lo = { time: r0.low.time, price: r0.low.price, index: r0.low.index };
+    for (let k = r0.high.index + 1; k < c.length; k++) if (c[k].high > hi.price) hi = { time: c[k].time, price: c[k].high, index: k };
+    for (let k = r0.low.index + 1; k < c.length; k++) if (c[k].low < lo.price) lo = { time: c[k].time, price: c[k].low, index: k };
+    const up = lo.index < hi.index, size = hi.price - lo.price;
+    const e1 = up ? hi.price - 0.62 * size : lo.price + 0.62 * size, e2 = up ? hi.price - 0.79 * size : lo.price + 0.79 * size;
+    const r = { high: hi, low: lo, up, mid: (hi.price + lo.price) / 2, oteTop: Math.max(e1, e2), oteBottom: Math.min(e1, e2) };
     const from = Math.min(r.high.time, r.low.time);
     const boxes: BoxOut[] = [
       { top: r.high.price, bottom: r.mid, from, label: 'Premium', color: String(params.premium), faded: true },
