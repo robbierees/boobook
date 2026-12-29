@@ -184,12 +184,12 @@ function ScanHistory({ id }: { id: string }) {
   if (!rs.length) return <div className="note">No history yet. Each run from now on is written down (once a day), with the price of every match, so you can see here how they went afterwards.</div>;
   return (
     <div style={{ overflowX: 'auto' }}>
-      <table className="bt-t scr-t">
+      <table className="bt-t scr-t cards-phone">
         <thead><tr><th>Run</th><th>Matches</th><th title="Average change of that run's matches from the price at the run to the latest close">Average since</th><th>Higher now</th><th>Best</th><th>Worst</th><th /></tr></thead>
         <tbody>{rs.slice(0, 30).map((r) => (
-          <tr key={r.at}><td>{formatTime(r.at, tz)}</td><td>{r.matches}</td><td className={cls(r.avgPct)}>{pct(r.avgPct)}</td><td>{r.winnersPct === null ? '—' : `${r.winnersPct}%`}</td>
-            <td>{r.best ? `${r.best.symbol} ${pct(r.best.pct)}` : '—'}</td><td>{r.worst ? `${r.worst.symbol} ${pct(r.worst.pct)}` : '—'}</td>
-            <td><button onClick={() => setOpen(open === r.at ? 0 : r.at)}>{open === r.at ? 'Hide' : 'Each match'}</button></td></tr>
+          <tr key={r.at}><td data-label="Run">{formatTime(r.at, tz)}</td><td data-label="Matches">{r.matches}</td><td data-label="Average since" className={cls(r.avgPct)}>{pct(r.avgPct)}</td><td data-label="Higher now">{r.winnersPct === null ? '—' : `${r.winnersPct}%`}</td>
+            <td data-label="Best">{r.best ? `${r.best.symbol} ${pct(r.best.pct)}` : '—'}</td><td data-label="Worst">{r.worst ? `${r.worst.symbol} ${pct(r.worst.pct)}` : '—'}</td>
+            <td data-label=""><button onClick={() => setOpen(open === r.at ? 0 : r.at)}>{open === r.at ? 'Hide' : 'Each match'}</button></td></tr>
         ))}</tbody>
       </table>
       {rs.filter((r) => r.at === open).map((r) => (
@@ -216,7 +216,7 @@ function Schedules({ now }: { now: Saved }) {
   const n = d?.scans.length || 0;
   return (
     <div className="card">
-      <div className="row" style={{ cursor: 'pointer' }} onClick={() => setOpen(!open)}><b>{open ? '▾' : '▸'} Scheduled scans ({n})</b><span>Run a set-up by itself and get new matches on your phone</span></div>
+      <div className="row" style={{ cursor: 'pointer', flexWrap: 'wrap' }} onClick={() => setOpen(!open)}><b style={{ whiteSpace: 'nowrap' }}>{open ? '▾' : '▸'} Scheduled scans ({n})</b><span>Run a set-up by itself and get new matches on your phone</span></div>
       {open && (
         <>
           {d && !d.phone && <div className="note">Phone notifications are off, so a scheduled scan will run and show its matches here but cannot message you. Switch them on in Settings, Phone notifications.</div>}

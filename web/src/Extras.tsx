@@ -55,25 +55,25 @@ export function HoldingsModal({ onClose }: { onClose: () => void }) {
       )}
       {d && d.rows.length > 0 && (
         <div className="card" style={{ overflowX: 'auto' }}>
-          <table className="scr-t">
+          <table className="scr-t cards-phone">
             <thead><tr><th>Share</th><th>Held</th><th>Paid each</th><th>Last close</th><th>Day</th><th>Value</th><th>Gain or loss</th><th>Trend</th><th title="Your own exit rule for this holding. You get a phone message the first day it closes below the exit.">Exit rule</th><th /></tr></thead>
             <tbody>
               {d.rows.map((r) => (
                 <tr key={r.id} title={r.note || 'Click to open the daily chart'} style={{ cursor: 'pointer' }} onClick={() => { setSymbol(shareSymbol(r.ticker)); setTf('D'); onClose(); }}>
-                  <td><b>{r.ticker}</b> {r.name}{r.note ? <div>{r.note}</div> : null}</td>
-                  <td className="mono">{r.qty}</td><td className="mono">{money(r.cost)}</td>
-                  <td className="mono">{r.last === null ? '—' : money(r.last)}</td>
-                  <td className={`mono ${(r.dayPct ?? 0) >= 0 ? 'up' : 'down'}`}>{r.dayPct === null ? '—' : signed(r.dayPct, '%')}</td>
-                  <td className="mono">{r.value === null ? '—' : `${money(r.value)} ${r.currency}`}</td>
-                  <td className={`mono ${(r.gain ?? 0) >= 0 ? 'up' : 'down'}`}>{r.gain === null ? r.problem : `${signed(r.gain)} (${signed(r.gainPct ?? 0, '%')})`}</td>
-                  <td>{r.trend}{r.score !== null ? ` · ${r.score}` : ''}{r.hits.includes('above-200') ? ' · above its 200 average' : r.score !== null ? ' · below its 200 average' : ''}</td>
-                  <td onClick={(e) => e.stopPropagation()} style={{ cursor: 'default' }}>
+                  <td data-label="Share"><b>{r.ticker}</b> {r.name}{r.note ? <div>{r.note}</div> : null}</td>
+                  <td data-label="Held" className="mono">{r.qty}</td><td data-label="Paid each" className="mono">{money(r.cost)}</td>
+                  <td data-label="Last close" className="mono">{r.last === null ? '—' : money(r.last)}</td>
+                  <td data-label="Day" className={`mono ${(r.dayPct ?? 0) >= 0 ? 'up' : 'down'}`}>{r.dayPct === null ? '—' : signed(r.dayPct, '%')}</td>
+                  <td data-label="Value" className="mono">{r.value === null ? '—' : `${money(r.value)} ${r.currency}`}</td>
+                  <td data-label="Gain or loss" className={`mono ${(r.gain ?? 0) >= 0 ? 'up' : 'down'}`}>{r.gain === null ? r.problem : `${signed(r.gain)} (${signed(r.gainPct ?? 0, '%')})`}</td>
+                  <td data-label="Trend">{r.trend}{r.score !== null ? ` · ${r.score}` : ''}{r.hits.includes('above-200') ? ' · above its 200 average' : r.score !== null ? ' · below its 200 average' : ''}</td>
+                  <td data-label="Exit rule" onClick={(e) => e.stopPropagation()} style={{ cursor: 'default' }}>
                     <select aria-label={`Exit rule for ${r.ticker}`} value={r.rule || ''} onChange={(e) => setRule(r, e.target.value)}><option value="">No rule</option>{EXIT_RULES.map((x) => <option key={x.id} value={x.id} title={x.about}>{x.name}</option>)}</select>
                     {r.rule && <input key={`${r.rule}${r.ruleValue}`} aria-label="Rule setting" title={EXIT_RULES.find((x) => x.id === r.rule)?.unit} type="number" defaultValue={r.ruleValue} style={{ width: 62, marginLeft: 4 }} onBlur={(e) => { const v = Number(e.target.value); if (v && v !== r.ruleValue) void setRule(r, r.rule!, v); }} />}
                     {r.exit && <div style={{ minWidth: 220, whiteSpace: 'normal' }} className={r.exit.hit ? 'down' : ''}>{r.exit.hit ? '⚠ ' : ''}{r.exit.text}</div>}
                     {r.rule && !r.exit && r.last !== null && <div>Not enough history for this rule yet.</div>}
                   </td>
-                  <td><button onClick={async (e) => { e.stopPropagation(); take(await send<HoldingsData>('POST', '/api/holdings/delete', { id: r.id })); }}>Remove</button></td>
+                  <td data-label=""><button onClick={async (e) => { e.stopPropagation(); take(await send<HoldingsData>('POST', '/api/holdings/delete', { id: r.id })); }}>Remove</button></td>
                 </tr>
               ))}
             </tbody>
@@ -123,8 +123,8 @@ function HoldingsMore({ currencies, stamp }: { currencies: string[]; stamp: numb
   const rows = div?.rows || [], coming = rows.filter((r) => r.state !== 'none');
   return (<>
     <div className="card">
-      <div className="row"><b>Value over time</b>
-        <span className="scr-row" style={{ margin: 0 }}>
+      <div className="row" style={{ flexWrap: 'wrap' }}><b style={{ whiteSpace: 'nowrap' }}>Value over time</b>
+        <span className="scr-row" style={{ margin: 0, flexWrap: 'wrap' }}>
           {currencies.length > 1 && currencies.map((c) => <button key={c} className={c === cur ? 'on' : ''} onClick={() => setCur(c)}>{c}</button>)}
           <button className={view === 'growth' ? 'on' : ''} title="Growth of your shares against the share index, both starting at 100" onClick={() => setView('growth')}>Growth against the index</button>
           <button className={view === 'value' ? 'on' : ''} title="What the holdings were worth each day" onClick={() => setView('value')}>Total value</button>
@@ -144,12 +144,12 @@ function HoldingsMore({ currencies, stamp }: { currencies: string[]; stamp: numb
       {!div && <div className="note">Reading the dividend details…</div>}
       {div?.error && <div className="err">{div.error}</div>}
       {div && !div.error && (coming.length ? (
-        <table className="scr-t">
+        <table className="scr-t cards-phone">
           <thead><tr><th>Share</th><th>Status</th><th>Each</th><th>Franked</th><th title="Buy before this date to receive the dividend">Ex-date</th><th>Paid on</th><th title="Dividend each, times the shares you held before the ex-date">For your holding</th><th>Yield</th></tr></thead>
           <tbody>{rows.map((r) => (
-            <tr key={r.ticker}><td><b>{r.ticker}</b> {r.name}{r.note ? <div style={{ whiteSpace: 'normal', minWidth: 200 }}>{r.note}</div> : null}</td><td>{DIV_STATE[r.state]}</td>
-              <td className="mono">{r.amount !== undefined ? `${r.amount} ${r.currency || ''}` : '—'}</td><td className="mono">{r.frankingPct !== undefined ? `${r.frankingPct}%` : '—'}</td>
-              <td className="mono">{ausDate(r.exDate)}</td><td className="mono">{ausDate(r.payDate)}</td><td className="mono">{r.income !== undefined && r.entitled ? `${money(r.income)} ${r.currency || ''}` : '—'}</td><td className="mono">{r.yieldPct !== undefined ? `${r.yieldPct.toFixed(2)}%` : '—'}</td></tr>
+            <tr key={r.ticker}><td data-label="Share"><b>{r.ticker}</b> {r.name}{r.note ? <div style={{ whiteSpace: 'normal', minWidth: 200 }}>{r.note}</div> : null}</td><td data-label="Status">{DIV_STATE[r.state]}</td>
+              <td data-label="Each" className="mono">{r.amount !== undefined ? `${r.amount} ${r.currency || ''}` : '—'}</td><td data-label="Franked" className="mono">{r.frankingPct !== undefined ? `${r.frankingPct}%` : '—'}</td>
+              <td data-label="Ex-date" className="mono">{ausDate(r.exDate)}</td><td data-label="Paid on" className="mono">{ausDate(r.payDate)}</td><td data-label="For your holding" className="mono">{r.income !== undefined && r.entitled ? `${money(r.income)} ${r.currency || ''}` : '—'}</td><td data-label="Yield" className="mono">{r.yieldPct !== undefined ? `${r.yieldPct.toFixed(2)}%` : '—'}</td></tr>
           ))}</tbody>
         </table>
       ) : <div className="note">No dividend is on record for these holdings.</div>)}

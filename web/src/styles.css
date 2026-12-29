@@ -855,3 +855,17 @@ kbd { display: inline-block; font-family: 'JetBrains Mono', Consolas, monospace;
 
 .note-tag:not(.has) { border: 1px dashed #ffffff; border-radius: 4px; padding: 0 6px; margin-left: 4px; font-size: 11px; }
 @media (max-width: 640px) { .note-tag:not(.has) { display: none; } .note-tag.has { max-width: 16ch; } }
+
+/* tables that become stacked cards on a phone, so nothing needs sideways scrolling */
+@media (max-width: 640px) {
+  .modal table.cards-phone { display: block; overflow: visible; }
+  .cards-phone thead { display: none; }
+  .cards-phone tbody, .cards-phone tr { display: block; }
+  .cards-phone tr { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: #0b0f1a; }
+  .cards-phone td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border: 0; padding: 4px 0; text-align: right; white-space: normal; font-size: 14px; flex-wrap: wrap; }
+  .cards-phone td::before { content: attr(data-label); font-weight: 700; text-align: left; flex: none; color: #ffffff; }
+  .cards-phone td:first-child { display: block; text-align: left; font-size: 15px; padding-bottom: 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+  .cards-phone td:first-child::before, .cards-phone td[data-label=""]::before { content: none; }
+  .cards-phone td > div { min-width: 0 !important; flex-basis: 100%; text-align: left; }
+  .cards-phone td[data-label=""] { justify-content: flex-end; }
+}

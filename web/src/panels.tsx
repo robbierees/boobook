@@ -189,7 +189,7 @@ export function AlertsPanel() {
     <div className="list">
       {share && <div className="note">{symbol.slice(1)} is a share on free daily prices. Its alerts are checked by the app's server against the latest daily close, so they work with this screen closed and go to your phone when phone notifications are on. A price alert can be up to half an hour behind the market.</div>}
       <div className="row">
-        <input type="number" placeholder={`Price for ${symbol}`} value={level} onChange={(e) => setLevel(e.target.value)} />
+        <input type="number" style={{ flex: '1 1 120px', minWidth: 0 }} placeholder={`Price for ${symbol}`} value={level} onChange={(e) => setLevel(e.target.value)} />
         <button onClick={() => {
           const p = Number(level);
           if (!level || !Number.isFinite(p)) { toast('Type a price first'); return; }
