@@ -74,4 +74,58 @@ describe('our indicators agree with the trading-signals library', () => {
     const mine = (await ours('hull', { period: 20 }))[0].points.slice(-100), theirs = lib(new L.HMA(20)).value;
     for (const pt of mine) expect(pt.value).toBeCloseTo(theirs.get(pt.time)!, 6);
   });
+  it('Ichimoku: all four lines, with the cloud drawn 26 candles ahead', async () => {
+    const mine = await ours('ichimoku'), theirs = lib(new L.IchimokuCloud());
+    const check = (k: number, f: string, ahead: number) => { const pts = mine[k].points.slice(-150); for (const pt of pts) { const t = theirs[f].get(pt.time - ahead * 900); if (t !== undefined) expect(pt.value).toBeCloseTo(t, 6); } expect(pts.length).toBe(150); };
+    check(0, 'conversion', 0); check(1, 'base', 0); check(2, 'spanA', 26); check(3, 'spanB', 26);
+  });
+  it('Bollinger band width', async () => {
+    const mine = (await ours('bb-width'))[0].points.slice(-150), theirs = lib(new L.BollingerBandsWidth(new L.BollingerBands(20, 2))).value;
+    for (const pt of mine) expect(pt.value).toBeCloseTo(theirs.get(pt.time)! * 100, 6);
+  });
+  it('the straight-line trend ends where the library says the fitted line ends', async () => {
+    const mine = (await ours('linreg-trend')).flatMap((l) => l.points).slice(-150), reg = new L.LinearRegression(50);
+    const at = new Map<number, number>();
+    for (const c of candles) { try { const r = reg.add(c.close) as { intercept: number; slope: number } | null; if (r) at.set(c.time, r.intercept + r.slope * 49); } catch { /* still warming up */ } }
+    for (const pt of mine) expect(pt.value).toBeCloseTo(at.get(pt.time)!, 6);
+  });
+  it('squeeze momentum', async () => {
+    const mine = (await ours('squeeze')).filter((l) => !/In a squeeze/.test(l.name)).flatMap((l) => l.points).slice(-150), theirs = lib(new L.TTMSqueeze({ bbInterval: 20, bbMultiplier: 2, kcInterval: 20, kcMultiplier: 1.5 })).momentum;
+    for (const pt of mine) expect(pt.value).toBeCloseTo(theirs.get(pt.time)!, 6);
+  });
+  it('Supertrend', async () => {
+    const mine = (await ours('supertrend')).flatMap((l) => l.points).filter((q) => q.time >= candles[550].time), theirs = lib(new L.SuperTrend({ interval: 10, multiplier: 3 })).supertrend;
+    expect(mine.length).toBeGreaterThan(100);
+    for (const pt of mine) expect(pt.value).toBeCloseTo(theirs.get(pt.time)!, 6);
+  });
+  it('Stochastic RSI %K, and %D is the plain average of the last three %K', async () => {
+    const [k, d] = await ours('stoch-rsi'), s = new L.StochasticRSI(14, undefined, { k: new L.SMA(3), d: new L.SMA(3) }) as unknown as { add(x: number): unknown; smoothing: { k: { getResultOrThrow(): number } } };
+    const theirs = new Map<number, number>();
+    for (const c of candles) { try { s.add(c.close); theirs.set(c.time, s.smoothing.k.getResultOrThrow() * 100); } catch { /* still warming up */ } }
+    for (const pt of k.points.slice(-150)) expect(pt.value).toBeCloseTo(theirs.get(pt.time)!, 6);
+    const K = new Map(k.points.map((q) => [q.time, q.value]));
+    for (const pt of d.points.slice(-150)) expect(pt.value).toBeCloseTo((K.get(pt.time)! + K.get(pt.time - 900)! + K.get(pt.time - 1800)!) / 3, 6);
+  });
+});
+
+describe('indicators with no library to compare against, worked out again by hand from their published rule', () => {
+  it('session VWAP is the volume-weighted typical price since the session opened', async () => {
+    for (const line of await ours('vwap')) {
+      const from = line.points[0].time, to = line.points[line.points.length - 1].time; let pv = 0, v = 0;
+      for (const c of candles) if (c.time >= from && c.time <= to) { pv += ((c.high + c.low + c.close) / 3) * c.volume; v += c.volume; }
+      expect(line.points[line.points.length - 1].value).toBeCloseTo(pv / v, 6);
+    }
+  });
+  it('TD Sequential marks a 9 on exactly the ninth close in a row beyond the close four candles earlier', async () => {
+    const { tdSequential } = await import('../shared/engine/patterns');
+    const mine = tdSequential(candles).filter((t) => t.phase === 'setup' && t.count === 9).map((t) => `${t.index}${t.side}`);
+    const hand: string[] = []; let n = 0, dir = 0;
+    for (let i = 4; i < candles.length; i++) { const d = candles[i].close < candles[i - 4].close ? -1 : candles[i].close > candles[i - 4].close ? 1 : 0; if (d !== 0 && d === dir) n++; else { dir = d; n = d === 0 ? 0 : 1; } if (n === 9) hand.push(`${i}${dir < 0 ? 'buy' : 'sell'}`); }
+    expect(mine.length).toBeGreaterThan(10); expect(mine).toEqual(hand);
+  });
+  it('classic pivot points follow the floor-trader formula', async () => {
+    const { pivots } = await import('../shared/indicators/plugins/pivots');
+    const v = pivots(110, 90, 100); // high 110, low 90, close 100
+    expect(v).toEqual({ P: 100, R1: 110, S1: 90, R2: 120, S2: 80, R3: 130, S3: 70 });
+  });
 });
