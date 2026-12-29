@@ -27,6 +27,13 @@ export function WatcherPanel() {
   const sendFrom = useStore((s) => (s.settings.grade?.sendFrom === 'B' ? 'B' : 'A'));
   const [now, setNow] = useState<Now | null>(null);
   const [open, setOpen] = useState<string>('');
+  const [all, setAll] = useState<{ status: { on: boolean; markets: number; graded: number; trading: number; doneThisPass: number; lastPassAt: number; passes: number; problem: string }; best: { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }[] } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const load = () => get<NonNullable<typeof all>>('/api/gradescan').then((x) => { if (live && x && (x as any).status) setAll(x); }).catch(() => { /* keep what we have */ });
+    load(); const t = window.setInterval(load, 60000);
+    return () => { live = false; window.clearInterval(t); };
+  }, []);
   useEffect(() => {
     let live = true; setNow(null);
     if (!symbol || symbol.startsWith('$')) return;
@@ -70,6 +77,18 @@ export function WatcherPanel() {
         {now && !now.error && now.long.blockers.length > 0 && <div className="note">Blocked right now: {now.long.blockers.join('; ')}</div>}
         <div className="note">Worked out by plain code from finished candles, the same way every time. Reward against risk is added once there is a stop and a target. Your phone gets the best set-up of each look, from grade {sendFrom} up. Which conditions count is under Settings, Set-up checklist.</div>
       </div>
+      {all && (
+        <div className="card">
+          <div className="row"><b>Best across {all.status.on ? 'every market' : 'your favourites'}</b></div>
+          <div className="mono">{all.status.on ? `${all.status.graded} of ${all.status.markets} markets graded · ${all.status.trading} trading now${all.status.passes ? '' : ' · first pass still running'}` : 'Whole-account scan is off (Settings, Set-up checklist)'}</div>
+          {all.status.problem && <div className="note">{all.status.problem}</div>}
+          {all.best.map((x) => (
+            <div key={x.symbol + x.direction} className="row" style={{ cursor: 'pointer' }} onClick={() => setSymbol(x.symbol)} title={x.missing.length ? `Not met: ${x.missing.join('; ')}${x.blockers.length ? `. Blocked: ${x.blockers.join('; ')}` : ''}` : 'Every condition met'}>
+              <b>{x.symbol}</b><span className={`dirpill ${x.direction === 'long' ? 'buy' : 'sell'}`}>{x.direction.toUpperCase()}</span><b className="mono">{x.met} of {x.of}</b><span className="spacer" /><span className={`gradepill g${x.grade}`}>Grade {x.grade}</span>
+            </div>))}
+          {all.status.on && !all.best.length && <div className="note">Nothing graded yet. The first trip round every market takes a while.</div>}
+          <div className="note">Press a market to open it. Plain code, no AI run used. The watcher starts each look from the top of this list.</div>
+        </div>)}
       {mine.length > 0 && (
         <div className="card"><b>Levels the AI is waiting on</b>
           {mine.map((a) => (<div key={a.id} className="ev" style={{ cursor: 'pointer' }} onClick={() => setSymbol(a.symbol)}><span className="cur">{a.symbol}</span><span className="ev-t"><b className="mono">{a.price}</b> {a.note}</span></div>))}

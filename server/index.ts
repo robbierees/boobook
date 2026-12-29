@@ -21,6 +21,7 @@ import { checkPlan } from '../shared/plan';
 import { Watch } from './watch';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
+import { GradeScan } from './gradescan';
 import { CONDITIONS, gradeBars } from '../shared/engine/grade';
 import { loadAddons } from './addons';
 import http from 'node:http';
@@ -393,6 +394,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/briefs' && req.method === 'GET') { json(res, 200, { briefs: agent.listBriefs(), problem: agent.briefProblem, busy: agent.busy(), on: { day: !!app.settings.ai.brief, week: !!app.settings.ai.weekReview, time: app.settings.ai.briefTime }, runsToday: app.runsToday(), maxPerDay: app.settings.ai.maxRunsPerDay }); return; }
     if (p === '/api/briefs' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, await agent.start({ prompt: '', analyse: false, allowMore: false, brief: b?.kind === 'week' ? 'week' : 'day' })); return; }
     if (p === '/api/setups' && req.method === 'GET') { json(res, 200, { setups: agent.listSetups(), watch: { on: !!app.settings.ai.watch, runsToday: agent.watchRunsToday(), maxPerDay: app.settings.ai.watchMaxPerDay, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
+    if (p === '/api/gradescan' && req.method === 'GET') { json(res, 200, { status: gradeScan.status(), best: (await gradeScan.best(12)).map((x) => ({ symbol: x.symbol, at: x.at, direction: x.grade.direction, grade: x.grade.grade, met: x.grade.met, of: x.grade.of, missing: x.grade.missing, blockers: x.grade.blockers })) }); return; }
     if (p === '/api/grade' && req.method === 'GET') { // the checklist for one market, both directions, worked out by code (no AI)
       const sym = String(url.searchParams.get('symbol') || '');
       if (!sym || sym.startsWith('$')) { json(res, 400, { error: 'symbol is required (a broker market)' }); return; }
@@ -456,6 +458,8 @@ const origUse = app.useFeed.bind(app);
 app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k of c.subs || []) { const [sy, tf] = k.split('|'); if (!isShareSymbol(sy)) app.feed.subscribe(sy, tf as Tf); } };
 
 // The watcher (off unless switched on in Settings): the AI looks over the favourites on a timer, and straight away when one of its own alerts triggers.
+const gradeScan = new GradeScan(app);
+agent.allMarkets = gradeScan; gradeScan.start();
 agent.notify = (title, body, key) => { void watch.push(title, body, key, true); };
 let lastWatch = Date.now(), watchHandled = Math.floor(Date.now() / 1000);
 setInterval(() => {

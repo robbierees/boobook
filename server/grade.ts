@@ -6,7 +6,7 @@ import { checkPlan } from '../shared/plan';
 import { formatTime } from '../shared/sessions';
 import type { App } from './app';
 
-const NEED: [Tf, number][] = [['W', 150], ['D', 300], ['4h', 300], ['1h', 600], ['15m', 600]];
+export const NEED: [Tf, number][] = [['W', 150], ['D', 300], ['4h', 300], ['1h', 600], ['15m', 600]];
 
 export async function gradeCandles(app: App, symbol: string, asOf?: number): Promise<Partial<Record<Tf, Candle[]>>> {
   const out: Partial<Record<Tf, Candle[]>> = {};
@@ -23,7 +23,7 @@ export async function gradeBlockers(app: App, symbol: string, now: number): Prom
   return out;
 }
 
-export interface GradeAsk { direction: 'long' | 'short'; entry?: number; invalidation?: number; target?: number; noReward?: boolean; asOf?: number; candles?: Partial<Record<Tf, Candle[]>>; blockers?: string[] }
+export interface GradeAsk { direction: 'long' | 'short'; entry?: number; invalidation?: number; target?: number; noReward?: boolean; asOf?: number; candles?: Partial<Record<Tf, Candle[]>>; blockers?: string[]; trends?: Partial<Record<Tf, 'up' | 'down' | 'flat' | 'none'>> }
 
 export async function gradeMarket(app: App, symbol: string, ask: GradeAsk): Promise<Grade> {
   const st = app.settings, now = ask.asOf ?? Math.floor(Date.now() / 1000);
@@ -33,6 +33,7 @@ export async function gradeMarket(app: App, symbol: string, ask: GradeAsk): Prom
     direction: ask.direction, candles: ask.candles || await gradeCandles(app, symbol, ask.asOf), now, entry: ask.entry, invalidation: ask.invalidation, target: ask.target, off,
     minRR: app.plan.on && app.plan.minRR > 0 ? app.plan.minRR : 2, swingStrength: st.engine.swingStrength,
     cashSession: /^(AUS|ASX|SPI)/i.test(symbol) ? { tz: st.sessionTimezone, open: st.sessionOpen, close: st.sessionClose } : undefined,
+    trends: ask.trends,
     blockers: ask.blockers ?? (ask.asOf ? [] : await gradeBlockers(app, symbol, now)),
   });
 }

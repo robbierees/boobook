@@ -41,6 +41,8 @@ export interface GradeInput {
   cashSession?: { tz: string; open: string; close: string }; // the market's own session, when it has one
   blockers?: string[];         // reasons it must not be sent at all (news due, trading plan says no)
   swingStrength?: number;
+  /** Trends already worked out with trendOf on the same closed candles ('none' = too little history), so a whole-account scan need not keep every candle. */
+  trends?: Partial<Record<Tf, 'up' | 'down' | 'flat' | 'none'>>;
 }
 export interface GradeCheck { id: string; name: string; met: boolean; detail: string }
 export interface Grade {
@@ -67,10 +69,10 @@ export function gradeSetup(inp: GradeInput): Grade {
   const add = (id: string, met: boolean, detail: string) => { if (!off.has(id)) checks.push({ id, name: CONDITIONS.find((c) => c.id === id)!.name, met, detail }); };
 
   // 1 and 2: trend on the higher and the middle timeframes
+  const trend = (tf: Tf) => inp.trends?.[tf] ?? (got(tf).length < 55 ? 'none' : trendOf(got(tf)));
   const pair = (id: string, leadTf: Tf, otherTf: Tf, lead: string, other: string) => {
-    const a = got(leadTf), b = got(otherTf);
-    if (a.length < 55) return add(id, false, `Not enough ${lead} history`);
-    const ta = trendOf(a), tb = b.length < 55 ? 'flat' : trendOf(b);
+    const ta = trend(leadTf), tb0 = trend(otherTf), tb = tb0 === 'none' ? 'flat' : tb0;
+    if (ta === 'none') return add(id, false, `Not enough ${lead} history`);
     add(id, ta === want && tb !== against, `${lead} trend ${ta}, ${other} trend ${tb}`);
   };
   pair('trendHigh', 'D', 'W', 'Daily', 'weekly');
