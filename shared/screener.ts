@@ -45,6 +45,8 @@ export interface ScreenRow {
   /** the usual candle size as a per cent of price */
   atrPct: number | null;
   hits: string[];
+  /** Whole-market share scans only: industry group (ASX), company value in dollars (ASX) and average dollars traded a day. */
+  sector?: string; cap?: number; turnover?: number;
 }
 export interface ScreenResult { at: number; tf: Tf; universe: string; scanned: number; available: number; rows: ScreenRow[]; problems: string[]; note?: string; /** true when the list is shares from the share-price source, not the broker: no chart to open */ shares?: boolean; names?: Record<string, string> }
 

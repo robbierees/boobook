@@ -1,7 +1,7 @@
 // Scheduled scans: a screener set-up that runs by itself and sends the matches to your phone.
 // Whole-market lists: every ASX share and every US share, scanned in the background.
 import type { Tf } from './types';
-import { SCREEN_RULES } from './screener';
+import { SCREEN_RULES, type ScreenRow } from './screener';
 import { SECTIONS } from './markets';
 import { isShareList } from './sharelists';
 
@@ -16,6 +16,8 @@ export interface SavedScan {
   id: string; name: string; universe: string; tf: Tf; rules: string[]; match: 'all' | 'any';
   /** daily = Monday to Friday, weekly = Saturday, at `time` (HH:MM in the display timezone) */
   when: 'daily' | 'weekly'; time: string; on: boolean;
+  /** whole-market lists only: one industry, a minimum turnover, the largest N */
+  sector?: string; minTurnover?: number; top?: number;
   lastRun?: number; lastDay?: string; lastHits?: string[]; lastNew?: string[]; lastNote?: string;
 }
 export const SCANS_MAX = 12;
@@ -31,7 +33,8 @@ export function cleanScan(raw: unknown, id: string): SavedScan {
   const rules = (Array.isArray(r.rules) ? r.rules : []).map(String).filter((x: string) => SCREEN_RULES.some((q) => q.id === x)).slice(0, 8);
   if (!rules.length) throw new Error('Choose at least one rule, or the scan would match every market');
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(r.time))) throw new Error('The time must look like 17:30');
-  return { id, name, universe: r.universe, tf: r.tf, rules, match: r.match === 'any' ? 'any' : 'all', when: r.when === 'weekly' ? 'weekly' : 'daily', time: r.time, on: r.on !== false };
+  const big = isBigList(r.universe), sector = big ? String(r.sector || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60) : '', minTurnover = big ? Math.max(0, Number(r.minTurnover) || 0) : 0, top = big ? Math.max(0, Math.min(2000, Math.floor(Number(r.top) || 0))) : 0;
+  return { id, name, universe: r.universe, tf: r.tf, rules, match: r.match === 'any' ? 'any' : 'all', when: r.when === 'weekly' ? 'weekly' : 'daily', time: r.time, on: r.on !== false, ...(sector ? { sector } : {}), ...(minTurnover ? { minTurnover } : {}), ...(top ? { top } : {}) };
 }
 /** Is it time? `d` is the clock in the display timezone. A scan runs once on its day, in the minute it is set for or up to 10 minutes late. */
 export function scanDue(s: SavedScan, d: { weekday: string; h: number; min: number; day: string }): boolean {
@@ -45,4 +48,24 @@ export function scanMessage(s: SavedScan, hits: string[], fresh: string[]): { ti
   if (!fresh.length) return null;
   const rest = hits.filter((h) => !fresh.includes(h)), show = (l: string[]) => l.slice(0, 12).join(', ') + (l.length > 12 ? ` and ${l.length - 12} more` : '');
   return { title: `${s.name}: ${fresh.length} new match${fresh.length > 1 ? 'es' : ''}`, body: `New: ${show(fresh)}.${rest.length ? ` Still matching: ${show(rest)}.` : ''} ${s.tf} candles. Information only, not advice.`.slice(0, 600) };
+}
+
+// ---- narrowing a whole-market scan by industry and size
+export interface Narrow { sector?: string; minTurnover?: number; top?: number }
+export const TURNOVER_STEPS: [number, string][] = [[0, 'Any'], [1e6, '$1m a day or more'], [5e6, '$5m a day or more'], [20e6, '$20m a day or more'], [100e6, '$100m a day or more']];
+export const TOP_STEPS: [number, string][] = [[0, 'Any size'], [50, 'Largest 50'], [100, 'Largest 100'], [200, 'Largest 200'], [300, 'Largest 300'], [500, 'Largest 500']];
+/** The industry groups present in a result, most common first. */
+export function sectorsIn(rows: ScreenRow[]): string[] {
+  const n = new Map<string, number>();
+  for (const r of rows) if (r.sector) n.set(r.sector, (n.get(r.sector) || 0) + 1);
+  return [...n.entries()].sort((a, b) => b[1] - a[1]).map(([s]) => s);
+}
+/** Keeps the rows in one industry, above a turnover, and among the largest N by company value (by turnover where the value is unknown). */
+export function narrow(rows: ScreenRow[], f: Narrow): ScreenRow[] {
+  let out = rows;
+  const sector = (f.sector || '').trim().toLowerCase();
+  if (sector) out = out.filter((r) => (r.sector || '').toLowerCase().includes(sector));
+  if (f.minTurnover) out = out.filter((r) => (r.turnover ?? 0) >= f.minTurnover!);
+  if (f.top) { const size = (r: ScreenRow) => r.cap ?? 0, known = rows.some((r) => r.cap); const big = new Set([...rows].sort((a, b) => (known ? size(b) - size(a) : (b.turnover ?? 0) - (a.turnover ?? 0))).slice(0, f.top).map((r) => r.symbol)); out = out.filter((r) => big.has(r.symbol)); }
+  return out;
 }

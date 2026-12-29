@@ -1,4 +1,7 @@
 import { Connections } from './Connections';
+import { isShareSymbol } from '../../shared/sharelists';
+import { deleteList, newList, renameList, switchList } from '../../shared/watchlists';
+import { useShareCloses } from './ShareBits';
 import { MicButton } from './voice';
 import { THEMES } from './theme';
 import { useEffect, useRef, useState, useMemo } from 'react';
@@ -18,7 +21,7 @@ import { defaultParams } from '../../shared/indicators/api';
 import { formatTime } from '../../shared/sessions';
 import { get, send } from './api';
 import { PLUGINS } from './plugins';
-import { askConfirm, marketMenu, setRiskPct, runAgent, set, setAlerts, setAiNotes, setPlaybook, setSettings, setSymbol, setTemplates, setWorkspace, toast, useStore, type PublicSettings } from './store';
+import { askConfirm, askText, marketMenu, setRiskPct, runAgent, set, setAlerts, setAiNotes, setPlaybook, setSettings, setSymbol, setTemplates, setWorkspace, toast, useStore, type PublicSettings } from './store';
 
 // ---------------- AI agent ----------------
 export function AgentPanel() {
@@ -82,12 +85,22 @@ function chatItems(log: { kind: string; text: string }[], busy: boolean): ChatIt
 // ---------------- Favourites ----------------
 export function WatchlistPanel() {
   const list = useStore((s) => s.settings.watchlist);
+  const listName = useStore((s) => s.settings.listName) || 'Favourites';
+  const others = useStore((s) => s.settings.otherLists) || [];
+  const closes = useShareCloses(list);
+  const change = (fn: (s: PublicSettings) => void) => setSettings((s) => { try { fn(s); } catch (e) { toast((e as Error).message); } });
   const prices = useStore((s) => s.prices);
   const prevClose = useStore((s) => s.prevClose);
   const symbols = useStore((s) => s.symbols);
   const current = useStore((s) => s.workspace.panels[s.active].symbol);
   return (
     <div className="list">
+      <div className="row wl-pick">
+        <select aria-label="Watchlist" value={listName} onChange={(e) => change((s) => switchList(s, e.target.value))}>{[listName, ...others.map((l) => l.name)].map((n) => <option key={n} value={n}>{n}{n === listName ? ` (${list.length})` : ` (${others.find((l) => l.name === n)?.symbols.length ?? 0})`}</option>)}</select>
+        <button title="Start a new, empty list" onClick={async () => { const n = await askText('Name the new list', '', 'Create'); if (n !== null) change((s) => newList(s, n)); }}>New</button>
+        <button title="Rename this list" onClick={async () => { const n = await askText('Rename this list', listName, 'Rename'); if (n !== null) change((s) => renameList(s, n)); }}>Rename</button>
+        <button title="Delete this list" disabled={!others.length} onClick={async () => { if (await askConfirm(`Delete the list “${listName}”?`, 'The markets stay on your broker. Only this list goes.', 'Delete', true)) change((s) => deleteList(s)); }}>Delete</button>
+      </div>
       {SECTIONS.map((sec) => {
         const names = list.filter((n) => sectionOf(n, symbols.find((x) => x.name === n)?.description) === sec);
         if (!names.length) return null;
@@ -97,9 +110,10 @@ export function WatchlistPanel() {
             {names.map((name) => (
               <div key={name} className={`row${name === current ? ' on' : ''}`} onClick={() => setSymbol(name)} onContextMenu={(e) => marketMenu(e, name)}>
                 <b>{name}</b>
-                <span className="mono">{prices[name] !== undefined ? prices[name].toFixed(symbols.find((x) => x.name === name)?.digits ?? 1) : ''}</span>
+                <span className="mono">{prices[name] !== undefined ? prices[name].toFixed(symbols.find((x) => x.name === name)?.digits ?? (isShareSymbol(name) ? 2 : 1)) : closes[name] ? closes[name].price.toFixed(2) : ''}</span>
+                {closes[name] && !(prices[name] !== undefined && prevClose[name]) && (() => { const pc = ((closes[name].price - closes[name].prev) / closes[name].prev) * 100; return <span className="mono" style={{ color: pc >= 0 ? '#4ade80' : '#ff7b7b' }} title="The last daily close against the one before">{pc >= 0 ? '▲' : '▼'} {Math.abs(pc).toFixed(2)}%</span>; })()}
                 {prices[name] !== undefined && prevClose[name] ? (() => { const ch = prices[name] - prevClose[name], pc = (ch / prevClose[name]) * 100; return <span className="mono" style={{ color: ch >= 0 ? '#4ade80' : '#ff7b7b' }} title="Change since the previous day's close">{ch >= 0 ? '▲' : '▼'} {Math.abs(ch).toFixed(symbols.find((x) => x.name === name)?.digits ?? 1)} ({pc >= 0 ? '+' : ''}{pc.toFixed(2)}%)</span>; })() : null}
-                {!symbols.some((x) => x.name === name) && <span className="err">not on this feed</span>}
+                {!symbols.some((x) => x.name === name) && (isShareSymbol(name) ? <span title="A share on free daily prices, not your broker">share</span> : <span className="err">not on this feed</span>)}
                 <span className="spacer" />
                 <button title="Remove from favourites" onClick={(e) => { e.stopPropagation(); setSettings((x) => { x.watchlist = x.watchlist.filter((y) => y !== name); }); }}>Remove</button>
               </div>
@@ -107,8 +121,8 @@ export function WatchlistPanel() {
           </details>
         );
       })}
-      <button disabled={list.includes(current)} onClick={() => setSettings((s) => { s.watchlist = [...s.watchlist, current]; })}>★ Add {current} to favourites</button>
-      <div className="note">Use the search box at the top left to find any symbol on your account, then add it here. Favourites sort themselves into sections (indices, forex, metals and so on). Every favourite shows its live price and its change since the previous day's close.</div>
+      <button disabled={list.includes(current)} onClick={() => setSettings((s) => { s.watchlist = [...s.watchlist, current]; })}>★ Add {current} to {listName}</button>
+      <div className="note">Use the search box at the top left to find any symbol on your account, then add it here. Keep several named lists (say “ASX miners”, “Forex majors”, “Ideas”) and switch between them at the top: the list on screen is the one the price strip, the screener and the AI watcher use. Shares can go in a list too. Lists sort themselves into sections (indices, forex, metals and so on). Every favourite shows its live price and its change since the previous day's close.</div>
     </div>
   );
 }
@@ -170,8 +184,10 @@ export function AlertsPanel() {
   const [condTf, setCondTf] = useState<Tf | ''>('');
   const [condVal, setCondVal] = useState('');
   const needsVal = COND_VALUE[cond] !== undefined;
+  const share = isShareSymbol(symbol), alertTf: Tf = share ? (condTf === 'W' || (!condTf && tfNow === 'W') ? 'W' : 'D') : condTf || tfNow;
   return (
     <div className="list">
+      {share && <div className="note">{symbol.slice(1)} is a share on free daily prices. Its alerts are checked by the app's server against the latest daily close, so they work with this screen closed and go to your phone when phone notifications are on. A price alert can be up to half an hour behind the market.</div>}
       <div className="row">
         <input type="number" placeholder={`Price for ${symbol}`} value={level} onChange={(e) => setLevel(e.target.value)} />
         <button onClick={() => {
@@ -184,11 +200,11 @@ export function AlertsPanel() {
         <b>Indicator alert on {symbol}</b>
         <label className="setting">When<select value={cond} onChange={(e) => { setCond(e.target.value as IndicatorCond); setCondVal(''); }}>{(Object.keys(COND_LABEL) as IndicatorCond[]).map((k) => <option key={k} value={k}>{COND_LABEL[k]}{COND_VALUE[k] !== undefined ? ' …' : ''}</option>)}</select></label>
         {needsVal && <label className="setting">{cond.startsWith('rsi') ? 'RSI level' : 'EMA length'}<input type="number" placeholder={String(COND_VALUE[cond])} value={condVal} onChange={(e) => setCondVal(e.target.value)} /></label>}
-        <label className="setting">On timeframe<select value={condTf || tfNow} onChange={(e) => setCondTf(e.target.value as Tf)}>{TFS.map((t) => <option key={t} value={t}>{t}</option>)}</select></label>
+        <label className="setting">On timeframe<select value={alertTf} onChange={(e) => setCondTf(e.target.value as Tf)}>{(share ? (['D', 'W'] as Tf[]) : TFS).map((t) => <option key={t} value={t}>{t}</option>)}</select></label>
         <button onClick={() => {
           const v = condVal ? Number(condVal) : COND_VALUE[cond];
           if (needsVal && !Number.isFinite(v)) { toast('Type a number first'); return; }
-          setAlerts([...alerts, { id: `a-${Date.now().toString(36)}`, symbol, kind: 'indicator', cond, tf: condTf || tfNow, value: needsVal ? v : undefined, active: true }]);
+          setAlerts([...alerts, { id: `a-${Date.now().toString(36)}`, symbol, kind: 'indicator', cond, tf: alertTf, value: needsVal ? v : undefined, active: true }]);
           toast('Indicator alert added. It is checked each time a candle closes.');
         }}>Add indicator alert</button>
         <div className="note">Checked on finished candles only, once a minute, by the app's server, so it works with this screen closed.</div>
@@ -831,7 +847,7 @@ function PushHelp() {
         <>
           <div className="note">On your phone: 1. Install the free app called <b>ntfy</b>. 2. Tap + and subscribe to this channel name exactly:</div>
           <div className="mono" style={{ userSelect: 'all', wordBreak: 'break-all' }}>{push.topic}</div>
-          <div className="row"><button onClick={() => { setMsg('Sending…'); send<{ ok: boolean; error: string }>('POST', '/api/push/test', {}).then((r) => setMsg(r.ok ? 'Sent. It should reach your phone within a few seconds.' : `Not sent: ${r.error}`)).catch((e) => setMsg(String(e.message))); }}>Send a test</button><span>{msg}</span></div>
+          <div className="row"><button onClick={() => { setMsg('Sending…'); send<{ ok: boolean; error: string }>('POST', '/api/push/test', {}).then((r) => setMsg(r.ok ? 'Sent. It should reach your phone within a few seconds.' : `Not sent: ${r.error}`)).catch((e) => setMsg(String(e.message))); }}>Send a test</button><button title="Sends this week's digest to your phone now, so you can see what Saturday's message looks like. No AI run is used." onClick={() => { setMsg('Putting the digest together…'); send<{ ok: boolean; error: string }>('POST', '/api/digest/send', {}).then((r) => setMsg(r.ok ? 'Digest sent to your phone.' : `Not sent: ${r.error}`)).catch((e) => setMsg(String(e.message))); }}>Send the weekly digest now</button><span>{msg}</span></div>
         </>
       )}
       {push.enabled && !push.topic && <div className="note">Making your private channel name…</div>}
@@ -846,6 +862,7 @@ const LABELS: Record<string, string> = {
   'colors.up': 'Up candle', 'colors.down': 'Down candle', 'colors.user': 'My drawings', 'colors.ai': 'AI drawings', 'colors.session': 'Session lines', 'colors.bg': 'Background', 'colors.grid': 'Grid line colour', showGrid: 'Show grid lines',
   'theme.primary': 'Main colour (selected buttons, chips, glow)', 'theme.highlight': 'Highlight colour (markers, active tab)', 'theme.up': 'Up / profit colour', 'theme.down': 'Down / loss colour', 'theme.tint': 'Background glow', 'theme.accent': 'Main action buttons',
   'trading.enabled': 'Let me place trades from a buy/sell plan', 'trading.maxRiskPct': 'Most I can risk on one trade (% of balance)', 'trading.maxOpen': 'Most Boobook trades open at once',
+  'push.digest': 'Weekly digest every Saturday (your markets, holdings, scans, next week’s news)', 'push.digestTime': 'Weekly digest time (24-hour, like 08:00)',
   'push.enabled': 'Send notifications to my phone', 'push.alerts': 'My price and line alerts', 'push.news': 'High-impact news 15 minutes before', 'push.scanEvents': 'New events on my favourites (can be busy)',
   'ai.watch': 'Watcher: let the AI look over my favourites by itself', 'ai.watchEveryMinutes': 'Watcher: minutes between looks (15 or more)', 'ai.watchMaxPerDay': 'Watcher: most looks a day',
   'ai.model': 'AI model (sonnet, opus or haiku)', 'ai.provider': 'AI provider (claude or other)', 'ai.otherUrl': 'Other AI: address', 'ai.otherModel': 'Other AI: model name', 'ai.maxDrawingsPerChart': 'Most AI drawings per chart', 'ai.brief': 'Morning brief: the AI writes one each weekday', 'ai.briefTime': 'Morning brief time (your display timezone, HH:MM)', 'ai.weekReview': 'Week in review: the AI writes one each Saturday', economyCountries: 'Economy read-out: countries (two-letter codes, e.g. AU,US,GB)', shareTickers: 'My share list for the screener and mood (tickers, e.g. BHP.AX, CBA.AX, AAPL)', libraryRepo: 'Add-on library: GitHub repository (owner/name, empty = the official one)', 'ai.dailyRun': 'Run once a day before the ASX open', 'ai.dailyRunTime': 'Daily run time (Sydney time)', 'ai.dailyRunSymbol': 'Daily run symbol', 'ai.maxRunsPerDay': 'Most AI runs per day', 'ai.webAccess': 'Let the AI search and read the web (off during replay)',
@@ -858,7 +875,7 @@ const GROUPS: [string, string[]][] = [
   ['Colours', ['colors.up', 'colors.down', 'colors.user', 'colors.ai', 'colors.session', 'colors.bg', 'showGrid', 'colors.grid']],
   ['Theme', ['theme.primary', 'theme.highlight', 'theme.up', 'theme.down', 'theme.tint', 'theme.accent']],
   ['Trading', ['trading.enabled', 'trading.maxRiskPct', 'trading.maxOpen']],
-  ['Phone notifications', ['push.enabled', 'push.alerts', 'push.news', 'push.scanEvents']],
+  ['Phone notifications', ['push.enabled', 'push.alerts', 'push.news', 'push.scanEvents', 'push.digest', 'push.digestTime']],
   ['AI agent', ['ai.model', 'ai.provider', 'ai.otherUrl', 'ai.otherModel', 'ai.maxDrawingsPerChart', 'ai.maxRunsPerDay', 'ai.webAccess', 'ai.watch', 'ai.watchEveryMinutes', 'ai.watchMaxPerDay', 'ai.brief', 'ai.briefTime', 'ai.weekReview', 'ai.dailyRun', 'ai.dailyRunTime', 'ai.dailyRunSymbol']],
   ['Measuring engine', ['engine.swingStrength', 'engine.atrPeriod', 'engine.zoneTolAtr', 'engine.lineTolAtr', 'engine.minTouches']],
   ['Scorecard rules', ['scoring.horizonBars', 'scoring.targetR', 'scoring.baselineSamples']],

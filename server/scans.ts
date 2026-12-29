@@ -1,5 +1,5 @@
 // Scheduled scans: saved screener set-ups that run by themselves and send new matches to the phone.
-import { SCANS_MAX, cleanScan, scanDue, scanMessage, type SavedScan } from '../shared/scans';
+import { SCANS_MAX, cleanScan, narrow, scanDue, scanMessage, type SavedScan } from '../shared/scans';
 import { screenFilter, type ScreenResult } from '../shared/screener';
 import type { Tf } from '../shared/types';
 import { load, save } from './store';
@@ -26,7 +26,7 @@ export class Scans {
     this.busy.add(id);
     const patch: Partial<SavedScan> = { lastRun: Math.floor(Date.now() / 1000), ...(day ? { lastDay: day } : {}) };
     try {
-      const r = await this.screen(s.universe, s.tf), hits = screenFilter(r.rows, s.rules, s.match).map((x) => x.symbol).slice(0, 200);
+      const r = await this.screen(s.universe, s.tf), hits = screenFilter(narrow(r.rows, s), s.rules, s.match).map((x) => x.symbol).slice(0, 200);
       const before = new Set(s.lastHits || []), fresh = s.lastHits ? hits.filter((h) => !before.has(h)) : hits; // the first run counts every match as new
       Object.assign(patch, { lastHits: hits, lastNew: fresh, lastNote: r.scanned ? `${hits.length} of ${r.rows.length} matched, ${fresh.length} new` : r.note || 'Nothing was scanned' });
       const msg = scanMessage(s, hits.map((h) => (r.names?.[h] ? `${h} ${r.names[h]}` : h)), fresh.map((h) => (r.names?.[h] ? `${h} ${r.names[h]}` : h)));

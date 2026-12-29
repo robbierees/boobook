@@ -3,6 +3,7 @@
 // OFF until the owner switches them on in Settings; when on, short alert texts are posted to the ntfy.sh service
 // under a private random topic name. Nothing else leaves this computer.
 import { randomBytes } from 'node:crypto';
+import { isShareSymbol, tickerOf } from '../shared/sharelists';
 import type { Alert, BotTrades, Tf } from '../shared/types';
 import type { App } from './app';
 import { load, log, save } from './store';
@@ -137,10 +138,30 @@ export class Watch {
   private syncSubs() {
     const p = this.app.settings.push, feed = this.app.feed;
     const pushOn = p.enabled && p.alerts, watchOn = !!this.app.settings.ai.watch;
-    const want = new Set(this.app.alerts.filter((a) => a.active && (pushOn || (watchOn && a.owner === 'ai'))).map((a) => a.symbol));
+    const want = new Set(this.app.alerts.filter((a) => a.active && !isShareSymbol(a.symbol) && (pushOn || (watchOn && a.owner === 'ai'))).map((a) => a.symbol));
     if (this.subFeed !== feed) { this.subs.clear(); this.subFeed = feed; this.last.clear(); }
     for (const s of want) if (!this.subs.has(s)) { feed.subscribe(s, '5m'); this.subs.add(s); }
     for (const s of [...this.subs]) if (!want.has(s)) { feed.unsubscribe(s, '5m'); this.subs.delete(s); }
+  }
+
+  /** Price and line alerts on shares: there are no live prices, so the latest daily close (up to half an hour old) is read here each minute. */
+  async checkShareAlerts() {
+    const todo = this.app.alerts.filter((a: Alert) => a.active && a.kind !== 'indicator' && isShareSymbol(a.symbol));
+    if (!todo.length) return;
+    const updates = new Map<string, Partial<Alert>>(), now = Math.floor(Date.now() / 1000), closes = new Map<string, number>();
+    for (const a of todo) {
+      try {
+        if (!closes.has(a.symbol)) { const c = await this.app.shares.candles(tickerOf(a.symbol), 'D'); if (c.length) closes.set(a.symbol, c[c.length - 1].close); }
+        const price = closes.get(a.symbol); if (price === undefined || price === a.seen) continue;
+        const d = a.kind === 'drawing' ? this.app.drawings.find((x) => x.id === a.drawingId) : null;
+        const level = a.kind === 'price' ? a.price ?? null : d ? lineValueAt(d, now) : null;
+        if (level !== null && a.seen !== undefined && ((a.seen < level && price >= level) || (a.seen > level && price <= level))) {
+          updates.set(a.id, { active: false, triggeredAt: now, seen: price });
+          void this.push(`${tickerOf(a.symbol)} alert`, `${tickerOf(a.symbol)} ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${Number(level.toPrecision(7))} (last price ${price.toFixed(2)})${a.note ? ` - ${a.note}` : ''}`, `alert:${a.id}`, true);
+        } else updates.set(a.id, { seen: price }); // the first look only notes where the price is
+      } catch (e) { log(`share alert ${a.symbol}: ${(e as Error).message}`); }
+    }
+    if (updates.size) this.app.setState('alerts', this.app.alerts.map((a: Alert) => (updates.has(a.id) ? { ...a, ...updates.get(a.id) } : a)));
   }
 
   /** Indicator alerts are checked here once a minute on closed candles, whether or not a Boobook screen is open. */
@@ -167,6 +188,7 @@ export class Watch {
       this.ensureTopic(); this.syncSubs();
       await this.syncJournal(await this.app.trades());
       await this.checkIndicatorAlerts();
+      await this.checkShareAlerts();
       const p = this.app.settings.push;
       if (!p.enabled) return;
       const now = Date.now() / 1000, tz = this.app.settings.timezone;

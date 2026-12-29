@@ -6,7 +6,8 @@ import { formatTime } from '../../shared/sessions';
 import type { Tf } from '../../shared/types';
 import { get, send } from './api';
 import { IS_DEMO } from './backend';
-import { BIG_LISTS, isBigList, type SavedScan } from '../../shared/scans';
+import { BIG_LISTS, TOP_STEPS, TURNOVER_STEPS, isBigList, narrow, sectorsIn, type SavedScan } from '../../shared/scans';
+import { bigMoney } from '../../shared/sharedetails';
 import { marketMenu, setSymbol, setTf, useStore } from './store';
 import { isShareList, shareMenu, shareSymbol } from '../../shared/sharelists';
 
@@ -23,9 +24,9 @@ const PRESETS: [string, string[], string, Tf?][] = [
 ];
 const SHORT: Record<string, string> = Object.fromEntries(SCREEN_RULES.map((r) => [r.id, r.name.replace(/ \(.*\)$/, '')]));
 const KEY = 'boobook-screener';
-type Saved = { universe: string; tf: Tf; rules: string[]; match: 'all' | 'any'; limit: number };
+type Saved = { universe: string; tf: Tf; rules: string[]; match: 'all' | 'any'; limit: number; sector?: string; minTurnover?: number; top?: number };
 const load = (): Saved => { try { return { universe: 'favourites', tf: 'D', rules: ['above-200', 'high-20'], match: 'all', limit: 60, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { universe: 'favourites', tf: 'D', rules: ['above-200', 'high-20'], match: 'all', limit: 60 }; } };
-type Col = 'symbol' | 'close' | 'changePct' | 'rsi' | 'score' | 'hits';
+type Col = 'symbol' | 'close' | 'changePct' | 'rsi' | 'score' | 'hits' | 'sector' | 'cap' | 'turnover';
 
 export function ScreenerPanel() {
   const replay = useStore((s) => s.workspace.replay?.active);
@@ -36,6 +37,7 @@ export function ScreenerPanel() {
   const [d, setD] = useState<(ScreenResult & { error?: string }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [sort, setSort] = useState<{ col: Col; down: boolean }>({ col: 'hits', down: true });
+  const big = isBigList(o.universe);
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch { /* private browsing */ } }, [o]);
   const run = (fresh = false) => {
     setBusy(true);
@@ -44,10 +46,12 @@ export function ScreenerPanel() {
   };
   useEffect(() => { if (!replay) run(); }, [o.universe, o.tf, o.limit, replay, mode]); // changing the rules filters what is already loaded: no new scan
   const rows = useMemo(() => {
-    const list = screenFilter(d?.rows || [], o.rules, o.match);
-    const val = (r: ScreenRow): number | string => (sort.col === 'symbol' ? r.symbol : sort.col === 'hits' ? r.hits.length : r[sort.col] ?? -Infinity);
+    const list = screenFilter(big ? narrow(d?.rows || [], o) : d?.rows || [], o.rules, o.match);
+    const val = (r: ScreenRow): number | string => (sort.col === 'symbol' ? r.symbol : sort.col === 'sector' ? r.sector || '' : sort.col === 'hits' ? r.hits.length : r[sort.col] ?? -Infinity);
     return [...list].sort((a, b) => { const x = val(a), y = val(b); const c = typeof x === 'string' ? x.localeCompare(String(y)) : x - (y as number); return sort.down ? -c : c; });
-  }, [d, o.rules, o.match, sort]);
+  }, [d, o.rules, o.match, sort, big, o.sector, o.minTurnover, o.top]);
+  const sectors = useMemo(() => (big ? sectorsIn(d?.rows || []) : []), [d, big]);
+  const sized = !!d?.rows?.some((r) => r.turnover), valued = !!d?.rows?.some((r) => r.cap);
   if (replay) return <div className="list"><div className="note">The screener looks at live markets, so it is hidden during replay.</div></div>;
   const toggle = (id: string) => setO((s) => ({ ...s, rules: s.rules.includes(id) ? s.rules.filter((x) => x !== id) : [...s.rules, id] }));
   const digits = (n: string) => symbols.find((s) => s.name === n)?.digits ?? 2;
@@ -69,6 +73,14 @@ export function ScreenerPanel() {
           {!isBigList(o.universe) && <button onClick={() => run(true)} disabled={busy}>{busy ? 'Scanning…' : 'Scan again'}</button>}
         </div>
         {isBigList(o.universe) && <BigBar list={o.universe} onDone={() => run()} />}
+        {big && d?.rows && d.rows.length > 0 && (sized
+          ? <div className="scr-row"><b>Narrow it down:</b>
+            {sectors.length > 0 && <label>Industry <select value={o.sector || ''} onChange={(e) => setO({ ...o, sector: e.target.value })}><option value="">Every industry</option>{sectors.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>}
+            <label title={valued ? 'By company value' : 'By dollars traded a day, because this exchange\'s free list does not give company values'}>Size <select value={o.top || 0} onChange={(e) => setO({ ...o, top: Number(e.target.value) })}>{TOP_STEPS.map(([n, name]) => <option key={n} value={n}>{name}</option>)}</select></label>
+            <label title="Average dollars traded a day over the last 20 days">Traded <select value={o.minTurnover || 0} onChange={(e) => setO({ ...o, minTurnover: Number(e.target.value) })}>{TURNOVER_STEPS.map(([n, name]) => <option key={n} value={n}>{name}</option>)}</select></label>
+            {(o.sector || o.top || o.minTurnover) ? <button onClick={() => setO({ ...o, sector: '', top: 0, minTurnover: 0 })}>Clear</button> : null}
+          </div>
+          : <div className="note">This result was read before the industry and size filters were added. Press “Scan the whole market now” once to switch them on.</div>)}
         <div className="scr-row"><b>Ready-made:</b>{PRESETS.map(([name, rules, about, tf]) => <button key={name} title={about} className={rules.length === o.rules.length && rules.every((r) => o.rules.includes(r)) && (!tf || tf === o.tf) ? 'on' : ''} onClick={() => setO({ ...o, rules, match: 'all', tf: tf || o.tf })}>{name}</button>)}</div>
         {(['Trend', 'Breakout', 'Momentum', 'Quiet'] as const).map((g) => (
           <div key={g} className="scr-row"><b>{g}:</b>{SCREEN_RULES.filter((r) => r.group === g).map((r) => <button key={r.id} title={r.about} className={o.rules.includes(r.id) ? 'on' : ''} onClick={() => toggle(r.id)}>{r.name}</button>)}</div>
@@ -78,21 +90,22 @@ export function ScreenerPanel() {
           <button onClick={() => setO({ ...o, rules: [] })} disabled={!o.rules.length}>Clear rules</button>
         </div>
       </div>
-      <Schedules now={o} />
+      <Schedules now={big ? o : { ...o, sector: '', top: 0, minTurnover: 0 }} />
       {d?.error && <div className="err">{d.error}</div>}
       {busy && !d?.rows && <div className="note">Scanning… about {secs} seconds for this list.</div>}
       {d?.rows && (
         <div className="card">
-          <div className="row"><b>{rows.length} of {d.rows.length} markets match{o.rules.length ? '' : ' (no rules chosen, showing all)'}</b><span className="mono">{d.tf} · {formatTime(d.at, tz)}</span></div>
+          <div className="row"><b>{rows.length} of {d.rows.length} markets match{big && (o.sector || o.top || o.minTurnover) ? ' after narrowing' : ''}{o.rules.length ? '' : ' (no rules chosen, showing all)'}</b><span className="mono">{d.tf} · {formatTime(d.at, tz)}</span></div>
           {d.note && <div className="note">{d.note}{d.shares ? '' : ' Favourites are checked first. Raise "Check up to" for more.'}</div>}
           {rows.length > 0 && (
             <table className="bt-t scr-t">
-              <thead><tr>{th('symbol', 'Market')}{th('close', 'Last close')}{th('changePct', 'Change', 'The last finished candle against the one before it')}{th('rsi', 'RSI')}{th('score', 'Trend', 'Trend score, 0 to 100. 80 or more is a strong up-trend, 20 or less a strong down-trend.')}{th('hits', 'Rules matched')}</tr></thead>
+              <thead><tr>{th('symbol', 'Market')}{th('close', 'Last close')}{th('changePct', 'Change', 'The last finished candle against the one before it')}{th('rsi', 'RSI')}{th('score', 'Trend', 'Trend score, 0 to 100. 80 or more is a strong up-trend, 20 or less a strong down-trend.')}{big && sectors.length > 0 && th('sector', 'Industry')}{big && valued && th('cap', 'Company value')}{big && sized && th('turnover', 'Traded a day', 'Average dollars traded a day over the last 20 days')}{th('hits', 'Rules matched')}</tr></thead>
               <tbody>{rows.slice(0, 200).map((r) => (
                 <tr key={r.symbol} title={d.shares ? 'Click to open this share as a chart (free daily prices, not your broker)' : 'Click to open this market on the chart at this timeframe'} style={{ cursor: 'pointer' }} onClick={() => { setSymbol(d.shares ? shareSymbol(r.symbol) : r.symbol); setTf(d.tf); }} onContextMenu={d.shares ? undefined : (e) => marketMenu(e, r.symbol)}>
                   <td><b>{r.symbol}</b>{d.shares && d.names?.[r.symbol] ? ` ${d.names[r.symbol]}` : ''}</td><td>{d.shares ? r.close.toFixed(2) : r.close.toFixed(digits(r.symbol))}</td>
                   <td className={r.changePct > 0 ? 'pos' : r.changePct < 0 ? 'neg' : ''}>{r.changePct > 0 ? '+' : ''}{r.changePct.toFixed(2)}%</td>
                   <td>{r.rsi ?? 'n/a'}</td><td>{r.score ?? 'n/a'}</td>
+                  {big && sectors.length > 0 && <td>{r.sector || ''}</td>}{big && valued && <td>{bigMoney(r.cap)}</td>}{big && sized && <td>{bigMoney(r.turnover)}</td>}
                   <td className="scr-hits">{r.hits.map((h) => <span key={h} className={o.rules.includes(h) ? 'on' : ''}>{SHORT[h] || h}</span>)}</td>
                 </tr>))}</tbody>
             </table>)}
@@ -175,7 +188,7 @@ function Schedules({ now }: { now: Saved }) {
               <label>Name <input value={f.name} maxLength={50} placeholder="e.g. ASX buy signals" onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
               <label>Run <select value={f.when} onChange={(e) => setF({ ...f, when: e.target.value as 'daily' | 'weekly' })}><option value="daily">every weekday</option><option value="weekly">every Saturday</option></select></label>
               <label title={`In your display timezone (${tz})`}>at <input type="time" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} /></label>
-              <button className="primary" onClick={async () => { if (await post('/api/scans', { scan: { ...f, universe: now.universe, tf: now.tf, rules: now.rules, match: now.match, on: true } })) { setF({ ...f, name: '' }); setMsg('Saved. It will run by itself at that time.'); } }}>Save schedule</button>
+              <button className="primary" onClick={async () => { if (await post('/api/scans', { scan: { ...f, universe: now.universe, tf: now.tf, rules: now.rules, match: now.match, sector: now.sector, minTurnover: now.minTurnover, top: now.top, on: true } })) { setF({ ...f, name: '' }); setMsg('Saved. It will run by itself at that time.'); } }}>Save schedule</button>
             </div>
             {msg && <div className="note">{msg}</div>}
             <div className="note">You are told only about matches that are new since the last run. Times are in your display timezone. Daily share prices settle after each market closes, so about 17:00 Brisbane suits ASX shares and about 08:00 suits US shares.</div>

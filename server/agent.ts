@@ -2,6 +2,12 @@
 // (`claude -p`) with ALL built-in tools switched off and only the chart tools below available.
 // The agent has no shell, file, web or ict-bot access.
 import { SETUPS } from '../shared/engine/backtest';
+import type { ShareDetails } from '../shared/sharedetails';
+import { isBigList, narrow } from '../shared/scans';
+import { isShareSymbol, shareSymbol, tickerOf } from '../shared/sharelists';
+import { alignDays, commonStart, percentSeries, ratioSeries } from '../shared/compare';
+import type { HoldingRow, HoldingTotals } from '../shared/holdings';
+import type { ScreenResult } from '../shared/screener';
 import { checkPlan } from '../shared/plan';
 import { VISUALS } from '../shared/visuals';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
@@ -10,7 +16,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Drawing, DrawingType, IndicatorInstance, Tf } from '../shared/types';
+import type { Candle, Drawing, DrawingType, IndicatorInstance, Tf } from '../shared/types';
 import { TFS } from '../shared/types';
 import { TF_SECONDS } from '../shared/timeframes';
 import { formatTime } from '../shared/sessions';
@@ -36,7 +42,7 @@ const TOOL_DEFS = [
   { name: 'add_drawing', description: 'Draw one measured structure on the AI layer. Give EITHER measure_id (from read_measures) OR anchor_ids (exactly two measured anchor ids from the same timeframe, for a line or fib between them, plus invalidation_anchor_id). You cannot supply prices or times yourself.', inputSchema: { type: 'object', properties: { timeframe: { type: 'string', enum: TFS }, measure_id: { type: 'string' }, anchor_ids: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 2 }, invalidation_anchor_id: { type: 'string' }, style: { type: 'string', enum: ['auto', 'level', 'line', 'fib'], description: 'auto = natural shape for the structure; level = horizontal line at its level; line = trend line; fib = fib retracement between first and last anchor' }, label: { type: 'string', description: 'Short name shown on the chart' }, reason: { type: 'string', description: 'One or two sentences: why this matters' } }, required: ['timeframe', 'label', 'reason'] } },
   { name: 'edit_drawing', description: 'Change the label or reason of one of YOUR drawings.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, label: { type: 'string' }, reason: { type: 'string' } }, required: ['id'] } },
   { name: 'remove_drawing', description: 'Remove one of YOUR drawings. You can never remove or change the user\'s drawings.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
-  { name: 'set_chart', description: 'Change what the user sees: symbol, layout (1, 2 or 4 charts) or the timeframe of a chart panel (panel 1-4).', inputSchema: { type: 'object', properties: { symbol: { type: 'string' }, layout: { type: 'integer', enum: [1, 2, 4] }, panel: { type: 'integer', minimum: 1, maximum: 4 }, timeframe: { type: 'string', enum: TFS } } } },
+  { name: 'set_chart', description: 'Change what the user sees: symbol, layout (1, 2 or 4 charts) or the timeframe of a chart panel (panel 1-4). The symbol can be a share that is not on the broker, written as $TICKER (for example $BHP.AX or $AAPL): it opens as a share chart on free daily prices, D and W timeframes only, and every other chart tool then works on it.', inputSchema: { type: 'object', properties: { symbol: { type: 'string' }, layout: { type: 'integer', enum: [1, 2, 4] }, panel: { type: 'integer', minimum: 1, maximum: 4 }, timeframe: { type: 'string', enum: TFS } } } },
   { name: 'list_knowledge', description: "The strategy library: the user's own playbook entries first (these take priority), then the built-in entries. Returns ids, titles and one-line summaries. Call this when a question involves a strategy, setup, method or trading concept.", inputSchema: { type: 'object', properties: {} } },
   { name: 'read_knowledge', description: 'The full text of one library entry: its conditions, checklist and what invalidates it.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
   { name: 'get_bot_trades', description: "The trading bot's open positions, waiting orders and recent fills on the symbol being looked at (read-only). Not available in replay.", inputSchema: { type: 'object', properties: {} } },
@@ -45,7 +51,10 @@ const TOOL_DEFS = [
   { name: 'get_depth', description: "Depth of market for the symbol being looked at: the broker's resting buy and sell quotes near the price, the spread, and which side is heavier. A CFD broker's book is the broker's own liquidity, not the whole market, so treat it as a hint about spread and nearby liquidity only. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_trading_plan', description: "The user's own trading plan (markets, hours, risk per trade, daily limits, the setups they take, their pre-trade checklist and written rules) and how today stands against it. Read it before describing any trade idea. You cannot change it.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_key_levels', description: "The levels traders watch for the symbol being looked at: today's high, low and open, yesterday's high, low and close, this week's and last week's high and low, each with its distance from price, plus the average daily range and how much of it today has already used. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
-  { name: 'screen_markets', description: "The screener: find which markets match plain yes/no rules on one timeframe, using finished candles only. universe is 'favourites' (default), 'all', or a section: Indices, Forex, Metals, Energy, Crypto, 'Shares and other'. It can also be a share list that is not on the broker (daily and weekly only, no chart): shares-us-sectors, shares-world, shares-asx, shares-us, shares-mine. rules is a list of rule ids, and a market must match every one (match 'any' = at least one). Rule ids: above-200, below-200, strong-up, strong-down, cross-up, cross-down, golden, death, st-up, st-down, band-start, high-20, low-20, high-100, low-100, strong-run (up 30%+ over 20 candles), near-high (within 5% under the 20-candle high), rsi-low, rsi-high, big-up, big-down, squeeze. Each result has the last close, the change, RSI, the 0 to 100 trend score and every rule the market matched. Not available in replay.", inputSchema: { type: 'object', properties: { tf: { type: 'string', enum: ['15m', '1h', '4h', 'D', 'W'] }, rules: { type: 'array', items: { type: 'string' } }, match: { type: 'string', enum: ['all', 'any'] }, universe: { type: 'string' } }, required: ['tf', 'rules'] } },
+  { name: 'screen_markets', description: "The screener: find which markets match plain yes/no rules on one timeframe, using finished candles only. universe is 'favourites' (default), 'all', or a section: Indices, Forex, Metals, Energy, Crypto, 'Shares and other'. It can also be a share list that is not on the broker (daily and weekly only, no chart): shares-us-sectors, shares-world, shares-asx, shares-us, shares-mine, or a whole share market that the user's server scans in the background: shares-asx-all (every ASX share) and shares-us-all (every US share); for those two the result says when the market was last read, and an optional sector (ASX only, for example Materials, Banks, Energy) and min_turnover (average dollars traded a day) narrow it down. Open any share result as a chart with set_chart and $TICKER. rules is a list of rule ids, and a market must match every one (match 'any' = at least one). Rule ids: above-200, below-200, strong-up, strong-down, cross-up, cross-down, golden, death, st-up, st-down, band-start, high-20, low-20, high-100, low-100, strong-run (up 30%+ over 20 candles), near-high (within 5% under the 20-candle high), rsi-low, rsi-high, big-up, big-down, squeeze. Each result has the last close, the change, RSI, the 0 to 100 trend score and every rule the market matched. Not available in replay.", inputSchema: { type: 'object', properties: { tf: { type: 'string', enum: ['15m', '1h', '4h', 'D', 'W'] }, rules: { type: 'array', items: { type: 'string' } }, match: { type: 'string', enum: ['all', 'any'] }, universe: { type: 'string' }, sector: { type: 'string' }, min_turnover: { type: 'number' } }, required: ['tf', 'rules'] } },
+  { name: 'get_holdings', description: "The shares the user says they own (typed in by hand, nothing is connected to a broker): how many, what they paid, the last daily close, the gain or loss, the last day's move, the 0 to 100 trend score on daily candles and the screener rules each one matches, with totals for each currency. Use it for questions like 'which of my holdings are losing their trend'. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
+  { name: 'get_share_details', description: "What a share is and what it pays. For ASX shares (ticker ending .AX): company name, sector, company value, price to earnings, earnings per share, dividend yield, the last dividend with its ex-date, pay date and franking, and the 52-week high and low, from the ASX's own company page. For other shares: name, exchange, currency, 52-week high and low, and the dividends of the last 12 months as a yield. No earnings dates are available. Give the ticker without the $.", inputSchema: { type: 'object', properties: { ticker: { type: 'string' } }, required: ['ticker'] } },
+  { name: 'compare_markets', description: "Compare two to four markets over the same period: each one's per cent change from the first candle they all have, and (for exactly two) the first divided by the second now against the start, so you can say which is stronger. A market is a broker symbol or a share written as $TICKER (for example $BHP.AX, $AAPL; shares are D or W only). Finished candles only. Not available in replay.", inputSchema: { type: 'object', properties: { symbols: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4 }, tf: { type: 'string', enum: ['1h', '4h', 'D', 'W'] }, candles: { type: 'integer', minimum: 20, maximum: 500 } }, required: ['symbols'] } },
   { name: 'get_currency_strength', description: 'Which major currencies (USD, EUR, GBP, JPY, AUD, NZD, CAD, CHF) are strongest and weakest: each one\'s average move against the others over the last 1, 5 and 20 finished candles, from every major pair the broker lists. Not available in replay.', inputSchema: { type: 'object', properties: { tf: { type: 'string', enum: ['1h', '4h', 'D', 'W'], description: 'Default D' } } } },
   { name: 'get_seasons', description: 'How one market has done in each calendar month over the broker\'s daily history: average change, how often the month finished higher, and whether it leaned the same way in both halves of the history. Background only. Not available in replay.', inputSchema: { type: 'object', properties: { symbol: { type: 'string', description: 'Default: the market on the chart' } } } },
   { name: 'get_market_mood', description: "Market mood (breadth) and rotation for a list of markets: the share above their 50-day and 200-day averages, new highs against new lows, a 0 to 100 fear/greed style score with last week's for comparison, and which markets are leading, weakening, lagging or improving against the list. universe is 'favourites' (default), 'all', a section name, or a share list that is not on the broker: shares-us-sectors (use this for sector rotation), shares-world, shares-asx, shares-us, shares-mine. Not available in replay.", inputSchema: { type: 'object', properties: { universe: { type: 'string' } } } },
@@ -137,6 +146,8 @@ export class Agent {
   }
   /** Set by the server: sends a phone notification if the owner switched those on. */
   notify: ((title: string, body: string, key: string) => void) | null = null;
+  /** Read-only extras that live outside the chart app: the whole-market scan and the holdings notebook. Set by the server. */
+  extras: { bigResult: (list: string, tf: 'D' | 'W') => ScreenResult; holdings: () => Promise<{ rows: HoldingRow[]; totals: HoldingTotals[] }>; details: (ticker: string) => Promise<ShareDetails> } | null = null;
   private setups: WatchSetup[] = load<WatchSetup[]>('setups', []);
   listSetups() { return this.setups; }
   clearSetups() { this.setups = []; save('setups', this.setups); }
@@ -443,9 +454,36 @@ export class Agent {
       case 'screen_markets': {
         if (replay) return { note: 'The screener looks at live markets, so it is not available during replay.' };
         const rules = cleanRules(args.rules);
-        const r = await app.screen(String(args.universe || 'favourites'), String(args.tf || 'D') as Tf, 40);
-        const rows = screenFilter(r.rows, rules, args.match === 'any' ? 'any' : 'all');
-        return { timeframe: r.tf, universe: r.universe, markets_checked: r.scanned, rules_used: rules, matches: rows.slice(0, 40).map((x) => ({ symbol: x.symbol, section: x.section, close: x.close, change_pct: x.changePct, rsi: x.rsi, trend_score: x.score, matched: x.hits })), note: r.note, problems: r.problems };
+        const uni = String(args.universe || 'favourites'), tf = String(args.tf || 'D') as Tf, big = isBigList(uni);
+        if (big && !this.extras) return { note: 'The whole-market scan is not available here.' };
+        if (big && tf !== 'D' && tf !== 'W') throw new Error('Share lists only have daily and weekly candles: use D or W');
+        const r = big ? this.extras!.bigResult(uni, tf as 'D' | 'W') : await app.screen(uni, tf, 40);
+        const rows = screenFilter(narrow(r.rows, { sector: typeof args.sector === 'string' ? args.sector : '', minTurnover: Number(args.min_turnover) || 0 }), rules, args.match === 'any' ? 'any' : 'all');
+        return { timeframe: r.tf, universe: r.universe, markets_checked: r.scanned, ...(big ? { last_read: r.scanned ? formatTime(r.at, app.settings.timezone) : 'never: ask the user to press "Scan the whole market now" in the Screener' } : {}), rules_used: rules, matches_found: rows.length, matches: rows.slice(0, 40).map((x) => ({ symbol: x.symbol, name: r.names?.[x.symbol], section: x.section || undefined, close: x.close, change_pct: x.changePct, rsi: x.rsi, trend_score: x.score, matched: x.hits })), note: r.note, problems: r.problems };
+      }
+      case 'get_holdings': {
+        if (replay) return { note: 'Holdings are hidden during replay.' };
+        if (!this.extras) return { note: 'Holdings are not available here.' };
+        const d = await this.extras.holdings();
+        if (!d.rows.length) return { note: 'The user has not typed in any holdings yet (Tools, Holdings).' };
+        return { note: 'Typed in by the user. Prices are free daily closes. Dividends and brokerage are not counted. Describe, do not advise.', holdings: d.rows.map((r) => ({ ticker: r.ticker, name: r.name || undefined, held: r.qty, paid_each: r.cost, last_close: r.last, last_day_pct: r.dayPct === null ? null : Number(r.dayPct.toFixed(2)), value: r.value === null ? null : Number(r.value.toFixed(2)), gain: r.gain === null ? null : Number(r.gain.toFixed(2)), gain_pct: r.gainPct === null ? null : Number(r.gainPct.toFixed(1)), currency: r.currency, trend: r.trend, trend_score: r.score, matched: r.hits, exit_rule: r.exit?.text, problem: r.problem, users_note: r.note })), totals: d.totals.map((t) => ({ currency: t.currency, holdings: t.count, value: Number(t.value.toFixed(2)), gain: Number(t.gain.toFixed(2)), gain_pct: Number(t.gainPct.toFixed(1)) })) };
+      }
+      case 'get_share_details': {
+        if (replay) return { note: 'Share details are hidden during replay.' };
+        if (!this.extras) return { note: 'Share details are not available here.' };
+        return { ...(await this.extras.details(String(args.ticker || ''))), reminder: 'Facts from a public source. Describe, do not advise.' };
+      }
+      case 'compare_markets': {
+        if (replay) return { note: 'Comparing markets is hidden during replay.' };
+        const all = await app.feed.symbols(), names = (Array.isArray(args.symbols) ? args.symbols : []).map(String).slice(0, 4).map((x: string) => (isShareSymbol(x) ? shareSymbol(x.slice(1)) : all.find((s) => s.name.toLowerCase() === x.toLowerCase())?.name));
+        if (names.length < 2 || names.some((n: string | undefined) => !n)) throw new Error('Give two to four markets: broker symbols, or shares written as $TICKER');
+        const tf = (['1h', '4h', 'D', 'W'].includes(String(args.tf)) ? String(args.tf) : 'D') as Tf, count = Math.min(500, Math.max(20, Number(args.candles) || 250));
+        const data: Candle[][] = [];
+        for (const n of names as string[]) data.push(alignDays(await app.closedCandles(n, tf, count), tf));
+        const from = commonStart(data);
+        if (from === null) throw new Error('One of the markets has no candles on this timeframe');
+        const lines = data.map((d) => percentSeries(d, from)), ratio = names.length === 2 ? ratioSeries(data[0], data[1]).filter((p) => p.time >= from) : [];
+        return { timeframe: tf, from: formatTime(from, app.settings.timezone), candles_compared: lines[0].length, change_pct: (names as string[]).map((n, i) => ({ market: n, change_pct: lines[i].length ? lines[i][lines[i].length - 1].value : null, best_pct: lines[i].length ? Math.max(...lines[i].map((p) => p.value)) : null, worst_pct: lines[i].length ? Math.min(...lines[i].map((p) => p.value)) : null })), ...(ratio.length > 1 ? { first_divided_by_second: { at_start: ratio[0].value, now: ratio[ratio.length - 1].value, change_pct: Number((((ratio[ratio.length - 1].value - ratio[0].value) / ratio[0].value) * 100).toFixed(2)), meaning: 'Rising means the first market did better than the second.' } } : {}), note: 'Finished candles only. This describes what has happened, it does not predict.' };
       }
       case 'get_currency_strength': {
         if (replay) return { note: 'Currency strength looks at live markets, so it is hidden during replay.' };
@@ -573,10 +611,12 @@ export class Agent {
         const ws = structuredClone(app.workspace);
         if (args.symbol !== undefined) {
           if (replay) throw new Error('The symbol cannot be changed during replay');
-          const all = await app.feed.symbols();
-          const hit = all.find((s) => s.name.toLowerCase() === String(args.symbol).toLowerCase());
-          if (!hit) throw new Error(`Unknown symbol. Some available: ${all.slice(0, 30).map((s) => s.name).join(', ')}`);
-          for (const p of ws.panels) p.symbol = hit.name;
+          const all = await app.feed.symbols(), asked = String(args.symbol);
+          const share = isShareSymbol(asked) ? shareSymbol(asked.slice(1)) : '';
+          if (share) await app.shares.candles(tickerOf(share), 'D'); // throws a plain reason if the price source has no such ticker
+          const hit = share ? { name: share } : all.find((s) => s.name.toLowerCase() === asked.toLowerCase());
+          if (!hit) throw new Error(`Unknown symbol. Some available: ${all.slice(0, 30).map((s) => s.name).join(', ')}. A share not on the broker is written $TICKER, for example $BHP.AX`);
+          for (const p of ws.panels) { p.symbol = hit.name; if (share && p.tf !== 'D' && p.tf !== 'W') p.tf = 'D'; }
           run.symbol = hit.name; run.analyses.clear();
         }
         if (args.layout !== undefined) { if (![1, 2, 4].includes(args.layout)) throw new Error('layout must be 1, 2 or 4'); ws.layout = args.layout; }

@@ -38,6 +38,9 @@ Work on **fake prices** while you build. Everything works there, including a pre
 | `shared/scans.ts`, `server/scans.ts`, `server/bigscan.ts` | Scheduled scans (a saved screener set-up on a timer, with phone alerts) and the whole-market share scan (exchange lists read in the background and kept on disk). |
 | `shared/holdings.ts`, `shared/compare.ts`, `web/src/Extras.tsx` | The Holdings notebook, Compare markets, and the Set-up check and backup window. |
 | `server/checkup.ts`, `shared/backup.ts` | What "Check my set-up" tests, and what goes into (and is kept out of) a backup file. Add a line to the check when you add a new connection. |
+| `shared/sharedetails.ts`, `server/sharedetails.ts`, `web/src/ShareBits.tsx` | Share details (sources and field names are listed at the top of the first file) and the tag on a share chart. |
+| `shared/holdings.ts` (`EXIT_RULES`, `exitFor`) | Exit rules for holdings. Add a rule to the list and a branch in `exitFor`; it appears in the Holdings window and the AI's tool. |
+| `shared/growth.ts`, `shared/digest.ts`, `shared/watchlists.ts` | Account growth sums, the wording of the weekly digest, and named watchlists. The server parts (balance log, Saturday timer) are in `server/index.ts`. |
 | `shared/screener.ts` | The screener's rules. Each rule is one line in `SCREEN_RULES` and one `hit(...)` line in `screenOne`; add both and it appears on the screen and in the AI's tool. Tests in `tests/screener.test.ts`. |
 | `server/agent.ts` | The AI: the tools it may use, its instructions, and how it is started. |
 | `server/watch.ts` | The watcher, alerts and phone notifications. |

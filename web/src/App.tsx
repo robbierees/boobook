@@ -1,4 +1,5 @@
 import { DemoUi, IS_DEMO } from './backend';
+import { useShareCloses } from './ShareBits';
 import { findShares, shareSymbol } from '../../shared/sharelists';
 import { planOf } from './draw';
 import { useEffect, useMemo, useState, useRef } from 'react';
@@ -202,7 +203,7 @@ import { ScreenerModal } from './Screener';
 import { InsightsModal } from './Insights';
 import { LibraryModal } from './Library';
 import { MyJournalModal } from './MyJournal';
-import { CompareModal, HoldingsModal, SetupModal } from './Extras';
+import { CompareModal, GrowthModal, HoldingsModal, SetupModal } from './Extras';
 const FEED_NAME: Record<string, string> = { oanda: 'OANDA', crypto: 'Crypto', ctrader: 'cTrader' };
 export function App() {
   const ready = useStore((s) => s.ready);
@@ -232,7 +233,7 @@ export function App() {
   const [dash, setDash] = useState(false);
   const [aiView, setAiView] = useState<'chat' | 'watch'>('chat');
   const desk = ws?.desk ? (ws.desks || []).find((d) => d.id === ws.desk) || null : null; // ws is not there until the app has loaded
-  const [modal, setModal] = useState<'settings' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | 'library' | 'holdings' | 'compare' | 'setup' | null>(null);
+  const [modal, setModal] = useState<'settings' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | 'library' | 'holdings' | 'compare' | 'setup' | 'growth' | null>(null);
 
   const modalRef = useRef(modal);
   modalRef.current = modal;
@@ -296,6 +297,7 @@ export function App() {
           <button role="menuitem" title="Write up a trade or an idea with a picture of the chart, and see which of your set-ups work" onClick={() => { close(); setModal('myjournal'); }}><span className="tick" />My trade journal</button>
           <button role="menuitem" title="Ready-made workspaces, indicator sets, themes, share lists and more. Install with one click, or share your own" onClick={() => { close(); setModal('library'); }}><span className="tick" />Add-on library</button>
           <button role="menuitem" title="Several markets on one chart as per cent change, or one divided by another" onClick={() => { close(); setModal('compare'); }}><span className="tick" />Compare markets</button>
+          {!IS_DEMO && <button role="menuitem" title="Your account balance over time, the worst dip, month by month, and your own journal's results" onClick={() => { close(); setModal('growth'); }}><span className="tick" />Account growth</button>}
           {!IS_DEMO && <button role="menuitem" title="The shares you own and what you paid: value, gain or loss and trend. Typed in by hand, nothing connects to a broker" onClick={() => { close(); setModal('holdings'); }}><span className="tick" />Holdings</button>}
           {!IS_DEMO && <button role="menuitem" title="Test every part of your set-up and see in plain words what is not working. Also: back up or move everything in one file" onClick={() => { close(); setModal('setup'); }}><span className="tick" />Set-up check and backup</button>}
           <button role="menuitem" title="Test a trading rule on past candles of the selected chart, and compare it with random entries" onClick={() => { close(); setModal('backtest'); }}><span className="tick" />Back-test a strategy</button>
@@ -384,6 +386,7 @@ export function App() {
       {modal === 'backtest' && <BacktestModal onClose={() => setModal(null)} />}
       {modal === 'myjournal' && <MyJournalModal onClose={() => setModal(null)} />}
       {modal === 'holdings' && <HoldingsModal onClose={() => setModal(null)} />}
+      {modal === 'growth' && <GrowthModal onClose={() => setModal(null)} />}
       {modal === 'compare' && <CompareModal onClose={() => setModal(null)} />}
       {modal === 'setup' && <SetupModal onClose={() => setModal(null)} />}
       {modal === 'insights' && <InsightsModal onClose={() => setModal(null)} />}
@@ -566,15 +569,16 @@ function Ticker() {
   const prev = useStore((s) => s.prevClose);
   const symbols = useStore((s) => s.symbols);
   const current = useStore((s) => s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol);
+  const closes = useShareCloses(list);
   if (!list.length) return null;
   return (
     <div className="ticker" aria-label="Favourite markets, live">
       {list.slice(0, 30).map((sym) => {
-        const p = prices[sym], pc = prev[sym], digits = symbols.find((x) => x.name === sym)?.digits ?? 2;
+        const p = prices[sym] ?? closes[sym]?.price, pc = prev[sym] ?? closes[sym]?.prev, digits = symbols.find((x) => x.name === sym)?.digits ?? 2;
         const ch = p !== undefined && pc ? ((p - pc) / pc) * 100 : null, dir = ch === null ? '' : ch >= 0 ? 'up' : 'down';
         return (
           <button key={sym} className={`tk ${dir}${sym === current ? ' on' : ''}`} title={`Open ${sym}`} onClick={() => setSymbol(sym)}>
-            <b>{sym}</b>
+            <b>{sym.replace(/^\$/, '')}</b>
             <span key={String(p)} className="mono tk-px">{p !== undefined ? p.toFixed(digits) : '…'}</span>
             {ch !== null && <span className="mono tk-ch">{ch >= 0 ? '▲' : '▼'} {Math.abs(ch).toFixed(2)}%</span>}
           </button>

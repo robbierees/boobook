@@ -1,0 +1,67 @@
+// Small share pieces used around the app: the details tag on a share chart, and last closes for shares kept in a watchlist.
+import { useEffect, useState } from 'react';
+import { bigMoney, detailLine, type ShareDetails } from '../../shared/sharedetails';
+import { isShareSymbol, shareName, tickerOf } from '../../shared/sharelists';
+import { fetchCandles, get } from './api';
+import { IS_DEMO } from './backend';
+
+const detailCache = new Map<string, ShareDetails | null>();
+/** The tag in a share chart's header: name, sector, company value and yield. Click it for the full details. */
+export function ShareTag({ symbol }: { symbol: string }) {
+  const ticker = tickerOf(symbol);
+  const [d, setD] = useState<ShareDetails | null>(detailCache.get(ticker) ?? null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    setOpen(false); setD(detailCache.get(ticker) ?? null);
+    if (IS_DEMO || detailCache.has(ticker)) return;
+    let alive = true;
+    get<ShareDetails & { error?: string }>(`/api/share?${new URLSearchParams({ ticker })}`).then((x) => { const v = x.error ? null : x; detailCache.set(ticker, v); if (alive) setD(v); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [ticker]);
+  const line = d ? detailLine(d) : '';
+  const row = (k: string, v: string | number | undefined | null) => (v === undefined || v === null || v === '' ? null : <div className="row"><span>{k}</span><b className="mono">{v}</b></div>);
+  return (
+    <span className="share-wrap">
+      <button className="share-tag" title="A share chart from the free price source, not your broker: daily and weekly candles, adjusted for splits and dividends, up to half an hour old. You cannot trade it from here. Click for details." onClick={(e) => { e.stopPropagation(); setOpen((x) => !x); }}>
+        {d?.name || shareName(ticker) || 'Share'} · daily{line ? ` · ${line}` : ''}
+      </button>
+      {open && (
+        <div className="share-card" onClick={(e) => e.stopPropagation()}>
+          <div className="row"><b>{ticker}</b><button onClick={() => setOpen(false)}>Close</button></div>
+          {!d && <div className="note">{IS_DEMO ? 'Share details need your own copy of Boobook.' : 'No details for this share right now.'}</div>}
+          {d && (<>
+            {row('Name', d.name)}{row('Exchange', d.exchange)}{row('Sector', d.sector)}{d.industry && d.industry !== d.sector ? row('Industry', d.industry) : null}
+            {row('Company value', d.marketCap ? `${bigMoney(d.marketCap)} ${d.currency || ''}` : undefined)}
+            {row('Price to earnings', d.pe?.toFixed(1))}{row('Earnings per share', d.eps?.toFixed(2))}
+            {row('Dividend yield', d.yieldPct ? `${d.yieldPct.toFixed(2)}%` : undefined)}
+            {d.lastDividend && row('Last dividend', `${d.lastDividend.amount.toFixed(4)} ${d.lastDividend.currency || ''}`)}
+            {row('Ex-dividend date', d.lastDividend?.exDate?.split('-').reverse().join('/'))}{row('Paid on', d.lastDividend?.payDate?.split('-').reverse().join('/'))}
+            {row('Franking', d.lastDividend?.frankingPct !== undefined ? `${d.lastDividend.frankingPct}%` : undefined)}
+            {row('Dividends in the last year', d.dividendsLastYear)}
+            {row('52-week high', d.high52?.toFixed(2))}{row('52-week low', d.low52?.toFixed(2))}
+            <div className="note">From the {d.source}. {d.note || ''} Earnings dates are not available from a free source. Information only, not advice.</div>
+          </>)}
+        </div>
+      )}
+    </span>
+  );
+}
+
+const closeCache = new Map<string, { at: number; price: number; prev: number }>();
+/** Last daily close and the one before it for every share in a list, so a watchlist can show shares beside live markets. */
+export function useShareCloses(list: string[]): Record<string, { price: number; prev: number }> {
+  const shares = list.filter(isShareSymbol).join(',');
+  const [, bump] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    for (const s of shares ? shares.split(',') : []) {
+      const hit = closeCache.get(s);
+      if (hit && Date.now() - hit.at < 15 * 60 * 1000) continue;
+      fetchCandles(s, 'D', { count: 3 }).then((c) => { if (c.length < 2) return; closeCache.set(s, { at: Date.now(), price: c[c.length - 1].close, prev: c[c.length - 2].close }); if (alive) bump((n) => n + 1); }).catch(() => undefined);
+    }
+    return () => { alive = false; };
+  }, [shares]);
+  const out: Record<string, { price: number; prev: number }> = {};
+  for (const s of shares ? shares.split(',') : []) { const h = closeCache.get(s); if (h) out[s] = h; }
+  return out;
+}

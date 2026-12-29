@@ -3,7 +3,41 @@ import type { Candle } from './types';
 import { SCREEN_CANDLES, screenOne } from './screener';
 import { cleanTicker, shareName } from './sharelists';
 
-export interface Holding { id: string; ticker: string; qty: number; cost: number; bought?: string; note?: string }
+export type ExitRule = 'trail' | 'chandelier' | 'ma' | 'low';
+export const EXIT_RULES: { id: ExitRule; name: string; about: string; unit: string; def: number; min: number; max: number }[] = [
+  { id: 'trail', name: 'Trailing stop', about: 'A set per cent under the highest close since you bought (or over the last year if you gave no date).', unit: '% under the high', def: 20, min: 2, max: 60 },
+  { id: 'chandelier', name: 'Chandelier (ATR) stop', about: 'A few normal day-ranges under the highest high of the last 22 days. It sits further away from jumpy shares.', unit: 'day-ranges under the high', def: 3, min: 1, max: 8 },
+  { id: 'ma', name: 'Moving average', about: 'The average close of the last so-many days. The classic is 200.', unit: 'day average', def: 200, min: 10, max: 300 },
+  { id: 'low', name: 'Lowest close', about: 'The lowest close of the last so-many days, not counting the latest. A trend follower\'s exit.', unit: 'day low', def: 50, min: 5, max: 250 },
+];
+export interface Holding { id: string; ticker: string; qty: number; cost: number; bought?: string; note?: string; rule?: ExitRule; ruleValue?: number }
+export interface ExitNow { price: number; hit: boolean; at: number; awayPct: number; text: string }
+/** Where a holding's exit rule sits today, from finished daily candles only. Null if there is no rule or not enough history. */
+export function exitFor(h: Holding, daily: Candle[], now: number): ExitNow | null {
+  const rule = EXIT_RULES.find((r) => r.id === h.rule);
+  if (!rule) return null;
+  const c = daily.filter((x) => x.time + 86400 <= now), n = Math.min(rule.max, Math.max(rule.min, Number(h.ruleValue) || rule.def));
+  if (c.length < 30) return null;
+  const last = c[c.length - 1];
+  let price: number, what: string;
+  if (rule.id === 'trail') {
+    const from = h.bought ? Date.parse(`${h.bought}T00:00:00Z`) / 1000 : 0, since = c.filter((x) => x.time >= from), pool = since.length ? since : c.slice(-250);
+    price = Math.max(...(from ? pool : c.slice(-250)).map((x) => x.close)) * (1 - n / 100); what = `${n}% under the highest close ${from && since.length ? 'since you bought' : 'of the last year'}`;
+  } else if (rule.id === 'chandelier') {
+    const w = c.slice(-23); if (w.length < 23) return null;
+    let tr = 0; for (let i = 1; i < w.length; i++) tr += Math.max(w[i].high - w[i].low, Math.abs(w[i].high - w[i - 1].close), Math.abs(w[i].low - w[i - 1].close));
+    price = Math.max(...w.slice(1).map((x) => x.high)) - n * (tr / 22); what = `${n} day-ranges under the 22-day high`;
+  } else if (rule.id === 'ma') {
+    if (c.length < n) return null;
+    price = c.slice(-n).reduce((a, x) => a + x.close, 0) / n; what = `the ${n}-day average`;
+  } else {
+    if (c.length < n + 1) return null;
+    price = Math.min(...c.slice(-n - 1, -1).map((x) => x.close)); what = `the lowest close of the ${n} days before`;
+  }
+  price = Number(price.toFixed(4));
+  const hit = last.close < price, awayPct = Number((((last.close - price) / last.close) * 100).toFixed(1));
+  return { price, hit, at: last.time, awayPct, text: hit ? `Closed at ${last.close.toFixed(2)}, below your exit of ${price.toFixed(2)} (${what}).` : `Exit at ${price.toFixed(2)} (${what}), ${awayPct}% under the last close.` };
+}
 export const HOLDINGS_MAX = 60;
 /** Checks one holding typed on the screen. Throws a plain-English reason if it cannot be used. */
 export function cleanHolding(raw: unknown, id: string): Holding {
@@ -14,16 +48,22 @@ export function cleanHolding(raw: unknown, id: string): Holding {
   if (!(cost >= 0) || cost > 1e7) throw new Error('What did you pay for each one? Enter a price.');
   const bought = /^\d{4}-\d{2}-\d{2}$/.test(String(r.bought)) ? String(r.bought) : undefined;
   const note = String(r.note || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 120) || undefined;
-  return { id, ticker, qty, cost, bought, note };
+  const rule = EXIT_RULES.find((x) => x.id === r.rule);
+  const ruleValue = rule ? Math.min(rule.max, Math.max(rule.min, Number(r.ruleValue) || rule.def)) : undefined;
+  return { id, ticker, qty, cost, bought, note, ...(rule ? { rule: rule.id, ruleValue } : {}) };
 }
 /** The money a ticker is priced in, read from its ending. A guess good enough to stop Australian and US dollars being added together. */
 export const currencyOf = (ticker: string): string => (ticker.endsWith('.AX') ? 'AUD' : ticker.endsWith('.L') ? 'GBp' : ticker.endsWith('.TO') ? 'CAD' : ticker.endsWith('.NZ') ? 'NZD' : ticker.includes('.') ? ticker.split('.').pop()! : 'USD');
 
 export interface HoldingRow extends Holding {
   name: string; currency: string; last: number | null; dayPct: number | null;
+  /** change over the last five finished trading days */
+  weekPct: number | null;
   value: number | null; paid: number; gain: number | null; gainPct: number | null;
   /** 0 to 100 trend score on daily candles, and the screener rules it matches */
   score: number | null; hits: string[]; trend: string; problem?: string;
+  /** where the holding's own exit rule sits, if it has one */
+  exit?: ExitNow;
 }
 export interface HoldingTotals { currency: string; paid: number; value: number; gain: number; gainPct: number; dayGain: number; count: number }
 export const trendWord = (score: number | null): string =>
@@ -32,9 +72,10 @@ export const trendWord = (score: number | null): string =>
 export function holdingRows(holdings: Holding[], daily: Record<string, Candle[] | string>, now: number): { rows: HoldingRow[]; totals: HoldingTotals[] } {
   const rows = holdings.map((h): HoldingRow => {
     const got = daily[h.ticker], base = { ...h, name: shareName(h.ticker), currency: currencyOf(h.ticker), paid: h.qty * h.cost };
-    if (!Array.isArray(got) || got.length < 2) return { ...base, last: null, dayPct: null, value: null, gain: null, gainPct: null, score: null, hits: [], trend: 'No prices', problem: typeof got === 'string' ? got : 'no prices came back' };
+    if (!Array.isArray(got) || got.length < 2) return { ...base, last: null, dayPct: null, weekPct: null, value: null, gain: null, gainPct: null, score: null, hits: [], trend: 'No prices', problem: typeof got === 'string' ? got : 'no prices came back' };
     const last = got[got.length - 1].close, prev = got[got.length - 2].close, value = last * h.qty, s = screenOne(h.ticker, '', got.slice(-SCREEN_CANDLES), 'D', now);
-    return { ...base, last, dayPct: prev ? ((last - prev) / prev) * 100 : null, value, gain: value - base.paid, gainPct: base.paid ? ((value - base.paid) / base.paid) * 100 : null, score: s?.score ?? null, hits: s?.hits ?? [], trend: trendWord(s?.score ?? null) };
+    const wk = got.length > 5 ? got[got.length - 6].close : 0;
+    return { ...base, last, dayPct: prev ? ((last - prev) / prev) * 100 : null, weekPct: wk ? Number((((last - wk) / wk) * 100).toFixed(2)) : null, value, gain: value - base.paid, gainPct: base.paid ? ((value - base.paid) / base.paid) * 100 : null, score: s?.score ?? null, hits: s?.hits ?? [], trend: trendWord(s?.score ?? null), exit: exitFor(h, got, now) ?? undefined };
   });
   const by = new Map<string, HoldingTotals>();
   for (const r of rows) {

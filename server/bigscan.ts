@@ -1,7 +1,8 @@
 // Whole-market share scan: every ASX share or every US share, read once in the background and kept on disk,
 // so the screener can filter thousands of shares instantly.
 // Lists of shares come from the exchanges' own public files (checked live 29/12/2026):
-//   ASX:  https://www.asx.com.au/asx/research/ASXListedCompanies.csv   ("Company name,ASX code,GICS industry group" after two header lines)
+//   ASX:  https://asx.api.markitdigital.com/asx-research/1.0/companies/directory/file   ("ASX code","Company name","GICs industry group","Listing date","Market Cap")
+//         fallback https://www.asx.com.au/asx/research/ASXListedCompanies.csv   ("Company name,ASX code,GICS industry group" after two header lines)
 //   US:   https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt and otherlisted.txt   (pipe-separated, with Test Issue and ETF columns)
 // Prices come from server/shares.ts. Read-only.
 import type { Candle } from '../shared/types';
@@ -12,24 +13,29 @@ import { fetchShare, weekly } from './shares';
 import { load, save } from './store';
 
 const LIST_URLS: Record<string, string[]> = {
-  'shares-asx-all': ['https://www.asx.com.au/asx/research/ASXListedCompanies.csv'],
+  // the ASX's company directory (code, name, industry group, listing date, market value) and its older plain list, which also carries funds: the two are merged, and either alone is enough
+  'shares-asx-all': ['https://asx.api.markitdigital.com/asx-research/1.0/companies/directory/file', 'https://www.asx.com.au/asx/research/ASXListedCompanies.csv'],
   'shares-us-all': ['https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt', 'https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt'],
 };
 const tidy = (n: string) => n.replace(/\s+/g, ' ').trim().replace(/[ .,]+$/, '').slice(0, 60);
 const title = (n: string) => tidy(n.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\b(Limited|Ltd)\b\.?/g, '').replace(/\bReit\b/g, 'REIT'));
-/** The ASX's own list: [ticker as the price service writes it, company name]. */
-export function parseAsxList(csv: string): [string, string][] {
-  const out: [string, string][] = [];
+export type Listed = [ticker: string, name: string, sector?: string, cap?: number];
+const sectorName = (x: string | undefined) => { const t = tidy(x || ''); return !t || /^not applic/i.test(t) || /^class pend/i.test(t) ? undefined : t; };
+/** The ASX's own list, in either layout: ticker as the price service writes it, company name, industry group and (directory file only) company value. */
+export function parseAsxList(csv: string): Listed[] {
+  const out: Listed[] = [];
   for (const line of csv.split(/\r?\n/)) {
-    const m = /^"([^"]+)","([A-Z0-9]{3,4})",/.exec(line);
-    if (m) out.push([`${m[2]}.AX`, title(m[1])]);
+    const dir = /^"([A-Z0-9]{3,4})","([^"]+)","([^"]*)","[^"]*",(\d+)?/.exec(line);
+    if (dir) { out.push([`${dir[1]}.AX`, title(dir[2]), sectorName(dir[3]), dir[4] ? Number(dir[4]) : undefined]); continue; }
+    const m = /^"([^"]+)","([A-Z0-9]{3,4})","([^"]*)"/.exec(line);
+    if (m) out.push([`${m[2]}.AX`, title(m[1]), sectorName(m[3])]);
   }
   return out;
 }
 /** A Nasdaq symbol-directory file. Keeps ordinary shares; leaves out test issues, funds, warrants, units, rights, preferred shares and notes. */
-export function parseUsList(text: string): [string, string][] {
+export function parseUsList(text: string): Listed[] {
   const lines = text.split(/\r?\n/), head = (lines[0] || '').split('|'), col = (n: string) => head.indexOf(n);
-  const sym = Math.max(col('Symbol'), col('ACT Symbol')), name = col('Security Name'), test = col('Test Issue'), etf = col('ETF'), out: [string, string][] = [];
+  const sym = Math.max(col('Symbol'), col('ACT Symbol')), name = col('Security Name'), test = col('Test Issue'), etf = col('ETF'), out: Listed[] = [];
   if (sym < 0 || name < 0) return out;
   for (const line of lines.slice(1)) {
     const c = line.split('|');
@@ -59,16 +65,19 @@ export class BigScan {
     if (!k) return { at: Math.floor(Date.now() / 1000), tf, universe: list, scanned: 0, available: 0, rows: [], problems: [], shares: true, names: {}, note: r ? `The first scan is running: ${r.done} of ${r.total} shares read so far.` : 'This list has not been scanned yet. Press "Scan the whole market now". It runs in the background and takes several minutes.' };
     return { at: k.at, tf, universe: list, scanned: k.done, available: k.total, rows: k[tf], problems: [], shares: true, names: k.names, note: `${k[tf].length} shares kept from ${k.done} read (${k.thin} trade too little to matter, ${k.failed} had no prices).${r ? ` A new scan is running: ${r.done} of ${r.total}.` : ''}${k.note ? ` ${k.note}` : ''}` };
   }
-  async tickers(list: string): Promise<[string, string][]> {
-    const out = new Map<string, string>();
+  async tickers(list: string): Promise<Listed[]> {
+    const out = new Map<string, Listed>(), asx = list === 'shares-asx-all';
+    let problem = '';
     for (const url of LIST_URLS[list] || []) {
-      const r = await this.fetchImpl(url, { headers: { 'user-agent': 'Mozilla/5.0 (Boobook charts)' }, signal: AbortSignal.timeout(30000) });
-      if (!r.ok) throw new Error(`the exchange's list answered ${r.status}`);
-      const body = await r.text();
-      for (const [t, n] of list === 'shares-asx-all' ? parseAsxList(body) : parseUsList(body)) if (cleanTicker(t) === t) out.set(t, n);
+      try {
+        const r = await this.fetchImpl(url, { headers: { 'user-agent': 'Mozilla/5.0 (Boobook charts)' }, signal: AbortSignal.timeout(30000) });
+        if (!r.ok) throw new Error(`the exchange's list answered ${r.status}`);
+        const body = await r.text();
+        for (const row of asx ? parseAsxList(body) : parseUsList(body)) if (cleanTicker(row[0]) === row[0]) { const had = out.get(row[0]); out.set(row[0], had ? [had[0], had[1], had[2] ?? row[2], had[3] ?? row[3]] : row); }
+      } catch (e) { problem = (e as Error).message; if (!asx) throw e; } // the US list is two files and needs both; either ASX file alone will do
     }
-    if (out.size < 50) throw new Error("the exchange's list came back almost empty");
-    return [...out.entries()];
+    if (out.size < 50) throw new Error(problem || "the exchange's list came back almost empty");
+    return [...out.values()];
   }
   stop(list: string) { const r = this.running.get(list); if (r) r.stop = true; }
   /** Starts a scan unless one is running. Resolves when it has finished. */
@@ -86,15 +95,17 @@ export class BigScan {
         let next = 0;
         const worker = async () => {
           while (next < all.length && !state.stop && !note) {
-            const [t, n] = all[next++];
+            const [t, n, sector, cap] = all[next++];
             await new Promise((r) => setTimeout(r, this.gapMs));
             try {
               const daily = await fetchShare(t, this.fetchImpl), now = Date.now() / 1000;
               busyInARow = 0;
-              if (daily.length < 60 || now - daily[daily.length - 1].time > 10 * 86400 || turnover(daily) < MIN_TURNOVER) thin++;
+              const traded = Math.round(turnover(daily));
+              if (daily.length < 60 || now - daily[daily.length - 1].time > 10 * 86400 || traded < MIN_TURNOVER) thin++;
               else {
                 const d = screenOne(t, n, daily.slice(-SCREEN_CANDLES), 'D', now), w = screenOne(t, n, weekly(daily).slice(-SCREEN_CANDLES), 'W', now);
-                if (d) { D.push(d); names[t] = n; } if (w) W.push(w);
+                const extra = { ...(sector ? { sector } : {}), ...(cap ? { cap } : {}), turnover: traded };
+                if (d) { D.push({ ...d, ...extra }); names[t] = n; } if (w) W.push({ ...w, ...extra });
               }
             } catch (e) {
               failed++;

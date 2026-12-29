@@ -2,6 +2,10 @@
 // On the home PC that is the whole story. For the ONLINE copy (MYCHARTS_PUBLIC_HOST etc. set), a separate
 // HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
 import { saveKeys, setupStatus } from './setup';
+import { growthStats, rCurve, worthNoting } from '../shared/growth';
+import { digestText, type DigestInput } from '../shared/digest';
+import type { HoldingRow, HoldingTotals } from '../shared/holdings';
+import { ShareDetailSource } from './sharedetails';
 import { runCheckup } from './checkup';
 import { BACKUP_PARTS, readBackup, settingsForBackup, settingsFromBackup, type Backup } from '../shared/backup';
 import { HOLDINGS_MAX, cleanHolding, holdingRows, type Holding } from '../shared/holdings';
@@ -23,7 +27,7 @@ import { App, isTf } from './app';
 import { Agent } from './agent';
 import { economy } from './economy';
 import { MyJournal } from './myjournal';
-import { ROOT, load, log, save } from './store';
+import { ROOT, appendLine, load, log, readLines, save } from './store';
 import { Auth, authConfig, FAILED_PAGE, LOGIN_PAGE, SENT_PAGE, finishPage } from './auth';
 
 const HOST = '127.0.0.1';
@@ -55,6 +59,8 @@ async function holdingsView() {
   return { ...holdingRows(list, daily, now), at: Math.floor(now) };
 }
 const bigScan = new BigScan();
+const shareDetails = new ShareDetailSource();
+agent.extras = { bigResult: (l, tf) => bigScan.result(l, tf), holdings: () => holdingsView(), details: (t) => shareDetails.details(t) };
 /** One list on one timeframe, for a scheduled scan. A whole-market list is read again first if it is more than 20 hours old. */
 const scans = new Scans(async (u, tf) => {
   if (!isBigList(u)) return app.screen(u, tf, 150, true);
@@ -234,6 +240,16 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { json(res, 200, { error: (e as Error).message }); }
       return;
     }
+    if (p === '/api/growth' && req.method === 'GET') {
+      const key = balanceKey(), series = readLines<{ t: number; b: number; k: string }>('balance.jsonl').filter((x) => x.k === key).map((x) => ({ t: x.t, b: x.b }));
+      json(res, 200, { account: key, series, stats: growthStats(series, app.settings.timezone), journal: rCurve(myJournal.list().entries) }); return;
+    }
+    if (p === '/api/digest/send' && req.method === 'POST') {
+      try { const d = digestText(await digestInput()); if (!d) { json(res, 200, { ok: false, error: 'There is nothing to put in a digest yet.' }); return; } const ok = await watch.push(d.title, d.body); json(res, 200, { ok, text: d.body, error: ok ? '' : 'Phone notifications are off, or the message service did not answer.' }); }
+      catch (e) { json(res, 200, { ok: false, error: (e as Error).message }); }
+      return;
+    }
+    if (p === '/api/share' && req.method === 'GET') { try { json(res, 200, await shareDetails.details(String(q.get('ticker')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/holdings' && req.method === 'GET') { json(res, 200, await holdingsView()); return; }
     if (p === '/api/holdings' && req.method === 'POST') {
       try {
@@ -395,6 +411,56 @@ setInterval(() => {
   lastWatch = Date.now(); watchHandled = Math.floor(Date.now() / 1000);
   agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: hit ? { symbol: hit.symbol, reason: `${hit.price}: ${hit.note || ''}` } : {} }).then((r) => log(`watch run${hit ? ` (alert on ${hit.symbol})` : ''}: ${r.ok ? 'started' : r.error}`));
 }, 20000).unref();
+
+// account growth: note the broker's own balance figure when it changes, and at least once a day
+const balanceKey = () => (lastKey.startsWith(`${app.settings.feedMode}-`) ? lastKey : `${app.settings.feedMode}-${app.status().mode === 'mock' ? 'pretend' : 'account'}`);
+let lastBalance: { t: number; b: number } | undefined;
+let lastKey = '';
+async function noteBalance() {
+  const t = await app.trades(), now = Math.floor(Date.now() / 1000);
+  if (typeof t.balance !== 'number' || !Number.isFinite(t.balance)) return;
+  const key = `${app.settings.feedMode}-${t.accountKind === 'pretend' ? 'pretend' : 'account'}`;
+  if (lastBalance && lastKey !== key) lastBalance = undefined;
+  lastKey = key;
+  if (!lastBalance) lastBalance = readLines<{ t: number; b: number; k: string }>('balance.jsonl').filter((x) => x.k === key).pop();
+  if (worthNoting(lastBalance, t.balance, now)) { lastBalance = { t: now, b: t.balance }; appendLine('balance.jsonl', { t: now, b: t.balance, k: key }); }
+}
+setInterval(() => { noteBalance().catch(() => undefined); }, 5 * 60 * 1000).unref();
+setTimeout(() => { noteBalance().catch(() => undefined); }, 30000).unref();
+
+/** Everything the weekly digest needs, gathered from what Boobook already has. Nothing here costs an AI run. */
+async function digestInput(): Promise<DigestInput> {
+  const now = Date.now() / 1000, movers: DigestInput['movers'] = [];
+  for (const sym of app.settings.watchlist.slice(0, 20)) {
+    try { const c = await app.closedCandles(sym, 'D', 7); if (c.length >= 6) movers.push({ symbol: sym, weekPct: Number((((c[c.length - 1].close - c[c.length - 6].close) / c[c.length - 6].close) * 100).toFixed(2)) }); } catch { /* a market that will not load is left out */ }
+  }
+  const hv = await holdingsView().catch(() => ({ rows: [] as HoldingRow[], totals: [] as HoldingTotals[] }));
+  const holdings = hv.totals.map((t) => {
+    const rows = hv.rows.filter((r) => r.currency === t.currency && r.value !== null), withWeek = rows.filter((r) => r.weekPct !== null).sort((a, b) => b.weekPct! - a.weekPct!);
+    const before = rows.reduce((a, r) => a + (r.weekPct === null ? r.value! : r.value! / (1 + r.weekPct / 100)), 0);
+    return { currency: t.currency, value: t.value, weekPct: before ? Number((((t.value - before) / before) * 100).toFixed(2)) : null, best: withWeek[0] && { ticker: withWeek[0].ticker, weekPct: withWeek[0].weekPct! }, worst: withWeek.length ? { ticker: withWeek[withWeek.length - 1].ticker, weekPct: withWeek[withWeek.length - 1].weekPct! } : undefined, belowExit: rows.filter((r) => r.exit?.hit).map((r) => r.ticker) };
+  });
+  const news = await app.news.load().catch(() => null), tz = app.settings.timezone;
+  const events = (news?.calendar || []).filter((e) => e.impact === 'High' && e.time > now && e.time < now + 8 * 86400).map((e) => ({ day: localDate(tz, e.time).weekday, currency: e.currency, title: e.title }));
+  const key = balanceKey(), bal = readLines<{ t: number; b: number; k: string }>('balance.jsonl').filter((x) => x.k === key), last = bal[bal.length - 1], weekAgo = [...bal].reverse().find((x) => x.t <= now - 7 * 86400) || bal[0];
+  return { movers, holdings, scans: scans.list().filter((s) => s.on && s.lastRun).map((s) => ({ name: s.name, matches: s.lastHits?.length || 0, fresh: s.lastNew || [] })), events, balance: last && weekAgo && last !== weekAgo && key.endsWith('account') ? { now: last.b, weekChange: last.b - weekAgo.b, weekPct: weekAgo.b ? ((last.b - weekAgo.b) / weekAgo.b) * 100 : 0 } : undefined };
+}
+// the weekly digest: one message each Saturday at the set time (display timezone), if phone notifications and the digest are both on
+let lastDigest = '';
+setInterval(() => {
+  const p = app.settings.push;
+  if (!p.enabled || !p.digest) return;
+  const d = localDate(app.settings.timezone, Date.now() / 1000), day = `${d.y}-${d.m}-${d.d}`, hm = `${String(d.h).padStart(2, '0')}:${String(d.min).padStart(2, '0')}`;
+  if (d.weekday !== 'Sat' || hm !== (p.digestTime || '08:00') || lastDigest === day) return;
+  lastDigest = day;
+  digestInput().then((i) => { const t = digestText(i); if (t) void watch.push(t.title, t.body, `digest:${day}`); }).catch((e) => log(`weekly digest: ${(e as Error).message}`));
+}, 25000).unref();
+
+// holdings with an exit rule: a phone message the first time a holding finishes a day below its exit (checked every half hour, once per day's close)
+setInterval(() => {
+  if (!app.settings.push.enabled || !load<Holding[]>('holdings', []).some((h) => h.rule)) return;
+  holdingsView().then((v) => { for (const r of v.rows) if (r.exit?.hit) void watch.push(`${r.ticker} closed below your exit`, `${r.exit.text} You hold ${r.qty}. Information only, not advice.`, `exit:${r.id}:${r.exit.at}`, true); }).catch((e) => log(`holdings exit check: ${(e as Error).message}`));
+}, 30 * 60 * 1000).unref();
 
 // scheduled scans: each runs once on its day at its time (display timezone)
 setInterval(() => {

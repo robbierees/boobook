@@ -164,6 +164,14 @@ It reads finished candles only, so results do not flicker. A broker only hands o
 | Compare markets | Tools, Compare markets. Up to four markets on one chart as per cent change from the same day, or one divided by another. Shares work too (`$BHP.AX`). |
 | Set-up check | Tools, Set-up check and backup. One button tests the price feed, market list, chart history, AI settings, news, phone alerts, share prices, economy sources, exchange lists, add-on shelf, saving and the order switch, and says in plain words what is wrong and what to do. It only reads. |
 | Backup | Same window. Download one file with your settings, workspaces, drawings, alerts, templates, plan, playbook, journal, scheduled scans and holdings, and bring it in on another computer. It never holds keys, the broker login or the phone channel, and order placing always arrives switched off. |
+| Share details | Click the tag in a share chart's header. ASX shares: sector, company value, price to earnings, dividend yield, the last dividend with its dates and franking, from the ASX's own company page. Other shares: exchange, 52-week range and the last year's dividends as a yield. |
+| Alerts on shares | The Alerts panel works on a share chart: price, line and indicator alerts (daily or weekly). The server checks them against the latest daily close and sends them to your phone. |
+| Industry and size filters | In a whole-market scan: one industry, the largest 50 to 500 companies, or a minimum traded each day. A scheduled scan remembers them ("ASX miners at a new high"). |
+| Exit rules for holdings | Give a holding a rule (trailing stop, chandelier stop, moving average, lowest close). Boobook shows its exit price each day and messages your phone the first day it closes below. Nothing is sold for you. |
+| Account growth | Tools, Account growth. Your balance over time as the broker reports it, the worst dip, month by month, and your own journal's results in R. |
+| Named watchlists | Markets panel. Keep several lists ("ASX miners", "Forex majors", "Ideas") and switch between them. Shares can go in a list. |
+| Weekly digest | One phone message each Saturday: your markets' week, holdings, scheduled-scan matches and next week's high-impact news. No AI run. Settings, Phone notifications. |
+| AI and your shares | The AI can read your holdings, share details and whole-market scans, compare markets and open share charts ("which of my holdings are losing their trend?"). It still cannot trade. |
 | Briefings | A morning brief and a week in review written by your AI | Your AI, using the chart tools. Each one uses one AI run |
 
 The screener also has two **Trend scan** buttons: a weekly close at a new 20-week high after a 30% run in a market above its 200 average, and the same run within 5% of the high.

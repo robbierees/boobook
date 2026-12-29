@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { LineSeries, createChart, type IChartApi, type UTCTimestamp } from 'lightweight-charts';
 import { BACKUP_PARTS, type Backup } from '../../shared/backup';
 import { alignDays, commonStart, percentSeries, ratioSeries, type LinePoint } from '../../shared/compare';
-import type { HoldingRow, HoldingTotals } from '../../shared/holdings';
+import { EXIT_RULES, type ExitRule, type HoldingRow, type HoldingTotals } from '../../shared/holdings';
+import type { GrowthStats } from '../../shared/growth';
 import { formatTime } from '../../shared/sessions';
 import { isShareSymbol, shareSymbol } from '../../shared/sharelists';
 import type { Tf } from '../../shared/types';
@@ -29,11 +30,12 @@ interface HoldingsData { rows: HoldingRow[]; totals: HoldingTotals[]; at: number
 export function HoldingsModal({ onClose }: { onClose: () => void }) {
   const tz = useStore((s) => s.settings.timezone);
   const [d, setD] = useState<HoldingsData | null>(null);
-  const [f, setF] = useState({ ticker: '', qty: '', cost: '', bought: '', note: '' });
+  const [f, setF] = useState({ ticker: '', qty: '', cost: '', bought: '', note: '', rule: '', ruleValue: '' });
+  const setRule = async (r: HoldingRow, rule: string, ruleValue?: number) => take(await send<HoldingsData>('POST', '/api/holdings', { holding: { id: r.id, ticker: r.ticker, qty: r.qty, cost: r.cost, bought: r.bought, note: r.note, rule, ruleValue } }));
   const [msg, setMsg] = useState('');
   const take = (r: HoldingsData) => { if (r.error) { setMsg(r.error); return false; } setMsg(''); setD(r); return true; };
   useEffect(() => { get<HoldingsData>('/api/holdings').then(take).catch((e) => setMsg(String(e.message))); }, []);
-  const add = async () => { if (take(await send<HoldingsData>('POST', '/api/holdings', { holding: f }))) setF({ ticker: '', qty: '', cost: '', bought: '', note: '' }); };
+  const add = async () => { if (take(await send<HoldingsData>('POST', '/api/holdings', { holding: f }))) setF({ ticker: '', qty: '', cost: '', bought: '', note: '', rule: f.rule, ruleValue: f.ruleValue }); };
   return (
     <Modal title="Holdings" onClose={onClose}>
       <div className="note">The shares you own and what you paid, typed in by hand. Nothing here connects to a broker, and nothing is bought or sold. Prices are free daily closes, so today's move shows after the market shuts.</div>
@@ -52,7 +54,7 @@ export function HoldingsModal({ onClose }: { onClose: () => void }) {
       {d && d.rows.length > 0 && (
         <div className="card" style={{ overflowX: 'auto' }}>
           <table className="scr-t">
-            <thead><tr><th>Share</th><th>Held</th><th>Paid each</th><th>Last close</th><th>Day</th><th>Value</th><th>Gain or loss</th><th>Trend</th><th /></tr></thead>
+            <thead><tr><th>Share</th><th>Held</th><th>Paid each</th><th>Last close</th><th>Day</th><th>Value</th><th>Gain or loss</th><th>Trend</th><th title="Your own exit rule for this holding. You get a phone message the first day it closes below the exit.">Exit rule</th><th /></tr></thead>
             <tbody>
               {d.rows.map((r) => (
                 <tr key={r.id} title={r.note || 'Click to open the daily chart'} style={{ cursor: 'pointer' }} onClick={() => { setSymbol(shareSymbol(r.ticker)); setTf('D'); onClose(); }}>
@@ -63,6 +65,12 @@ export function HoldingsModal({ onClose }: { onClose: () => void }) {
                   <td className="mono">{r.value === null ? '—' : `${money(r.value)} ${r.currency}`}</td>
                   <td className={`mono ${(r.gain ?? 0) >= 0 ? 'up' : 'down'}`}>{r.gain === null ? r.problem : `${signed(r.gain)} (${signed(r.gainPct ?? 0, '%')})`}</td>
                   <td>{r.trend}{r.score !== null ? ` · ${r.score}` : ''}{r.hits.includes('above-200') ? ' · above its 200 average' : r.score !== null ? ' · below its 200 average' : ''}</td>
+                  <td onClick={(e) => e.stopPropagation()} style={{ cursor: 'default' }}>
+                    <select aria-label={`Exit rule for ${r.ticker}`} value={r.rule || ''} onChange={(e) => setRule(r, e.target.value)}><option value="">No rule</option>{EXIT_RULES.map((x) => <option key={x.id} value={x.id} title={x.about}>{x.name}</option>)}</select>
+                    {r.rule && <input key={`${r.rule}${r.ruleValue}`} aria-label="Rule setting" title={EXIT_RULES.find((x) => x.id === r.rule)?.unit} type="number" defaultValue={r.ruleValue} style={{ width: 62, marginLeft: 4 }} onBlur={(e) => { const v = Number(e.target.value); if (v && v !== r.ruleValue) void setRule(r, r.rule!, v); }} />}
+                    {r.exit && <div style={{ minWidth: 220, whiteSpace: 'normal' }} className={r.exit.hit ? 'down' : ''}>{r.exit.hit ? '⚠ ' : ''}{r.exit.text}</div>}
+                    {r.rule && !r.exit && r.last !== null && <div>Not enough history for this rule yet.</div>}
+                  </td>
                   <td><button onClick={async (e) => { e.stopPropagation(); take(await send<HoldingsData>('POST', '/api/holdings/delete', { id: r.id })); }}>Remove</button></td>
                 </tr>
               ))}
@@ -80,9 +88,12 @@ export function HoldingsModal({ onClose }: { onClose: () => void }) {
           <label>Paid each <input value={f.cost} inputMode="decimal" size={7} onChange={(e) => setF({ ...f, cost: e.target.value })} /></label>
           <label>Bought <input type="date" value={f.bought} onChange={(e) => setF({ ...f, bought: e.target.value })} /></label>
           <label>Note <input value={f.note} maxLength={120} size={18} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
+          <label>Exit rule <select value={f.rule} onChange={(e) => setF({ ...f, rule: e.target.value as ExitRule | '', ruleValue: '' })}><option value="">None</option>{EXIT_RULES.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+          {f.rule && <label>{EXIT_RULES.find((x) => x.id === f.rule)?.unit} <input value={f.ruleValue} inputMode="decimal" size={4} placeholder={String(EXIT_RULES.find((x) => x.id === f.rule)?.def)} onChange={(e) => setF({ ...f, ruleValue: e.target.value })} /></label>}
           <button className="primary" onClick={add}>Add</button>
         </div>
         <div className="note">ASX shares end in .AX (BHP.AX). US shares are just the code (AAPL).</div>
+        <div className="note"><b>Exit rules.</b> Give a holding a rule and Boobook works out its exit price each day from finished daily candles. With phone notifications on, you get one message the first day a holding closes below its exit. Nothing is sold for you.{EXIT_RULES.map((x) => <div key={x.id}><b>{x.name}:</b> {x.about}</div>)}</div>
         {msg && <div className="err">{msg}</div>}
       </div>
     </Modal>
@@ -223,6 +234,55 @@ export function SetupModal({ onClose }: { onClose: () => void }) {
         )}
         {msg && <div className="note">{msg}</div>}
       </div>
+    </Modal>
+  );
+}
+
+// ---- Account growth
+interface GrowthData { account: string; series: { t: number; b: number }[]; stats: GrowthStats | null; journal: { time: number; value: number }[]; error?: string }
+function LineBox({ points, colour, format }: { points: { time: number; value: number }[]; colour: string; format: (v: number) => string }) {
+  const box = useRef<HTMLDivElement | null>(null);
+  const bg = useStore((s) => s.settings.colors.bg);
+  useEffect(() => {
+    if (!box.current || points.length < 2) return;
+    const c = createChart(box.current, { autoSize: true, layout: { background: { color: bg }, textColor: '#ffffff', fontFamily: 'Inter, Segoe UI, sans-serif', fontSize: 13, attributionLogo: false }, grid: { vertLines: { visible: false }, horzLines: { color: '#262626' } }, rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: true } });
+    const seen = new Set<number>(), data = points.filter((p) => (seen.has(p.time) ? false : (seen.add(p.time), true))).map((p) => ({ time: p.time as UTCTimestamp, value: p.value }));
+    c.addSeries(LineSeries, { color: colour, lineWidth: 2, priceLineVisible: false, priceFormat: { type: 'custom', formatter: format, minMove: 0.01 } }).setData(data);
+    c.timeScale().fitContent();
+    return () => c.remove();
+  }, [points, bg, colour]);
+  return <div ref={box} className="cmp-chart" style={{ height: 'min(36vh, 320px)' }} />;
+}
+export function GrowthModal({ onClose }: { onClose: () => void }) {
+  const tz = useStore((s) => s.settings.timezone);
+  const [d, setD] = useState<GrowthData | null>(null);
+  const [msg, setMsg] = useState('');
+  useEffect(() => { get<GrowthData>('/api/growth').then((r) => (r.error ? setMsg(r.error) : setD(r))).catch((e) => setMsg(String(e.message))); }, []);
+  const bal = useMemo(() => (d?.series || []).map((p) => ({ time: p.t, value: p.b })), [d]);
+  const st = d?.stats, monthName = (m: string) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString('en-AU', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  return (
+    <Modal title="Account growth" onClose={onClose}>
+      <div className="note">Your account balance over time, as your broker reports it. Boobook writes the balance down whenever it changes (it checks every five minutes), so the line starts the day this feature arrived and fills in from there. Deposits and withdrawals show as steps. {d?.account.endsWith('pretend') ? 'This is the pretend account on practice prices.' : ''}</div>
+      {msg && <div className="err">{msg}</div>}
+      {st && (
+        <div className="hold-totals">
+          <div className="card"><div><b>Balance now</b></div><div className="mono big">{money(st.now)}</div><div className={`mono ${st.change >= 0 ? 'up' : 'down'}`}>{signed(st.change)} ({signed(st.changePct, '%')}) since {formatTime(st.from, tz).slice(0, 10)}</div></div>
+          <div className="card"><div><b>Highest balance</b></div><div className="mono big">{money(st.peak)}</div><div className="mono">now {st.currentDrawdownPct.toFixed(2)}% under it</div></div>
+          <div className="card"><div><b>Worst dip</b></div><div className="mono big">{st.maxDrawdownPct.toFixed(2)}%</div><div className="mono">{st.maxDrawdownPct ? `lowest on ${formatTime(st.maxDrawdownAt, tz).slice(0, 10)}` : 'no dip recorded yet'}</div></div>
+        </div>
+      )}
+      {bal.length >= 2 ? <div className="card"><b>Balance</b><LineBox points={bal} colour="#4da3ff" format={(v) => money(v)} /></div> : d && <div className="note">{bal.length ? 'One reading so far. The line appears once the balance has been written down twice (after your next closed trade, or tomorrow).' : 'No balance has been read from the broker yet. It needs a connected broker account.'}</div>}
+      {st && st.months.length > 0 && (
+        <div className="card" style={{ overflowX: 'auto' }}>
+          <b>Month by month</b>
+          <table className="scr-t"><thead><tr><th>Month</th><th>Started at</th><th>Ended at</th><th>Change</th><th>Per cent</th></tr></thead>
+            <tbody>{[...st.months].reverse().map((m) => <tr key={m.month}><td>{monthName(m.month)}</td><td className="mono">{money(m.start)}</td><td className="mono">{money(m.end)}</td><td className={`mono ${m.change >= 0 ? 'up' : 'down'}`}>{signed(m.change)}</td><td className={`mono ${m.change >= 0 ? 'up' : 'down'}`}>{signed(m.changePct, '%')}</td></tr>)}</tbody></table>
+        </div>
+      )}
+      {d && (d.journal.length >= 2
+        ? <div className="card"><b>Your trade journal, in R</b><div className="note">The running total of the results you wrote in your journal, in multiples of what you risked. It ends at {d.journal[d.journal.length - 1].value >= 0 ? '+' : '−'}{Math.abs(d.journal[d.journal.length - 1].value).toFixed(2)}R over {d.journal.length} trades.</div><LineBox points={d.journal} colour="#ffd24d" format={(v) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}R`} /></div>
+        : <div className="note">Write results in R in your trade journal (Tools, My trade journal) and a second line appears here showing how your own trades add up.</div>)}
+      <div className="note">A record of what happened, not a forecast. Information only.</div>
     </Modal>
   );
 }

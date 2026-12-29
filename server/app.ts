@@ -1,6 +1,7 @@
 // The app's brain on the server side: which feed is running, candles (live and "as of" a replay
 // moment), saved state, and the scorecard. No network listening here - see index.ts.
 import { KEYS_FILE } from './setup';
+import { cleanListName, cleanLists } from '../shared/watchlists';
 import { SharePrices } from './shares';
 import { MY_SHARES, SHARE_TF_NOTE, isShareList, isShareSymbol, shareTickers, tickerOf } from '../shared/sharelists';
 import type { Depth } from '../shared/types';
@@ -419,7 +420,7 @@ export class App extends EventEmitter {
     return this.scanBusy;
   }
   private async buildScan(key: string): Promise<ScanData> {
-    const symbols = this.settings.watchlist.slice(0, 12), TFS5: Tf[] = ['W', 'D', '4h', '1h', '15m'];
+    const symbols = this.settings.watchlist.filter((s) => !isShareSymbol(s)).slice(0, 12), TFS5: Tf[] = ['W', 'D', '4h', '1h', '15m']; // shares have no intraday candles
     const rows: ScanRow[] = [], daily = new Map<string, Candle[]>(), problems: string[] = [];
     for (const symbol of symbols) {
       try {
@@ -492,6 +493,8 @@ export class App extends EventEmitter {
     if ((key === 'drawings' || key === 'alerts' || key === 'playbook' || key === 'aiNotes') ? !Array.isArray(value) : !isObj) throw new Error(`bad value for ${key}`);
     if (key === 'settings') {
       const next = merge(DEFAULT_SETTINGS, value) as Settings;
+      next.listName = cleanListName(next.listName) || 'Favourites'; next.otherLists = cleanLists(next.otherLists);
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(next.push.digestTime)) next.push.digestTime = '08:00';
       next.feedMode = this.settings.feedMode; // feed mode only changes through useFeed()
       this.settings = next;
       save('settings', next);

@@ -102,6 +102,8 @@ export interface Alert {
   tf?: Tf;
   value?: number;
   lastBar?: number;
+  /** Share alerts only: the last daily close the server saw, so a cross is caught even across a restart. */
+  seen?: number;
   drawingId?: string;
   note?: string;
   /** Set on alerts the AI watcher made for itself. The AI can only change or remove these. */
@@ -117,6 +119,9 @@ export interface Settings {
   feedMode: 'mock' | 'ctrader' | 'oanda' | 'crypto';
   defaultSymbol: string;
   watchlist: string[];
+  /** The name of the list in `watchlist`, and your other named lists waiting to be switched to. */
+  listName: string;
+  otherLists: { name: string; symbols: string[] }[];
   timezone: string; // display timezone
   sessionTimezone: string; // exchange timezone for the cash session
   /** Countries on the economy read-out: two-letter codes, e.g. AU,US,GB */
@@ -137,7 +142,7 @@ export interface Settings {
   alertSound: boolean;
   alertVolume: number; // 0..1
   /** Phone notifications through the ntfy app. Off until the owner switches it on. The topic is a private random name made by the server. */
-  push: { enabled: boolean; topic: string; alerts: boolean; news: boolean; scanEvents: boolean };
+  push: { enabled: boolean; topic: string; alerts: boolean; news: boolean; scanEvents: boolean; /** one summary message each Saturday at digestTime (display timezone) */ digest: boolean; digestTime: string };
   /** Placing trades by hand from a buy/sell plan. Off until the owner switches it on. The AI can never place trades. */
   trading: { enabled: boolean; maxRiskPct: number; maxOpen: number };
   ai: {
@@ -180,6 +185,8 @@ export const DEFAULT_SETTINGS: Settings = {
   feedMode: 'mock',
   defaultSymbol: 'AUS200',
   watchlist: ['AUS200', 'US500', 'JPN225', 'HK50'],
+  listName: 'Favourites',
+  otherLists: [],
   timezone: 'Australia/Brisbane',
   sessionTimezone: 'Australia/Sydney',
   economyCountries: 'AU,US',
@@ -195,7 +202,7 @@ export const DEFAULT_SETTINGS: Settings = {
   look: 4,
   alertSound: true,
   alertVolume: 0.6,
-  push: { enabled: false, topic: '', alerts: true, news: true, scanEvents: false },
+  push: { enabled: false, topic: '', alerts: true, news: true, scanEvents: false, digest: true, digestTime: '08:00' },
   trading: { enabled: false, maxRiskPct: 1, maxOpen: 3 },
   ai: { model: 'sonnet', provider: 'claude', otherUrl: 'https://api.openai.com/v1', otherModel: 'gpt-4o', maxDrawingsPerChart: 6, brief: false, briefTime: '08:30', weekReview: false, dailyRun: false, dailyRunTime: '09:30', dailyRunSymbol: 'AUS200', maxRunsPerDay: 20, webAccess: true, watch: false, watchEveryMinutes: 60, watchMaxPerDay: 6 },
   engine: { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2 },

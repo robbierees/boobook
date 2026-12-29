@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
+import { ShareTag } from './ShareBits';
 import { isShareSymbol, shareName, tickerOf } from '../../shared/sharelists';
 import { CandlestickSeries, LineSeries, createChart, type IChartApi, type ISeriesApi, type Logical, type UTCTimestamp } from 'lightweight-charts';
 import type { Candle, Drawing, Point, Tf } from '../../shared/types';
@@ -698,7 +699,7 @@ export function ChartPane({ index }: { index: number }) {
       <div className="pane-head" draggable title="Drag onto another chart to swap them. Double-click to make this chart full size." onDragStart={(e) => { e.dataTransfer.setData('text/x-chart', String(index)); e.dataTransfer.effectAllowed = 'move'; }} onDoubleClick={() => set({ maxPane: maxPane === index ? null : index, active: index })}>
         <button className="pane-max" aria-label="Full size" title={maxPane === index ? 'Back to all charts' : 'Make this chart full size'} onClick={() => set({ maxPane: maxPane === index ? null : index, active: index })}>{maxPane === index ? '▣ All charts' : '⤢'}</button>
         <b className="sym">{replayActive ? `${panel.symbol} (replay)` : panel.symbol}</b> <span className="tf">{panel.tf}</span>
-        {isShare && <span className="share-tag" title="A share chart from the free price source, not your broker: daily and weekly candles, adjusted for splits and dividends, up to half an hour old. You cannot trade it from here.">{shareName(tickerOf(panel.symbol)) || 'Share'} · daily</span>}
+        {isShare && <ShareTag symbol={panel.symbol} />}
         {last && <span key={last.close} className={`mono px ${(dayChg ?? chg) >= 0 ? 'up' : 'down'}`}>{last.close.toFixed(digits)}</span>}
         {last && dayChg !== null && <span className={`mono chg ${dayChg >= 0 ? 'up' : 'down'}`} title="Change since yesterday's close">{dayChg >= 0 ? '▲' : '▼'} {Math.abs(dayChg).toFixed(2)}%</span>}
         {last && <span className="mono ohlc"><i>O</i>{last.open.toFixed(digits)} <i>H</i>{last.high.toFixed(digits)} <i>L</i>{last.low.toFixed(digits)}</span>}

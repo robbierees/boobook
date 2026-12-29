@@ -57,3 +57,27 @@ describe('journal', () => {
     expect(watch.journal().entries[0].points).toBe(25); // a fill already logged is not counted again
   });
 });
+
+describe('alerts on shares', () => {
+  it('reads the latest daily close, notes it on the first look, and fires once when the price crosses', async () => {
+    let close = 58;
+    app.shares.candles = async () => [{ time: 1, open: 1, high: 1, low: 1, close: 57, volume: 1 }, { time: 2, open: 1, high: 1, low: 1, close, volume: 1 }];
+    app.setState('alerts', [{ id: 's1', symbol: '$BHP.AX', kind: 'price', price: 60, active: true, note: 'breakout' }]);
+    const before = sent.length;
+    await watch.checkShareAlerts();
+    expect(app.alerts[0]).toMatchObject({ active: true, seen: 58 }); expect(sent.length).toBe(before); // first look never fires
+    await watch.checkShareAlerts(); expect(sent.length).toBe(before); // same price: nothing
+    close = 61; await watch.checkShareAlerts(); await new Promise((r) => setTimeout(r, 20));
+    expect(app.alerts[0].active).toBe(false); expect(app.alerts[0].triggeredAt).toBeGreaterThan(0);
+    expect(sent.length).toBe(before + 1); expect(sent[sent.length - 1].body).toContain('BHP.AX reached 60'); expect(sent[sent.length - 1].body).toContain('breakout');
+    close = 59; await watch.checkShareAlerts(); expect(sent.length).toBe(before + 1); // a finished alert stays quiet
+  });
+  it('never asks the broker feed for a share', () => {
+    app.setState('alerts', [{ id: 's2', symbol: '$AAPL', kind: 'price', price: 1, active: true }]);
+    let asked = ''; const real = app.feed.subscribe.bind(app.feed);
+    app.feed.subscribe = (s: string, tf: any) => { asked += s; return real(s, tf); };
+    watch.syncSubs();
+    expect(asked).not.toContain('$');
+    app.feed.subscribe = real;
+  });
+});

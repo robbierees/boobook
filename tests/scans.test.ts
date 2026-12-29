@@ -48,7 +48,7 @@ describe('whole-market share scan', () => {
   const ASX = 'ASX listed companies as at Tue Dec 29 12:33:35 AEDT 2026\n\nCompany name,ASX code,GICS industry group\n"BHP GROUP LIMITED","BHP","Materials"\n"TINY EXPLORER LIMITED","TNY","Materials"\n"360 CAPITAL REIT","TOT","Equity Real Estate Investment Trusts (REITs)"\n';
   const US = 'Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares\nAAPL|Apple Inc. - Common Stock|Q|N|N|100|N|N\nAACIW|Armada Acquisition Corp. III - Warrant|G|N|N|100|N|N\nAAAP|Pacer Barings CLO Market Flex ETF|G|N|N|100|Y|N\nZVZZT|NASDAQ TEST STOCK|G|Y|N|100|N|N\nFile Creation Time: 1229202612:00|||||||\n';
   it('reads the exchange lists and leaves out funds, warrants and test issues', () => {
-    expect(parseAsxList(ASX)).toEqual([['BHP.AX', 'Bhp Group'], ['TNY.AX', 'Tiny Explorer'], ['TOT.AX', '360 Capital REIT']]);
+    expect(parseAsxList(ASX)).toEqual([['BHP.AX', 'Bhp Group', 'Materials'], ['TNY.AX', 'Tiny Explorer', 'Materials'], ['TOT.AX', '360 Capital REIT', 'Equity Real Estate Investment Trusts (REITs)']]);
     expect(parseUsList(US)).toEqual([['AAPL', 'Apple Inc']]);
     expect(parseUsList('nonsense')).toEqual([]);
   });
