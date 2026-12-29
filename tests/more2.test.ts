@@ -115,3 +115,26 @@ describe('ASX announcements', () => {
     expect(parseAsxNews(null)).toEqual([]);
   });
 });
+
+import { analyse as analyseForLines } from '../shared/engine';
+describe('trend lines never cut through candles', () => {
+  it('every candle from the first anchor to the last one sits on the right side of the line, wicks included', () => {
+    let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    let found = 0;
+    for (let run = 0; run < 40; run++) {
+      let p = 1000; const drift = (rnd() - 0.5) * 2;
+      const c = Array.from({ length: 300 }, (_, i) => { const o = p; p += drift + (rnd() - 0.5) * 12; const hi = Math.max(o, p) + rnd() * 5, lo = Math.min(o, p) - rnd() * 5; return { time: i * 3600, open: o, close: p, high: hi, low: lo, volume: 1 }; });
+      for (const m of analyseForLines(c, '1h').measures.filter((x) => x.type === 'trendline')) {
+        found++;
+        const atr = Math.abs(m.invalidation - m.level!) * 2, [a, b] = m.anchors;
+        const i0 = c.findIndex((x) => x.time === a.time), i1 = c.findIndex((x) => x.time === b.time), slope = (b.price - a.price) / (i1 - i0);
+        for (let k = i0; k < c.length; k++) {
+          const v = a.price + slope * (k - i0);
+          if (m.subtype === 'support') expect(c[k].low).toBeGreaterThanOrEqual(v - 0.1 * atr - 1e-9);
+          else expect(c[k].high).toBeLessThanOrEqual(v + 0.1 * atr + 1e-9);
+        }
+      }
+    }
+    expect(found).toBeGreaterThan(5); // the made-up markets do produce lines to check
+  });
+});

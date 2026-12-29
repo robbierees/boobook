@@ -159,6 +159,7 @@ export function analyse(all: Candle[], tf: Tf, cfg: EngineCfg = DEFAULT_ENGINE, 
   }
 
   // --- trend lines (and channels built on them)
+  const pierce = 0.1 * A; // how far a wick may poke past a trend line before the line is thrown out
   const lineAt = (a: Swing, b: Swing, idx: number) => a.price + ((b.price - a.price) / (b.index - a.index)) * (idx - a.index);
   const buildLines = (pts: Swing[], side: 'support' | 'resistance') => {
     const cands: { a: Swing; b: Swing; touch: Swing[]; score: number; reasons: string[] }[] = [];
@@ -167,16 +168,18 @@ export function analyse(all: Candle[], tf: Tf, cfg: EngineCfg = DEFAULT_ENGINE, 
       const a = use[i], b = use[j];
       if (b.index - a.index < 5) continue;
       if (side === 'support' ? b.price <= a.price : b.price >= a.price) continue; // rising support / falling resistance only
+      // A trend line must not cut through candles: every candle from the first anchor to now has to sit on the right
+      // side of it, wicks included (a hair of leeway only). Closes alone are not enough, or lines run through wicks and bodies.
       let broken = false;
       for (let k = a.index; k <= last && !broken; k++) {
         const v = lineAt(a, b, k);
-        if (side === 'support' ? c[k].close < v - lTol : c[k].close > v + lTol) broken = true;
+        if (side === 'support' ? c[k].low < v - pierce : c[k].high > v + pierce) broken = true;
       }
       if (broken) continue;
       const touch = pts.filter((p) => p.index >= a.index && Math.abs(p.price - lineAt(a, b, p.index)) <= lTol);
       if (touch.length < cfg.minTouches) continue;
       const span = last - a.index, recent = last - touch[touch.length - 1].index <= 30;
-      const reasons = [`${touch.length} swing ${side === 'support' ? 'lows' : 'highs'} on the line (within ${cfg.lineTolAtr} ATR)`, `Spans ${span} candles with no close through it`];
+      const reasons = [`${touch.length} swing ${side === 'support' ? 'lows' : 'highs'} on the line (within ${cfg.lineTolAtr} ATR)`, `Spans ${span} candles with no candle cutting through it`];
       if (recent) reasons.push('Last touch within 30 candles');
       cands.push({ a, b, touch, reasons, score: clamp(25 + 15 * Math.min(touch.length, 4) + (span >= 30 ? 10 : 0) + (recent ? 10 : 0)) });
     }
