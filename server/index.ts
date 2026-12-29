@@ -2,6 +2,9 @@
 // On the home PC that is the whole story. For the ONLINE copy (MYCHARTS_PUBLIC_HOST etc. set), a separate
 // HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
 import { saveKeys, setupStatus } from './setup';
+import { dividendReminders, dividendRows } from '../shared/dividends';
+import type { ShareDetails } from '../shared/sharedetails';
+import { BENCHMARKS, benchmarkIndex, holdingsHistory } from '../shared/holdings';
 import { growthStats, rCurve, worthNoting } from '../shared/growth';
 import { digestText, type DigestInput } from '../shared/digest';
 import type { HoldingRow, HoldingTotals } from '../shared/holdings';
@@ -58,9 +61,21 @@ async function holdingsView() {
   for (const t of new Set(list.map((h) => h.ticker))) { try { daily[t] = await app.shares.candles(t, 'D'); } catch (e) { daily[t] = (e as Error).message; } }
   return { ...holdingRows(list, daily, now), at: Math.floor(now) };
 }
+/** Notes on markets: one short note per symbol, at most 300 markets. A blank note removes it. */
+function cleanNotes(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}).slice(0, 300)) { const t = String(v ?? '').replace(/[\u0000-\u0008\u000b-\u001f<>]/g, '').trim().slice(0, 300); if (t && k.length <= 40) out[k] = t; }
+  return out;
+}
+const localDay = () => { const d = localDate(app.settings.timezone, Date.now() / 1000); return `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}`; };
+async function dividendView() {
+  const list = load<Holding[]>('holdings', []), details: Record<string, ShareDetails | string> = {};
+  for (const t of new Set(list.map((h) => h.ticker))) { try { details[t] = await shareDetails.details(t); } catch (e) { details[t] = (e as Error).message; } }
+  return dividendRows(list, details, localDay());
+}
 const bigScan = new BigScan();
 const shareDetails = new ShareDetailSource();
-agent.extras = { bigResult: (l, tf) => bigScan.result(l, tf), holdings: () => holdingsView(), details: (t) => shareDetails.details(t) };
+agent.extras = { bigResult: (l, tf) => bigScan.result(l, tf), holdings: () => holdingsView(), details: (t) => shareDetails.details(t), note: (sym) => load<Record<string, string>>('marketNotes', {})[sym] };
 /** One list on one timeframe, for a scheduled scan. A whole-market list is read again first if it is more than 20 hours old. */
 const scans = new Scans(async (u, tf) => {
   if (!isBigList(u)) return app.screen(u, tf, 150, true);
@@ -185,8 +200,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/journal') { json(res, 200, watch.journal()); return; }
     if (p === '/api/push/test' && req.method === 'POST') {
       watch.ensureTopic();
-      const ok = await watch.push('Boobook test', 'Phone notifications are working.');
-      json(res, 200, { ok, error: ok ? '' : watch.lastPushError || 'Notifications are switched off, or too many were sent this hour.' }); return;
+      const before = watch.queued(), ok = await watch.push('Boobook test', 'Phone notifications are working.'), queued = watch.queued() > before;
+      json(res, 200, { ok: ok && !queued, queued, error: queued ? `${watch.lastPushError} The test is waiting and will be tried again by itself.` : ok ? '' : watch.lastPushError || 'Notifications are switched off, or too many were sent this hour.' }); return;
     }
     if (p === '/api/depth') { try { json(res, 200, await app.depth(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/levels') { try { json(res, 200, await app.levels(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
@@ -206,7 +221,7 @@ const server = http.createServer(async (req, res) => {
         candles: async () => (await app.candles(app.settings.defaultSymbol, '1h', Math.floor(Date.now() / 1000) + 3600, 50)).length,
         ai: () => ({ provider: app.settings.ai.provider, keySaved: !!process.env.MYCHARTS_AI_KEY_FILE || setupStatus(app.settings.tokenFile).ai, runsToday: app.runsToday(), maxPerDay: app.settings.ai.maxRunsPerDay, otherUrl: app.settings.ai.otherUrl }),
         news: async () => { const n = await app.news.load(); return { calendar: n.calendar.length, headlines: n.headlines.length, errors: n.errors }; },
-        phone: () => ({ enabled: !!app.settings.push.enabled, hasTopic: !!app.settings.push.topic }),
+        phone: () => ({ enabled: !!app.settings.push.enabled, hasTopic: !!app.settings.push.topic, lastError: watch.lastPushError, queued: watch.queued(), backup: !!app.settings.push.backupUrl }),
         shares: async () => (await app.shares.candles('SPY', 'D')).length,
         economy: async () => { const e = await economy(app.settings.economyCountries || 'AU,US'); const src = e.sources || []; return { ok: src.filter((x) => x.ok).map((x) => x.name), failed: src.filter((x) => !x.ok).map((x) => x.name) }; },
         exchangeLists: async () => (await bigScan.tickers('shares-asx-all')).length,
@@ -217,7 +232,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (p === '/api/backup' && req.method === 'GET') {
-      const backup: Backup = { boobook_backup: 1, madeAt: Math.floor(Date.now() / 1000), parts: { settings: settingsForBackup(app.settings), workspace: app.workspace, drawings: app.drawings.filter((d) => !d.replay), alerts: app.alerts, templates: app.templates, plan: app.plan, playbook: app.playbook, aiNotes: app.aiNotes, myjournal: myJournal.list().entries, scans: scans.list(), holdings: load<Holding[]>('holdings', []) } };
+      const backup: Backup = { boobook_backup: 1, madeAt: Math.floor(Date.now() / 1000), parts: { settings: settingsForBackup(app.settings), workspace: app.workspace, drawings: app.drawings.filter((d) => !d.replay), alerts: app.alerts, templates: app.templates, plan: app.plan, playbook: app.playbook, aiNotes: app.aiNotes, myjournal: myJournal.list().entries, scans: scans.list(), marketNotes: load<Record<string, string>>('marketNotes', {}), holdings: load<Holding[]>('holdings', []) } };
       json(res, 200, backup); return;
     }
     if (p === '/api/backup/restore' && req.method === 'POST') {
@@ -231,6 +246,7 @@ const server = http.createServer(async (req, res) => {
             else if (k === 'myjournal') { for (const e of (v as unknown[]).slice(0, 2000).reverse()) { try { myJournal.put(e); } catch { /* one bad entry does not stop the rest */ } } }
             else if (k === 'scans') { for (const old of scans.list()) scans.remove(old.id); for (const x of (v as any[]).slice(0, 12)) { try { scans.put({ ...x, id: undefined }); } catch { /* skip a bad or surplus one */ } } }
             else if (k === 'holdings') { const out: Holding[] = []; for (const x of (v as any[]).slice(0, HOLDINGS_MAX)) { try { out.push(cleanHolding(x, `h-${Date.now().toString(36)}${out.length}`)); } catch { /* skip a bad one */ } } save('holdings', out); }
+            else if (k === 'marketNotes') save('marketNotes', cleanNotes(v));
             else app.setState(k, v);
             done.push(label);
           } catch (e) { skipped.push(`${label} (${(e as Error).message.slice(0, 80)})`); }
@@ -240,12 +256,39 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { json(res, 200, { error: (e as Error).message }); }
       return;
     }
+    if (p === '/api/notes' && req.method === 'GET') { json(res, 200, { notes: load<Record<string, string>>('marketNotes', {}) }); return; }
+    if (p === '/api/notes' && req.method === 'POST') {
+      const b = (await readBody(req)) as any, sym = String(b?.symbol || '').slice(0, 40), all = load<Record<string, string>>('marketNotes', {});
+      if (!sym) { json(res, 200, { error: 'No market given' }); return; }
+      const next = cleanNotes({ ...all, [sym]: String(b?.text ?? '') });
+      save('marketNotes', next); broadcast({ t: 'notes', notes: next }); json(res, 200, { notes: next }); return;
+    }
+    if (p === '/api/dividends' && req.method === 'GET') { try { json(res, 200, { rows: await dividendView(), at: Math.floor(Date.now() / 1000) }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/holdings/history' && req.method === 'GET') {
+      try {
+        const list = load<Holding[]>('holdings', []), cur = String(q.get('currency') || 'AUD'), now = Date.now() / 1000, daily: Record<string, Candle[] | string> = {};
+        for (const t of new Set(list.map((h) => h.ticker))) { try { daily[t] = await app.shares.candles(t, 'D'); } catch (e) { daily[t] = (e as Error).message; } }
+        const h = holdingsHistory(list, daily, now, cur), bm = BENCHMARKS[cur];
+        let benchmark: { name: string; points: { time: number; value: number }[] } | null = null;
+        if (bm && h.points.length) { try { benchmark = { name: bm.name, points: benchmarkIndex(await app.shares.candles(bm.ticker, 'D'), h.points) }; } catch { /* the chart still shows without the yardstick */ } }
+        json(res, 200, { currency: cur, ...h, benchmark });
+      } catch (e) { json(res, 200, { error: (e as Error).message }); }
+      return;
+    }
+    if (p === '/api/scans/history' && req.method === 'GET') {
+      try { json(res, 200, await scans.history(String(q.get('id')), async (u, tf) => (isBigList(u) ? bigScan.result(u, tf as 'D' | 'W') : app.screen(u, tf, 150)))); } catch (e) { json(res, 200, { error: (e as Error).message }); }
+      return;
+    }
     if (p === '/api/growth' && req.method === 'GET') {
       const key = balanceKey(), series = readLines<{ t: number; b: number; k: string }>('balance.jsonl').filter((x) => x.k === key).map((x) => ({ t: x.t, b: x.b }));
       json(res, 200, { account: key, series, stats: growthStats(series, app.settings.timezone), journal: rCurve(myJournal.list().entries) }); return;
     }
     if (p === '/api/digest/send' && req.method === 'POST') {
-      try { const d = digestText(await digestInput()); if (!d) { json(res, 200, { ok: false, error: 'There is nothing to put in a digest yet.' }); return; } const ok = await watch.push(d.title, d.body); json(res, 200, { ok, text: d.body, error: ok ? '' : !app.settings.push.enabled ? 'Phone notifications are switched off in Settings.' : /429/.test(watch.lastPushError) ? 'The free message service is limiting messages from this server right now (it answered 429, too many). Try again in an hour or so.' : watch.lastPushError || 'The message service did not answer.' }); }
+      try {
+        const d = digestText(await digestInput()); if (!d) { json(res, 200, { ok: false, error: 'There is nothing to put in a digest yet.' }); return; }
+        const before = watch.queued(), ok = await watch.push(d.title, d.body), queued = watch.queued() > before;
+        json(res, 200, { ok: ok && !queued, queued, text: d.body, error: queued ? `${watch.lastPushError} The digest is waiting and will be tried again by itself.` : ok ? '' : !app.settings.push.enabled ? 'Phone notifications are switched off in Settings.' : watch.lastPushError || 'The message service did not answer.' });
+      }
       catch (e) { json(res, 200, { ok: false, error: (e as Error).message }); }
       return;
     }
@@ -455,6 +498,12 @@ setInterval(() => {
   digestTry = Date.now(); // if the message service is busy, try again every ten minutes for the rest of the day
   digestInput().then(async (i) => { const t = digestText(i); if (!t || (await watch.push(t.title, t.body))) { digestDay = day; save('digest-day', day); } else log(`weekly digest not sent: ${watch.lastPushError}`); }).catch((e) => log(`weekly digest: ${(e as Error).message}`));
 }, 25000).unref();
+
+// dividends on holdings: a phone reminder the day before a share goes ex-dividend and on the day it is paid (looked at every three hours)
+setInterval(() => {
+  if (!app.settings.push.enabled || !load<Holding[]>('holdings', []).length) return;
+  dividendView().then((rows) => { for (const m of dividendReminders(rows, localDay())) void watch.push(m.title, m.body, m.key); }).catch((e) => log(`dividend reminders: ${(e as Error).message}`));
+}, 3 * 3600 * 1000).unref();
 
 // holdings with an exit rule: a phone message the first time a holding finishes a day below its exit (checked every half hour, once per day's close)
 setInterval(() => {

@@ -1,4 +1,5 @@
 import { DemoUi, IS_DEMO } from './backend';
+import { ShortcutsModal, SizeModal, TourModal } from './Help';
 import { useShareCloses } from './ShareBits';
 import { findShares, shareSymbol } from '../../shared/sharelists';
 import { planOf } from './draw';
@@ -207,6 +208,11 @@ import { CompareModal, GrowthModal, HoldingsModal, SetupModal } from './Extras';
 const FEED_NAME: Record<string, string> = { oanda: 'OANDA', crypto: 'Crypto', ctrader: 'cTrader' };
 export function App() {
   const ready = useStore((s) => s.ready);
+  // a brand-new copy (nothing drawn, no alerts) opens the quick tour once
+  useEffect(() => {
+    if (!ready) return;
+    try { if (localStorage.getItem('boobook-tour')) return; const z = getState(); localStorage.setItem('boobook-tour', 'seen'); if (!z.drawings.length && !z.alerts.length && !new URLSearchParams(location.search).has('notour')) setModal('tour'); } catch { /* private browsing: no tour */ }
+  }, [ready]);
   const ws = useStore((s) => s.workspace);
   const theme = useStore((s) => s.settings?.theme);
   useEffect(() => applyTheme(theme), [theme]);
@@ -233,7 +239,7 @@ export function App() {
   const [dash, setDash] = useState(false);
   const [aiView, setAiView] = useState<'chat' | 'watch'>('chat');
   const desk = ws?.desk ? (ws.desks || []).find((d) => d.id === ws.desk) || null : null; // ws is not there until the app has loaded
-  const [modal, setModal] = useState<'settings' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | 'library' | 'holdings' | 'compare' | 'setup' | 'growth' | null>(null);
+  const [modal, setModal] = useState<'settings' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | 'library' | 'holdings' | 'compare' | 'setup' | 'growth' | 'size' | 'keys' | 'tour' | null>(null);
 
   const modalRef = useRef(modal);
   modalRef.current = modal;
@@ -250,6 +256,7 @@ export function App() {
         if (t) set({ tool: t.id as DrawingType | 'cursor' });
         else if (k >= '1' && k <= '7') setTf(TFS[Number(k) - 1]);
         else if (k === '/') { e.preventDefault(); document.getElementById('symbol-search')?.focus(); }
+        else if (e.key === '?') setModal('keys');
       }
       if (e.key === 'Delete' || e.key === 'Backspace') { const id = getState().selected; if (id) removeDrawing(id); }
       if (e.ctrlKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
@@ -297,6 +304,7 @@ export function App() {
           <button role="menuitem" title="Write up a trade or an idea with a picture of the chart, and see which of your set-ups work" onClick={() => { close(); setModal('myjournal'); }}><span className="tick" />My trade journal</button>
           <button role="menuitem" title="Ready-made workspaces, indicator sets, themes, share lists and more. Install with one click, or share your own" onClick={() => { close(); setModal('library'); }}><span className="tick" />Add-on library</button>
           <button role="menuitem" title="Several markets on one chart as per cent change, or one divided by another" onClick={() => { close(); setModal('compare'); }}><span className="tick" />Compare markets</button>
+          <button role="menuitem" title="How many to buy or sell so a stop-out loses only what you chose to risk" onClick={() => { close(); setModal('size'); }}><span className="tick" />Position size</button>
           {!IS_DEMO && <button role="menuitem" title="Your account balance over time, the worst dip, month by month, and your own journal's results" onClick={() => { close(); setModal('growth'); }}><span className="tick" />Account growth</button>}
           {!IS_DEMO && <button role="menuitem" title="The shares you own and what you paid: value, gain or loss and trend. Typed in by hand, nothing connects to a broker" onClick={() => { close(); setModal('holdings'); }}><span className="tick" />Holdings</button>}
           {!IS_DEMO && <button role="menuitem" title="Test every part of your set-up and see in plain words what is not working. Also: back up or move everything in one file" onClick={() => { close(); setModal('setup'); }}><span className="tick" />Set-up check and backup</button>}
@@ -305,6 +313,8 @@ export function App() {
           <button role="menuitem" title="How the AI's calls have really turned out against random levels, live and in blind tests, with a page you can share" onClick={() => { close(); setModal('record'); }}><span className="tick" />AI track record</button>
           <button role="menuitem" title="The AI's strategy library, your own strategies, and what the AI remembers about you" onClick={() => { close(); setModal('playbook'); }}><span className="tick" />Playbook</button>
           <button role="menuitem" title="Your own rules: markets, hours, risk and daily limits. Every order from the chart is checked against them" onClick={() => { close(); setModal('plan'); }}><span className="tick" />Trading plan</button>
+          <button role="menuitem" title="Every keyboard shortcut on one sheet (or press ?)" onClick={() => { close(); setModal('keys'); }}><span className="tick" />Keyboard shortcuts</button>
+          <button role="menuitem" title="A two-minute look at where things are" onClick={() => { close(); setModal('tour'); }}><span className="tick" />Quick tour</button>
           <hr />
           <ReplayStart close={close} />
         </>)}</Menu>
@@ -387,6 +397,9 @@ export function App() {
       {modal === 'myjournal' && <MyJournalModal onClose={() => setModal(null)} />}
       {modal === 'holdings' && <HoldingsModal onClose={() => setModal(null)} />}
       {modal === 'growth' && <GrowthModal onClose={() => setModal(null)} />}
+      {modal === 'size' && <SizeModal onClose={() => setModal(null)} />}
+      {modal === 'keys' && <ShortcutsModal tools={TOOLS} onClose={() => setModal(null)} />}
+      {modal === 'tour' && <TourModal onClose={() => { try { localStorage.setItem('boobook-tour', 'seen'); } catch { /* private browsing */ } setModal(null); }} />}
       {modal === 'compare' && <CompareModal onClose={() => setModal(null)} />}
       {modal === 'setup' && <SetupModal onClose={() => setModal(null)} />}
       {modal === 'insights' && <InsightsModal onClose={() => setModal(null)} />}

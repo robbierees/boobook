@@ -69,3 +69,17 @@ export function narrow(rows: ScreenRow[], f: Narrow): ScreenRow[] {
   if (f.top) { const size = (r: ScreenRow) => r.cap ?? 0, known = rows.some((r) => r.cap); const big = new Set([...rows].sort((a, b) => (known ? size(b) - size(a) : (b.turnover ?? 0) - (a.turnover ?? 0))).slice(0, f.top).map((r) => r.symbol)); out = out.filter((r) => big.has(r.symbol)); }
   return out;
 }
+
+// ---- how past runs of a scheduled scan went afterwards
+export interface ScanRun { id: string; at: number; day: string; tf: Tf; universe: string; hits: [symbol: string, close: number][] }
+export const RUNS_KEPT = 400, HITS_KEPT = 60;
+export interface RunResult { at: number; matches: number; measured: number; avgPct: number | null; winnersPct: number | null; best?: { symbol: string; pct: number }; worst?: { symbol: string; pct: number }; rows: { symbol: string; then: number; now: number | null; pct: number | null }[] }
+/** Each past run against the latest closes: the average change of its matches since, and how many are higher. */
+export function runResults(runs: ScanRun[], latest: Record<string, number>): RunResult[] {
+  return [...runs].sort((a, b) => b.at - a.at).map((r) => {
+    const rows = r.hits.map(([symbol, then]) => { const now = latest[symbol] ?? null; return { symbol, then, now, pct: now !== null && then > 0 ? Number((((now - then) / then) * 100).toFixed(2)) : null }; });
+    const m = rows.filter((x) => x.pct !== null).sort((a, b) => b.pct! - a.pct!);
+    return { at: r.at, matches: r.hits.length, measured: m.length, avgPct: m.length ? Number((m.reduce((a, x) => a + x.pct!, 0) / m.length).toFixed(2)) : null, winnersPct: m.length ? Math.round((m.filter((x) => x.pct! > 0).length / m.length) * 100) : null,
+      best: m[0] && { symbol: m[0].symbol, pct: m[0].pct! }, worst: m.length ? { symbol: m[m.length - 1].symbol, pct: m[m.length - 1].pct! } : undefined, rows };
+  });
+}

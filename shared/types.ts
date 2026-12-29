@@ -142,7 +142,7 @@ export interface Settings {
   alertSound: boolean;
   alertVolume: number; // 0..1
   /** Phone notifications through the ntfy app. Off until the owner switches it on. The topic is a private random name made by the server. */
-  push: { enabled: boolean; topic: string; alerts: boolean; news: boolean; scanEvents: boolean; /** one summary message each Saturday at digestTime (display timezone) */ digest: boolean; digestTime: string };
+  push: { enabled: boolean; topic: string; alerts: boolean; news: boolean; scanEvents: boolean; /** one summary message each Saturday at digestTime (display timezone) */ digest: boolean; digestTime: string; /** optional second channel used when the first refuses a message: a Discord or Slack webhook address */ backupUrl: string };
   /** Placing trades by hand from a buy/sell plan. Off until the owner switches it on. The AI can never place trades. */
   trading: { enabled: boolean; maxRiskPct: number; maxOpen: number };
   ai: {
@@ -202,7 +202,7 @@ export const DEFAULT_SETTINGS: Settings = {
   look: 4,
   alertSound: true,
   alertVolume: 0.6,
-  push: { enabled: false, topic: '', alerts: true, news: true, scanEvents: false, digest: true, digestTime: '08:00' },
+  push: { enabled: false, topic: '', alerts: true, news: true, scanEvents: false, digest: true, digestTime: '08:00', backupUrl: '' },
   trading: { enabled: false, maxRiskPct: 1, maxOpen: 3 },
   ai: { model: 'sonnet', provider: 'claude', otherUrl: 'https://api.openai.com/v1', otherModel: 'gpt-4o', maxDrawingsPerChart: 6, brief: false, briefTime: '08:30', weekReview: false, dailyRun: false, dailyRunTime: '09:30', dailyRunSymbol: 'AUS200', maxRunsPerDay: 20, webAccess: true, watch: false, watchEveryMinutes: 60, watchMaxPerDay: 6 },
   engine: { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2 },

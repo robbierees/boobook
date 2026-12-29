@@ -17,6 +17,17 @@ import { currenciesFor } from '../shared/markets';
 import { formatTime, sessionFor } from '../shared/sessions';
 
 interface JournalFile { entries: JournalEntry[]; seen: string[]; own?: string[] }
+const NTFY = 'https://ntfy.sh', RETRY_MIN = [1, 5, 15, 30, 60];
+/** The request for the backup channel, or null if none is set or the address is not one we know how to post to.
+ *  Discord "Execute Webhook": POST JSON { content } (2,000 characters at most), answers 204. Slack incoming webhook: POST JSON { text }, answers 200 "ok". */
+export function backupRequest(raw: string | undefined, title: string, body: string): { url: string; init: RequestInit } | null {
+  let u: URL; try { u = new URL(String(raw || '').trim()); } catch { return null; }
+  if (u.protocol !== 'https:') return null;
+  const text = `${title}\n${body}`, headers = { 'content-type': 'application/json' };
+  if ((u.hostname === 'discord.com' || u.hostname === 'discordapp.com') && u.pathname.startsWith('/api/webhooks/')) return { url: u.toString(), init: { method: 'POST', headers, body: JSON.stringify({ content: text.slice(0, 2000) }) } };
+  if (u.hostname === 'hooks.slack.com' && u.pathname.startsWith('/services/')) return { url: u.toString(), init: { method: 'POST', headers, body: JSON.stringify({ text }) } };
+  return null;
+}
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export class Watch {
@@ -103,19 +114,48 @@ export class Watch {
     const s = this.app.settings;
     if (s.push.enabled && !s.push.topic) this.app.setState('settings', { ...s, push: { ...s.push, topic: `boobook-${randomBytes(12).toString('hex')}` } });
   }
+  /** Messages the notification service refused for now (busy or down), waiting to be tried again. Kept on disk so a restart does not lose them. */
+  private waiting: { title: string; body: string; urgent: boolean; tries: number; next: number; first: number }[] = load('push-queue', []);
+  queued() { return this.waiting.length; }
+  /** True when the message was sent, or is safely queued to be tried again. False when notifications are off, the message is a repeat, or the hourly cap was hit. */
   async push(title: string, body: string, key?: string, urgent = false): Promise<boolean> {
     const p = this.app.settings.push;
     if (!p.enabled || !p.topic) return false;
     if (key) { if (this.pushed.has(key)) return false; this.pushed.add(key); save('pushed', [...this.pushed].slice(-500)); }
     const now = Date.now(); this.sentAt = this.sentAt.filter((x) => now - x < 3600000);
-    if (this.sentAt.length >= 30) return false; // never more than 30 an hour
+    if (this.sentAt.length >= 30) { this.lastPushError = 'More than 30 messages were sent in the last hour, so this one was held back.'; return false; } // never more than 30 an hour
     this.sentAt.push(now);
+    if (await this.deliver(title, body, urgent)) return true;
+    if (this.waiting.length < 40) { this.waiting.push({ title, body, urgent, tries: 1, next: now + 60000, first: now }); save('push-queue', this.waiting); return true; }
+    return false;
+  }
+  /** One attempt: the ntfy channel first, then the backup channel if one is set. */
+  private async deliver(title: string, body: string, urgent: boolean): Promise<boolean> {
+    const p = this.app.settings.push;
+    let why = '';
     try {
-      const r = await this.post(`https://ntfy.sh/${p.topic}`, { method: 'POST', body, headers: { Title: title.replace(/[^\x20-\x7e]/g, ''), Priority: urgent ? 'high' : 'default', Tags: 'chart_with_upwards_trend' } });
-      this.lastPushError = r.ok ? '' : `The notification service answered ${r.status}`;
-      if (!r.ok) log(`phone message not sent: the notification service answered ${r.status}`); else this.sentToday += 1;
-      return r.ok;
-    } catch (e) { this.lastPushError = (e as Error).message; return false; }
+      const r = await this.post(`${NTFY}/${p.topic}`, { method: 'POST', body, headers: { Title: title.replace(/[^\x20-\x7e]/g, ''), Priority: urgent ? 'high' : 'default', Tags: 'chart_with_upwards_trend' } });
+      if (r.ok) { this.lastPushError = ''; this.sentToday += 1; return true; }
+      why = r.status === 429 ? 'The free notification service is limiting messages from this server right now (it answered 429, too many).' : `The notification service answered ${r.status}`;
+    } catch (e) { why = `The notification service could not be reached (${(e as Error).message})`; }
+    const hook = backupRequest(p.backupUrl, title, body);
+    if (hook) {
+      try { const r = await this.post(hook.url, hook.init); if (r.ok) { this.lastPushError = ''; this.sentToday += 1; log('phone message sent through the backup channel'); return true; } why += ` The backup channel answered ${r.status}.`; }
+      catch (e) { why += ` The backup channel could not be reached (${(e as Error).message}).`; }
+    }
+    this.lastPushError = why; log(`phone message not sent: ${why}`);
+    return false;
+  }
+  /** Tries the waiting messages again: after 1, 5, 15, 30 and 60 minutes, then gives up (three hours at most). */
+  async retryWaiting() {
+    const now = Date.now(), due = this.waiting.filter((m) => m.next <= now);
+    if (!due.length) return;
+    for (const m of due) {
+      const sent = this.app.settings.push.enabled && (await this.deliver(m.title, m.tries > 1 && now - m.first > 20 * 60000 ? `${m.body}\n(delayed ${Math.round((now - m.first) / 60000)} minutes: the message service was busy)` : m.body, m.urgent));
+      if (sent || !this.app.settings.push.enabled || m.tries >= RETRY_MIN.length) { this.waiting = this.waiting.filter((x) => x !== m); if (!sent) log('phone message dropped after its last retry'); }
+      else { m.next = now + RETRY_MIN[m.tries] * 60000; m.tries += 1; break; } // still refused: leave the rest for the next round
+    }
+    save('push-queue', this.waiting);
   }
 
   private onPrice(symbol: string, price: number) {
@@ -190,6 +230,7 @@ export class Watch {
     try {
       this.ensureTopic(); this.syncSubs();
       await this.syncJournal(await this.app.trades());
+      await this.retryWaiting();
       await this.checkIndicatorAlerts();
       await this.checkShareAlerts();
       const p = this.app.settings.push;

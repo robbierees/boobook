@@ -1,5 +1,6 @@
 // One shared state object for the whole screen, saved to the local server as it changes.
 import { useSyncExternalStore } from 'react';
+import { notesFromServer } from './notes';
 import { isShareSymbol } from '../../shared/sharelists';
 import type { PlaybookEntry, Alert, BotTrades, Drawing, DrawingType, FeedStatus, Settings, SymbolInfo, Tf, Workspace } from '../../shared/types';
 import { TF_SECONDS } from '../../shared/timeframes';
@@ -293,6 +294,7 @@ export async function boot() {
   onMessage((m) => {
     if (m.t === 'status') set({ status: m.status });
     else if (m.t === 'link') set({ linkUp: m.up });
+    else if (m.t === 'notes') notesFromServer(m.notes);
     else if (m.t === 'state') {
       if (m.key === 'workspace') { set({ workspace: m.value }); syncSubs(); }
       else if (m.key === 'settings') { const modeChanged = m.value.feedMode !== state.settings.feedMode; set({ settings: m.value }); syncSubs(); if (modeChanged) { get<SymbolInfo[]>('/api/symbols').then((symbols) => { set({ symbols }); syncSubs(); loadFavourites(true); }); loadTrades(); } else loadFavourites(); }

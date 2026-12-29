@@ -4,7 +4,8 @@
 //     https://asx.api.markitdigital.com/asx-research/1.0/companies/{CODE}/key-statistics  -> data.yieldAnnual, priceEarningsRatio, earningsPerShare, dividend, dividendCurrency,
 //                                                                                            dateExDate, datePayDate, frankingPercent, priceFiftyTwoWeekHigh/Low, numOfShares
 //   Everything else: the free share-price source's chart answer with events=div -> meta.longName, currency, fullExchangeName, fiftyTwoWeekHigh/Low and the dividends paid.
-// No free source that answers reliably gives the next earnings date, so it is not shown.
+//     https://asx.api.markitdigital.com/asx-research/1.0/companies/{CODE}/announcements?count=5 -> data.items[]: date, headline, announcementType, isPriceSensitive
+// No free source that answers reliably gives the next earnings date (checked 29/12/2026), so it is not shown; ASX results appear in the announcements when lodged.
 export interface ShareDetails {
   ticker: string; name: string; exchange?: string; currency?: string;
   sector?: string; industry?: string; marketCap?: number;
@@ -14,6 +15,8 @@ export interface ShareDetails {
   lastDividend?: { amount: number; currency?: string; exDate?: string; payDate?: string; frankingPct?: number };
   /** how many dividends were paid in the last 12 months (free-source shares only) */
   dividendsLastYear?: number;
+  /** ASX shares only: the latest company announcements lodged with the exchange */
+  announcements?: { date: string; headline: string; kind?: string; priceSensitive: boolean }[];
   source: string; note?: string;
 }
 const num = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) && x !== 0 ? x : undefined);
@@ -48,4 +51,9 @@ export const bigMoney = (n: number | undefined): string => (n === undefined ? ''
 /** One short line for the chart header. */
 export function detailLine(d: ShareDetails): string {
   return [d.sector, d.marketCap ? bigMoney(d.marketCap) : '', d.yieldPct ? `yield ${d.yieldPct.toFixed(1)}%` : '', d.pe ? `P/E ${d.pe.toFixed(1)}` : ''].filter(Boolean).join(' · ');
+}
+export const asxNewsUrl = (code: string): string => `https://asx.api.markitdigital.com/asx-research/1.0/companies/${code}/announcements?count=5`;
+export function parseAsxNews(json: any): NonNullable<ShareDetails['announcements']> {
+  const items = Array.isArray(json?.data?.items) ? json.data.items : [];
+  return items.filter((x: any) => typeof x?.headline === 'string' && typeof x?.date === 'string').slice(0, 5).map((x: any) => ({ date: x.date.slice(0, 10), headline: x.headline.trim().slice(0, 160), kind: text(x.announcementType), priceSensitive: x.isPriceSensitive === true }));
 }

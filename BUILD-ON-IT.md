@@ -41,6 +41,9 @@ Work on **fake prices** while you build. Everything works there, including a pre
 | `shared/sharedetails.ts`, `server/sharedetails.ts`, `web/src/ShareBits.tsx` | Share details (sources and field names are listed at the top of the first file) and the tag on a share chart. |
 | `shared/holdings.ts` (`EXIT_RULES`, `exitFor`) | Exit rules for holdings. Add a rule to the list and a branch in `exitFor`; it appears in the Holdings window and the AI's tool. |
 | `shared/growth.ts`, `shared/digest.ts`, `shared/watchlists.ts` | Account growth sums, the wording of the weekly digest, and named watchlists. The server parts (balance log, Saturday timer) are in `server/index.ts`. |
+| `shared/sizing.ts`, `shared/dividends.ts`, `shared/csv.ts` | Position size sums, dividends for holdings (and their phone reminders), and the spreadsheet export. Their screens are in `web/src/Help.tsx` and `web/src/Extras.tsx`. |
+| `web/src/notes.ts`, `web/src/Help.tsx` | Notes on a market (kept on the server under `marketNotes`), the shortcut sheet and the quick tour. |
+| `server/watch.ts` (`push`, `deliver`, `retryWaiting`, `backupRequest`) | Phone messages: the retry queue and the backup channel. To add another channel (Telegram, email, Pushover), add a branch to `backupRequest`. |
 | `shared/screener.ts` | The screener's rules. Each rule is one line in `SCREEN_RULES` and one `hit(...)` line in `screenOne`; add both and it appears on the screen and in the AI's tool. Tests in `tests/screener.test.ts`. |
 | `server/agent.ts` | The AI: the tools it may use, its instructions, and how it is started. |
 | `server/watch.ts` | The watcher, alerts and phone notifications. |
@@ -160,6 +163,15 @@ Use only the broker's official API documentation at <link>. Do not guess endpoin
 Never ask me for my keys: tell me which ones I need and where to type them in Boobook.
 Test against recorded example responses, then tell me how to try it on a demo account.
 ```
+
+### Other data services (research tools, signal services, anything with a login)
+
+Boobook does not ship connections to paid or private data services. If you subscribe to one, your own AI can wire it in, and it is yours to build and look after:
+
+1. Ask the service what it offers for outside programs: an API, a webhook, a file export, or a connector for AI assistants. Read its terms first; many allow personal use only and forbid automated collection.
+2. If it has an API, follow the pattern of `server/economy.ts` or `server/sharedetails.ts`: one small file that fetches, tidies and caches, one route in `server/index.ts`, and one panel or add-on to show it. Put its key in the private keys file through `server/setup.ts`, never in browser code.
+3. If it only has a connector for AI assistants (some research services work this way), connect it to your AI assistant directly and let the assistant read both it and Boobook's own AI tools. No Boobook code is needed.
+4. If it only lets you copy levels out by hand, paste them in as horizontal lines or use the drawing tools.
 
 ## The safety lines (please keep them)
 

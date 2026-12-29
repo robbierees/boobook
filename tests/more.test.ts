@@ -105,9 +105,9 @@ describe('share details', () => {
     const f = (async (url: string) => { asked.push(url); return { ok: true, status: 200, json: async () => (url.includes('/header') ? header : url.includes('key-statistics') ? stats : { chart: { result: [{ meta: { longName: 'Apple Inc.', regularMarketPrice: 200 } }] } }) }; }) as unknown as typeof fetch;
     const src = new ShareDetailSource(f);
     expect((await src.details('$bhp.ax')).sector).toBe('Materials');
-    await src.details('BHP.AX'); expect(asked).toHaveLength(2);
+    await src.details('BHP.AX'); expect(asked).toHaveLength(3); expect(asked[2]).toContain('/announcements');
     expect((await src.details('AAPL')).name).toBe('Apple Inc.');
-    expect(asked[2]).toContain('events=div');
+    expect(asked[3]).toContain('events=div');
     await expect(src.details('!!')).rejects.toThrow();
   });
   it('small helpers', () => { expect(asxCode('BHP.AX')).toBe('BHP'); expect(asxCode('AAPL')).toBeNull(); expect(bigMoney(2.5e12)).toBe('$2.50 trillion'); expect(bigMoney(45e6)).toBe('$45 million'); });

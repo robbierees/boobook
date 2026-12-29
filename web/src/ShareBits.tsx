@@ -4,6 +4,8 @@ import { bigMoney, detailLine, type ShareDetails } from '../../shared/sharedetai
 import { isShareSymbol, shareName, tickerOf } from '../../shared/sharelists';
 import { fetchCandles, get } from './api';
 import { IS_DEMO } from './backend';
+import { saveNote, useNote } from './notes';
+import { askText, toast } from './store';
 
 const detailCache = new Map<string, ShareDetails | null>();
 /** The tag in a share chart's header: name, sector, company value and yield. Click it for the full details. */
@@ -39,6 +41,10 @@ export function ShareTag({ symbol }: { symbol: string }) {
             {row('Franking', d.lastDividend?.frankingPct !== undefined ? `${d.lastDividend.frankingPct}%` : undefined)}
             {row('Dividends in the last year', d.dividendsLastYear)}
             {row('52-week high', d.high52?.toFixed(2))}{row('52-week low', d.low52?.toFixed(2))}
+            {d.announcements && d.announcements.length > 0 && (<>
+              <div><b>Latest company announcements</b></div>
+              {d.announcements.map((n, i) => <div key={i} className="ann"><span className="mono">{n.date.split('-').reverse().join('/')}</span> {n.priceSensitive ? <b title="Marked price sensitive by the exchange">⚑ </b> : null}{n.headline}</div>)}
+            </>)}
             <div className="note">From the {d.source}. {d.note || ''} Earnings dates are not available from a free source. Information only, not advice.</div>
           </>)}
         </div>
@@ -64,4 +70,15 @@ export function useShareCloses(list: string[]): Record<string, { price: number; 
   const out: Record<string, { price: number; prev: number }> = {};
   for (const s of shares ? shares.split(',') : []) { const h = closeCache.get(s); if (h) out[s] = h; }
   return out;
+}
+
+/** Your own note on a market, in the chart header. Click to write, change or clear it. */
+export function NoteTag({ symbol }: { symbol: string }) {
+  const note = useNote(symbol);
+  return (
+    <button className={`note-tag${note ? ' has' : ''}`} title={note ? `${note}\n\nClick to change or clear your note.` : `Add a note on ${symbol.replace(/^\$/, '')}. It shows here whenever you open this market, and your AI can read it.`}
+      onClick={async (e) => { e.stopPropagation(); const t = await askText(`Your note on ${symbol.replace(/^\$/, '')} (leave blank to clear)`, note, 'Save'); if (t !== null) saveNote(symbol, t).catch((err) => toast(String(err.message))); }}>
+      ✎{note ? ` ${note}` : ''}
+    </button>
+  );
 }

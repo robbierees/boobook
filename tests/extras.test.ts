@@ -44,7 +44,7 @@ describe('holdings tracker', () => {
 describe('backup file', () => {
   it('never carries the phone channel, the key file path or an armed order switch', () => {
     const out = settingsForBackup({ tokenFile: 'C:/secret', push: { enabled: true, topic: 'boobook-abc' }, trading: { enabled: true, maxOpen: 3 }, theme: 'ocean' });
-    expect(out).toEqual({ push: { enabled: true, topic: '' }, trading: { enabled: false, maxOpen: 3 }, theme: 'ocean' }); expect(JSON.stringify(out)).not.toMatch(/secret|boobook-abc/);
+    expect(out).toEqual({ push: { enabled: true, topic: '', backupUrl: '' }, trading: { enabled: false, maxOpen: 3 }, theme: 'ocean' }); expect(JSON.stringify(out)).not.toMatch(/secret|boobook-abc/);
   });
   it('restoring keeps this computer\'s price feed and phone channel, and leaves orders off', () => {
     const back = settingsFromBackup({ feedMode: 'ctrader', push: { enabled: true, topic: '' }, trading: { enabled: true, maxOpen: 9 }, tokenFile: 'x', theme: 'ember' }, { feedMode: 'mock', push: { enabled: true, topic: 'mine' }, trading: { enabled: true } });

@@ -1,5 +1,6 @@
 // My trade journal: write up a trade or an idea in a few seconds, with a picture of the chart as it looks right now.
 import { useEffect, useMemo, useState } from 'react';
+import { downloadCsv } from './csv';
 import type { JournalBucket, JournalEntry, JournalResult, JournalSide, JournalStats } from '../../shared/myjournal';
 import { formatTime } from '../../shared/sessions';
 import { get, send } from './api';
@@ -67,6 +68,7 @@ export function MyJournalModal({ onClose }: { onClose: () => void }) {
           <div className="note">* fewer than 30 trades: too few to trust. R is the result as a multiple of what you risked. Ideas and open trades are not counted.</div>
         </>)}
 
+        {d && d.entries.length > 0 && <div className="scr-row"><button onClick={() => downloadCsv('trade-journal', ['Date', 'Market', 'Timeframe', 'Side', 'Result', 'R', 'Set-up', 'Note'], d.entries.map((e) => [new Date(e.time * 1000).toISOString().slice(0, 10), e.symbol, e.tf, e.side, e.result, e.r, e.setup, e.note]))}>Save the journal as a spreadsheet</button></div>}
         {d && d.entries.length > 0 && <div className="scr-row"><span>Show</span><button className={!filter ? 'on' : ''} onClick={() => setFilter('')}>Everything ({d.entries.length})</button>{tags.slice(0, 10).map((t) => <button key={t} className={filter === t.toLowerCase() ? 'on' : ''} onClick={() => setFilter(t.toLowerCase())}>{t}</button>)}</div>}
         {d && !d.entries.length && <div className="note">Nothing written yet. Fill in the form above after a trade, or when you see an idea you did not take: those teach just as much.</div>}
         <div className="jr-list">{shown.map((e) => (

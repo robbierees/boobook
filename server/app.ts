@@ -495,6 +495,7 @@ export class App extends EventEmitter {
       const next = merge(DEFAULT_SETTINGS, value) as Settings;
       next.listName = cleanListName(next.listName) || 'Favourites'; next.otherLists = cleanLists(next.otherLists);
       if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(next.push.digestTime)) next.push.digestTime = '08:00';
+      next.push.backupUrl = /^https:\/\/(discord\.com|discordapp\.com)\/api\/webhooks\/|^https:\/\/hooks\.slack\.com\/services\//.test(String(next.push.backupUrl || '').trim()) ? String(next.push.backupUrl).trim().slice(0, 300) : '';
       next.feedMode = this.settings.feedMode; // feed mode only changes through useFeed()
       this.settings = next;
       save('settings', next);

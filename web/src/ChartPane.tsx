@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
-import { ShareTag } from './ShareBits';
+import { NoteTag, ShareTag } from './ShareBits';
 import { isShareSymbol, shareName, tickerOf } from '../../shared/sharelists';
 import { CandlestickSeries, LineSeries, createChart, type IChartApi, type ISeriesApi, type Logical, type UTCTimestamp } from 'lightweight-charts';
 import type { Candle, Drawing, Point, Tf } from '../../shared/types';
@@ -700,6 +700,7 @@ export function ChartPane({ index }: { index: number }) {
         <button className="pane-max" aria-label="Full size" title={maxPane === index ? 'Back to all charts' : 'Make this chart full size'} onClick={() => set({ maxPane: maxPane === index ? null : index, active: index })}>{maxPane === index ? '▣ All charts' : '⤢'}</button>
         <b className="sym">{replayActive ? `${panel.symbol} (replay)` : panel.symbol}</b> <span className="tf">{panel.tf}</span>
         {isShare && <ShareTag symbol={panel.symbol} />}
+        {!replayActive && <NoteTag symbol={panel.symbol} />}
         {last && <span key={last.close} className={`mono px ${(dayChg ?? chg) >= 0 ? 'up' : 'down'}`}>{last.close.toFixed(digits)}</span>}
         {last && dayChg !== null && <span className={`mono chg ${dayChg >= 0 ? 'up' : 'down'}`} title="Change since yesterday's close">{dayChg >= 0 ? '▲' : '▼'} {Math.abs(dayChg).toFixed(2)}%</span>}
         {last && <span className="mono ohlc"><i>O</i>{last.open.toFixed(digits)} <i>H</i>{last.high.toFixed(digits)} <i>L</i>{last.low.toFixed(digits)}</span>}

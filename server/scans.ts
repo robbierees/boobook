@@ -1,5 +1,5 @@
 // Scheduled scans: saved screener set-ups that run by themselves and send new matches to the phone.
-import { SCANS_MAX, cleanScan, narrow, scanDue, scanMessage, type SavedScan } from '../shared/scans';
+import { HITS_KEPT, RUNS_KEPT, SCANS_MAX, cleanScan, narrow, runResults, scanDue, scanMessage, type RunResult, type SavedScan, type ScanRun } from '../shared/scans';
 import { screenFilter, type ScreenResult } from '../shared/screener';
 import type { Tf } from '../shared/types';
 import { load, save } from './store';
@@ -17,7 +17,22 @@ export class Scans {
     this.store(old ? all.map((s) => (s.id === id ? next : s)) : [...all, next]);
     return next;
   }
-  remove(id: string) { this.store(this.list().filter((s) => s.id !== id)); }
+  remove(id: string) { this.store(this.list().filter((s) => s.id !== id)); this.keep.save('scan-history', this.runs().filter((r) => r.id !== id)); }
+  runs(id?: string): ScanRun[] { const all = this.keep.load<ScanRun[]>('scan-history', []); return id ? all.filter((r) => r.id === id) : all; }
+  /** Writes down what a run matched and at what price, once per day per scan, so it can be scored later. */
+  private record(s: SavedScan, at: number, hits: [string, number][]) {
+    const day = new Date(at * 1000).toISOString().slice(0, 10);
+    const rest = this.runs().filter((r) => !(r.id === s.id && r.day === day));
+    this.keep.save('scan-history', [...rest, { id: s.id, at, day, tf: s.tf, universe: s.universe, hits: hits.slice(0, HITS_KEPT) }].slice(-RUNS_KEPT));
+  }
+  /** Past runs of one scan against the latest closes. `peek` reads a list without starting a new whole-market scan. */
+  async history(id: string, peek: (universe: string, tf: Tf) => Promise<ScreenResult>): Promise<{ scan: SavedScan; results: RunResult[] }> {
+    const scan = this.list().find((x) => x.id === id);
+    if (!scan) throw new Error('That scan no longer exists');
+    const runs = this.runs(id), latest: Record<string, number> = {};
+    if (runs.length) for (const r of (await peek(scan.universe, scan.tf)).rows) latest[r.symbol] = r.close;
+    return { scan, results: runResults(runs, latest) };
+  }
   /** Runs one scan now. `day` marks it as done for that day so the timer does not run it twice. */
   async run(id: string, day?: string): Promise<SavedScan> {
     const s = this.list().find((x) => x.id === id);
@@ -26,7 +41,8 @@ export class Scans {
     this.busy.add(id);
     const patch: Partial<SavedScan> = { lastRun: Math.floor(Date.now() / 1000), ...(day ? { lastDay: day } : {}) };
     try {
-      const r = await this.screen(s.universe, s.tf), hits = screenFilter(narrow(r.rows, s), s.rules, s.match).map((x) => x.symbol).slice(0, 200);
+      const r = await this.screen(s.universe, s.tf), matched = screenFilter(narrow(r.rows, s), s.rules, s.match).slice(0, 200), hits = matched.map((x) => x.symbol);
+      if (r.scanned) this.record(s, patch.lastRun!, matched.map((x) => [x.symbol, x.close]));
       const before = new Set(s.lastHits || []), fresh = s.lastHits ? hits.filter((h) => !before.has(h)) : hits; // the first run counts every match as new
       Object.assign(patch, { lastHits: hits, lastNew: fresh, lastNote: r.scanned ? `${hits.length} of ${r.rows.length} matched, ${fresh.length} new` : r.note || 'Nothing was scanned' });
       const msg = scanMessage(s, hits.map((h) => (r.names?.[h] ? `${h} ${r.names[h]}` : h)), fresh.map((h) => (r.names?.[h] ? `${h} ${r.names[h]}` : h)));

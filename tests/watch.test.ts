@@ -81,3 +81,36 @@ describe('alerts on shares', () => {
     app.feed.subscribe = real;
   });
 });
+
+describe('phone messages when the service is busy', () => {
+  it('keeps a refused message and sends it on a later try', async () => {
+    const { backupRequest } = await import('../server/watch');
+    const real = watch.post; let status = 429; const tried: string[] = [];
+    watch.post = async (url: string, init: any) => { tried.push(String(init.body)); return { ok: status === 200, status }; };
+    watch.sentAt = [];
+    expect(await watch.push('Busy test', 'first')).toBe(true); // queued counts as handled
+    expect(watch.queued()).toBe(1); expect(watch.lastPushError).toContain('429');
+    await watch.retryWaiting(); expect(tried).toHaveLength(1); // not due yet
+    watch.waiting[0].next = 0; await watch.retryWaiting();
+    expect(tried).toHaveLength(2); expect(watch.queued()).toBe(1); expect(watch.waiting[0].tries).toBe(2); // still refused: waits longer
+    status = 200; watch.waiting[0].next = 0; await watch.retryWaiting();
+    expect(watch.queued()).toBe(0); expect(tried[2]).toBe('first'); expect(watch.lastPushError).toBe('');
+    // gives up after the last retry
+    status = 500; await watch.push('Busy test', 'second'); watch.waiting[0].tries = 5; watch.waiting[0].next = 0; await watch.retryWaiting();
+    expect(watch.queued()).toBe(0);
+    watch.post = real;
+    // the backup channel takes over when the first one refuses
+    expect(backupRequest('https://discord.com/api/webhooks/1/abc', 'T', 'B')!.init.body).toBe(JSON.stringify({ content: 'T\nB' }));
+    expect(backupRequest('https://hooks.slack.com/services/a/b/c', 'T', 'B')!.init.body).toBe(JSON.stringify({ text: 'T\nB' }));
+    expect(backupRequest('https://example.com/hook', 'T', 'B')).toBeNull(); expect(backupRequest('http://discord.com/api/webhooks/1/abc', 'T', 'B')).toBeNull(); expect(backupRequest('', 'T', 'B')).toBeNull();
+    app.setState('settings', { ...app.settings, push: { ...app.settings.push, backupUrl: 'https://discord.com/api/webhooks/1/abc' } });
+    expect(app.settings.push.backupUrl).toContain('discord.com');
+    const urls: string[] = [];
+    watch.post = async (url: string) => { urls.push(url.includes('discord') ? 'backup' : 'ntfy'); return { ok: url.includes('discord'), status: url.includes('discord') ? 204 : 429 }; };
+    watch.sentAt = [];
+    expect(await watch.push('Via backup', 'x')).toBe(true); expect(urls).toEqual(['ntfy', 'backup']); expect(watch.queued()).toBe(0);
+    app.setState('settings', { ...app.settings, push: { ...app.settings.push, backupUrl: 'https://evil.example/x' } });
+    expect(app.settings.push.backupUrl).toBe('');
+    watch.post = real;
+  });
+});

@@ -851,6 +851,7 @@ function PushHelp() {
         </>
       )}
       {push.enabled && !push.topic && <div className="note">Making your private channel name…</div>}
+      {push.enabled && <div className="note">If the free service is busy, a message waits and is tried again by itself for up to three hours. For a second way through, paste a Discord or Slack webhook address in “Backup channel” above: a message the first service refuses is sent there instead. {push.backupUrl ? 'A backup channel is set.' : 'No backup channel is set.'}</div>}
     </>
   );
 }
@@ -863,6 +864,7 @@ const LABELS: Record<string, string> = {
   'theme.primary': 'Main colour (selected buttons, chips, glow)', 'theme.highlight': 'Highlight colour (markers, active tab)', 'theme.up': 'Up / profit colour', 'theme.down': 'Down / loss colour', 'theme.tint': 'Background glow', 'theme.accent': 'Main action buttons',
   'trading.enabled': 'Let me place trades from a buy/sell plan', 'trading.maxRiskPct': 'Most I can risk on one trade (% of balance)', 'trading.maxOpen': 'Most Boobook trades open at once',
   'push.digest': 'Weekly digest every Saturday (your markets, holdings, scans, next week’s news)', 'push.digestTime': 'Weekly digest time (24-hour, like 08:00)',
+  'push.backupUrl': 'Backup channel: a Discord or Slack webhook address (optional)',
   'push.enabled': 'Send notifications to my phone', 'push.alerts': 'My price and line alerts', 'push.news': 'High-impact news 15 minutes before', 'push.scanEvents': 'New events on my favourites (can be busy)',
   'ai.watch': 'Watcher: let the AI look over my favourites by itself', 'ai.watchEveryMinutes': 'Watcher: minutes between looks (15 or more)', 'ai.watchMaxPerDay': 'Watcher: most looks a day',
   'ai.model': 'AI model (sonnet, opus or haiku)', 'ai.provider': 'AI provider (claude or other)', 'ai.otherUrl': 'Other AI: address', 'ai.otherModel': 'Other AI: model name', 'ai.maxDrawingsPerChart': 'Most AI drawings per chart', 'ai.brief': 'Morning brief: the AI writes one each weekday', 'ai.briefTime': 'Morning brief time (your display timezone, HH:MM)', 'ai.weekReview': 'Week in review: the AI writes one each Saturday', economyCountries: 'Economy read-out: countries (two-letter codes, e.g. AU,US,GB)', shareTickers: 'My share list for the screener and mood (tickers, e.g. BHP.AX, CBA.AX, AAPL)', libraryRepo: 'Add-on library: GitHub repository (owner/name, empty = the official one)', 'ai.dailyRun': 'Run once a day before the ASX open', 'ai.dailyRunTime': 'Daily run time (Sydney time)', 'ai.dailyRunSymbol': 'Daily run symbol', 'ai.maxRunsPerDay': 'Most AI runs per day', 'ai.webAccess': 'Let the AI search and read the web (off during replay)',
@@ -875,7 +877,7 @@ const GROUPS: [string, string[]][] = [
   ['Colours', ['colors.up', 'colors.down', 'colors.user', 'colors.ai', 'colors.session', 'colors.bg', 'showGrid', 'colors.grid']],
   ['Theme', ['theme.primary', 'theme.highlight', 'theme.up', 'theme.down', 'theme.tint', 'theme.accent']],
   ['Trading', ['trading.enabled', 'trading.maxRiskPct', 'trading.maxOpen']],
-  ['Phone notifications', ['push.enabled', 'push.alerts', 'push.news', 'push.scanEvents', 'push.digest', 'push.digestTime']],
+  ['Phone notifications', ['push.enabled', 'push.alerts', 'push.news', 'push.scanEvents', 'push.digest', 'push.digestTime', 'push.backupUrl']],
   ['AI agent', ['ai.model', 'ai.provider', 'ai.otherUrl', 'ai.otherModel', 'ai.maxDrawingsPerChart', 'ai.maxRunsPerDay', 'ai.webAccess', 'ai.watch', 'ai.watchEveryMinutes', 'ai.watchMaxPerDay', 'ai.brief', 'ai.briefTime', 'ai.weekReview', 'ai.dailyRun', 'ai.dailyRunTime', 'ai.dailyRunSymbol']],
   ['Measuring engine', ['engine.swingStrength', 'engine.atrPeriod', 'engine.zoneTolAtr', 'engine.lineTolAtr', 'engine.minTouches']],
   ['Scorecard rules', ['scoring.horizonBars', 'scoring.targetR', 'scoring.baselineSamples']],

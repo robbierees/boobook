@@ -3,7 +3,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { LineSeries, createChart, type IChartApi, type UTCTimestamp } from 'lightweight-charts';
 import { BACKUP_PARTS, type Backup } from '../../shared/backup';
 import { alignDays, commonStart, percentSeries, ratioSeries, type LinePoint } from '../../shared/compare';
-import { EXIT_RULES, type ExitRule, type HoldingRow, type HoldingTotals } from '../../shared/holdings';
+import { EXIT_RULES, type ExitRule, type HistoryPoint, type HoldingRow, type HoldingTotals } from '../../shared/holdings';
+import type { DividendRow } from '../../shared/dividends';
+import { downloadCsv } from './csv';
 import type { GrowthStats } from '../../shared/growth';
 import { formatTime } from '../../shared/sessions';
 import { isShareSymbol, shareSymbol } from '../../shared/sharelists';
@@ -76,9 +78,11 @@ export function HoldingsModal({ onClose }: { onClose: () => void }) {
               ))}
             </tbody>
           </table>
-          <div className="note">Prices as at {formatTime(d.at, tz)}. Totals are kept apart for each currency. Dividends and brokerage are not counted. Information only, not advice.</div>
+          <div className="note">Prices as at {formatTime(d.at, tz)}. Totals are kept apart for each currency. Dividends and brokerage are not counted in the gain. Information only, not advice.</div>
+          <div className="scr-row"><button onClick={() => downloadCsv('holdings', ['Ticker', 'Name', 'Held', 'Paid each', 'Last close', 'Day %', 'Value', 'Currency', 'Gain', 'Gain %', 'Trend', 'Exit rule', 'Exit price', 'Bought', 'Note'], d.rows.map((r) => [r.ticker, r.name, r.qty, r.cost, r.last, r.dayPct, r.value, r.currency, r.gain, r.gainPct, r.trend, r.rule ? EXIT_RULES.find((x) => x.id === r.rule)?.name : '', r.exit?.price, r.bought, r.note]))}>Save as a spreadsheet</button></div>
         </div>
       )}
+      {d && d.rows.length > 0 && <HoldingsMore currencies={d.totals.map((t) => t.currency)} stamp={d.at} />}
       {d && !d.rows.length && <div className="note">Nothing yet. Add your first holding below.</div>}
       <div className="card">
         <b>Add a holding</b>
@@ -98,6 +102,60 @@ export function HoldingsModal({ onClose }: { onClose: () => void }) {
       </div>
     </Modal>
   );
+}
+
+// ---- under the holdings table: the value over time against the share index, and dividends
+interface HistoryData { currency: string; points: HistoryPoint[]; from: number; assumed: string[]; benchmark: { name: string; points: { time: number; value: number }[] } | null; error?: string }
+const ausDate = (d?: string) => (d ? d.split('-').reverse().join('/') : '—');
+const DIV_STATE = { 'ex-soon': 'Coming up', 'to-be-paid': 'Waiting to be paid', paid: 'Last one paid', none: '—' };
+function HoldingsMore({ currencies, stamp }: { currencies: string[]; stamp: number }) {
+  const tz = useStore((s) => s.settings.timezone);
+  const [cur, setCur] = useState(currencies[0] || 'AUD');
+  const [view, setView] = useState<'growth' | 'value'>('growth');
+  const [h, setH] = useState<HistoryData | null>(null);
+  const [div, setDiv] = useState<{ rows?: DividendRow[]; error?: string } | null>(null);
+  useEffect(() => { if (!currencies.includes(cur)) setCur(currencies[0] || 'AUD'); }, [currencies, cur]);
+  useEffect(() => { setH(null); get<HistoryData>(`/api/holdings/history?currency=${cur}`).then(setH).catch((e) => setH({ error: String(e.message) } as HistoryData)); }, [cur, stamp]);
+  useEffect(() => { get<{ rows?: DividendRow[]; error?: string }>('/api/dividends').then(setDiv).catch((e) => setDiv({ error: String(e.message) })); }, [stamp]);
+  const mine = useMemo(() => (h?.points || []).map((p) => ({ time: p.time, value: view === 'growth' ? p.index : p.value })), [h, view]);
+  const bench = useMemo(() => (view === 'growth' && h?.benchmark ? { points: h.benchmark.points, colour: '#ffb020' } : undefined), [h, view]);
+  const lastMine = h?.points?.[h.points.length - 1], lastBench = h?.benchmark?.points[h.benchmark.points.length - 1];
+  const rows = div?.rows || [], coming = rows.filter((r) => r.state !== 'none');
+  return (<>
+    <div className="card">
+      <div className="row"><b>Value over time</b>
+        <span className="scr-row" style={{ margin: 0 }}>
+          {currencies.length > 1 && currencies.map((c) => <button key={c} className={c === cur ? 'on' : ''} onClick={() => setCur(c)}>{c}</button>)}
+          <button className={view === 'growth' ? 'on' : ''} title="Growth of your shares against the share index, both starting at 100" onClick={() => setView('growth')}>Growth against the index</button>
+          <button className={view === 'value' ? 'on' : ''} title="What the holdings were worth each day" onClick={() => setView('value')}>Total value</button>
+        </span>
+      </div>
+      {!h && <div className="note">Working it out…</div>}
+      {h?.error && <div className="err">{h.error}</div>}
+      {h && !h.error && mine.length < 2 && <div className="note">Not enough daily history yet to draw a line.</div>}
+      {h && mine.length >= 2 && (<>
+        {view === 'growth' && lastMine && <div><span style={{ color: '#4da3ff' }}>■</span> Your {cur} holdings <b className="mono">{signed(lastMine.index - 100, '%')}</b>{h.benchmark && lastBench ? <> · <span style={{ color: '#ffb020' }}>■</span> {h.benchmark.name} <b className="mono">{signed(lastBench.value - 100, '%')}</b></> : ''} since {formatTime(h.from, tz).slice(0, 10)}</div>}
+        <LineBox points={mine} colour="#4da3ff" format={(v) => (view === 'growth' ? v.toFixed(1) : money(v))} also={bench} />
+        <div className="note">{view === 'growth' ? 'Both lines start at 100. Yours counts only the price change of shares you held on each day, so adding a holding does not look like a gain.' : 'A step up in this line can be a new holding being added, not a gain.'} Each holding counts from its bought date{h.assumed.length ? `; ${[...new Set(h.assumed)].join(', ')} ha${new Set(h.assumed).size > 1 ? 've' : 's'} no bought date, so ${new Set(h.assumed).size > 1 ? 'they count' : 'it counts'} from a year ago` : ''}. Shares you have sold and removed are not in it. Dividends are not counted on either line.</div>
+      </>)}
+    </div>
+    <div className="card" style={{ overflowX: 'auto' }}>
+      <b>Dividends</b>
+      {!div && <div className="note">Reading the dividend details…</div>}
+      {div?.error && <div className="err">{div.error}</div>}
+      {div && !div.error && (coming.length ? (
+        <table className="scr-t">
+          <thead><tr><th>Share</th><th>Status</th><th>Each</th><th>Franked</th><th title="Buy before this date to receive the dividend">Ex-date</th><th>Paid on</th><th title="Dividend each, times the shares you held before the ex-date">For your holding</th><th>Yield</th></tr></thead>
+          <tbody>{rows.map((r) => (
+            <tr key={r.ticker}><td><b>{r.ticker}</b> {r.name}{r.note ? <div style={{ whiteSpace: 'normal', minWidth: 200 }}>{r.note}</div> : null}</td><td>{DIV_STATE[r.state]}</td>
+              <td className="mono">{r.amount !== undefined ? `${r.amount} ${r.currency || ''}` : '—'}</td><td className="mono">{r.frankingPct !== undefined ? `${r.frankingPct}%` : '—'}</td>
+              <td className="mono">{ausDate(r.exDate)}</td><td className="mono">{ausDate(r.payDate)}</td><td className="mono">{r.income !== undefined && r.entitled ? `${money(r.income)} ${r.currency || ''}` : '—'}</td><td className="mono">{r.yieldPct !== undefined ? `${r.yieldPct.toFixed(2)}%` : '—'}</td></tr>
+          ))}</tbody>
+        </table>
+      ) : <div className="note">No dividend is on record for these holdings.</div>)}
+      <div className="note">ASX shares show the next ex-date and pay date from the ASX's own company page as soon as the company announces them. Other shares show only the last dividend paid. With phone notifications on, you get a message the day before a holding goes ex-dividend and on the day it is paid. Amounts are before tax.</div>
+    </div>
+  </>);
 }
 
 // ---- Compare markets
@@ -240,7 +298,7 @@ export function SetupModal({ onClose }: { onClose: () => void }) {
 
 // ---- Account growth
 interface GrowthData { account: string; series: { t: number; b: number }[]; stats: GrowthStats | null; journal: { time: number; value: number }[]; error?: string }
-function LineBox({ points, colour, format }: { points: { time: number; value: number }[]; colour: string; format: (v: number) => string }) {
+function LineBox({ points, colour, format, also }: { points: { time: number; value: number }[]; colour: string; format: (v: number) => string; also?: { points: { time: number; value: number }[]; colour: string } }) {
   const box = useRef<HTMLDivElement | null>(null);
   const bg = useStore((s) => s.settings.colors.bg);
   useEffect(() => {
@@ -248,9 +306,10 @@ function LineBox({ points, colour, format }: { points: { time: number; value: nu
     const c = createChart(box.current, { autoSize: true, layout: { background: { color: bg }, textColor: '#ffffff', fontFamily: 'Inter, Segoe UI, sans-serif', fontSize: 13, attributionLogo: false }, grid: { vertLines: { visible: false }, horzLines: { color: '#262626' } }, rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: true } });
     const seen = new Set<number>(), data = points.filter((p) => (seen.has(p.time) ? false : (seen.add(p.time), true))).map((p) => ({ time: p.time as UTCTimestamp, value: p.value }));
     c.addSeries(LineSeries, { color: colour, lineWidth: 2, priceLineVisible: false, priceFormat: { type: 'custom', formatter: format, minMove: 0.01 } }).setData(data);
+    if (also && also.points.length >= 2) { const seen2 = new Set<number>(); c.addSeries(LineSeries, { color: also.colour, lineWidth: 2, priceLineVisible: false, priceFormat: { type: 'custom', formatter: format, minMove: 0.01 } }).setData(also.points.filter((p) => (seen2.has(p.time) ? false : (seen2.add(p.time), true))).map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))); }
     c.timeScale().fitContent();
     return () => c.remove();
-  }, [points, bg, colour]);
+  }, [points, bg, colour, also]);
   return <div ref={box} className="cmp-chart" style={{ height: 'min(36vh, 320px)' }} />;
 }
 export function GrowthModal({ onClose }: { onClose: () => void }) {
@@ -274,7 +333,7 @@ export function GrowthModal({ onClose }: { onClose: () => void }) {
       {bal.length >= 2 ? <div className="card"><b>Balance</b><LineBox points={bal} colour="#4da3ff" format={(v) => money(v)} /></div> : d && <div className="note">{bal.length ? 'One reading so far. The line appears once the balance has been written down twice (after your next closed trade, or tomorrow).' : 'No balance has been read from the broker yet. It needs a connected broker account.'}</div>}
       {st && st.months.length > 0 && (
         <div className="card" style={{ overflowX: 'auto' }}>
-          <b>Month by month</b>
+          <div className="row"><b>Month by month</b><button onClick={() => downloadCsv('account-growth', ['Time', 'Balance'], (d?.series || []).map((p) => [new Date(p.t * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC', p.b]))}>Save every reading as a spreadsheet</button></div>
           <table className="scr-t"><thead><tr><th>Month</th><th>Started at</th><th>Ended at</th><th>Change</th><th>Per cent</th></tr></thead>
             <tbody>{[...st.months].reverse().map((m) => <tr key={m.month}><td>{monthName(m.month)}</td><td className="mono">{money(m.start)}</td><td className="mono">{money(m.end)}</td><td className={`mono ${m.change >= 0 ? 'up' : 'down'}`}>{signed(m.change)}</td><td className={`mono ${m.change >= 0 ? 'up' : 'down'}`}>{signed(m.changePct, '%')}</td></tr>)}</tbody></table>
         </div>

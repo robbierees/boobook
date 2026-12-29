@@ -171,6 +171,15 @@ It reads finished candles only, so results do not flicker. A broker only hands o
 | Account growth | Tools, Account growth. Your balance over time as the broker reports it, the worst dip, month by month, and your own journal's results in R. |
 | Named watchlists | Markets panel. Keep several lists ("ASX miners", "Forex majors", "Ideas") and switch between them. Shares can go in a list. |
 | Weekly digest | One phone message each Saturday: your markets' week, holdings, scheduled-scan matches and next week's high-impact news. No AI run. Settings, Phone notifications. |
+| Position size | Tools, Position size. Type your risk (say 1% of the account), the entry and the stop: it tells you how many to buy or sell. Nothing is ordered. |
+| Dividends on holdings | Tools, Holdings. The ex-date, pay date, franking and what your holding should receive (ASX shares show the next one once announced). A phone message the day before the ex-date. |
+| Holdings value over time | Tools, Holdings. A line of your shares' growth against the ASX 200 (or the S&P 500 for US shares), or their total value. |
+| Scan history | Screener, Scheduled scans, History. What each past run matched, at what price, and how those matches have gone since. |
+| Save as a spreadsheet | A button on the screener, holdings, trade journal, account growth and scan history saves the table as a file Excel and Google Sheets open. |
+| Notes on a market | The pencil in a chart's header. A short note of your own that shows whenever you open that market. Your AI can read it. |
+| Company announcements | Click the tag beside an ASX share's name: the latest announcements lodged with the exchange, price-sensitive ones flagged. |
+| Shortcut sheet and quick tour | Press ? for every keyboard shortcut. Tools, Quick tour walks through the screen; a brand-new copy opens it once. |
+| Messages that get through | If the free phone-message service is busy, a message waits and is tried again for up to three hours. Optional backup channel: a Discord or Slack webhook address in Settings. |
 | AI and your shares | The AI can read your holdings, share details and whole-market scans, compare markets and open share charts ("which of my holdings are losing their trend?"). It still cannot trade. |
 | Briefings | A morning brief and a week in review written by your AI | Your AI, using the chart tools. Each one uses one AI run |
 

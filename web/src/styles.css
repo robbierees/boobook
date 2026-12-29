@@ -827,3 +827,17 @@ button.mic { min-width: 44px; } button.mic.on { background: #b3261e; border-colo
 label.btn { border: 1px solid #ffffff; border-radius: 6px; padding: 5px 10px; cursor: pointer; color: #ffffff; }
 .screener .scr-row label { white-space: nowrap; max-width: 100%; }
 .screener .scr-row label select { min-width: 0; max-width: 100%; }
+
+/* notes on a market, shortcut sheet, tour, announcements, scan history */
+.note-tag { background: none; border: 0; color: #ffffff; padding: 0 6px; font-size: 12px; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; flex: 0 1 auto; }
+.note-tag.has { border: 1px solid #ffb020; border-radius: 4px; padding: 1px 6px; margin-left: 4px; }
+.note-tag:hover { color: #ffb020; }
+table.keys { width: 100%; border-collapse: collapse; margin: 10px 0; }
+.keys td { padding: 6px 8px; text-align: left; white-space: normal; border-bottom: 1px solid #262626; color: #ffffff; }
+.keys td:first-child { white-space: nowrap; width: 1%; padding-right: 18px; }
+kbd { font-family: 'JetBrains Mono', Consolas, monospace; border: 1px solid #ffffff; border-radius: 4px; padding: 1px 7px; color: #ffffff; background: #111; }
+.modal .size-out > .row { justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tour-text { font-size: 16px; line-height: 1.6; margin: 14px 0 20px; color: #ffffff; }
+.share-card .ann { margin-top: 4px; white-space: normal; }
+.scr-hist { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0; }
+.scr-hist span { white-space: nowrap; }

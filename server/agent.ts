@@ -147,7 +147,7 @@ export class Agent {
   /** Set by the server: sends a phone notification if the owner switched those on. */
   notify: ((title: string, body: string, key: string) => void) | null = null;
   /** Read-only extras that live outside the chart app: the whole-market scan and the holdings notebook. Set by the server. */
-  extras: { bigResult: (list: string, tf: 'D' | 'W') => ScreenResult; holdings: () => Promise<{ rows: HoldingRow[]; totals: HoldingTotals[] }>; details: (ticker: string) => Promise<ShareDetails> } | null = null;
+  extras: { bigResult: (list: string, tf: 'D' | 'W') => ScreenResult; holdings: () => Promise<{ rows: HoldingRow[]; totals: HoldingTotals[] }>; details: (ticker: string) => Promise<ShareDetails>; note?: (symbol: string) => string | undefined } | null = null;
   private setups: WatchSetup[] = load<WatchSetup[]>('setups', []);
   listSetups() { return this.setups; }
   clearSetups() { this.setups = []; save('setups', this.setups); }
@@ -351,6 +351,7 @@ export class Agent {
           your_drawings_per_timeframe: Object.fromEntries(TFS.map((tf) => [tf, this.countFor(run, tf)])),
           work_order: ['W', 'D', '4h', '1h', '15m'],
           notes_you_saved_about_this_user: app.aiNotes.map((t, i) => `${i + 1}. ${t}`),
+          ...(!replay && this.extras?.note?.(run.symbol) ? { users_own_note_on_this_market: this.extras.note(run.symbol) } : {}),
           strategy_library: `${app.playbook.length} of the user's own entries and ${KNOWLEDGE.length} built-in entries (list_knowledge)`,
         };
       }

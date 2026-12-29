@@ -2,7 +2,7 @@
 // It never holds keys, the broker login, or the private phone-alert channel.
 export const BACKUP_PARTS = [
   ['settings', 'Settings and theme'], ['workspace', 'Workspaces and chart layout'], ['drawings', 'Drawings'], ['alerts', 'Alerts'], ['templates', 'Saved templates'],
-  ['plan', 'Trading plan'], ['playbook', 'Playbook'], ['aiNotes', 'What the AI remembers about you'], ['myjournal', 'Trade journal (words only, not the chart pictures)'], ['scans', 'Scheduled scans'], ['holdings', 'Holdings'],
+  ['plan', 'Trading plan'], ['playbook', 'Playbook'], ['aiNotes', 'What the AI remembers about you'], ['myjournal', 'Trade journal (words only, not the chart pictures)'], ['scans', 'Scheduled scans'], ['holdings', 'Holdings'], ['marketNotes', 'Notes on markets'],
 ] as const;
 export type BackupPart = (typeof BACKUP_PARTS)[number][0];
 export interface Backup { boobook_backup: 1; madeAt: number; parts: Partial<Record<BackupPart, unknown>> }
@@ -24,7 +24,7 @@ export function readBackup(raw: unknown): Backup {
 /** Settings as they go into a backup: no private phone channel, and order placing always off. */
 export function settingsForBackup(s: any): any {
   const c = structuredClone(s); delete c.tokenFile;
-  if (c.push) c.push = { ...c.push, topic: '' };
+  if (c.push) c.push = { ...c.push, topic: '', backupUrl: '' };
   if (c.trading) c.trading = { ...c.trading, enabled: false };
   return c;
 }

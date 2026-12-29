@@ -87,3 +87,50 @@ export function holdingRows(holdings: Holding[], daily: Record<string, Candle[] 
   for (const t of by.values()) t.gainPct = t.paid ? (t.gain / t.paid) * 100 : 0;
   return { rows, totals: [...by.values()] };
 }
+
+// ---- the holdings' value over time
+export interface HistoryPoint { time: number; value: number; index: number }
+/** The fund used as a yardstick for each currency: one that tracks the main share index. */
+export const BENCHMARKS: Record<string, { ticker: string; name: string }> = { AUD: { ticker: 'STW.AX', name: 'ASX 200 (the STW fund that tracks it)' }, USD: { ticker: 'SPY', name: 'S&P 500 (the SPY fund that tracks it)' } };
+/** Daily value of the holdings in one currency, and a growth index that starts at 100 and is not thrown out when a holding is added part-way
+ *  (each day's change counts only the shares held on both that day and the day before). Holdings with no buy date count from a year ago. */
+export function holdingsHistory(list: Holding[], daily: Record<string, Candle[] | string>, now: number, currency: string): { points: HistoryPoint[]; from: number; assumed: string[] } {
+  const yearAgo = now - 365 * 86400, items: { h: Holding; c: Candle[]; start: number }[] = [], assumed: string[] = [];
+  for (const h of list) {
+    const c = daily[h.ticker];
+    if (currencyOf(h.ticker) !== currency || !Array.isArray(c) || !c.length) continue;
+    const bought = h.bought ? Date.parse(`${h.bought}T00:00:00Z`) / 1000 : NaN;
+    if (!Number.isFinite(bought)) assumed.push(h.ticker);
+    items.push({ h, c: c.filter((x) => x.time + 86400 <= now), start: Number.isFinite(bought) ? bought : yearAgo });
+  }
+  if (!items.length) return { points: [], from: 0, assumed };
+  const from = Math.max(Math.min(...items.map((i) => i.start)), now - 5 * 365 * 86400);
+  const days = [...new Set(items.flatMap((i) => i.c.filter((x) => x.time >= from - 86400).map((x) => Math.floor(x.time / 86400))))].sort((a, b) => a - b);
+  const pos = items.map(() => 0), last: (number | null)[] = items.map(() => null), points: HistoryPoint[] = [];
+  let index = 100, prev: (number | null)[] = items.map(() => null);
+  for (const day of days) {
+    const end = (day + 1) * 86400; let value = 0, a = 0, b = 0; const cur: (number | null)[] = [];
+    items.forEach((it, k) => {
+      while (pos[k] < it.c.length && it.c[pos[k]].time < end) { last[k] = it.c[pos[k]].close; pos[k] += 1; }
+      const v = it.start < end && last[k] !== null ? it.h.qty * last[k]! : null;
+      cur.push(v);
+      if (v !== null) { value += v; if (prev[k] !== null) { a += v; b += prev[k]!; } }
+    });
+    if (b > 0) index *= a / b;
+    prev = cur;
+    if (value > 0) points.push({ time: day * 86400, value: Number(value.toFixed(2)), index: Number(index.toFixed(3)) });
+  }
+  return { points, from: points[0]?.time ?? from, assumed };
+}
+/** The yardstick as an index that is 100 on the first day of `points`. */
+export function benchmarkIndex(c: Candle[], points: HistoryPoint[]): { time: number; value: number }[] {
+  if (!points.length) return [];
+  const out: { time: number; value: number }[] = []; let i = 0, last: number | null = null, base: number | null = null;
+  for (const p of points) {
+    while (i < c.length && c[i].time < p.time + 86400) { last = c[i].close; i += 1; }
+    if (last === null) continue;
+    if (base === null) base = last;
+    out.push({ time: p.time, value: Number(((last / base) * 100).toFixed(3)) });
+  }
+  return out;
+}

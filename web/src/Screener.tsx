@@ -1,5 +1,7 @@
 // The screener: pick rules, pick a list of markets and a timeframe, and see which markets match.
 import { useEffect, useMemo, useState } from 'react';
+import { downloadCsv } from './csv';
+import type { RunResult } from '../../shared/scans';
 import { SECTIONS } from '../../shared/markets';
 import { SCREEN_RULES, screenFilter, type ScreenResult, type ScreenRow } from '../../shared/screener';
 import { formatTime } from '../../shared/sessions';
@@ -113,6 +115,7 @@ export function ScreenerPanel() {
         <div className="card">
           <div className="row"><b>{rows.length} of {d.rows.length} markets match{big && (o.sector || o.top || o.minTurnover) ? ' after narrowing' : ''}{o.rules.length ? '' : ' (no rules chosen, showing all)'}</b><span className="mono">{d.tf} · {formatTime(d.at, tz)}</span></div>
           {d.note && <div className="note">{d.note}{d.shares ? '' : ' Favourites are checked first. Raise "Check up to" for more.'}</div>}
+          {rows.length > 0 && <div className="scr-row"><button title="Every matching row, to open in Excel, Numbers or Google Sheets" onClick={() => downloadCsv(`screener-${d.tf}`, ['Market', 'Name', 'Last close', 'Change %', 'RSI', 'Trend score', 'Industry', 'Company value', 'Traded a day', 'Matched'], rows.map((r) => [r.symbol, d.names?.[r.symbol] || '', r.close, r.changePct, r.rsi, r.score, r.sector, r.cap, r.turnover, r.hits.map((h) => SHORT[h] || h).join('; ')]))}>Save as a spreadsheet</button></div>}
           {rows.length > 0 && (
             <table className="bt-t scr-t">
               <thead><tr>{th('symbol', 'Market')}{th('close', 'Last close')}{th('changePct', 'Change', 'The last finished candle against the one before it')}{th('rsi', 'RSI')}{th('score', 'Trend', 'Trend score, 0 to 100. 80 or more is a strong up-trend, 20 or less a strong down-trend.')}{big && sectors.length > 0 && th('sector', 'Industry')}{big && valued && th('cap', 'Company value')}{big && sized && th('turnover', 'Traded a day', 'Average dollars traded a day over the last 20 days')}{th('hits', 'Rules matched')}</tr></thead>
@@ -168,7 +171,38 @@ function BigBar({ list, onDone }: { list: string; onDone: () => void }) {
 }
 
 /** Scheduled scans: save the set-up on screen so it runs by itself and sends new matches to your phone. */
+interface HistData { results?: RunResult[]; error?: string }
+/** Past runs of one scheduled scan: what matched, and how those matches have moved since. */
+function ScanHistory({ id }: { id: string }) {
+  const tz = useStore((s) => s.settings.timezone);
+  const [d, setD] = useState<HistData | null>(null);
+  const [open, setOpen] = useState(0);
+  useEffect(() => { get<HistData>(`/api/scans/history?id=${id}`).then(setD).catch((e) => setD({ error: String(e.message) })); }, [id]);
+  if (!d) return <div className="note">Reading the history…</div>;
+  if (d.error) return <div className="err">{d.error}</div>;
+  const rs = d.results || [], pct = (n: number | null) => (n === null ? '—' : `${n > 0 ? '+' : ''}${n.toFixed(2)}%`), cls = (n: number | null) => (n === null ? '' : n > 0 ? 'pos' : n < 0 ? 'neg' : '');
+  if (!rs.length) return <div className="note">No history yet. Each run from now on is written down (once a day), with the price of every match, so you can see here how they went afterwards.</div>;
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table className="bt-t scr-t">
+        <thead><tr><th>Run</th><th>Matches</th><th title="Average change of that run's matches from the price at the run to the latest close">Average since</th><th>Higher now</th><th>Best</th><th>Worst</th><th /></tr></thead>
+        <tbody>{rs.slice(0, 30).map((r) => (
+          <tr key={r.at}><td>{formatTime(r.at, tz)}</td><td>{r.matches}</td><td className={cls(r.avgPct)}>{pct(r.avgPct)}</td><td>{r.winnersPct === null ? '—' : `${r.winnersPct}%`}</td>
+            <td>{r.best ? `${r.best.symbol} ${pct(r.best.pct)}` : '—'}</td><td>{r.worst ? `${r.worst.symbol} ${pct(r.worst.pct)}` : '—'}</td>
+            <td><button onClick={() => setOpen(open === r.at ? 0 : r.at)}>{open === r.at ? 'Hide' : 'Each match'}</button></td></tr>
+        ))}</tbody>
+      </table>
+      {rs.filter((r) => r.at === open).map((r) => (
+        <div key={r.at} className="scr-hist">{r.rows.map((x) => <span key={x.symbol} className={cls(x.pct)}><b>{x.symbol}</b> {x.then} → {x.now ?? '—'} ({pct(x.pct)})</span>)}</div>
+      ))}
+      <div className="row"><span className="note">The last {Math.min(rs.length, 30)} run{Math.min(rs.length, 30) === 1 ? '' : 's'}. A match that has since left the list has no latest price. Past results do not promise future ones.</span>
+        <button onClick={() => downloadCsv('scan-history', ['Run', 'Market', 'Price at the run', 'Latest close', 'Change %'], rs.flatMap((r) => r.rows.map((x) => [new Date(r.at * 1000).toISOString().slice(0, 10), x.symbol, x.then, x.now, x.pct])))}>Save as a spreadsheet</button></div>
+    </div>
+  );
+}
+
 function Schedules({ now }: { now: Saved }) {
+  const [hist, setHist] = useState('');
   const tz = useStore((s) => s.settings.timezone);
   const [d, setD] = useState<{ scans: SavedScan[]; phone: boolean; error?: string } | null>(null);
   const [open, setOpen] = useState(false);
@@ -195,7 +229,9 @@ function Schedules({ now }: { now: Saved }) {
                 <button onClick={() => post('/api/scans', { scan: { ...s, on: !s.on } })}>{s.on ? 'Switch off' : 'Switch on'}</button>
                 <button onClick={() => { void post('/api/scans/run', { id: s.id }); setMsg('Running now. The result shows here in a moment.'); window.setTimeout(read, 5000); }}>Run now</button>
                 <button onClick={() => post('/api/scans/delete', { id: s.id })}>Delete</button>
+                <button title="What each past run matched, and how those matches have gone since" onClick={() => setHist(hist === s.id ? '' : s.id)}>{hist === s.id ? 'Hide history' : 'History'}</button>
               </div>
+              {hist === s.id && <ScanHistory id={s.id} />}
             </div>
           ))}
           <div className="sched">
