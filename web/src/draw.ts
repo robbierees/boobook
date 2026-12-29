@@ -6,6 +6,8 @@ export interface View {
   y: (price: number) => number | null;
   w: number;
   h: number;
+  /** How many candles lie between two times on this chart (for the measuring ruler). */
+  bars?: (from: number, to: number) => number | null;
 }
 
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
@@ -37,7 +39,7 @@ export function segments(d: Drawing, v: View): Seg[] {
       const off = p[2].y - (p[0].y + slope * (p[2].x - p[0].x));
       return [base, { x1: base.x1, y1: base.y1 + off, x2: base.x2, y2: base.y2 + off }];
     }
-    case 'rect': {
+    case 'rect': case 'measure': {
       if (p.length < 2) return [];
       const [a, b] = p;
       return [{ x1: a.x, y1: a.y, x2: b.x, y2: a.y }, { x1: b.x, y1: a.y, x2: b.x, y2: b.y }, { x1: b.x, y1: b.y, x2: a.x, y2: b.y }, { x1: a.x, y1: b.y, x2: a.x, y2: a.y }];
@@ -91,7 +93,7 @@ export function hitTest(list: Drawing[], v: View, px: number, py: number, reach 
   for (let i = list.length - 1; i >= 0; i--) {
     const d = list[i];
     const plan = d.type === 'long' || d.type === 'short';
-    if ((d.type !== 'rect' && !plan) || d.points.length < (plan ? 3 : 2)) continue;
+    if ((d.type !== 'rect' && d.type !== 'measure' && !plan) || d.points.length < (plan ? 3 : 2)) continue;
     const x1 = v.x(d.points[0].time), x2 = v.x(d.points[1].time), y1 = v.y(d.points[plan ? 2 : 0].price), y2 = v.y(d.points[1].price);
     if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
     if (px >= Math.min(x1, x2) && px <= Math.max(x1, x2) && py >= Math.min(y1, y2) && py <= Math.max(y1, y2)) return { id: d.id, point: null };
@@ -124,6 +126,7 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
     }
     ctx.restore(); return;
   }
+  if (d.type === 'measure' && d.points.length >= 2) { paintMeasure(ctx, d, v, selected, digits); ctx.restore(); return; }
   ctx.strokeStyle = color; ctx.fillStyle = color;
   ctx.lineWidth = (d.width || 1.5) + (selected ? 1 : 0);
   ctx.font = '12px Inter, Segoe UI, sans-serif';
@@ -168,4 +171,41 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
   ctx.restore();
 }
 
-export const POINTS_NEEDED: Record<Drawing['type'], number> = { hline: 1, text: 1, trend: 2, ray: 2, rect: 2, fib: 2, channel: 3, long: 1, short: 1 };
+/** How long a stretch of time is, in plain words: "3d 4h", "45m". */
+export function spanText(seconds: number): string {
+  const s = Math.abs(Math.round(seconds)), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return d >= 7 ? `${Math.floor(d / 7)}w ${d % 7}d` : d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+}
+
+/** The numbers a measuring ruler shows between its two points. */
+export function measureOf(d: Drawing): { change: number; pct: number; seconds: number; up: boolean } | null {
+  if (d.type !== 'measure' || d.points.length < 2) return null;
+  const [a, b] = d.points, change = b.price - a.price;
+  return { change, pct: a.price ? (change / a.price) * 100 : 0, seconds: b.time - a.time, up: change >= 0 };
+}
+
+// The measuring ruler: a shaded box from the first click to the second, an arrow in the direction measured, and a
+// label with the price change, the percentage, the number of candles and the time between the two points.
+// (The idea is the "delta tooltip" from TradingView's lightweight-charts plugin examples; the code is our own.)
+function paintMeasure(ctx: CanvasRenderingContext2D, d: Drawing, v: View, selected: boolean, digits: number) {
+  const m = measureOf(d)!, [a, b] = d.points;
+  const x1 = v.x(a.time), y1 = v.y(a.price), x2 = v.x(b.time), y2 = v.y(b.price);
+  if (x1 === null || y1 === null || x2 === null || y2 === null) return;
+  const col = m.up ? '#4ade80' : '#ff7b7b';
+  ctx.fillStyle = col; ctx.globalAlpha = 0.14; ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)); ctx.globalAlpha = 1;
+  ctx.strokeStyle = col; ctx.lineWidth = selected ? 2.5 : 1.5;
+  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, head = (x: number, y: number, dx: number, dy: number) => { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - dx * 7 - dy * 5, y - dy * 7 - dx * 5); ctx.moveTo(x, y); ctx.lineTo(x - dx * 7 + dy * 5, y - dy * 7 + dx * 5); ctx.stroke(); };
+  ctx.beginPath(); ctx.moveTo(mx, y1); ctx.lineTo(mx, y2); ctx.moveTo(x1, my); ctx.lineTo(x2, my); ctx.stroke();
+  if (Math.abs(y2 - y1) > 10) head(mx, y2, 0, Math.sign(y2 - y1));
+  if (Math.abs(x2 - x1) > 10) head(x2, my, Math.sign(x2 - x1), 0);
+  const bars = v.bars?.(a.time, b.time);
+  const text = `${m.change >= 0 ? '+' : ''}${m.change.toFixed(digits)}  (${m.pct >= 0 ? '+' : ''}${m.pct.toFixed(2)}%)${bars !== null && bars !== undefined ? `  ·  ${Math.abs(bars)} candle${Math.abs(bars) === 1 ? '' : 's'}` : ''}  ·  ${spanText(m.seconds)}`;
+  ctx.font = '600 13px Inter, Segoe UI, sans-serif';
+  const tw = ctx.measureText(text).width, lx = Math.max(4, Math.min(mx - tw / 2, v.w - tw - 8)), top = Math.min(y1, y2), bottom = Math.max(y1, y2);
+  const ly = m.up ? (top - 10 > 16 ? top - 10 : bottom + 20) : (bottom + 20 < v.h - 4 ? bottom + 20 : top - 10);
+  ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(lx - 5, ly - 14, tw + 10, 20); ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(lx - 5, ly - 14, tw + 10, 20);
+  ctx.fillStyle = '#ffffff'; ctx.fillText(text, lx, ly);
+  if (selected) for (const [x, y] of [[x1, y1], [x2, y2]]) { ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = col; ctx.stroke(); }
+}
+
+export const POINTS_NEEDED: Record<Drawing['type'], number> = { hline: 1, text: 1, trend: 2, ray: 2, rect: 2, fib: 2, channel: 3, long: 1, short: 1, measure: 2 };

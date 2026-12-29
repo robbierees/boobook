@@ -28,6 +28,7 @@ const TOOLS: { id: Tool; label: string; tip: string; glyph: string; key: string 
   { id: 'channel', glyph: '⫽', label: 'Channel', tip: 'Channel: two clicks for the line, a third for the width', key: 'c' },
   { id: 'rect', glyph: '▭', label: 'Box', tip: 'Rectangle: two corner clicks', key: 'b' },
   { id: 'fib', glyph: '☰', label: 'Fib', tip: 'Fib retracement: click the start then the end of the move', key: 'f' },
+  { id: 'measure', glyph: '⇲', label: 'Measure', tip: 'Ruler: click the start then the end. Shows the price change, per cent, candles and time between them', key: 'm' },
   { id: 'text', glyph: 'T', label: 'Text', tip: 'Text note: one click', key: 'x' },
   { id: 'long', glyph: '▲', label: 'Buy', tip: 'Plan a buy: click where you would enter. The stop and target open out and can be dragged', key: 'l' },
   { id: 'short', glyph: '▼', label: 'Sell', tip: 'Plan a sell: click where you would enter. The stop and target open out and can be dragged', key: 's' },
@@ -308,6 +309,7 @@ export function App() {
           {toggle(!!ws.heikin, 'Heikin Ashi candles', 'Smoothed candles that make trends easier to see. The numbers at the top of each chart stay the real prices.', () => setWorkspace((w) => { w.heikin = !w.heikin; }))}
           {toggle(ws.linkSymbol, 'All charts show the same market', 'When on, changing the market changes every chart', () => setWorkspace((w) => { w.linkSymbol = !w.linkSymbol; if (w.linkSymbol) for (const p of w.panels) p.symbol = w.panels[active].symbol; }))}
           {toggle(ws.linkCrosshair, 'Crosshair moves on all charts', 'The crosshair moves on all charts together', () => setWorkspace((w) => { w.linkCrosshair = !w.linkCrosshair; }))}
+          {toggle(ws.hoverBox !== false, 'Price box at the mouse', 'A small box beside the mouse with the candle under it: time, open, high, low, close and change', () => setWorkspace((w) => { w.hoverBox = w.hoverBox === false; }))}
           {toggle(ws.showAiLayer, 'Show AI drawings', 'Show or hide everything the AI drew', () => setWorkspace((w) => { w.showAiLayer = !w.showAiLayer; }))}
           {!IS_DEMO && toggle(ws.showBotTrades, 'Show bot trades', "Show or hide the bot's open trades, waiting orders and recent fills (view only)", () => setWorkspace((w) => { w.showBotTrades = !w.showBotTrades; }))}
           <hr />

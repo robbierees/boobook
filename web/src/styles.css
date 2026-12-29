@@ -928,3 +928,6 @@ kbd { display: inline-block; font-family: 'JetBrains Mono', Consolas, monospace;
 .side { position: relative; }
 .side-hide { position: absolute; left: -15px; top: 50%; transform: translateY(-50%); z-index: 7; width: 16px; height: 56px; padding: 0; min-height: 0; border-radius: 8px 0 0 8px; background: #16213d; border: 1px solid #3a4666; border-right: 0; color: #ffffff; font-size: 12px; cursor: pointer; }
 .side-hide:hover { background: var(--blue, #2962ff); }
+
+/* the price box that follows the mouse over a chart */
+.hover-box { position: absolute; display: none; z-index: 6; pointer-events: none; white-space: pre; padding: 6px 9px; border: 1px solid #ffffff; border-radius: 6px; background: rgba(0, 0, 0, 0.9); color: #ffffff; font: 500 12px/1.45 'JetBrains Mono', Consolas, monospace; font-variant-numeric: tabular-nums; }

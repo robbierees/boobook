@@ -67,6 +67,8 @@ export function ChartPane({ index }: { index: number }) {
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
+  const hoverBox = useStore((s) => s.workspace.hoverBox !== false);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const candlesRef = useRef<Candle[]>([]);
@@ -95,8 +97,8 @@ export function ChartPane({ index }: { index: number }) {
   const hkRef = useRef(heikin); hkRef.current = heikin;
   const shownData = (cs: Candle[]) => (hkRef.current ? heikinAshi(cs) : cs).map((c) => ({ ...c, time: c.time as UTCTimestamp }));
   useEffect(() => { seriesRef.current?.setData(shownData(candlesRef.current)); }, [heikin]);
-  const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active });
-  live.current = { panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active };
+  const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox });
+  live.current = { panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox };
   const [ver, setVer] = useState(0);
   const [err, setErr] = useState('');
   const [last, setLast] = useState<Candle | null>(null);
@@ -129,6 +131,7 @@ export function ChartPane({ index }: { index: number }) {
       },
       y: (p) => series.priceToCoordinate(p),
       w: size.width, h: size.height,
+      bars: (from, to) => { const a = timeToLogical(from), b = timeToLogical(to); return a === null || b === null ? null : Math.round(b - a); },
     };
   };
   const pointAt = (x: number, y: number): Point | null => {
@@ -171,6 +174,23 @@ export function ChartPane({ index }: { index: number }) {
     // inside a workspace on a touch screen the chart is one box in a long page: an up or down swipe must scroll the page, not get stuck on the chart
     if (el.closest('.addon') && matchMedia('(pointer: coarse)').matches) chart.applyOptions({ handleScroll: { vertTouchDrag: false } });
     chart.subscribeCrosshairMove((p) => {
+      // the price box beside the mouse: the candle under it, in plain numbers
+      const tip = tipRef.current;
+      if (tip && (p.sourceEvent || !p.point)) { // a price tick redraws the crosshair with no mouse event: leave the box as it is
+        const L = live.current, c = p.sourceEvent && p.point && p.time !== undefined && L.hoverBox && L.tool === 'cursor' && !matchMedia('(pointer: coarse)').matches ? candlesRef.current : null;
+        let i = -1;
+        if (c) { let lo = 0, hi = c.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m].time <= (p.time as number)) lo = m; else hi = m - 1; } if (c.length && c[lo].time === p.time) i = lo; }
+        if (!c || i < 0 || !p.point) tip.style.display = 'none';
+        else {
+          const k = c[i], prev = i > 0 ? c[i - 1].close : k.open, ch = k.close - prev, n = (x: number) => x.toFixed(L.digits);
+          tip.textContent = `${formatTime(k.time, tz())}\nO ${n(k.open)}   H ${n(k.high)}\nL ${n(k.low)}   C ${n(k.close)}\n${ch >= 0 ? '+' : ''}${n(ch)}  (${ch >= 0 ? '+' : ''}${prev ? ((ch / prev) * 100).toFixed(2) : '0.00'}%)   range ${n(k.high - k.low)}`;
+          tip.style.borderColor = ch >= 0 ? '#4ade80' : '#ff7b7b';
+          tip.style.display = 'block';
+          const size = chart.paneSize(0), w = tip.offsetWidth, h = tip.offsetHeight;
+          tip.style.left = `${p.point.x + 16 + w > size.width ? Math.max(0, p.point.x - 16 - w) : p.point.x + 16}px`;
+          tip.style.top = `${p.point.y + 16 + h > size.height ? Math.max(0, p.point.y - 16 - h) : p.point.y + 16}px`;
+        }
+      }
       if (!p.sourceEvent) return; // only publish movements made by the mouse on THIS chart
       if (p.time !== undefined && p.point) {
         const price = series.coordinateToPrice(p.point.y);
@@ -256,7 +276,7 @@ export function ChartPane({ index }: { index: number }) {
             const r = (x: number) => Number(x.toFixed(L.digits));
             d.points = [{ time: pt.time, price: r(pt.price) }, { time: right, price: r(pt.price - dir * gap) }, { time: right, price: r(pt.price + dir * gap * 2) }];
           }
-          const make = (text?: string) => { addDrawing({ id, owner: 'user', symbol: L.panel.symbol, type: d.type, points: d.points, text, createdTf: L.panel.tf, createdAt: Math.floor(Date.now() / 1000) }); set({ tool: 'cursor', selected: id }); };
+          const make = (text?: string) => { addDrawing({ id, owner: 'user', symbol: L.panel.symbol, type: d.type, points: d.points, text, createdTf: L.panel.tf, ...(d.type === 'measure' ? { showOn: [L.panel.tf] } : {}), createdAt: Math.floor(Date.now() / 1000) }); set({ tool: 'cursor', selected: id }); };
           draft.current = null;
           if (d.type === 'text') { set({ tool: 'cursor' }); void askText('Text to show on the chart').then((t) => { if (t) make(t); }); }
           else make();
@@ -345,6 +365,7 @@ export function ChartPane({ index }: { index: number }) {
           { label: 'Draw a trend line', hint: 'T', fn: () => set({ tool: 'trend' }) },
           { label: 'Draw a box', hint: 'B', fn: () => set({ tool: 'rect' }) },
           { label: 'Measure with a fib', hint: 'F', fn: () => set({ tool: 'fib' }) },
+          { label: 'Measure with the ruler', hint: 'M', fn: () => set({ tool: 'measure' }) },
           { label: 'Plan a buy here (entry, stop, target)', hint: 'L', fn: () => set({ tool: 'long' }) },
           { label: 'Plan a sell here (entry, stop, target)', hint: 'S', fn: () => set({ tool: 'short' }) },
           { sep: true },
@@ -743,6 +764,7 @@ export function ChartPane({ index }: { index: number }) {
       </div>
       <div className="pane-chart" data-mark={replayActive ? panel.tf : `${panel.symbol} · ${panel.tf}`} ref={wrapRef} style={{ cursor: tool === 'cursor' ? undefined : 'crosshair' }}>
         <canvas ref={canvasRef} className="overlay" />
+        <div ref={tipRef} className="hover-box" aria-hidden="true" />
       </div>
     </div>
   );

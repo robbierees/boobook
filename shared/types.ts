@@ -25,7 +25,7 @@ export interface Point {
 }
 
 /** 'long' and 'short' are trade plans: points are [entry, stop, target]. They are drawings only; nothing is sent to the broker. */
-export type DrawingType = 'hline' | 'trend' | 'ray' | 'channel' | 'rect' | 'fib' | 'text' | 'long' | 'short';
+export type DrawingType = 'hline' | 'trend' | 'ray' | 'channel' | 'rect' | 'fib' | 'text' | 'long' | 'short' | 'measure';
 
 export interface Drawing {
   id: string;
@@ -83,6 +83,8 @@ export interface Workspace {
   linkSymbol: boolean;
   /** Show smoothed Heikin Ashi candles instead of the real ones (display only). */
   heikin?: boolean;
+  /** The small price box that follows the mouse over a chart (on unless switched off). */
+  hoverBox?: boolean;
   linkCrosshair: boolean;
   indicators: IndicatorInstance[];
   showAiLayer: boolean;
