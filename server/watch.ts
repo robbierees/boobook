@@ -29,6 +29,8 @@ export class Watch {
   private sentAt: number[] = [];
   private scanSeeded = false;
   lastPushError = '';
+  /** messages accepted by the notification service since this server started (for the log and the set-up check) */
+  sentToday = 0;
 
   constructor(private app: App, private hasClients: () => boolean, private post: (url: string, init: RequestInit) => Promise<{ ok: boolean; status: number }> = fetch) {
     app.on('bar', (symbol: string, _tf: Tf, bar: { close: number; time: number }) => this.onPrice(symbol, bar.close));
@@ -111,6 +113,7 @@ export class Watch {
     try {
       const r = await this.post(`https://ntfy.sh/${p.topic}`, { method: 'POST', body, headers: { Title: title.replace(/[^\x20-\x7e]/g, ''), Priority: urgent ? 'high' : 'default', Tags: 'chart_with_upwards_trend' } });
       this.lastPushError = r.ok ? '' : `The notification service answered ${r.status}`;
+      if (!r.ok) log(`phone message not sent: the notification service answered ${r.status}`); else this.sentToday += 1;
       return r.ok;
     } catch (e) { this.lastPushError = (e as Error).message; return false; }
   }

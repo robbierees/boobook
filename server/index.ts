@@ -245,7 +245,7 @@ const server = http.createServer(async (req, res) => {
       json(res, 200, { account: key, series, stats: growthStats(series, app.settings.timezone), journal: rCurve(myJournal.list().entries) }); return;
     }
     if (p === '/api/digest/send' && req.method === 'POST') {
-      try { const d = digestText(await digestInput()); if (!d) { json(res, 200, { ok: false, error: 'There is nothing to put in a digest yet.' }); return; } const ok = await watch.push(d.title, d.body); json(res, 200, { ok, text: d.body, error: ok ? '' : 'Phone notifications are off, or the message service did not answer.' }); }
+      try { const d = digestText(await digestInput()); if (!d) { json(res, 200, { ok: false, error: 'There is nothing to put in a digest yet.' }); return; } const ok = await watch.push(d.title, d.body); json(res, 200, { ok, text: d.body, error: ok ? '' : !app.settings.push.enabled ? 'Phone notifications are switched off in Settings.' : /429/.test(watch.lastPushError) ? 'The free message service is limiting messages from this server right now (it answered 429, too many). Try again in an hour or so.' : watch.lastPushError || 'The message service did not answer.' }); }
       catch (e) { json(res, 200, { ok: false, error: (e as Error).message }); }
       return;
     }
@@ -446,14 +446,14 @@ async function digestInput(): Promise<DigestInput> {
   return { movers, holdings, scans: scans.list().filter((s) => s.on && s.lastRun).map((s) => ({ name: s.name, matches: s.lastHits?.length || 0, fresh: s.lastNew || [] })), events, balance: last && weekAgo && last !== weekAgo && key.endsWith('account') ? { now: last.b, weekChange: last.b - weekAgo.b, weekPct: weekAgo.b ? ((last.b - weekAgo.b) / weekAgo.b) * 100 : 0 } : undefined };
 }
 // the weekly digest: one message each Saturday at the set time (display timezone), if phone notifications and the digest are both on
-let lastDigest = '';
+let digestDay = load<string>('digest-day', ''), digestTry = 0;
 setInterval(() => {
   const p = app.settings.push;
   if (!p.enabled || !p.digest) return;
   const d = localDate(app.settings.timezone, Date.now() / 1000), day = `${d.y}-${d.m}-${d.d}`, hm = `${String(d.h).padStart(2, '0')}:${String(d.min).padStart(2, '0')}`;
-  if (d.weekday !== 'Sat' || hm !== (p.digestTime || '08:00') || lastDigest === day) return;
-  lastDigest = day;
-  digestInput().then((i) => { const t = digestText(i); if (t) void watch.push(t.title, t.body, `digest:${day}`); }).catch((e) => log(`weekly digest: ${(e as Error).message}`));
+  if (d.weekday !== 'Sat' || hm < (p.digestTime || '08:00') || digestDay === day || Date.now() - digestTry < 10 * 60 * 1000) return;
+  digestTry = Date.now(); // if the message service is busy, try again every ten minutes for the rest of the day
+  digestInput().then(async (i) => { const t = digestText(i); if (!t || (await watch.push(t.title, t.body))) { digestDay = day; save('digest-day', day); } else log(`weekly digest not sent: ${watch.lastPushError}`); }).catch((e) => log(`weekly digest: ${(e as Error).message}`));
 }, 25000).unref();
 
 // holdings with an exit rule: a phone message the first time a holding finishes a day below its exit (checked every half hour, once per day's close)
