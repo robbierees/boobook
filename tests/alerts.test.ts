@@ -73,8 +73,9 @@ describe('trend lines match across timeframes', () => {
 });
 describe('the same line on the daily chart and the charts below it', () => {
   it('the daily chart shows the line that lower charts carry down, at the same prices', () => {
-    const day = 86400; let p = 100;
-    const D = Array.from({ length: 200 }, (_, i) => { const o = p; p += Math.sin(i / 7) * 3 + 0.4; return { time: i * day, open: o, close: p, high: Math.max(o, p) + 1, low: Math.min(o, p) - 1, volume: 10 }; });
+    const day = 86400;
+    // a steady rise that comes back to the same rising line every 20 days: a clean line with many touches
+    const D = Array.from({ length: 200 }, (_, i) => { const o = 100 + 0.5 * i + 6 * Math.abs(Math.sin((Math.PI * i) / 20)); return { time: i * day, open: o, close: o + 0.1, high: o + 0.4, low: o - 0.2, volume: 10 }; });
     const H = D.flatMap((d) => Array.from({ length: 24 }, (_, h) => ({ ...d, time: d.time + h * 3600 })));
     const params = { max: 2, carry: true, carryMax: 1, minScore: 0, labels: false, upColor: 'u', downColor: 'd' }, session = { tz: 'UTC', open: '10:00', close: '16:00' };
     const other = (t: string) => (t === 'D' ? D : []);

@@ -44,10 +44,18 @@ export interface EngineCfg {
   atrPeriod: number;
   zoneTolAtr: number;
   lineTolAtr: number;
+  /** Trend lines: fewest swing points that must sit on a line. */
+  lineMinTouches: number;
+  /** Trend lines: how close a swing point must be to count as on the line, in average candle ranges. */
+  lineTouchR: number;
+  /** Trend lines: how far a candle may poke through before the line is thrown out, in average candle ranges. */
+  lineBreakR: number;
+  /** Trend lines: how many of the latest swing points are tried as anchors. */
+  lineSwings: number;
   minTouches: number;
 }
 
-export const DEFAULT_ENGINE: EngineCfg = { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2 };
+export const DEFAULT_ENGINE: EngineCfg = { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2, lineMinTouches: 3, lineTouchR: 0.1, lineBreakR: 0.08, lineSwings: 40 };
 
 export interface Analysis { tf: Tf; atr: number; lastClose: number; lastTime: number; swings: Swing[]; measures: Measure[] }
 
@@ -97,7 +105,8 @@ function clusterZones(swings: Swing[], tol: number, minTouches: number): Zone[] 
   return zones;
 }
 
-export function analyse(all: Candle[], tf: Tf, cfg: EngineCfg = DEFAULT_ENGINE, window = 300): Analysis {
+export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAULT_ENGINE, window = 300): Analysis {
+  const cfg: EngineCfg = { ...DEFAULT_ENGINE, ...given }; // saved settings from before the trend line options existed still work
   const c = all.length > window ? all.slice(all.length - window) : all;
   const s = TF_SECONDS[tf];
   const measures: Measure[] = [];
@@ -159,35 +168,45 @@ export function analyse(all: Candle[], tf: Tf, cfg: EngineCfg = DEFAULT_ENGINE, 
   }
 
   // --- trend lines (and channels built on them)
-  const pierce = 0.1 * A; // how far a wick may poke past a trend line before the line is thrown out
+  // trend line distances, in average candle ranges (pytrendline's unit)
+  const R = Math.max(c.slice(-Math.min(c.length, 300)).reduce((t, x) => t + (x.high - x.low), 0) / Math.min(c.length, 300), 1e-9);
+  const breakTol = cfg.lineBreakR * R, touchTol = cfg.lineTouchR * R;
   const lineAt = (a: Swing, b: Swing, idx: number) => a.price + ((b.price - a.price) / (b.index - a.index)) * (idx - a.index);
   const buildLines = (pts: Swing[], side: 'support' | 'resistance') => {
-    const cands: { a: Swing; b: Swing; touch: Swing[]; score: number; reasons: string[] }[] = [];
-    const use = pts.slice(-10);
+    // The search below follows pytrendline (github.com/ednunezg/pytrendline, MIT licence, (c) 2020 Eduardo Nunez),
+    // rewritten for this engine: try a line through every pair of swing points, throw it out if any candle breaks
+    // through it, count the swing points that sit on it, demand at least three, score tight many-point lines highest,
+    // and keep only the best of any near-identical lines. Distances are measured in average candle ranges (R).
+    const cands: { a: Swing; b: Swing; touch: Swing[]; score: number; rank: number; reasons: string[] }[] = [];
+    const use = pts.slice(-cfg.lineSwings);
     for (let i = 0; i < use.length; i++) for (let j = i + 1; j < use.length; j++) {
       const a = use[i], b = use[j];
       if (b.index - a.index < 5) continue;
       if (side === 'support' ? b.price <= a.price : b.price >= a.price) continue; // rising support / falling resistance only
-      // A trend line must not cut through candles: every candle from the first anchor to now has to sit on the right
-      // side of it, wicks included (a hair of leeway only). Closes alone are not enough, or lines run through wicks and bodies.
+      const now = lineAt(a, b, last);
+      if (now > lastClose * 1.5 || now < lastClose * 0.667) continue; // a line that ends nowhere near price is no use
       let broken = false;
       for (let k = a.index; k <= last && !broken; k++) {
         const v = lineAt(a, b, k);
-        if (side === 'support' ? c[k].low < v - pierce : c[k].high > v + pierce) broken = true;
+        if (side === 'support' ? c[k].low < v - breakTol : c[k].high > v + breakTol) broken = true; // no candle may cut through, wicks included
       }
       if (broken) continue;
-      const touch = pts.filter((p) => p.index >= a.index && Math.abs(p.price - lineAt(a, b, p.index)) <= lTol);
-      if (touch.length < cfg.minTouches) continue;
+      const touch = pts.filter((p) => p.index >= a.index && Math.abs(p.price - lineAt(a, b, p.index)) <= touchTol);
+      if (touch.length < cfg.lineMinTouches) continue;
+      const err = Math.max(touch.reduce((t, p) => t + Math.abs(p.price - lineAt(a, b, p.index)), 0) / touch.length, R * 0.005);
       const span = last - a.index, recent = last - touch[touch.length - 1].index <= 30;
-      const reasons = [`${touch.length} swing ${side === 'support' ? 'lows' : 'highs'} on the line (within ${cfg.lineTolAtr} ATR)`, `Spans ${span} candles with no candle cutting through it`];
+      const reasons = [`${touch.length} swing ${side === 'support' ? 'lows' : 'highs'} sit on the line (within ${r2(touchTol)} points)`, `Spans ${span} candles with no candle cutting through it`];
       if (recent) reasons.push('Last touch within 30 candles');
-      cands.push({ a, b, touch, reasons, score: clamp(25 + 15 * Math.min(touch.length, 4) + (span >= 30 ? 10 : 0) + (recent ? 10 : 0)) });
+      cands.push({ a, b, touch, reasons, rank: (R / err) * 2.5 ** touch.length, score: clamp(25 + 15 * Math.min(touch.length, 4) + (span >= 30 ? 10 : 0) + (recent ? 10 : 0)) });
     }
-    cands.sort((x, y) => y.score - x.score || y.a.index - x.a.index);
+    cands.sort((x, y) => y.rank - x.rank);
+    const slopeOf = (cd: { a: Swing; b: Swing }) => (cd.b.price - cd.a.price) / (cd.b.index - cd.a.index);
     const kept: typeof cands = [];
     for (const cd of cands) {
       if (kept.length >= 3) break;
-      if (kept.some((k) => k.a.id === cd.a.id || k.touch[k.touch.length - 1].id === cd.touch[cd.touch.length - 1].id)) continue;
+      // near-identical lines (about the same slope and the same price now) are one line: keep the best
+      if (kept.some((k) => Math.abs(slopeOf(k) - slopeOf(cd)) <= 0.05 * R && Math.abs(lineAt(k.a, k.b, last) - lineAt(cd.a, cd.b, last)) <= R)) continue;
+      if (kept.some((k) => k.a.id === cd.a.id && k.touch[k.touch.length - 1].id === cd.touch[cd.touch.length - 1].id)) continue;
       kept.push(cd);
     }
     for (const k of kept) {

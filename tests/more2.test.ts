@@ -126,15 +126,16 @@ describe('trend lines never cut through candles', () => {
       const c = Array.from({ length: 300 }, (_, i) => { const o = p; p += drift + (rnd() - 0.5) * 12; const hi = Math.max(o, p) + rnd() * 5, lo = Math.min(o, p) - rnd() * 5; return { time: i * 3600, open: o, close: p, high: hi, low: lo, volume: 1 }; });
       for (const m of analyseForLines(c, '1h').measures.filter((x) => x.type === 'trendline')) {
         found++;
-        const atr = Math.abs(m.invalidation - m.level!) * 2, [a, b] = m.anchors;
+        const range = c.reduce((t, x) => t + (x.high - x.low), 0) / c.length, [a, b] = m.anchors;
+        expect(m.touches).toBeGreaterThanOrEqual(3); // three swing points or it is not a line
         const i0 = c.findIndex((x) => x.time === a.time), i1 = c.findIndex((x) => x.time === b.time), slope = (b.price - a.price) / (i1 - i0);
         for (let k = i0; k < c.length; k++) {
           const v = a.price + slope * (k - i0);
-          if (m.subtype === 'support') expect(c[k].low).toBeGreaterThanOrEqual(v - 0.1 * atr - 1e-9);
-          else expect(c[k].high).toBeLessThanOrEqual(v + 0.1 * atr + 1e-9);
+          if (m.subtype === 'support') expect(c[k].low).toBeGreaterThanOrEqual(v - 0.08 * range - 1e-9);
+          else expect(c[k].high).toBeLessThanOrEqual(v + 0.08 * range + 1e-9);
         }
       }
     }
-    expect(found).toBeGreaterThan(5); // the made-up markets do produce lines to check
+    expect(found).toBeGreaterThan(2); // the made-up markets do produce lines to check
   });
 });
