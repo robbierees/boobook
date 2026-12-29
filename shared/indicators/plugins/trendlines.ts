@@ -12,7 +12,9 @@ export const CARRY: Tf[] = ['W', 'D', '4h', '1h'];
 
 function found(c: Candle[], tf: Tf, minScore: number, max: number) {
   if (c.length < 40) return [];
-  return analyse(c, tf, DEFAULT_ENGINE).measures.filter((m) => m.type === 'trendline' && m.anchors.length >= 2 && m.score >= minScore).slice(0, max);
+  // the main line first: the one that has held longest with the most touches, whether it is rising or falling
+  const weight = (m: { span?: number; touches: number }) => (m.span || 0) * Math.min(m.touches, 5);
+  return analyse(c, tf, DEFAULT_ENGINE).measures.filter((m) => m.type === 'trendline' && m.anchors.length >= 2 && m.score >= minScore).sort((x, y) => weight(y) - weight(x)).slice(0, max);
 }
 
 /**

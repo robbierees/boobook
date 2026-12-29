@@ -35,6 +35,8 @@ export interface Measure {
   invalidation: number; // a close beyond this price cancels the idea
   level: number; // reference price (where the structure sits now)
   confirmedAt: number; // latest confirmation time of anything used
+  /** Trend lines: how many candles the line has held for, from its first anchor to now. */
+  span?: number;
   top?: number;
   bottom?: number;
 }
@@ -52,10 +54,12 @@ export interface EngineCfg {
   lineBreakR: number;
   /** Trend lines: how many of the latest swing points are tried as anchors. */
   lineSwings: number;
+  /** Trend lines: a line that has held at least this many candles may have two touches instead of three. */
+  lineLongSpan: number;
   minTouches: number;
 }
 
-export const DEFAULT_ENGINE: EngineCfg = { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2, lineMinTouches: 3, lineTouchR: 0.1, lineBreakR: 0.08, lineSwings: 40 };
+export const DEFAULT_ENGINE: EngineCfg = { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2, lineMinTouches: 3, lineTouchR: 0.1, lineBreakR: 0.08, lineSwings: 40, lineLongSpan: 50 };
 
 export interface Analysis { tf: Tf; atr: number; lastClose: number; lastTime: number; swings: Swing[]; measures: Measure[] }
 
@@ -176,7 +180,9 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
     // The search below follows pytrendline (github.com/ednunezg/pytrendline, MIT licence, (c) 2020 Eduardo Nunez),
     // rewritten for this engine: try a line through every pair of swing points, throw it out if any candle breaks
     // through it, count the swing points that sit on it, demand at least three, score tight many-point lines highest,
-    // and keep only the best of any near-identical lines. Distances are measured in average candle ranges (R).
+    // and keep only the best of any near-identical lines. One change from pytrendline: the main line is the LONGEST
+    // well-touched one (candles spanned x touches), because that is the line a trader calls "the" trend line; a short
+    // tight line across the last few lows must not beat the line that has held for years. Distances are measured in average candle ranges (R).
     const cands: { a: Swing; b: Swing; touch: Swing[]; score: number; rank: number; reasons: string[] }[] = [];
     const use = pts.slice(-cfg.lineSwings);
     for (let i = 0; i < use.length; i++) for (let j = i + 1; j < use.length; j++) {
@@ -192,12 +198,14 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
       }
       if (broken) continue;
       const touch = pts.filter((p) => p.index >= a.index && Math.abs(p.price - lineAt(a, b, p.index)) <= touchTol);
-      if (touch.length < cfg.lineMinTouches) continue;
+      const span = last - a.index;
+      // three touches make a line; two are enough only for a long line between two well-separated major swings
+      if (touch.length < cfg.lineMinTouches && !(touch.length >= 2 && span >= cfg.lineLongSpan && b.index - a.index >= cfg.lineLongSpan / 2)) continue;
       const err = Math.max(touch.reduce((t, p) => t + Math.abs(p.price - lineAt(a, b, p.index)), 0) / touch.length, R * 0.005);
-      const span = last - a.index, recent = last - touch[touch.length - 1].index <= 30;
+      const recent = last - touch[touch.length - 1].index <= 30;
       const reasons = [`${touch.length} swing ${side === 'support' ? 'lows' : 'highs'} sit on the line (within ${r2(touchTol)} points)`, `Spans ${span} candles with no candle cutting through it`];
       if (recent) reasons.push('Last touch within 30 candles');
-      cands.push({ a, b, touch, reasons, rank: (R / err) * 2.5 ** touch.length, score: clamp(25 + 15 * Math.min(touch.length, 4) + (span >= 30 ? 10 : 0) + (recent ? 10 : 0)) });
+      cands.push({ a, b, touch, reasons, rank: span * Math.min(touch.length, 5) + R / err / 1000, score: clamp(25 + 15 * Math.min(touch.length, 4) + (span >= 30 ? 10 : 0) + (recent ? 10 : 0)) });
     }
     cands.sort((x, y) => y.rank - x.rank);
     const slopeOf = (cd: { a: Swing; b: Swing }) => (cd.b.price - cd.a.price) / (cd.b.index - cd.a.index);
@@ -217,7 +225,7 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
       const id = `${tf}:trendline:${side}:${k.a.time}:${k.b.time}`;
       measures.push({
         id, type: 'trendline', subtype: side, tf, direction: dir, anchors: [anchorOf(k.a), anchorOf(k.b)],
-        touches: k.touch.length, score: k.score, reasons: k.reasons, invalidation: inval, level: now, confirmedAt: confOf(...k.touch),
+        touches: k.touch.length, score: k.score, reasons: k.reasons, invalidation: inval, level: now, confirmedAt: confOf(...k.touch), span: last - k.a.index,
       });
       // channel: parallel line through the furthest opposite swing
       const opp = (side === 'support' ? highs : lows).filter((p) => p.index >= k.a.index);

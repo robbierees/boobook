@@ -127,7 +127,8 @@ describe('trend lines never cut through candles', () => {
       for (const m of analyseForLines(c, '1h').measures.filter((x) => x.type === 'trendline')) {
         found++;
         const range = c.reduce((t, x) => t + (x.high - x.low), 0) / c.length, [a, b] = m.anchors;
-        expect(m.touches).toBeGreaterThanOrEqual(3); // three swing points or it is not a line
+        expect(m.touches).toBeGreaterThanOrEqual(2);
+        if (m.touches < 3) expect(m.span).toBeGreaterThanOrEqual(50); // two touches only on a long line
         const i0 = c.findIndex((x) => x.time === a.time), i1 = c.findIndex((x) => x.time === b.time), slope = (b.price - a.price) / (i1 - i0);
         for (let k = i0; k < c.length; k++) {
           const v = a.price + slope * (k - i0);
