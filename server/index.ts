@@ -2,6 +2,7 @@
 // On the home PC that is the whole story. For the ONLINE copy (MYCHARTS_PUBLIC_HOST etc. set), a separate
 // HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
 import { saveKeys, setupStatus } from './setup';
+import { communityPacks } from './library';
 import { checkPlan } from '../shared/plan';
 import { Watch } from './watch';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
@@ -163,6 +164,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/depth') { try { json(res, 200, await app.depth(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/levels') { try { json(res, 200, await app.levels(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/mood') { try { json(res, 200, await app.mood(String(q.get('universe') || 'favourites'), Number(q.get('limit')) || 60)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/library') { try { json(res, 200, await communityPacks(app.settings.libraryRepo, fetch, Date.now(), q.get('fresh') === '1')); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/economy') { try { json(res, 200, await economy(app.settings.economyCountries)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/strength') { try { json(res, 200, await app.strength(String(q.get('tf') || 'D') as Tf)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/seasons') { try { json(res, 200, await app.seasonsFor(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }

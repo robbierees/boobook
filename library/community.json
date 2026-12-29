@@ -1,0 +1,16 @@
+{
+  "about": "Packs shared by Boobook users. Settings only, never code. See README.md in this folder for how to add yours.",
+  "packs": [
+    {
+      "boobook_pack": 1,
+      "id": "example-world-watch",
+      "name": "World watch",
+      "about": "An example community pack: a workspace for the big picture, plus the daily rule for markets making new highs in an up-trend.",
+      "author": "Boobook",
+      "parts": {
+        "workspace": { "name": "World watch", "addons": [ { "type": "heat", "w": 8, "h": 2 }, { "type": "economy", "w": 4, "h": 2 }, { "type": "mood", "w": 6, "h": 3 }, { "type": "headlines", "w": 6, "h": 3 } ] },
+        "screener": { "tf": "D", "rules": ["above-200", "high-100"], "match": "all" }
+      }
+    }
+  ]
+}

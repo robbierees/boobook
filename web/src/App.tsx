@@ -197,6 +197,7 @@ function FeedBanner() {
 
 import { ScreenerModal } from './Screener';
 import { InsightsModal } from './Insights';
+import { LibraryModal } from './Library';
 import { MyJournalModal } from './MyJournal';
 const FEED_NAME: Record<string, string> = { oanda: 'OANDA', crypto: 'Crypto', ctrader: 'cTrader' };
 export function App() {
@@ -227,7 +228,7 @@ export function App() {
   const [dash, setDash] = useState(false);
   const [aiView, setAiView] = useState<'chat' | 'watch'>('chat');
   const desk = ws?.desk ? (ws.desks || []).find((d) => d.id === ws.desk) || null : null; // ws is not there until the app has loaded
-  const [modal, setModal] = useState<'settings' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | null>(null);
+  const [modal, setModal] = useState<'settings' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | 'library' | null>(null);
 
   const modalRef = useRef(modal);
   modalRef.current = modal;
@@ -289,6 +290,7 @@ export function App() {
           <button role="menuitem" title="Find which markets match rules you pick: new highs, strong trends, oversold, coiling and more" onClick={() => { close(); setModal('screener'); }}><span className="tick" />Screener: find set-ups</button>
           <button role="menuitem" title="Currency strength, how this market behaves through the year, and more" onClick={() => { close(); setModal('insights'); }}><span className="tick" />Market read-outs</button>
           <button role="menuitem" title="Write up a trade or an idea with a picture of the chart, and see which of your set-ups work" onClick={() => { close(); setModal('myjournal'); }}><span className="tick" />My trade journal</button>
+          <button role="menuitem" title="Ready-made workspaces, indicator sets, themes, share lists and more. Install with one click, or share your own" onClick={() => { close(); setModal('library'); }}><span className="tick" />Add-on library</button>
           <button role="menuitem" title="Test a trading rule on past candles of the selected chart, and compare it with random entries" onClick={() => { close(); setModal('backtest'); }}><span className="tick" />Back-test a strategy</button>
           {!IS_DEMO && <button role="menuitem" title="Every bot trade, with the chart conditions when it opened and where the bot wins and loses (view only)" onClick={() => { close(); setModal('journal'); }}><span className="tick" />Bot trade journal</button>}
           <button role="menuitem" title="How the AI's calls have really turned out against random levels, live and in blind tests, with a page you can share" onClick={() => { close(); setModal('record'); }}><span className="tick" />AI track record</button>
@@ -375,6 +377,7 @@ export function App() {
       {modal === 'backtest' && <BacktestModal onClose={() => setModal(null)} />}
       {modal === 'myjournal' && <MyJournalModal onClose={() => setModal(null)} />}
       {modal === 'insights' && <InsightsModal onClose={() => setModal(null)} />}
+      {modal === 'library' && <LibraryModal onClose={() => setModal(null)} />}
       {modal === 'screener' && <ScreenerModal onClose={() => setModal(null)} />}
       {modal === 'journal' && <JournalModal onClose={() => setModal(null)} />}
       {modal === 'record' && <TrackRecordModal onClose={() => setModal(null)} />}

@@ -778,3 +778,20 @@ button.mic { min-width: 44px; } button.mic.on { background: #b3261e; border-colo
 @media (max-width: 760px) { .jr-form, .jr-entry { grid-template-columns: 1fr; } }
 @media (max-width: 1100px) { .econ-grid { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 700px) { .econ-grid { grid-template-columns: 1fr; } }
+
+/* add-on library */
+.pack-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin-top: 8px; }
+.pack, .pack-share { display: flex; flex-direction: column; gap: 6px; color: #ffffff; margin: 0; }
+.pack-head { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.pack-head b { font-size: 14px; }
+.pack-tags { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.pack-tags i { font-style: normal; font-size: 11px; padding: 1px 7px; border: 1px solid #ffffff; border-radius: 10px; white-space: nowrap; color: #ffffff; }
+.pack-by { font-size: 12px; color: #ffffff; }
+.pack .scr-row { margin-top: auto; }
+.pack-in ul { margin: 4px 0; padding-left: 18px; }
+.pack-in li { margin: 2px 0; }
+.pack-sw { display: flex; gap: 4px; }
+.pack-sw i { width: 26px; height: 18px; border-radius: 3px; border: 1px solid #ffffff; }
+.pack-note pre { white-space: pre-wrap; font: inherit; margin: 4px 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; max-height: 220px; overflow: auto; color: #ffffff; }
+.pack-pick { display: flex; gap: 8px; align-items: center; color: #ffffff; }
+.library input[type="file"] { color: #ffffff; }

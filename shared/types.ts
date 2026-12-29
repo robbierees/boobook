@@ -123,6 +123,8 @@ export interface Settings {
   economyCountries: string;
   /** The user's own share list for the screener and mood read-out: tickers as Yahoo Finance writes them, e.g. BHP.AX, AAPL. */
   shareTickers: string;
+  /** Where the add-on library's shared shelf lives: a public GitHub repository, owner/name. Empty = the official one. */
+  libraryRepo: string;
   sessionOpen: string; // HH:MM in sessionTimezone
   sessionClose: string;
   showSession: boolean;
@@ -182,6 +184,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sessionTimezone: 'Australia/Sydney',
   economyCountries: 'AU,US',
   shareTickers: '',
+  libraryRepo: '',
   sessionOpen: '10:00',
   sessionClose: '16:00',
   showSession: false,
