@@ -237,6 +237,7 @@ export function App() {
   // the markets column beside the charts: open by default on a wide screen, and it remembers what you chose
   const [railOpen, setRailOpen] = useState(() => { const v = localStorage.getItem('boobook-rail'); return v ? v === '1' : window.innerWidth >= 1280; });
   useEffect(() => { try { localStorage.setItem('boobook-rail', railOpen ? '1' : '0'); } catch { /* private browsing */ } }, [railOpen]);
+  useEffect(() => { const wide = () => { if (!matchMedia('(max-width: 700px), (max-height: 500px) and (max-width: 950px)').matches) setTab((t) => (t === 'markets' ? 'ai' : t)); }; wide(); addEventListener('resize', wide); return () => removeEventListener('resize', wide); }, []);
   const [analysisView, setAnalysisView] = useState<'desk' | 'outlook' | 'measure' | 'score'>('desk');
   const [sideOpen, setSideOpen] = useState(() => localStorage.getItem('cv.sideOpen') !== '0' && window.innerWidth > 1100);
   const [sideW, setSideW] = useState(() => Math.max(320, Math.min(760, Number(localStorage.getItem('cv.sideW')) || 400)));
@@ -292,7 +293,7 @@ export function App() {
           <SymbolSearch />
           <button className={`not-phone${railOpen ? ' on' : ''}`} title={railOpen ? 'Hide the markets column' : 'Show your favourites and every market beside the charts'} onClick={() => setRailOpen(!railOpen)}>★ Markets</button>
           <button className="only-phone" title="Your favourites and every market" onClick={() => { setTab('markets'); setSideOpen(true); }}>★ Markets</button>
-          <button className={`only-phone${sideOpen ? ' on' : ''}`} title="AI, news, alerts and analysis" aria-label="Panel" onClick={() => setSideOpen(!sideOpen)}>☰</button>
+          <button className={`only-phone${sideOpen ? ' on' : ''}`} title="AI, news, alerts and analysis" aria-label="Panel" onClick={() => { if (!sideOpen && tab === 'markets') setTab('ai'); setSideOpen(!sideOpen); }}>☰</button>
         </div>
         <div className="tb-strip">
         <span className="group seg" title="Timeframe (keys 1 to 7)">{TFS.map((tf) => (<button key={tf} className={panel.tf === tf ? 'on' : ''} onClick={() => setTf(tf)}>{tf}</button>))}</span>
@@ -300,6 +301,7 @@ export function App() {
         <span className="group seg not-phone" title="How many charts to show">
           {([1, 2, 4] as const).map((n) => (<button key={n} className={ws.layout === n ? 'on' : ''} aria-label={`${n} chart${n > 1 ? 's' : ''}`} onClick={() => { set({ maxPane: null }); setWorkspace((w) => { w.layout = n; }); }}>{n}▦</button>))}
         </span>
+        <i className="tb-sep not-phone" aria-hidden="true" />
         <button onClick={() => setModal('indicators')} title="Add, remove or change indicators">Indicators</button>
         <button className={clean ? 'on' : ''} title="Hide everything on the charts except the candles and your own drawings. Press again to bring it all back. Nothing is deleted." onClick={() => set({ clean: !clean })}>{clean ? 'Clean: on' : 'Clean'}</button>
         <Menu label="View" title="What shows on the charts">{(close) => (<>
@@ -311,6 +313,7 @@ export function App() {
           <hr />
           <button role="menuitem" title="Remove every AI drawing on this market (ones you kept stay)" onClick={async () => { close(); if (await askConfirm(`Delete every AI drawing on ${panel.symbol}?`, 'Ones you chose to keep will stay.', 'Delete them', true)) clearAiDrawings(panel.symbol); }}><span className="tick" />Delete AI drawings…</button>
         </>)}</Menu>
+        <i className="tb-sep not-phone" aria-hidden="true" />
         <Menu label="Tools" title="Screener, holdings, journal, back-test, replay and help">{(close) => (<>
           <div className="menu-groups">
             <div className="menu-group" role="group" aria-label="Find">
@@ -349,8 +352,9 @@ export function App() {
         <span className="spacer" />
         {botTrades?.balance !== undefined && <span className="balance" title={IS_DEMO ? "A pretend balance, so you can try the order ticket. Nothing here is real." : "The bot account's balance (closed trades only; open trades are not counted until they close). View only."}>{botTrades.accountKind === 'pretend' ? 'Pretend balance' : botTrades.accountKind === 'live' ? 'Balance (LIVE)' : 'Balance (demo)'} <b className="mono">{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
         <span className={`feed ${status.mode} ${status.state}`} title={status.detail}><i />{status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${FEED_NAME[status.mode] || 'cTrader'}: ${status.state}`}</span>
-        <button onClick={() => setModal('settings')}>Settings</button>
-        <button className={`not-phone${sideOpen ? ' on' : ''}`} title={sideOpen ? 'Hide the side panel to give the charts more room' : 'Show the side panel'} onClick={() => setSideOpen(!sideOpen)}>{sideOpen ? 'Panel ▸' : '◂ Panel'}</button>
+        <i className="tb-sep not-phone" aria-hidden="true" />
+        <button onClick={() => setModal('settings')} title="Settings" aria-label="Settings"><span className="tb-wide">Settings</span><span className="tb-narrow" aria-hidden="true">⚙</span></button>
+        <button className={`not-phone${sideOpen ? ' on' : ''}`} title={sideOpen ? 'Hide the side panel to give the charts more room' : 'Show the side panel: AI, scan, news, alerts and analysis'} aria-label={sideOpen ? 'Hide the side panel' : 'Show the side panel'} onClick={() => setSideOpen(!sideOpen)}><span className="tb-wide">{sideOpen ? 'Panel ▸' : '◂ Panel'}</span><span className="tb-narrow" aria-hidden="true">{sideOpen ? '▸' : '◂'}</span></button>
         </div>
       </div>
       <div className="wsbar" role="tablist" aria-label="Workspaces">
@@ -361,7 +365,7 @@ export function App() {
           {TEMPLATES.map((t) => (<button key={t.id} role="menuitem" onClick={() => { close(); setDash(false); void newDesk(t.id); }}><span className="tick" /><span><b>{t.name}</b><br />{t.about}</span></button>))}
         </>)}</Menu>
       </div>
-      <Ticker />
+      <Ticker hideWide={railOpen} />
       <FeedBanner />
       <div className="main">
         {railOpen && <div className="not-phone rail-wrap"><MarketsRail onClose={() => setRailOpen(false)} /></div>}
@@ -383,7 +387,7 @@ export function App() {
             <button className="side-close" onClick={() => setSideOpen(false)}>✕ Close panel</button>
             <div className="tabs" role="tablist">
               {([['ai', 'AI'], ['markets', 'Markets'], ['scan', 'Scan'], ['news', 'News'], ['alerts', 'Alerts'], ['analysis', 'Analysis']] as const).map(([id, label]) => (
-                <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{ICONS[id]}{label}</button>
+                <button key={id} role="tab" aria-selected={tab === id} className={`${tab === id ? 'on' : ''}${id === 'markets' ? ' only-phone' : ''}`} onClick={() => setTab(id)}>{ICONS[id]}{label}</button>
               ))}
             </div>
             {tab === 'ai' && (
@@ -606,7 +610,7 @@ function OrderDialog() {
 }
 
 /** A strip of your favourite markets with the live price and the change since yesterday's close. Click one to open it. */
-function Ticker() {
+function Ticker({ hideWide }: { hideWide?: boolean }) {
   const list = useStore((s) => s.settings.watchlist);
   const prices = useStore((s) => s.prices);
   const prev = useStore((s) => s.prevClose);
@@ -615,7 +619,7 @@ function Ticker() {
   const closes = useShareCloses(list);
   if (!list.length) return null;
   return (
-    <div className="ticker" aria-label="Favourite markets, live">
+    <div className={`ticker${hideWide ? ' phone-only-strip' : ''}`} aria-label="Favourite markets, live">
       {list.slice(0, 30).map((sym) => {
         const p = prices[sym] ?? closes[sym]?.price, pc = prev[sym] ?? closes[sym]?.prev, digits = symbols.find((x) => x.name === sym)?.digits ?? 2;
         const ch = p !== undefined && pc ? ((p - pc) / pc) * 100 : null, dir = ch === null ? '' : ch >= 0 ? 'up' : 'down';

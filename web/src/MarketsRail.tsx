@@ -2,9 +2,10 @@
 import { useMemo, useState } from 'react';
 import { SECTIONS, sectionOf } from '../../shared/markets';
 import { isShareSymbol, shareSymbol, findShares } from '../../shared/sharelists';
-import { switchList } from '../../shared/watchlists';
+import { deleteList, newList, renameList, switchList } from '../../shared/watchlists';
 import { useShareCloses } from './ShareBits';
-import { marketMenu, setSettings, setSymbol, toast, useStore } from './store';
+import type { PublicSettings } from './store';
+import { askConfirm, askText, marketMenu, setSettings, setSymbol, toast, useStore } from './store';
 
 export function MarketsRail({ onClose }: { onClose: () => void }) {
   const symbols = useStore((s) => s.symbols);
@@ -26,6 +27,7 @@ export function MarketsRail({ onClose }: { onClose: () => void }) {
     for (const k of Object.keys(g)) g[k].sort((a, b) => a.name.localeCompare(b.name));
     return g;
   }, [symbols]);
+  const change = (fn: (s: PublicSettings) => void) => setSettings((s) => { try { fn(s); } catch (e) { toast((e as Error).message); } });
   const star = (name: string) => setSettings((s) => { s.watchlist = s.watchlist.includes(name) ? s.watchlist.filter((x) => x !== name) : [...s.watchlist, name]; });
   const digits = (name: string) => symbols.find((x) => x.name === name)?.digits ?? (isShareSymbol(name) ? 2 : 1);
   const quote = (name: string): { price: string; pct: number | null } => {
@@ -56,10 +58,15 @@ export function MarketsRail({ onClose }: { onClose: () => void }) {
         </span>
         <button className="rail-hide" title="Hide the markets column (bring it back with Markets at the top)" aria-label="Hide the markets column" onClick={onClose}>◂</button>
       </div>
-      {view === 'fav' && others.length > 0 && (
-        <select aria-label="Which list" value={listName} onChange={(e) => setSettings((s) => { try { switchList(s, e.target.value); } catch (err) { toast((err as Error).message); } })}>
-          {[listName, ...others.map((l) => l.name)].map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
+      {view === 'fav' && (
+        <div className="rail-lists">
+          <select aria-label="Which list" title="Keep several named lists and switch between them here" value={listName} onChange={(e) => change((s) => switchList(s, e.target.value))}>
+            {[listName, ...others.map((l) => l.name)].map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          <button title="Start a new, empty list" aria-label="New list" onClick={async () => { const n = await askText('Name the new list', '', 'Create'); if (n !== null) change((s) => newList(s, n)); }}>＋</button>
+          <button title="Rename this list" aria-label="Rename this list" onClick={async () => { const n = await askText('Rename this list', listName, 'Rename'); if (n !== null) change((s) => renameList(s, n)); }}>✎</button>
+          <button title="Delete this list" aria-label="Delete this list" disabled={!others.length} onClick={async () => { if (await askConfirm(`Delete the list “${listName}”?`, 'The markets stay on your broker. Only this list goes.', 'Delete', true)) change((s) => deleteList(s)); }}>✕</button>
+        </div>
       )}
       <input placeholder={view === 'fav' ? 'Filter this list' : 'Find a market'} value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="rail-body">

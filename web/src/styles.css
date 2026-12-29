@@ -897,3 +897,30 @@ kbd { display: inline-block; font-family: 'JetBrains Mono', Consolas, monospace;
 .rail-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #ffffff; }
 .rail-add { width: 100%; margin-top: 8px; }
 .rail-star.on, .rail-star:hover, .rail-x:hover { background: transparent !important; box-shadow: none !important; border: 0 !important; }
+
+/* layout tidy: the price strip steps aside when the markets column shows the same thing; the top bar reads as three clusters */
+.phone-only-strip { display: none; }
+.tb-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: #2c3a5c; flex: none; }
+.tb-narrow { display: none; }
+.rail-lists { display: flex; gap: 4px; align-items: center; }
+.rail-lists select { flex: 1; min-width: 0; }
+.rail-lists button { padding: 4px 7px; min-height: 0; flex: none; }
+@media (max-width: 700px), (max-height: 500px) and (max-width: 950px) { .phone-only-strip { display: flex; } }
+/* a mid-size screen: keep the whole top bar on one row */
+@media (min-width: 701px) and (max-width: 1700px) {
+  .topbar { gap: 6px; padding-left: 10px; padding-right: 10px; }
+  .topbar .search input { width: 120px; }
+  .topbar .seg button { padding-left: 8px; padding-right: 8px; }
+  .tb-wide { display: none; } .tb-narrow { display: inline; }
+}
+@media (min-width: 701px) and (max-width: 1400px) {
+  .topbar .brand { font-size: 0; gap: 0; }
+  .topbar .balance { font-size: 0; } .topbar .balance b { font-size: 14px; }
+}
+@media (min-width: 701px) and (max-width: 1400px) {
+  .topbar { gap: 4px; }
+  .topbar > button, .topbar .menu > button, .tb-strip > button, .tb-main > button { padding-left: 8px; padding-right: 8px; }
+  .topbar .seg button { padding-left: 6px; padding-right: 6px; }
+  .topbar .search input { width: 100px; }
+  .topbar .feed { padding-left: 8px; padding-right: 8px; letter-spacing: 0; }
+}
