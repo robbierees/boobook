@@ -17,6 +17,7 @@
     "lightweight-charts": "^5.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "trading-signals": "^8.4.1",
     "ws": "^8.23.4"
   },
   "devDependencies": {

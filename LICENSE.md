@@ -50,3 +50,8 @@ See also **DISCLAIMER.md**.
 > WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 > COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 > OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+**Indicator maths.** The indicators whose add-on files start with `ts-` are calculated by the trading-signals library
+(https://github.com/bennycode/trading-signals), used unchanged as an npm package. trading-signals is under the MIT
+licence: Copyright (c) 2020 Benny Neugebauer. The MIT permission and warranty text quoted above applies to it in the
+same words.

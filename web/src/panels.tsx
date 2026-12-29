@@ -651,7 +651,7 @@ const IND_INFO: Record<string, [string, string]> = {
   rsi: ['Momentum', 'Shows when a move is stretched, on a 0 to 100 scale.'],
   atr: ['Momentum', 'How far price typically moves per candle.'],
 };
-const IND_GROUPS = ['Structure', 'Levels', 'Volume', 'Trend', 'Momentum', 'Other'];
+const IND_GROUPS = ['Structure', 'Levels', 'Volume', 'Trend', 'Momentum', 'Volatility', 'Other'];
 export function IndicatorsModal({ onClose }: { onClose: () => void }) {
   const ws = useStore((s) => s.workspace);
   const templates = useStore((s) => s.templates);
@@ -661,7 +661,7 @@ export function IndicatorsModal({ onClose }: { onClose: () => void }) {
   const change = (id: string, fn: (i: IndicatorInstance) => void) => setWorkspace((w) => { const i = w.indicators.find((x) => x.id === id); if (i) fn(i); });
   const add = (plugin: string, params: Record<string, unknown>, tag = plugin) => { const id = `${tag}-${Date.now().toString(36)}`; setWorkspace((w) => { w.indicators.push({ id, plugin, params: params as IndicatorInstance['params'], visible: true }); }); setOpenId(id); };
   const remove = (id: string) => setWorkspace((w) => { w.indicators = w.indicators.filter((x) => x.id !== id); });
-  const lib = Object.values(PLUGINS).filter((p) => !find.trim() || `${p.name} ${IND_INFO[p.id]?.[1] || ''}`.toLowerCase().includes(find.trim().toLowerCase()));
+  const lib = Object.values(PLUGINS).filter((p) => !find.trim() || `${p.name} ${IND_INFO[p.id]?.[1] || p.about || ''}`.toLowerCase().includes(find.trim().toLowerCase()));
   const count = (id: string) => ws.indicators.filter((i) => i.plugin === id).length;
   const shown = ws.indicators.filter((i) => i.visible).length;
   return (
@@ -672,12 +672,12 @@ export function IndicatorsModal({ onClose }: { onClose: () => void }) {
           <div className="ind-lib">
             <div className="ind-h">Add an indicator</div>
             <input className="ind-find" placeholder="Search indicators" value={find} onChange={(e) => setFind(e.target.value)} />
-            {IND_GROUPS.map((g) => { const items = lib.filter((p) => (IND_INFO[p.id]?.[0] || 'Other') === g); if (!items.length) return null; return (
+            {IND_GROUPS.map((g) => { const items = lib.filter((p) => (IND_INFO[p.id]?.[0] || p.group || 'Other') === g); if (!items.length) return null; return (
               <div key={g} className="ind-group">
                 <span className="lab">{g}</span>
                 {items.map((p) => (
                   <button key={p.id} className="ind-item" onClick={() => add(p.id, defaultParams(p))} title={`Add ${p.name} to your charts`}>
-                    <span><b>{p.name}</b>{count(p.id) > 0 && <i className="ind-count">{count(p.id)} added</i>}<br /><span>{IND_INFO[p.id]?.[1] || ''}</span></span>
+                    <span><b>{p.name}</b>{count(p.id) > 0 && <i className="ind-count">{count(p.id)} added</i>}<br /><span>{IND_INFO[p.id]?.[1] || p.about || ''}</span></span>
                     <span className="ind-plus">+</span>
                   </button>))}
               </div>); })}

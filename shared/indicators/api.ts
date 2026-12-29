@@ -64,6 +64,9 @@ export interface IndicatorCtx {
 export interface IndicatorPlugin {
   id: string;
   name: string;
+  /** Which heading it sits under in the Indicators menu, and a one-line plain description. */
+  group?: string;
+  about?: string;
   params: ParamDef[];
   needs?: (params: Record<string, number | string | boolean>, tf: Tf) => Tf[];
   /** How many candles of each needed timeframe this indicator wants (default 1500, or 400 for daily and weekly). */
