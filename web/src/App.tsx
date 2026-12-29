@@ -1,4 +1,5 @@
 import { DemoUi, IS_DEMO } from './backend';
+import { MarketsRail } from './MarketsRail';
 import { useShareCloses } from './ShareBits';
 import { findShares, shareSymbol } from '../../shared/sharelists';
 import { planOf } from './draw';
@@ -233,6 +234,9 @@ export function App() {
   const canRedo = useStore((s) => s.redo.length > 0);
   const [tab, setTab] = useState<'ai' | 'markets' | 'scan' | 'news' | 'alerts' | 'analysis'>('ai');
   const [marketsView, setMarketsView] = useState<'fav' | 'all'>('fav');
+  // the markets column beside the charts: open by default on a wide screen, and it remembers what you chose
+  const [railOpen, setRailOpen] = useState(() => { const v = localStorage.getItem('boobook-rail'); return v ? v === '1' : window.innerWidth >= 1280; });
+  useEffect(() => { try { localStorage.setItem('boobook-rail', railOpen ? '1' : '0'); } catch { /* private browsing */ } }, [railOpen]);
   const [analysisView, setAnalysisView] = useState<'desk' | 'outlook' | 'measure' | 'score'>('desk');
   const [sideOpen, setSideOpen] = useState(() => localStorage.getItem('cv.sideOpen') !== '0' && window.innerWidth > 1100);
   const [sideW, setSideW] = useState(() => Math.max(320, Math.min(760, Number(localStorage.getItem('cv.sideW')) || 400)));
@@ -286,7 +290,9 @@ export function App() {
         <div className="tb-main">
           <span className="brand" title="Boobook"><i />Boobook</span>
           <SymbolSearch />
-          <button className={`only-phone${sideOpen ? ' on' : ''}`} title="Markets, AI, news, alerts and analysis" onClick={() => setSideOpen(!sideOpen)}>☰ Panel</button>
+          <button className={`not-phone${railOpen ? ' on' : ''}`} title={railOpen ? 'Hide the markets column' : 'Show your favourites and every market beside the charts'} onClick={() => setRailOpen(!railOpen)}>★ Markets</button>
+          <button className="only-phone" title="Your favourites and every market" onClick={() => { setTab('markets'); setSideOpen(true); }}>★ Markets</button>
+          <button className={`only-phone${sideOpen ? ' on' : ''}`} title="AI, news, alerts and analysis" aria-label="Panel" onClick={() => setSideOpen(!sideOpen)}>☰</button>
         </div>
         <div className="tb-strip">
         <span className="group seg" title="Timeframe (keys 1 to 7)">{TFS.map((tf) => (<button key={tf} className={panel.tf === tf ? 'on' : ''} onClick={() => setTf(tf)}>{tf}</button>))}</span>
@@ -358,6 +364,7 @@ export function App() {
       <Ticker />
       <FeedBanner />
       <div className="main">
+        {railOpen && <div className="not-phone rail-wrap"><MarketsRail onClose={() => setRailOpen(false)} /></div>}
         {(!desk || desk.addons.some((a) => a.type === 'charts')) && <div className="toolbar-v" title="Drawing tools">
           {TOOLS.map((t) => (<button key={t.id} className={tool === t.id ? 'on' : ''} title={`${t.tip} (key ${t.key.toUpperCase()})`} onClick={() => set({ tool: t.id as DrawingType | 'cursor' })}><span className="glyph">{t.glyph}</span>{t.label}</button>))}
           <span className="sep" />
