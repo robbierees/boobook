@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { get } from './api';
 import { ADDONS } from './Desk';
+import { arrange, packSize } from '../../shared/widgets';
 import { PLUGINS } from './plugins';
 import { askConfirm, getState, setPlaybook, setSettings, setWorkspace, toast, useStore } from './store';
 import { BUILT_IN_PACKS, KIND_NAMES, cleanPack, packAdds, packKinds, type Pack, type PackKind, type PackParts } from '../../shared/packs';
@@ -109,7 +110,7 @@ function ShareYours({ onImport }: { onImport: (p: Pack) => void }) {
   };
   const build = (): Pack => {
     const parts: PackParts = {};
-    if (pick.workspace && desk) parts.workspace = { name: desk.name, addons: desk.addons.map((a) => ({ type: a.type, w: a.w, h: a.h })) };
+    if (pick.workspace && desk) parts.workspace = { name: desk.name, addons: arrange(desk.addons).sort((a, b) => a.y - b.y || a.x - b.x).map((a) => ({ type: a.type, ...packSize(a.w, a.min || a.h) })) };
     if (pick.indicators) parts.indicators = ws.indicators.slice(0, 12).map((i) => ({ plugin: i.plugin, params: i.params }));
     if (pick.theme) parts.theme = settings.theme;
     if (pick.shares) parts.shares = mine;

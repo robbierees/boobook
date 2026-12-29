@@ -1,0 +1,330 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { AddOn, AddOnType, Candle, Tf } from '../../shared/types';
+import { formatTime } from '../../shared/sessions';
+import { SECTIONS } from '../../shared/markets';
+import { positionSize } from '../../shared/sizing';
+import type { PlanCheck, PlanDay } from '../../shared/plan';
+import type { JournalStats } from '../../shared/myjournal';
+import type { ScreenResult } from '../../shared/screener';
+import { CITIES, cityClock, span, weekMinute, zoneClocks, type Face } from '../../shared/widgets';
+import { fetchCandles, get } from './api';
+import { PlanLines } from './Plan';
+import { setSymbol, useStore } from './store';
+
+/** What every widget is handed: itself, how much room it has, the market it shows, and a way to save its own choices. */
+export interface WidgetProps { a: AddOn; face: Face; symbol: string; save: (fn: (a: AddOn) => void) => void }
+/** Widgets that show one market. They follow the chart unless pinned from their title bar. */
+export const FOLLOWS_MARKET: AddOnType[] = ['checklist', 'aipic', 'levels', 'range', 'size', 'minichart'];
+
+// Two widgets asking the same thing (key levels and the day's range, say) share one request, and an answer is reused for 20 seconds.
+const asked = new Map<string, { at: number; p: Promise<unknown> }>();
+function ask<T>(url: string): Promise<T> {
+  const hit = asked.get(url);
+  if (hit && Date.now() - hit.at < 20000) return hit.p as Promise<T>;
+  const p = get<T>(url); asked.set(url, { at: Date.now(), p }); p.catch(() => asked.delete(url));
+  if (asked.size > 200) for (const [k, v] of asked) if (Date.now() - v.at > 20000) asked.delete(k);
+  return p;
+}
+/** Asks the server again every so often. Keeps the last answer on screen while the next one loads. */
+function usePoll<T>(url: string | null, seconds: number): { d: T | null; failed: boolean } {
+  const replay = useStore((s) => s.workspace.replay?.active);
+  const [d, setD] = useState<T | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setD(null); setFailed(false);
+    if (!url || replay) return;
+    let live = true;
+    const load = () => ask<T>(url).then((x) => { if (live) { setD(x); setFailed(false); } }).catch(() => { if (live) setFailed(true); });
+    load(); const t = window.setInterval(load, seconds * 1000);
+    return () => { live = false; window.clearInterval(t); };
+  }, [url, seconds, replay]);
+  return { d, failed };
+}
+const Wait = ({ failed, what }: { failed: boolean; what: string }) => <div className="wg-note">{failed ? `Could not load ${what}. It will try again.` : `Loading ${what}…`}</div>;
+const useDigits = (symbol: string) => useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits ?? 2);
+const px = (n: number | null | undefined, digits: number) => (typeof n === 'number' && Number.isFinite(n) ? n.toFixed(digits) : '–');
+const Grade = ({ g }: { g: string }) => <span className={`wg-grade g-${g}`}>{g}</span>;
+const Open = ({ symbol }: { symbol: string }) => <button className="wg-link" title={`Open ${symbol} on the chart`} onClick={() => setSymbol(symbol)}>{symbol}</button>;
+
+// ---- Best set-ups now ----
+interface Best { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }
+function BestWidget({ face }: WidgetProps) {
+  const { d, failed } = usePoll<{ status: { markets: number; graded: number }; best: Best[] }>('/api/gradescan', 60);
+  if (!d?.best) return <Wait failed={failed} what="the graded markets" />;
+  const rows = d.best.slice(0, face === 'small' ? 3 : face === 'large' ? 12 : 7);
+  return (
+    <div className="wg">
+      {!rows.length && <div className="wg-note">No market has been graded yet. The scan fills this in as it goes.</div>}
+      {rows.map((r) => (
+        <div key={r.symbol + r.direction} className="wg-row" title={r.missing.length ? `Still missing: ${r.missing.join(', ')}` : 'Every condition is met'}>
+          <Open symbol={r.symbol} /><span className={r.direction === 'long' ? 'up' : 'down'}>{r.direction === 'long' ? '▲ buy' : '▼ sell'}</span>
+          <span className="spacer" /><span className="mono">{r.met} of {r.of}</span><Grade g={r.grade} />
+          {r.blockers.length > 0 && <span className="wg-block" title={r.blockers.join(' ')}>blocked</span>}
+        </div>
+      ))}
+      {face !== 'small' && <div className="wg-foot">{d.status.graded} of {d.status.markets} markets graded. Press a market to open it.</div>}
+    </div>
+  );
+}
+
+// ---- Checklist for one market ----
+interface Side { grade: string; met: number; of: number; checks: { name: string; met: boolean; detail: string }[]; blockers: string[] }
+function ChecklistWidget({ face, symbol }: WidgetProps) {
+  const { d, failed } = usePoll<{ long: Side; short: Side; error?: string }>(symbol ? `/api/grade?symbol=${encodeURIComponent(symbol)}` : null, 60);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d?.long) return <Wait failed={failed} what={`the checklist for ${symbol}`} />;
+  const sides: ['long' | 'short', Side][] = [['long', d.long], ['short', d.short]];
+  sides.sort((a, b) => b[1].met - a[1].met);
+  return (
+    <div className="wg">
+      {(face === 'large' ? sides : sides.slice(0, 1)).map(([dir, s]) => (
+        <div key={dir} className="wg-side">
+          <div className="wg-head"><b className={dir === 'long' ? 'up' : 'down'}>{dir === 'long' ? '▲ Buy' : '▼ Sell'}</b><span className="mono">{s.met} of {s.of}</span><Grade g={s.grade} /></div>
+          {s.blockers.map((b) => <div key={b} className="wg-block">{b}</div>)}
+          {face !== 'small' && s.checks.map((c) => (
+            <div key={c.name} className="wg-tick" title={c.detail}><span className={c.met ? 'yes' : 'no'}>{c.met ? '✓' : '✗'}</span><span>{c.name}{face === 'large' && <i>{c.detail}</i>}</span></div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---- What the AI sees ----
+const PIC_TFS: Tf[] = ['4h', '1h', '15m'];
+function AiPicWidget({ a, symbol, save }: WidgetProps) {
+  const tf = (PIC_TFS as string[]).includes(a.opt?.tf || '') ? a.opt!.tf : '15m';
+  const [bad, setBad] = useState(false);
+  const [stamp, setStamp] = useState(() => Math.floor(Date.now() / 60000));
+  useEffect(() => { const t = window.setInterval(() => setStamp(Math.floor(Date.now() / 60000)), 60000); return () => window.clearInterval(t); }, []);
+  useEffect(() => setBad(false), [symbol, tf]);
+  return (
+    <div className="wg">
+      <div className="wg-tabs">{PIC_TFS.map((t) => <button key={t} className={t === tf ? 'on' : ''} onClick={() => save((x) => { x.opt = { ...x.opt, tf: t }; })}>{t}</button>)}</div>
+      {bad ? <div className="wg-note">The picture is drawn by the server, so it shows on your own copy and not on this try-it page.</div>
+        : <img className="wg-pic" alt={`${symbol} ${tf} as the AI sees it: candles, trend lines, zones and levels`} src={`/api/chartpic?symbol=${encodeURIComponent(symbol)}&tf=${tf}&t=${stamp}`} onError={() => setBad(true)} />}
+    </div>
+  );
+}
+
+// ---- Recent AI looks ----
+interface Look { id: string; time: number; what: string; reported: string[]; said: string }
+function LooksWidget({ face }: WidgetProps) {
+  const tz = useStore((s) => s.settings.timezone);
+  const { d, failed } = usePoll<{ looks?: Look[] }>('/api/setups', 60);
+  if (!d) return <Wait failed={failed} what="the AI's looks" />;
+  const looks = (d.looks || []).slice(0, face === 'small' ? 1 : face === 'large' ? 8 : 4);
+  if (!looks.length) return <div className="wg-note">The AI has not looked at a chart by itself yet. Switch the Watcher on and its looks are listed here.</div>;
+  return (
+    <div className="wg">
+      {looks.map((l) => (
+        <div key={l.id} className="wg-look">
+          <div className="wg-head"><span className="mono">{formatTime(l.time, tz)}</span><b className={l.reported.length ? 'up' : ''}>{l.reported.length ? `Reported ${l.reported.join(', ')}` : 'Nothing reported'}</b></div>
+          <div>{l.what}</div>
+          {face !== 'small' && <div className="wg-said">{l.said}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---- Sessions clock ----
+function SessionsWidget({ face }: WidgetProps) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { const t = window.setInterval(() => setNow(new Date()), 20000); return () => window.clearInterval(t); }, []);
+  const cities = CITIES.map(([name, tz, from, to]) => cityClock(name, weekMinute(now, tz), from, to));
+  const zones = zoneClocks(weekMinute(now, 'America/New_York'));
+  const next = [...zones].sort((x, y) => (x.on === y.on ? x.mins - y.mins : x.on ? -1 : 1))[0];
+  return (
+    <div className="wg">
+      <div className="wg-head"><b className={next.on ? 'up' : ''}>{next.on ? `${next.name} is on` : `Next: ${next.name}`}</b><span className="mono">{next.on ? `${span(next.mins)} left` : `in ${span(next.mins)}`}</span></div>
+      {face !== 'small' && cities.map((c) => (
+        <div key={c.name} className="wg-row"><span className={`wg-dot ${c.open ? 'on' : ''}`} /><b>{c.name}</b><span className="spacer" /><span className="mono">{c.open ? `open, ${span(c.mins)} left` : `opens in ${span(c.mins)}`}</span></div>
+      ))}
+      {face !== 'small' && zones.map((z) => (
+        <div key={z.name} className="wg-row"><span className={`wg-dot ${z.on ? 'on' : ''}`} /><span>{z.name}</span><span className="spacer" /><span className="mono">{z.on ? `on, ${span(z.mins)} left` : `in ${span(z.mins)}`}</span></div>
+      ))}
+    </div>
+  );
+}
+
+// ---- Key levels and the day's range ----
+interface Levels { symbol: string; price: number; atrDaily: number; rangeToday: number; usedPct: number; levels: { name: string; price: number; away?: number; awayAtr?: number }[]; error?: string }
+const useLevels = (symbol: string) => usePoll<Levels>(symbol ? `/api/levels?symbol=${encodeURIComponent(symbol)}` : null, 60);
+function LevelsWidget({ face, symbol }: WidgetProps) {
+  const digits = useDigits(symbol), live = useStore((s) => s.prices[symbol]);
+  const { d, failed } = useLevels(symbol);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d?.levels) return <Wait failed={failed} what={`the key levels for ${symbol}`} />;
+  const price = live ?? d.price, all = [...d.levels].sort((x, y) => y.price - x.price);
+  const above = all.filter((l) => l.price > price), below = all.filter((l) => l.price <= price);
+  const show = face === 'small' ? [...above.slice(-1), ...below.slice(0, 1)] : all;
+  const row = (l: Levels['levels'][number]) => (
+    <div key={l.name + l.price} className="wg-row"><span>{l.name}</span><span className="spacer" /><span className="mono">{px(l.price, digits)}</span><span className={`mono wg-away ${l.price > price ? 'up' : 'down'}`}>{l.price > price ? '+' : '−'}{px(Math.abs(l.price - price), digits)}</span></div>
+  );
+  return (
+    <div className="wg">
+      {show.filter((l) => l.price > price).map(row)}
+      <div className="wg-row wg-now"><b>Price now</b><span className="spacer" /><b className="mono">{px(price, digits)}</b></div>
+      {show.filter((l) => l.price <= price).map(row)}
+    </div>
+  );
+}
+function RangeWidget({ face, symbol }: WidgetProps) {
+  const digits = useDigits(symbol);
+  const { d, failed } = useLevels(symbol);
+  if (d?.error) return <div className="wg-note">{d.error}</div>;
+  if (!d || typeof d.usedPct !== 'number') return <Wait failed={failed} what={`the day's range for ${symbol}`} />;
+  const used = Math.round(d.usedPct);
+  return (
+    <div className="wg">
+      <div className="wg-head"><b className="wg-big mono">{used}%</b><span>of an average day used</span></div>
+      <div className="wg-bar" role="img" aria-label={`${used} per cent of an average day's range used`}><i style={{ width: `${Math.min(100, used)}%` }} className={used >= 100 ? 'full' : ''} /></div>
+      {face !== 'small' && <div className="wg-foot">{symbol} has moved {px(d.rangeToday, digits)} today. An average day is {px(d.atrDaily, digits)}.{used >= 100 ? ' The usual day is already done, so a further push is less likely.' : ''}</div>}
+    </div>
+  );
+}
+
+// ---- Trading plan today ----
+function PlanWidget({ face }: WidgetProps) {
+  const { d, failed } = usePoll<{ day: PlanDay; check: PlanCheck }>('/api/plan/today', 60);
+  if (!d?.check) return <Wait failed={failed} what="your trading plan" />;
+  if (!d.check.on) return <div className="wg-note">Your trading plan is switched off. Switch it on under Tools, Trading plan, and this shows what you have left today.</div>;
+  const ok = !d.check.breaches.length;
+  return (
+    <div className="wg">
+      <div className="wg-head"><b className={ok ? 'up' : 'down'}>{ok ? 'Clear to trade' : `Stop: ${d.check.breaches.length} rule${d.check.breaches.length === 1 ? '' : 's'} broken`}</b></div>
+      <div className="wg-row"><span>Trades today</span><span className="spacer" /><b className="mono">{d.day.tradesToday}</b></div>
+      <div className="wg-row"><span>Lost today</span><span className="spacer" /><b className="mono">{d.day.lossPct.toFixed(2)}%</b></div>
+      <div className="wg-row"><span>Losses in a row</span><span className="spacer" /><b className="mono">{d.day.lossesInRow}</b></div>
+      {face !== 'small' && <PlanLines check={d.check} />}
+    </div>
+  );
+}
+
+// ---- Position size ----
+function SizeWidget({ a, face, symbol, save }: WidgetProps) {
+  const live = useStore((s) => s.prices[symbol]), balance = useStore((s) => s.botTrades?.balance), risk0 = useStore((s) => s.riskPct);
+  const digits = useDigits(symbol);
+  const o = a.opt || {}, set1 = (k: string, v: string) => save((x) => { x.opt = { ...x.opt, [k]: v }; });
+  const num = (s: string | undefined) => (s === undefined || s.trim() === '' ? NaN : Number(s));
+  const account = Number.isFinite(num(o.account)) ? num(o.account) : balance ?? NaN, risk = Number.isFinite(num(o.risk)) ? num(o.risk) : risk0 || 1, entry = Number.isFinite(num(o.entry)) ? num(o.entry) : live ?? NaN;
+  const res = useMemo(() => {
+    if (!o.stop) return { why: 'Type the stop price to see the size.' };
+    try { return { out: positionSize({ account, riskPct: risk, entry, stop: num(o.stop), valuePerPoint: Number.isFinite(num(o.vpp)) ? num(o.vpp) : 1, step: Number.isFinite(num(o.step)) ? num(o.step) : 0.1 }) }; } catch (e) { return { why: (e as Error).message }; }
+  }, [account, risk, entry, o.stop, o.vpp, o.step]);
+  const field = (k: string, label: string, placeholder: string, title?: string) => <label title={title}>{label}<input inputMode="decimal" value={o[k] ?? ''} placeholder={placeholder} onChange={(e) => set1(k, e.target.value)} /></label>;
+  return (
+    <div className="wg">
+      <div className="wg-form">
+        {field('stop', 'Stop', 'price')}
+        {field('entry', 'Entry', Number.isFinite(entry) ? px(entry, digits) : 'price', 'Left empty, the live price is used')}
+        {face !== 'small' && field('risk', 'Risk %', String(risk), 'Left empty, your usual risk setting is used')}
+        {face !== 'small' && field('account', 'Account', Number.isFinite(account) ? String(Math.round(account)) : 'size', 'Left empty, your balance is used')}
+        {face !== 'small' && field('vpp', 'Value of 1.0 move', '1', 'Money made or lost per unit when price moves by 1.0. Your broker lists it for each market.')}
+        {face !== 'small' && field('step', 'Smallest size', '0.1')}
+      </div>
+      {res.out ? <div className="wg-head"><b className="wg-big mono">{res.out.units}</b><span>{res.out.side === 'buy' ? 'to buy' : 'to sell'}, risking {res.out.actualRisk.toFixed(2)} ({res.out.actualRiskPct.toFixed(2)}%)</span></div> : <div className="wg-note">{res.why}</div>}
+    </div>
+  );
+}
+
+// ---- Mini chart ----
+const MINI_TFS: Tf[] = ['15m', '1h', '4h', 'D'];
+function MiniChartWidget({ a, face, symbol, save }: WidgetProps) {
+  const tf = ((MINI_TFS as string[]).includes(a.opt?.tf || '') ? a.opt!.tf : '1h') as Tf;
+  const colors = useStore((s) => s.settings.colors), live = useStore((s) => s.prices[symbol]), digits = useDigits(symbol);
+  const replay = useStore((s) => s.workspace.replay?.active);
+  const [c, setC] = useState<Candle[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setC(null); setFailed(false);
+    if (!symbol || replay) return;
+    let on = true;
+    const load = () => fetchCandles(symbol, tf, { count: 90 }).then((x) => { if (on) { setC(x); setFailed(false); } }).catch(() => { if (on) setFailed(true); });
+    load(); const t = window.setInterval(load, 60000);
+    return () => { on = false; window.clearInterval(t); };
+  }, [symbol, tf, replay]);
+  if (!c?.length) return <Wait failed={failed} what={`${symbol} ${tf}`} />;
+  const bars = c.slice(-80), last = bars[bars.length - 1], close = live ?? last.close;
+  const hi = Math.max(...bars.map((b) => b.high), close), lo = Math.min(...bars.map((b) => b.low), close), pad = (hi - lo) * 0.05 || 1;
+  const W = 400, H = 200, step = W / bars.length, y = (p: number) => H - ((p - (lo - pad)) / (hi - lo + 2 * pad)) * H;
+  const first = bars[0].open, pct = first ? ((close - first) / first) * 100 : 0;
+  return (
+    <div className="wg wg-mini">
+      <div className="wg-head">
+        <b className="mono">{px(close, digits)}</b><span className={`mono ${pct >= 0 ? 'up' : 'down'}`} title={`Change over the ${bars.length} candles shown`}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</span><span className="spacer" />
+        {face !== 'small' && <span className="wg-tabs">{MINI_TFS.map((t) => <button key={t} className={t === tf ? 'on' : ''} onClick={() => save((x) => { x.opt = { ...x.opt, tf: t }; })}>{t}</button>)}</span>}
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${symbol} ${tf}: last ${bars.length} candles, now ${px(close, digits)}`} onClick={() => setSymbol(symbol)}>
+        {bars.map((b, i) => { const up = b.close >= b.open, col = up ? colors.up : colors.down, x = i * step + step / 2, top = y(Math.max(b.open, b.close)), h = Math.max(1, Math.abs(y(b.open) - y(b.close)));
+          return <g key={b.time}><line x1={x} x2={x} y1={y(b.high)} y2={y(b.low)} stroke={col} strokeWidth={1} vectorEffect="non-scaling-stroke" /><rect x={x - step * 0.35} width={step * 0.7} y={top} height={h} fill={col} /></g>; })}
+        <line x1={0} x2={W} y1={y(close)} y2={y(close)} stroke="#ffffff" strokeWidth={1} strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+      </svg>
+    </div>
+  );
+}
+
+// ---- Biggest movers ----
+function MoversWidget({ a, face, save }: WidgetProps) {
+  const universe = a.opt?.list || 'favourites';
+  const { d, failed } = usePoll<ScreenResult & { error?: string }>(`/api/screener?universe=${encodeURIComponent(universe)}&tf=D&limit=60`, 300);
+  const pick = <label className="wg-pick">From <select value={universe} onChange={(e) => save((x) => { x.opt = { ...x.opt, list: e.target.value }; })}><option value="favourites">My favourites</option>{SECTIONS.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>;
+  if (d?.error) return <div className="wg">{pick}<div className="wg-note">{d.error}</div></div>;
+  if (!d?.rows) return <div className="wg">{pick}<Wait failed={failed} what="the movers" /></div>;
+  const n = face === 'small' ? 2 : face === 'large' ? 8 : 4, sorted = [...d.rows].sort((x, y) => y.changePct - x.changePct);
+  const up = sorted.filter((r) => r.changePct > 0).slice(0, n), down = sorted.filter((r) => r.changePct < 0).slice(-n).reverse();
+  const row = (r: ScreenResult['rows'][number]) => <div key={r.symbol} className="wg-row"><Open symbol={r.symbol} /><span className="spacer" /><b className={`mono ${r.changePct >= 0 ? 'up' : 'down'}`}>{r.changePct >= 0 ? '+' : ''}{r.changePct.toFixed(2)}%</b></div>;
+  return (
+    <div className="wg">
+      {face !== 'small' && pick}
+      {!up.length && !down.length && <div className="wg-note">Nothing has moved in this list.</div>}
+      {up.map(row)}{up.length > 0 && down.length > 0 && <hr className="wg-hr" />}{down.map(row)}
+      {face !== 'small' && <div className="wg-foot">Last finished daily candle against the one before, over {d.scanned} markets.</div>}
+    </div>
+  );
+}
+
+// ---- My journal stats ----
+function JournalWidget({ face }: WidgetProps) {
+  const { d, failed } = usePoll<{ stats: JournalStats }>('/api/myjournal', 120);
+  if (!d?.stats) return <Wait failed={failed} what="your journal" />;
+  const s = d.stats, o = s.overall;
+  if (!o.trades) return <div className="wg-note">No finished trades in your journal yet. Add them under Tools, My journal, and the numbers show here.</div>;
+  const r = (n: number | null) => (n === null ? '–' : `${n >= 0 ? '+' : ''}${n.toFixed(2)}R`);
+  const list = (title: string, rows: JournalStats['bySetup']) => rows.length > 0 && (<><span className="lab">{title}</span>{rows.slice(0, face === 'large' ? 6 : 3).map((b) => (
+    <div key={b.name} className="wg-row"><span>{b.name}</span><span className="spacer" /><span className="mono">{b.trades} trades</span><span className="mono">{b.winPct === null ? '–' : `${Math.round(b.winPct)}%`}</span><b className={`mono ${(b.totalR ?? 0) >= 0 ? 'up' : 'down'}`}>{r(b.totalR)}</b></div>))}</>);
+  return (
+    <div className="wg">
+      <div className="wg-head"><b className="wg-big mono">{o.winPct === null ? '–' : `${Math.round(o.winPct)}%`}</b><span>won of {o.trades} trades</span><span className="spacer" /><b className={`mono ${(o.totalR ?? 0) >= 0 ? 'up' : 'down'}`}>{r(o.totalR)}</b></div>
+      {face !== 'small' && <div className="wg-row"><span>Average trade</span><span className="spacer" /><b className="mono">{r(o.avgR)}</b></div>}
+      {face !== 'small' && list('By set-up', s.bySetup)}
+      {face === 'large' && list('By market', s.bySymbol)}
+    </div>
+  );
+}
+
+// ---- Notes ----
+function NotesWidget({ a, save }: WidgetProps) {
+  return <textarea className="wg-notes" aria-label="Note" placeholder="Type a note. It is saved as you type." maxLength={4000} value={a.text || ''} onChange={(e) => save((x) => { x.text = e.target.value.slice(0, 4000); })} />;
+}
+
+/** The new widgets by type. `Desk.tsx` draws the frame around whichever one this returns. */
+export function widgetBody(p: WidgetProps): React.ReactNode | undefined {
+  switch (p.a.type) {
+    case 'best': return <BestWidget {...p} />;
+    case 'checklist': return <ChecklistWidget {...p} />;
+    case 'aipic': return <AiPicWidget {...p} />;
+    case 'looks': return <LooksWidget {...p} />;
+    case 'sessions': return <SessionsWidget {...p} />;
+    case 'levels': return <LevelsWidget {...p} />;
+    case 'range': return <RangeWidget {...p} />;
+    case 'plan': return <PlanWidget {...p} />;
+    case 'size': return <SizeWidget {...p} />;
+    case 'minichart': return <MiniChartWidget {...p} />;
+    case 'movers': return <MoversWidget {...p} />;
+    case 'journal': return <JournalWidget {...p} />;
+    case 'notes': return <NotesWidget {...p} />;
+    default: return undefined;
+  }
+}

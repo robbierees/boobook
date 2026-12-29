@@ -66,12 +66,18 @@ export interface PanelState {
 export interface Theme { primary: string; highlight: string; up: string; down: string; tint: string; accent: string }
 
 /** One add-on (a tile) in a custom workspace. `w` is its width in twelfths of the screen, `h` its height in quarters. */
-export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'screener' | 'strength' | 'seasons' | 'mood' | 'economy' | 'briefs' | 'news' | 'alerts' | 'ai' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher';
-export interface AddOn { id: string; type: AddOnType; w: number; h: number }
+export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'screener' | 'strength' | 'seasons' | 'mood' | 'economy' | 'briefs' | 'news' | 'alerts' | 'ai' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher'
+  | 'best' | 'checklist' | 'aipic' | 'looks' | 'sessions' | 'levels' | 'range' | 'plan' | 'size' | 'minichart' | 'movers' | 'journal' | 'notes';
+/**
+ * One widget on a screen. `x`, `y`, `w`, `h` are cells on a grid 12 columns wide with 12 rows to a screen height (see shared/widgets.ts);
+ * a widget saved before dragging existed has no x and y, and its h counts quarter-screens. `symbol` pins it to one market
+ * (left out, it follows the chart). `opt` holds the widget's own choices (a timeframe, a list), `text` a note's words.
+ */
+export interface AddOn { id: string; type: AddOnType; w: number; h: number; x?: number; y?: number; symbol?: string; /** folded to its title bar: the height to go back to when opened */ min?: number; opt?: Record<string, string>; text?: string }
 /** The charts a workspace was showing, kept so each workspace has its own. */
 export interface ChartSet { layout: 1 | 2 | 4; panels: PanelState[]; split?: { x: number; y: number } }
 /** A custom workspace: a named screen built from add-ons. */
-export interface Desk { id: string; name: string; addons: AddOn[]; charts?: ChartSet }
+export interface Desk { id: string; name: string; addons: AddOn[]; charts?: ChartSet; /** widgets cannot be moved, resized or closed while this is on */ locked?: boolean }
 
 export interface Workspace {
   /** Custom workspaces, the one showing now (null = the built-in Charts screen) and the Charts screen's own charts. */

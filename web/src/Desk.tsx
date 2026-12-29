@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AddOn, AddOnType, ChartSet, Desk, Workspace } from '../../shared/types';
 import { ScreenerPanel } from './Screener';
 import { BriefsPanel, EconomyPanel, MoodPanel, SeasonsPanel, StrengthPanel } from './Insights';
@@ -6,10 +6,13 @@ import { AgentPanel, AlertsPanel, DeskPanel, MarketsPanel, MeasurePanel, NewsPan
 import { AccountTiles, Agreeing, ComingNews, Headlines, HeatMap, OpenTrades } from './Dashboard';
 import { OrdersPanel } from './Orders';
 import { WatcherPanel } from './Watcher';
-import { askConfirm, askText, set, setWorkspace, toast } from './store';
+import { askConfirm, askText, getState, openMenu, set, setWorkspace, toast, useStore } from './store';
+import { COLS, ROWS, arrange, faceOf, freeSpot, moveTo, resizeTo, settle, type Box, type Face } from '../../shared/widgets';
+import { FOLLOWS_MARKET, widgetBody } from './Widgets';
 
 /** Every add-on a workspace can hold. To offer a new one, add a line here and a case in `render` below. */
-export const ADDONS: { type: AddOnType; name: string; about: string; w: number; h: number }[] = [
+/** `w` is columns out of 12. `h` is quarter-screens (the older unit, still used by packs); `rows`, when given, is the exact height in twelfths of a screen. */
+export const ADDONS: { type: AddOnType; name: string; about: string; w: number; h: number; rows?: number }[] = [
   { type: 'charts', name: 'Charts', about: 'Your 1, 2 or 4 charts with all drawing tools. One per workspace.', w: 8, h: 4 },
   { type: 'favourites', name: 'Favourites', about: 'Your favourite markets with live prices.', w: 3, h: 2 },
   { type: 'markets', name: 'All markets', about: 'Everything your broker offers, by section.', w: 3, h: 2 },
@@ -34,9 +37,21 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'outlook', name: 'Outlook', about: 'What price did next after similar moments.', w: 4, h: 3 },
   { type: 'measure', name: 'Measure', about: 'Everything the measuring engine found on the selected chart.', w: 4, h: 3 },
   { type: 'scores', name: 'AI scores', about: 'How the AI\'s past calls turned out.', w: 4, h: 2 },
+  { type: 'best', name: 'Best set-ups now', about: 'The highest-graded markets across your whole broker, live.', w: 4, h: 2, rows: 5 },
+  { type: 'checklist', name: 'Checklist', about: 'The grade and the nine ticks for one market. Pin it to any market.', w: 3, h: 2, rows: 6 },
+  { type: 'aipic', name: 'What the AI sees', about: 'The chart picture the AI looks at: candles, trend lines, zones and levels.', w: 6, h: 2, rows: 6 },
+  { type: 'looks', name: 'Recent AI looks', about: 'What the AI looked at by itself, and why it said yes or no.', w: 4, h: 2, rows: 5 },
+  { type: 'sessions', name: 'Sessions clock', about: 'Sydney, Tokyo, London and New York, the kill zones, and a countdown to the next one.', w: 3, h: 2, rows: 5 },
+  { type: 'levels', name: 'Key levels', about: 'Today\'s and yesterday\'s high, low and close, and how far price is from each.', w: 3, h: 2, rows: 6 },
+  { type: 'range', name: 'Day\'s range used', about: 'How much of an average day this market has already moved.', w: 3, h: 1, rows: 3 },
+  { type: 'plan', name: 'Trading plan today', about: 'Trades taken, loss so far, and whether your own rules say stop.', w: 3, h: 2, rows: 5 },
+  { type: 'size', name: 'Position size', about: 'Type the stop, get the size that risks what you chose.', w: 3, h: 2, rows: 5 },
+  { type: 'minichart', name: 'Mini chart', about: 'A small live chart of any market. Put several side by side.', w: 3, h: 2, rows: 4 },
+  { type: 'movers', name: 'Biggest movers', about: 'Top risers and fallers in your favourites or a section of the broker.', w: 3, h: 2, rows: 6 },
+  { type: 'journal', name: 'My journal stats', about: 'Win rate and average result, by set-up and by market.', w: 4, h: 2, rows: 5 },
+  { type: 'notes', name: 'Notes', about: 'A plain sticky note, saved as you type.', w: 3, h: 1, rows: 4 },
 ];
 const nameOf = (t: AddOnType) => ADDONS.find((a) => a.type === t)?.name || t;
-const WIDTHS = [3, 4, 6, 8, 9, 12];
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const make = (type: AddOnType, w?: number, h?: number): AddOn => { const d = ADDONS.find((a) => a.type === type)!; return { id: uid(), type, w: w ?? d.w, h: h ?? d.h }; };
 
@@ -97,26 +112,95 @@ function body(type: AddOnType, charts: React.ReactNode) {
     case 'calendar': return <div className="addon-pad"><ComingNews /><span className="lab" style={{ marginTop: 12 }}>Timeframes agreeing</span><Agreeing /></div>;
     case 'headlines': return <div className="addon-pad"><Headlines max={14} /></div>;
     case 'account': return <div className="addon-pad account-row"><AccountTiles /></div>;
+    default: return null;
   }
 }
 
-/** One custom workspace: a grid of add-ons. `charts` is the chart area, handed in by the app so there is only ever one of it. */
+const MAX_WIDGETS = 24;
+function useNarrow() {
+  const q = '(max-width: 900px)';
+  const [n, setN] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => { const m = window.matchMedia(q), f = () => setN(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, []);
+  return n;
+}
+
+/**
+ * One custom workspace: a board of widgets. Drag a widget by its title bar, resize it by its bottom-right corner;
+ * the others move out of the way and everything slides up (the rules are in shared/widgets.ts).
+ * `charts` is the chart area, handed in by the app so there is only ever one of it.
+ */
 export function DeskView({ desk, charts }: { desk: Desk; charts: React.ReactNode }) {
-  const [editing, setEditing] = useState(desk.addons.length === 0);
   const [adding, setAdding] = useState(false);
-  const [dragId, setDragId] = useState<string | null>(null);
+  const [live, setLive] = useState<(AddOn & Box)[] | null>(null); // the layout while a widget is being dragged or resized
+  const [held, setHeld] = useState<string | null>(null);
+  const [max, setMax] = useState<string | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow();
+  const [gridW, setGridW] = useState(1200); // the board's width, to know which widgets are too narrow for a one-line title bar
+  useEffect(() => { const g = grid.current; if (!g || typeof ResizeObserver === 'undefined') return; const ro = new ResizeObserver(() => setGridW(g.clientWidth)); ro.observe(g); setGridW(g.clientWidth); return () => ro.disconnect(); }, []);
+  const chartSymbol = useStore((s) => s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol || '');
+  const placed = useMemo(() => arrange(desk.addons), [desk.addons]);
+  // a workspace made before widgets could be dragged gets its spots saved the first time it is opened
+  useEffect(() => { if (desk.addons.some((a) => !Number.isFinite(a.x) || !Number.isFinite(a.y))) edit(desk.id, (d) => { d.addons = arrange(d.addons); }); }, [desk.id]);
+  useEffect(() => { if (!max) return; const f = (e: KeyboardEvent) => { if (e.key === 'Escape') setMax(null); }; window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f); }, [max]);
   const hasCharts = desk.addons.some((a) => a.type === 'charts');
-  const move = (id: string, by: number) => edit(desk.id, (d) => { const i = d.addons.findIndex((a) => a.id === id), j = i + by; if (i < 0 || j < 0 || j >= d.addons.length) return; const [x] = d.addons.splice(i, 1); d.addons.splice(j, 0, x); });
-  const size = (id: string, dw: number, dh: number) => edit(desk.id, (d) => { const a = d.addons.find((x) => x.id === id); if (!a) return; if (dw) { const i = WIDTHS.indexOf(a.w) < 0 ? 2 : WIDTHS.indexOf(a.w); a.w = WIDTHS[Math.max(0, Math.min(WIDTHS.length - 1, i + dw))]; } if (dh) a.h = Math.max(1, Math.min(4, a.h + dh)); });
-  const swap = (a: string, b: string) => edit(desk.id, (d) => { const i = d.addons.findIndex((x) => x.id === a), j = d.addons.findIndex((x) => x.id === b); if (i < 0 || j < 0) return; const t = d.addons[i]; d.addons[i] = d.addons[j]; d.addons[j] = t; });
-  const add = (type: AddOnType) => { if (desk.addons.length >= 12) { toast('A workspace holds up to 12 add-ons.'); return; } edit(desk.id, (d) => { d.addons.push(make(type)); }); setAdding(false); };
+  const canArrange = !desk.locked && !narrow;
+  const shown = live || placed, order = narrow ? [...shown].sort((a, b) => a.y - b.y || a.x - b.x) : shown;
+  const change = (id: string, fn: (a: AddOn) => void, first = false) => edit(desk.id, (d) => { const list = arrange(d.addons), a = list.find((x) => x.id === id); if (!a) return; fn(a); d.addons = settle(list, first ? id : undefined); });
+
+  const add = (type: AddOnType) => {
+    if (desk.addons.length >= MAX_WIDGETS) { toast(`A workspace holds up to ${MAX_WIDGETS} widgets.`); return; }
+    const def = ADDONS.find((a) => a.type === type)!, h = def.rows ?? def.h * 3, id = uid();
+    edit(desk.id, (d) => { const list = arrange(d.addons); d.addons = [...list, { id, type, w: def.w, h, ...freeSpot(list, def.w, h) }]; });
+    setAdding(false);
+    window.setTimeout(() => grid.current?.querySelector(`[data-widget="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 60);
+  };
+  /** Dragging and corner-resizing. The pointer's travel is turned into whole cells, so a widget always lands on the grid. */
+  const grab = (e: React.PointerEvent, a: AddOn & Box, mode: 'move' | 'size') => {
+    if (!canArrange || e.button !== 0 || max) return;
+    if (mode === 'move' && (e.target as HTMLElement).closest('button, select, input, textarea, a')) return;
+    const g = grid.current; if (!g) return;
+    e.preventDefault();
+    const cs = getComputedStyle(g), pad = parseFloat(cs.paddingLeft) || 0, gap = parseFloat(cs.columnGap) || 0;
+    const colW = (g.clientWidth - 2 * pad + gap) / COLS, rowH = (g.clientHeight - 2 * pad + gap) / ROWS;
+    const x0 = e.clientX, y0 = e.clientY + g.scrollTop, base = placed;
+    let last: (AddOn & Box)[] | null = null;
+    const moved = (ev: PointerEvent) => {
+      const dx = Math.round((ev.clientX - x0) / colW), dy = Math.round((ev.clientY + g.scrollTop - y0) / rowH);
+      last = mode === 'move' ? moveTo(base, a.id, a.x + dx, a.y + dy) : resizeTo(base, a.id, a.w + dx, a.h + dy);
+      setLive(last);
+    };
+    const done = () => {
+      window.removeEventListener('pointermove', moved); window.removeEventListener('pointerup', done); window.removeEventListener('pointercancel', done);
+      const end = last; setLive(null); setHeld(null);
+      if (end) edit(desk.id, (d) => { d.addons = end; });
+    };
+    setHeld(a.id);
+    window.addEventListener('pointermove', moved); window.addEventListener('pointerup', done); window.addEventListener('pointercancel', done);
+  };
+  /** A widget that shows one market either follows the chart or is pinned to a market picked here. */
+  const pickMarket = (e: React.MouseEvent, a: AddOn) => {
+    const pin = (symbol?: string) => change(a.id, (x) => { if (symbol) x.symbol = symbol; else delete x.symbol; });
+    const favs = getState().settings.watchlist || [];
+    openMenu(e.clientX, e.clientY, [
+      { label: `${a.symbol ? '' : '✓ '}Follow the chart`, fn: () => pin() },
+      ...favs.slice(0, 14).map((s) => ({ label: `${a.symbol === s ? '✓ ' : ''}${s}`, fn: () => pin(s) })),
+      { label: 'Another market…', fn: async () => {
+        const typed = await askText('Which market should this widget show?', a.symbol || '', 'Pin it'); if (!typed) return;
+        const hit = getState().symbols.find((x) => x.name.toLowerCase() === typed.trim().toLowerCase());
+        if (hit) pin(hit.name); else toast(`“${typed}” is not a market on your broker. Check the spelling in the Markets list.`);
+      } },
+    ], `Market for ${nameOf(a.type)}`);
+  };
+
   return (
     <div className="desk">
       <div className="desk-bar">
         <b className="desk-name">{desk.name}</b>
-        <button className="primary" onClick={() => setAdding(!adding)}>+ Add an add-on</button>
-        <button className={editing ? 'on' : ''} title="Move, resize or remove add-ons" onClick={() => setEditing(!editing)}>{editing ? 'Done arranging' : 'Arrange'}</button>
+        <button className="primary" onClick={() => setAdding(!adding)}>+ Add a widget</button>
+        {!narrow && <button className={desk.locked ? 'on' : ''} aria-pressed={!!desk.locked} title={desk.locked ? 'Widgets are fixed in place. Press to move, resize or close them again.' : 'Fix every widget in place so nothing moves by accident'} onClick={() => edit(desk.id, (d) => { d.locked = !d.locked; })}>{desk.locked ? 'Locked' : 'Lock layout'}</button>}
         <button onClick={async () => { const n = await askText('Rename this workspace', desk.name); if (n) edit(desk.id, (d) => { d.name = n.slice(0, 30); }); }}>Rename</button>
+        {canArrange && desk.addons.length > 0 && <span className="desk-hint">Drag a title bar to move. Drag a bottom-right corner to resize.</span>}
         <span className="spacer" />
         <button className="danger" onClick={async () => { if (await askConfirm(`Delete the workspace “${desk.name}”?`, 'Only this layout is removed. Your charts, drawings, alerts and trades are not touched.', 'Delete it', true)) { showDesk(null); setWorkspace((w) => { w.desks = (w.desks || []).filter((d) => d.id !== desk.id); }); } }}>Delete workspace</button>
       </div>
@@ -126,28 +210,27 @@ export function DeskView({ desk, charts }: { desk: Desk; charts: React.ReactNode
             <button key={a.type} disabled={used} onClick={() => add(a.type)}><b>{a.name}</b><span>{used ? 'Already in this workspace' : a.about}</span></button>); })}
         </div>
       )}
-      {!desk.addons.length && !adding && <div className="desk-empty"><b>This workspace is empty.</b><span>Press “Add an add-on” to put charts, depth, news, the AI or anything else here.</span></div>}
-      <div className="desk-grid">
-        {desk.addons.map((a, i) => (
-          <div key={a.id} className={`addon t-${a.type}${dragId && dragId !== a.id ? ' droppable' : ''}`} style={{ gridColumn: `span ${a.w}`, gridRow: `span ${a.h}` }}
-            onDragOver={(e) => { if (dragId && dragId !== a.id) e.preventDefault(); }} onDrop={(e) => { if (dragId && dragId !== a.id) { e.preventDefault(); swap(dragId, a.id); } setDragId(null); }}>
-            <div className="addon-head" draggable={editing} onDragStart={(e) => { setDragId(a.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/x-addon', a.id); }} onDragEnd={() => setDragId(null)} title={editing ? 'Drag onto another add-on to swap places' : undefined}>
-              <b>{nameOf(a.type)}</b>
-              {editing && (
+      {!desk.addons.length && !adding && <div className="desk-empty"><b>This workspace is empty.</b><span>Press “Add a widget” to put charts, a checklist, key levels, the AI or anything else here.</span></div>}
+      <div className={`desk-grid${held ? ' dragging' : ''}`} ref={grid}>
+        {order.map((a) => {
+          const big = max === a.id, face: Face = big ? 'large' : narrow ? 'medium' : faceOf(a.w, a.h), follows = FOLLOWS_MARKET.includes(a.type), symbol = a.symbol || chartSymbol;
+          const save = (fn: (x: AddOn) => void) => change(a.id, fn);
+          return (
+            <div key={a.id} data-widget={a.id} className={`addon t-${a.type} face-${face}${a.min ? ' min' : ''}${big ? ' max' : ''}${held === a.id ? ' held' : ''}${!big && (narrow ? gridW : (gridW / COLS) * a.w) < 330 ? ' slim' : ''}`} style={{ gridColumn: `${a.x + 1} / span ${a.w}`, gridRow: `${a.y + 1} / span ${a.h}` }}>
+              <div className={`addon-head${canArrange ? ' grab' : ''}`} onPointerDown={(e) => grab(e, a, 'move')} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('button')) setMax(big ? null : a.id); }}>
+                <b>{nameOf(a.type)}</b>
+                {follows && <button className="addon-market" title={a.symbol ? `Pinned to ${a.symbol}. Press to change.` : 'Follows the chart. Press to pin it to one market.'} onClick={(e) => pickMarket(e, a)}>{symbol || 'No market'}{a.symbol ? ' · pinned' : ''}</button>}
                 <span className="addon-tools">
-                  <button aria-label="Move earlier" title="Move earlier" disabled={i === 0} onClick={() => move(a.id, -1)}>◀</button>
-                  <button aria-label="Move later" title="Move later" disabled={i === desk.addons.length - 1} onClick={() => move(a.id, 1)}>▶</button>
-                  <button title="Narrower" disabled={a.w <= WIDTHS[0]} onClick={() => size(a.id, -1, 0)}>Narrower</button>
-                  <button title="Wider" disabled={a.w >= 12} onClick={() => size(a.id, 1, 0)}>Wider</button>
-                  <button title="Shorter" disabled={a.h <= 1} onClick={() => size(a.id, 0, -1)}>Shorter</button>
-                  <button title="Taller" disabled={a.h >= 4} onClick={() => size(a.id, 0, 1)}>Taller</button>
-                  <button className="danger" aria-label="Remove this add-on" title="Remove this add-on" onClick={() => edit(desk.id, (d) => { d.addons = d.addons.filter((x) => x.id !== a.id); })}>✕</button>
+                  {!big && <button aria-label={a.min ? 'Open this widget up' : 'Fold this widget to its title'} title={a.min ? 'Open up' : 'Fold to the title bar'} onClick={() => change(a.id, (x) => { if (x.min) { x.h = x.min; delete x.min; } else { x.min = x.h; x.h = 1; } }, true)}>{a.min ? '▢' : '▁'}</button>}
+                  {!a.min && <button aria-label={big ? 'Leave full screen' : 'Show this widget full screen'} title={big ? 'Back to the board (Esc)' : 'Full screen'} onClick={() => setMax(big ? null : a.id)}>{big ? 'Back' : '⤢'}</button>}
+                  {!desk.locked && !big && <button className="danger" aria-label="Close this widget" title="Close this widget" onClick={() => edit(desk.id, (d) => { d.addons = settle(arrange(d.addons).filter((x) => x.id !== a.id)); })}>✕</button>}
                 </span>
-              )}
+              </div>
+              {!a.min && <div className="addon-body">{widgetBody({ a, face, symbol, save }) ?? body(a.type, charts)}</div>}
+              {canArrange && !a.min && !big && <div className="addon-size" title="Drag to resize" aria-hidden="true" onPointerDown={(e) => grab(e, a, 'size')} />}
             </div>
-            <div className="addon-body">{body(a.type, charts)}</div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
