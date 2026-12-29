@@ -4,6 +4,15 @@ import { formatTime } from '../../shared/sessions';
 import { get, send } from './api';
 import { askConfirm, setSettings, setSymbol, toast, useStore } from './store';
 
+interface Check { id?: string; name: string; met: boolean; detail: string }
+interface Side { grade: 'A' | 'B' | 'C'; met: number; of: number; checks: Check[]; blockers: string[] }
+interface Now { symbol: string; long: Side; short: Side; error?: string }
+
+/** The checklist as ticks and crosses. Text stays white; only the mark carries colour. */
+function Ticks({ checks }: { checks: Check[] }) {
+  return <div className="ticks">{checks.map((c) => (<div key={c.name} className="tick" title={c.detail}><span className={c.met ? 'yes' : 'no'}>{c.met ? '✓' : '✗'}</span><span><b>{c.name}</b><br />{c.detail}</span></div>))}</div>;
+}
+
 interface Data { setups: WatchSetup[]; watch: { on: boolean; runsToday: number; maxPerDay: number; everyMinutes: number; aiAlerts: number } }
 
 /** The AI watcher: it looks over your favourites by itself, sets its own alerts and lists the set-ups it finds. It never trades. */
@@ -14,6 +23,17 @@ export function WatcherPanel() {
   const symbols = useStore((s) => s.symbols);
   const alerts = useStore((s) => s.alerts);
   const [d, setD] = useState<Data | null>(null);
+  const symbol = useStore((s) => s.workspace.panels[0]?.symbol || '');
+  const sendFrom = useStore((s) => (s.settings.grade?.sendFrom === 'B' ? 'B' : 'A'));
+  const [now, setNow] = useState<Now | null>(null);
+  const [open, setOpen] = useState<string>('');
+  useEffect(() => {
+    let live = true; setNow(null);
+    if (!symbol || symbol.startsWith('$')) return;
+    const load = () => get<Now>(`/api/grade?symbol=${encodeURIComponent(symbol)}`).then((x) => { if (live) setNow(x); }).catch((e) => { if (live) setNow({ symbol, error: String(e.message || e) } as Now); });
+    load(); const t = window.setInterval(load, 60000);
+    return () => { live = false; window.clearInterval(t); };
+  }, [symbol]);
   useEffect(() => {
     let live = true;
     const load = () => get<Data>('/api/setups').then((x) => { if (live) setD(x); }).catch(() => { /* keep what we have */ });
@@ -36,19 +56,34 @@ export function WatcherPanel() {
         <div className="row"><button disabled={busy} onClick={runNow}>{busy ? 'The AI is busy…' : 'Look now'}</button></div>
         <div className="note">The AI checks your favourites top down, sets its own alerts at measured levels, and comes back when price gets there. How often and how many times a day are under Settings, AI agent. It can never place a trade.</div>
       </div>
+      <div className="card">
+        <div className="row"><b>Checklist now: {symbol}</b></div>
+        {!now && <div className="note">Working it out…</div>}
+        {now?.error && <div className="note">{now.error}</div>}
+        {now && !now.error && (['long', 'short'] as const).map((k) => { const g = now[k]; return (
+          <div key={k}>
+            <div className="row" style={{ cursor: 'pointer' }} onClick={() => setOpen(open === k ? '' : k)} title="Show each condition">
+              <span className={`dirpill ${k === 'long' ? 'buy' : 'sell'}`}>{k.toUpperCase()}</span><b className="mono">{g.met} of {g.of}</b><span className="spacer" /><span className={`gradepill g${g.grade}`}>Grade {g.grade}</span>
+            </div>
+            {open === k && <Ticks checks={g.checks} />}
+          </div>); })}
+        {now && !now.error && now.long.blockers.length > 0 && <div className="note">Blocked right now: {now.long.blockers.join('; ')}</div>}
+        <div className="note">Worked out by plain code from finished candles, the same way every time. Reward against risk is added once there is a stop and a target. Your phone gets the best set-up of each look, from grade {sendFrom} up. Which conditions count is under Settings, Set-up checklist.</div>
+      </div>
       {mine.length > 0 && (
         <div className="card"><b>Levels the AI is waiting on</b>
           {mine.map((a) => (<div key={a.id} className="ev" style={{ cursor: 'pointer' }} onClick={() => setSymbol(a.symbol)}><span className="cur">{a.symbol}</span><span className="ev-t"><b className="mono">{a.price}</b> {a.note}</span></div>))}
         </div>
       )}
       <div className="row"><b>Set-ups found</b><span className="spacer" />{setups.length > 0 && <button onClick={async () => { if (await askConfirm('Clear the set-ups list?', 'Only the list is cleared.', 'Clear', true)) { await send('POST', '/api/setups/clear', {}); setD(d ? { ...d, setups: [] } : d); } }}>Clear</button>}</div>
-      {!setups.length && <div className="note">Nothing reported yet. The AI is told to be strict, so most looks report nothing.</div>}
+      {!setups.length && <div className="note">Nothing reported yet. Only grade A and B set-ups are listed, so most looks report nothing.</div>}
       {setups.map((s) => { const n = dg(s.symbol); return (
         <div key={s.id} className="card setup" onClick={() => setSymbol(s.symbol)} title={`Open ${s.symbol} on the charts`}>
-          <div className="row"><b>{s.symbol}</b><span className={`dirpill ${s.direction === 'long' ? 'buy' : 'sell'}`}>{s.direction.toUpperCase()}</span><span className="mono">{s.tf}</span><span className="spacer" /><span className="quality" title="The AI's own quality score out of 100">{s.quality}</span></div>
+          <div className="row"><b>{s.symbol}</b><span className={`dirpill ${s.direction === 'long' ? 'buy' : 'sell'}`}>{s.direction.toUpperCase()}</span><span className="mono">{s.tf}</span><span className="spacer" />{s.sent && <span className="mono" title="This one was sent to your phone">SENT</span>}{s.grade ? <span className={`gradepill g${s.grade}`} title="From the fixed checklist, worked out by code">Grade {s.grade} · {s.met} of {s.of}</span> : <span className="quality" title="The AI's own quality score out of 100 (before the checklist existed)">{s.quality}</span>}</div>
           <b>{s.title}</b>
           <div>{s.summary}</div>
           <div className="row wrap mono">{s.entry !== undefined && <span>Entry area {s.entry.toFixed(n)}</span>}<span>Wrong at {s.invalidation?.toFixed(n)}</span>{s.target !== undefined && <span>Objective {s.target.toFixed(n)}</span>}</div>
+          {s.checks && <Ticks checks={s.checks} />}
           <div className="mono">{formatTime(s.time, tz)}</div>
         </div>); })}
       <div className="note">Set-ups are the AI's reading of the chart, for information only. They are not financial advice and nothing is traded from them.</div>

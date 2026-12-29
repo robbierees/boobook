@@ -931,3 +931,11 @@ kbd { display: inline-block; font-family: 'JetBrains Mono', Consolas, monospace;
 
 /* the price box that follows the mouse over a chart */
 .hover-box { position: absolute; display: none; z-index: 6; pointer-events: none; white-space: pre; padding: 6px 9px; border: 1px solid #ffffff; border-radius: 6px; background: rgba(0, 0, 0, 0.9); color: #ffffff; font: 500 12px/1.45 'JetBrains Mono', Consolas, monospace; font-variant-numeric: tabular-nums; }
+
+/* set-up checklist: white text throughout, colour only on the grade pill and the tick marks */
+.gradepill { flex: none; font-family: var(--mono); font-weight: 800; font-size: 12.5px; padding: 2px 9px; border-radius: 999px; border: 1px solid #fff; color: #fff; white-space: nowrap; }
+.gradepill.gA { background: var(--up); border-color: var(--up); color: #000; }
+.gradepill.gB { border-color: var(--cyan); box-shadow: 0 0 10px color-mix(in srgb, var(--cyan) 40%, transparent); }
+.ticks { display: grid; gap: 6px; margin: 6px 0; }
+.tick { display: grid; grid-template-columns: 20px 1fr; gap: 6px; align-items: start; color: #fff; font-size: 13px; line-height: 1.35; }
+.tick .yes { color: var(--up); font-weight: 900; } .tick .no { color: var(--down); font-weight: 900; }

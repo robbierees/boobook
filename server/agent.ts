@@ -3,6 +3,8 @@
 // The agent has no shell, file, web or ict-bot access.
 import { SETUPS } from '../shared/engine/backtest';
 import { INDICATORS, catalogue, loadAddons } from './addons';
+import { CONDITIONS, gradeBars, gradeRank } from '../shared/engine/grade';
+import { gradeMarket, rankFavourites } from './grade';
 import { readableOutput, searchCatalogue } from '../shared/catalogue';
 import { defaultParams } from '../shared/indicators/api';
 import type { ShareDetails } from '../shared/sharedetails';
@@ -34,7 +36,7 @@ import type { JournalEntry as MyEntry, JournalStats } from '../shared/myjournal'
 
 interface Run {
   id: string; token: string; child: ChildProcess | null; abort?: AbortController; allowMore: boolean; mode: 'live' | 'replay'; cursor?: number; watch?: boolean; brief?: 'day' | 'week';
-  symbol: string; alias: Map<string, string>; rev: Map<string, string>; analyses: Map<Tf, Analysis>; n: number;
+  symbol: string; alias: Map<string, string>; rev: Map<string, string>; analyses: Map<Tf, Analysis>; n: number; pending?: WatchSetup[];
 }
 
 const TOOL_DEFS = [
@@ -73,7 +75,9 @@ const TOOL_DEFS = [
   { name: 'list_alerts', description: "Every alert: yours (owner 'ai', which you may change) and the user's (read-only for you).", inputSchema: { type: 'object', properties: {} } },
   { name: 'set_alert', description: 'Set a price alert of your own on the market being looked at, at a level that came from a tool result (a measured level, key level or zone edge). When price reaches it you are run again on that market to re-check. The note must say what you will check when it triggers. At most 12 of your alerts can be waiting at once.', inputSchema: { type: 'object', properties: { price: { type: 'number' }, note: { type: 'string' } }, required: ['price', 'note'] } },
   { name: 'remove_alert', description: "Remove one of YOUR alerts by id. You can never remove or change the user's alerts.", inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
-  { name: 'report_setup', description: 'Tell the user about ONE set-up on the market being looked at that is ready now. Only when several timeframes agree, the invalidation level is clear and no high-impact news is due within 30 minutes. It appears in their Set-ups list and, if they switched phone notifications on, on their phone. Information only, never an instruction to trade. All prices must come from tool results.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, timeframe: { type: 'string' }, quality: { type: 'integer', minimum: 0, maximum: 100 }, title: { type: 'string' }, summary: { type: 'string' }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction', 'timeframe', 'quality', 'title', 'summary', 'invalidation'] } },
+  { name: 'grade_setup', description: 'Grade a possible set-up on the market being looked at with the user\'s fixed checklist. Plain code works out each condition from closed candles (trend on W/D and 4h/1h, structure, discount or premium, fair value gap or order block, liquidity sweep, kill zone, reward against risk) and returns which are met, the grade (A, B or C) and anything that blocks it (high-impact news close by, the trading plan). You choose the direction and, from measured prices only, the entry, invalidation and target; you cannot change the grade. Always call this before report_setup, and use it whenever the user asks how good a set-up is.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction'] } },
+  { name: 'rank_setups', description: 'Grade every favourite market in both directions with the fixed checklist and list them best first (reward is left out because there is no stop or target yet). Start a watch run with this, and use it when the user asks where the best set-up is right now. Not available in replay.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'report_setup', description: 'Tell the user about ONE set-up on the market being looked at that is ready now. The app grades it itself with the fixed checklist (see grade_setup): grade C, or anything blocked by news or the trading plan, is refused. Give the entry, invalidation and target from measured prices. It goes in their Set-ups list with its grade; only the best set-up of the run, and only if it reaches the grade the user chose, is sent to their phone. Information only, never an instruction to trade.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, timeframe: { type: 'string' }, title: { type: 'string' }, summary: { type: 'string' }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction', 'timeframe', 'title', 'summary', 'invalidation'] } },
   { name: 'list_library', description: 'The library of indicators and strategies in this app (well over a hundred). Each item has an id, a name, a heading and a plain line on what it is; indicators list their settings, strategies give their exact rule. Give search words to narrow it (for example "volume", "breakout", "trend strength"), or kind to see only indicators or only strategies. With no search you get the short list (id, name, heading); search or ask for one id to get the full cards. Use it to find the right tool for a question before calling read_indicator or run_backtest.', inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['indicator', 'strategy'] }, search: { type: 'string' }, id: { type: 'string' } } } },
   { name: 'read_indicator', description: 'Work out ANY indicator from the library on the market being looked at and read its numbers, whether or not it is on the user\'s chart (it does not change their screen). Returns the last few values of each line, and its latest levels, zones, marks and drawn lines. Finished candles only. plugin is an id from list_library; settings are optional and use the keys list_library shows. Use it to check a condition with real numbers (is RSI under 30, is price above the 200 average, where is the nearest fair value gap) instead of guessing.', inputSchema: { type: 'object', properties: { plugin: { type: 'string' }, timeframe: { type: 'string', enum: TFS }, settings: { type: 'object' }, last: { type: 'integer', minimum: 1, maximum: 50 } }, required: ['plugin', 'timeframe'] } },
   { name: 'toggle_indicator', description: 'Turn an indicator on or off. Call with no arguments to list the available indicators.', inputSchema: { type: 'object', properties: { plugin: { type: 'string' }, on: { type: 'boolean' } } } },
@@ -90,6 +94,7 @@ How you work:
 - You can only change or remove your own drawings, never the user's.
 - You have a strategy library (list_knowledge, read_knowledge). When a question involves a strategy, setup or concept, read the relevant entries, then check each condition against what the tools show: say which conditions are met, which are not, and what is still missing. The user's own playbook entries outrank the built-in ones. You may explain where a method's rules would put its entry area, invalidation and objective, as education, using only prices from tool results, and add one short line that this is not financial advice. If the conditions are not met, say "no clear setup".
 - The library has pictures. read_knowledge returns "what_it_looks_like_on_a_chart": the candle-by-candle shape. When you explain a concept or say a measured structure is one, describe it in those terms so the user can see it on their chart.
+- When the user asks how good a set-up is, or for the best or highest-probability set-up, use the fixed checklist: grade_setup for the market on screen, rank_setups across the favourites. Quote its grade and say which conditions are met and which are not. "High probability" here means more of the user's conditions line up; never say or imply it will win.
 - You have a library of indicators and strategies (list_library). Any indicator in it can be worked out with read_indicator, whether or not it is on the chart, and any strategy in it can be tested with run_backtest. When a question turns on a number (overbought, above an average, how strong the trend is, where a zone is), look the indicator up and read it; do not guess the value. Say which indicator and settings you used.
 - run_backtest tests a strategy from the library on past candles. Use it when the user asks whether a setup works. Report the trade count, the random-entry comparison and the warnings honestly; a small sample or a result no better than random means no evidence of an edge.
 - get_key_levels gives today's, yesterday's and the week's highs and lows with distances, and how much of an average day is used. get_depth gives the spread and the broker's order book.
@@ -117,10 +122,11 @@ Web access (WebSearch, WebFetch) is switched on:
 const WATCH_PROMPT = `
 
 This is a WATCH RUN. Nobody is at the screen; you are looking over the user's favourite markets by yourself to find high-probability set-ups.
-- Start with list_alerts, get_scan and get_calendar. Then choose at most three markets: the ones where most timeframes agree or something just happened.
-- For each, call watch_market, then read the measured structures top down and get_key_levels (and get_outlook if useful). Check what you see against the strategy library, the user's own playbook entries first.
-- A set-up that is forming but not ready: set_alert at the measured level where it would become ready, with a note saying what to check then. Remove your alerts that no longer make sense.
-- A set-up that is ready now: report_setup. Be strict. Most watch runs should report nothing; a weak or unclear picture is not a set-up.
+- Start with list_alerts, rank_setups and get_calendar. rank_setups grades every favourite in both directions with the user's fixed checklist; work from the top of that list and take at most three markets.
+- For each, call watch_market, then read the measured structures top down and get_key_levels. Choose the entry, the invalidation and the target from measured prices only, then call grade_setup. The grade is worked out by code, not by you: report what it says.
+- Grade A or B and nothing blocking it: report_setup with the same prices. Only the best set-up of this run reaches the user's phone, so report the best one first and do not pad the list.
+- Grade C, or a set-up that is forming but not ready: set_alert at the measured level where a missing condition would be met, with a note saying which condition to check then. Remove your alerts that no longer make sense.
+- Most watch runs should report nothing. Never report a set-up to have something to say.
 - Do not use set_chart or toggle_indicator: the user's screen is theirs. You may add drawings for a market you report.
 - Finish with two or three plain sentences: what you checked, which alerts you set or removed, and what (if anything) you reported.`;
 
@@ -319,7 +325,23 @@ export class Agent {
 
   private finish(run: Run, cfgFile: string) {
     try { if (cfgFile) fs.unlinkSync(cfgFile); } catch { /* already gone */ }
+    this.flushSetups(run);
     if (this.run === run) this.run = null;
+  }
+
+  /** When a run ends: every graded set-up goes in the list, and only the best one, if it reaches the user's grade, goes to the phone. */
+  flushSetups(run: Run) {
+    const list = (run.pending || []).splice(0);
+    if (!list.length) return;
+    const best = [...list].sort((a, b) => (b.met! / b.of!) - (a.met! / a.of!) || (b.rr ?? 0) - (a.rr ?? 0))[0];
+    const bar = gradeRank(this.app.settings.grade.sendFrom === 'B' ? 'B' : 'A');
+    for (const s of list) s.sent = s === best && gradeRank(s.grade || 'C') >= bar;
+    this.setups = [...this.setups, ...list].slice(-60); save('setups', this.setups);
+    for (const s of list) { appendLine('setups.jsonl', { ...s, runId: run.id }); this.emit({ kind: 'setup', setup: s }); }
+    if (best.sent) {
+      const miss = (best.checks || []).filter((c) => !c.met).map((c) => c.name);
+      this.notify?.(`${best.symbol} ${best.direction.toUpperCase()} · grade ${best.grade} (${best.met} of ${best.of})`, `${best.title}. Entry ${best.entry}, wrong at ${best.invalidation}${best.target !== undefined ? `, objective ${best.target}` : ''}. ${miss.length ? `Not met: ${miss.join('; ')}.` : 'Every condition met.'} Information only, not advice.`, `setup:${best.id}`);
+    }
   }
 
   // ---------- tools ----------
@@ -597,6 +619,26 @@ export class Agent {
         app.setState('alerts', app.alerts.filter((y) => y.id !== x.id));
         return { ok: true };
       }
+      case 'grade_setup': {
+        if (args.direction !== 'long' && args.direction !== 'short') throw new Error('direction must be long or short');
+        const num = (v: unknown) => (v === undefined || v === null ? undefined : Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
+        const g = await gradeMarket(app, run.symbol, { direction: args.direction, entry: num(args.entry), invalidation: num(args.invalidation), target: num(args.target), asOf: run.cursor });
+        const bars = gradeBars(g.of), sendFrom = app.settings.grade.sendFrom === 'B' ? 'B' : 'A';
+        return {
+          direction: g.direction, grade: g.grade, conditions_met: `${g.met} of ${g.of}`, grade_a_needs: bars.a, grade_b_needs: bars.b, entry_used: g.entry, reward_to_risk: g.rr,
+          checklist: g.checks.map((c) => ({ condition: c.name, met: c.met, found: c.detail, rule: CONDITIONS.find((x) => x.id === c.id)!.rule })),
+          blocked_by: g.blockers, phone_message_needs_grade: sendFrom,
+          note: 'Worked out by code from finished candles. The grade counts how many of the user\'s conditions line up. It is not a forecast and not advice.',
+        };
+      }
+      case 'rank_setups': {
+        if (replay) return { note: 'Ranking looks at live markets, so it is not available during replay.' };
+        const d = await rankFavourites(app);
+        return {
+          best_first: d.rows.slice(0, 10).map((x) => ({ symbol: x.symbol, direction: x.grade.direction, conditions_met: `${x.grade.met} of ${x.grade.of}`, met: x.grade.checks.filter((c) => c.met).map((c) => c.name), not_met: x.grade.missing, blocked_by: x.grade.blockers })),
+          note: 'Reward against risk is not counted here: it needs a stop and a target. Use watch_market (watch run) or set_chart, pick measured prices, then grade_setup.', problems: d.problems,
+        };
+      }
       case 'report_setup': {
         if (replay) throw new Error('Set-ups cannot be reported during replay');
         if (args.direction !== 'long' && args.direction !== 'short') throw new Error('direction must be long or short');
@@ -605,14 +647,17 @@ export class Agent {
         if (inv === undefined) throw new Error('invalidation is required: the measured price that proves the idea wrong');
         const title = String(args.title || '').trim().slice(0, 80), summary = String(args.summary || '').trim().slice(0, 600);
         if (!title || !summary) throw new Error('title and summary are required');
-        const now = Math.floor(Date.now() / 1000);
-        if (this.setups.some((s) => s.symbol === run.symbol && s.direction === args.direction && now - s.time < 4 * 3600)) throw new Error('You already reported this market in this direction in the last 4 hours');
-        const s: WatchSetup = { id: crypto.randomUUID(), time: now, symbol: run.symbol, direction: args.direction, tf: String(args.timeframe || '').slice(0, 6), quality: Math.max(0, Math.min(100, Math.round(Number(args.quality) || 0))), title, summary, entry: num(args.entry), invalidation: inv, target: num(args.target) };
-        this.setups = [...this.setups, s].slice(-60); save('setups', this.setups);
-        appendLine('setups.jsonl', { ...s, runId: run.id });
-        this.emit({ kind: 'setup', setup: s });
-        this.notify?.(`${s.symbol} ${s.direction} set-up (${s.quality}/100)`, `${s.title}. Wrong below/above ${inv}. Information only, not advice.`, `setup:${s.id}`);
-        return { ok: true };
+        const now = Math.floor(Date.now() / 1000), waiting = (run.pending ??= []);
+        if ([...this.setups, ...waiting].some((s) => s.symbol === run.symbol && s.direction === args.direction && now - s.time < 4 * 3600)) throw new Error('You already reported this market in this direction in the last 4 hours');
+        const g = await gradeMarket(app, run.symbol, { direction: args.direction, entry: num(args.entry), invalidation: inv, target: num(args.target) });
+        if (g.blockers.length) throw new Error(`Not reported. Blocked: ${g.blockers.join('; ')}`);
+        if (g.grade === 'C') throw new Error(`Not reported: the checklist grades it C (${g.met} of ${g.of}). Not met: ${g.missing.join('; ')}. Set an alert where a missing condition would be met instead.`);
+        const s: WatchSetup = {
+          id: crypto.randomUUID(), time: now, symbol: run.symbol, direction: args.direction, tf: String(args.timeframe || '').slice(0, 6), quality: Math.round((100 * g.met) / g.of), title, summary,
+          entry: g.entry, invalidation: inv, target: num(args.target), grade: g.grade, met: g.met, of: g.of, rr: g.rr ?? undefined, checks: g.checks.map((c) => ({ name: c.name, met: c.met, detail: c.detail })),
+        };
+        waiting.push(s);
+        return { ok: true, grade: g.grade, conditions_met: `${g.met} of ${g.of}`, not_met: g.missing, note: 'Listed when this run ends. Only the best set-up of the run goes to the phone, and only at the grade the user chose.' };
       }
       case 'set_chart': {
         if (run.watch) throw new Error('Not in a watch run: the screen belongs to the user. Use watch_market.');

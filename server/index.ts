@@ -20,6 +20,8 @@ import { communityPacks } from './library';
 import { checkPlan } from '../shared/plan';
 import { Watch } from './watch';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
+import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
+import { CONDITIONS, gradeBars } from '../shared/engine/grade';
 import { loadAddons } from './addons';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -391,6 +393,13 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/briefs' && req.method === 'GET') { json(res, 200, { briefs: agent.listBriefs(), problem: agent.briefProblem, busy: agent.busy(), on: { day: !!app.settings.ai.brief, week: !!app.settings.ai.weekReview, time: app.settings.ai.briefTime }, runsToday: app.runsToday(), maxPerDay: app.settings.ai.maxRunsPerDay }); return; }
     if (p === '/api/briefs' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, await agent.start({ prompt: '', analyse: false, allowMore: false, brief: b?.kind === 'week' ? 'week' : 'day' })); return; }
     if (p === '/api/setups' && req.method === 'GET') { json(res, 200, { setups: agent.listSetups(), watch: { on: !!app.settings.ai.watch, runsToday: agent.watchRunsToday(), maxPerDay: app.settings.ai.watchMaxPerDay, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
+    if (p === '/api/grade' && req.method === 'GET') { // the checklist for one market, both directions, worked out by code (no AI)
+      const sym = String(url.searchParams.get('symbol') || '');
+      if (!sym || sym.startsWith('$')) { json(res, 400, { error: 'symbol is required (a broker market)' }); return; }
+      try { const candles = await gradeCandles(app, sym), blockers = await gradeBlockers(app, sym, Math.floor(Date.now() / 1000)); json(res, 200, { symbol: sym, at: Math.floor(Date.now() / 1000), long: await gradeMarket(app, sym, { direction: 'long', noReward: true, candles, blockers }), short: await gradeMarket(app, sym, { direction: 'short', noReward: true, candles, blockers }), bars: gradeBars(CONDITIONS.length - 1), conditions: CONDITIONS }); }
+      catch (e) { json(res, 400, { error: (e as Error).message }); }
+      return;
+    }
     if (p === '/api/setups/clear' && req.method === 'POST') { agent.clearSetups(); json(res, 200, { ok: true }); return; }
     if (p === '/api/agent/watch' && req.method === 'POST') { const r = await agent.start({ prompt: '', analyse: false, allowMore: false, watch: {} }); json(res, 200, r); return; }
     if (p === '/api/agent/stop' && req.method === 'POST') { agent.stop(); json(res, 200, { ok: true }); return; }
