@@ -38,6 +38,8 @@ export function ScreenerPanel() {
   const [busy, setBusy] = useState(false);
   const [sort, setSort] = useState<{ col: Col; down: boolean }>({ col: 'hits', down: true });
   const big = isBigList(o.universe);
+  const [pick, setPick] = useState(false);
+  const presetNow = PRESETS.find(([, rules, , tf]) => rules.length === o.rules.length && rules.every((r) => o.rules.includes(r)) && o.match === 'all' && (!tf || tf === o.tf))?.[0] || '';
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch { /* private browsing */ } }, [o]);
   const run = (fresh = false) => {
     setBusy(true);
@@ -81,14 +83,28 @@ export function ScreenerPanel() {
             {(o.sector || o.top || o.minTurnover) ? <button onClick={() => setO({ ...o, sector: '', top: 0, minTurnover: 0 })}>Clear</button> : null}
           </div>
           : <div className="note">This result was read before the industry and size filters were added. Press “Scan the whole market now” once to switch them on.</div>)}
-        <div className="scr-row"><b>Ready-made:</b>{PRESETS.map(([name, rules, about, tf]) => <button key={name} title={about} className={rules.length === o.rules.length && rules.every((r) => o.rules.includes(r)) && (!tf || tf === o.tf) ? 'on' : ''} onClick={() => setO({ ...o, rules, match: 'all', tf: tf || o.tf })}>{name}</button>)}</div>
-        {(['Trend', 'Breakout', 'Momentum', 'Quiet'] as const).map((g) => (
-          <div key={g} className="scr-row"><b>{g}:</b>{SCREEN_RULES.filter((r) => r.group === g).map((r) => <button key={r.id} title={r.about} className={o.rules.includes(r.id) ? 'on' : ''} onClick={() => toggle(r.id)}>{r.name}</button>)}</div>
-        ))}
         <div className="scr-row">
-          <span className="seg"><button className={o.match === 'all' ? 'on' : ''} onClick={() => setO({ ...o, match: 'all' })}>Match every rule</button><button className={o.match === 'any' ? 'on' : ''} onClick={() => setO({ ...o, match: 'any' })}>Match any rule</button></span>
-          <button onClick={() => setO({ ...o, rules: [] })} disabled={!o.rules.length}>Clear rules</button>
+          <label>Ready-made scan <select value={presetNow} onChange={(e) => { const p = PRESETS.find((x) => x[0] === e.target.value); if (p) setO({ ...o, rules: p[1], match: 'all', tf: p[3] || o.tf }); }}>
+            <option value="">{o.rules.length ? 'Your own rules' : 'Choose one…'}</option>
+            {PRESETS.map(([name, , about]) => <option key={name} value={name} title={about}>{name}</option>)}
+          </select></label>
+          {presetNow && <span className="scr-about">{PRESETS.find((x) => x[0] === presetNow)?.[2]}</span>}
         </div>
+        <div className="scr-row scr-chosen">
+          <b>Rules ({o.rules.length})</b>
+          {o.rules.map((id) => <button key={id} className="on chip" title="Click to remove this rule" onClick={() => toggle(id)}>{SHORT[id] || id} ✕</button>)}
+          {!o.rules.length && <span>None chosen, so every market is shown.</span>}
+          {o.rules.length > 1 && <span className="seg"><button className={o.match === 'all' ? 'on' : ''} title="A market must match every rule" onClick={() => setO({ ...o, match: 'all' })}>All</button><button className={o.match === 'any' ? 'on' : ''} title="A market needs to match at least one rule" onClick={() => setO({ ...o, match: 'any' })}>Any</button></span>}
+          {o.rules.length > 0 && <button onClick={() => setO({ ...o, rules: [] })}>Clear</button>}
+          <button aria-expanded={pick} onClick={() => setPick((x) => !x)}>{pick ? 'Hide the rule list ▴' : 'Add or change rules ▾'}</button>
+        </div>
+        {pick && (
+          <div className="scr-rules">
+            {(['Trend', 'Breakout', 'Momentum', 'Quiet'] as const).map((g) => (
+              <div key={g} className="scr-group"><b>{g}</b><div>{SCREEN_RULES.filter((r) => r.group === g).map((r) => <button key={r.id} title={r.about} className={`chip${o.rules.includes(r.id) ? ' on' : ''}`} onClick={() => toggle(r.id)}>{r.name}</button>)}</div></div>
+            ))}
+          </div>
+        )}
       </div>
       <Schedules now={big ? o : { ...o, sector: '', top: 0, minTurnover: 0 }} />
       {d?.error && <div className="err">{d.error}</div>}
