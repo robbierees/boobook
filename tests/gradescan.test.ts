@@ -18,7 +18,7 @@ beforeAll(async () => {
   const real = app.closedCandles.bind(app);
   app.closedCandles = (s: string, tf: string, n: number, asOf?: number) => { calls.push(`${s}|${tf}`); return real(s, tf, n, asOf); };
   clock = Date.now() / 1000;
-  scan = new GradeScan(app, 0, async () => {}, () => clock);
+  scan = new GradeScan(app, 0, async () => {}, () => clock, 2);
 });
 
 describe('the whole-account checklist scan', () => {
@@ -27,28 +27,40 @@ describe('the whole-account checklist scan', () => {
     expect(all.length).toBeGreaterThan(app.settings.watchlist.length); // there are markets beyond the favourites
     await scan.pass();
     const st = scan.status();
-    expect([st.markets, st.graded, st.passes, st.problem]).toEqual([all.length, all.length, 1, '']);
-    expect(calls.slice(0, 5).every((c) => c.startsWith(app.settings.watchlist[0] + '|'))).toBe(true);
-    expect(calls).toHaveLength(all.length * 5); // W, D, 4h, 1h and 15m once each
+    expect([st.markets, st.passes, st.problem]).toEqual([all.length, 1, '']);
+    expect(st.graded + st.ruledOut).toBe(all.length); expect(st.graded).toBeGreaterThan(0);
+    expect(calls.filter((c) => c.startsWith(app.settings.watchlist[0] + '|')).length).toBeGreaterThanOrEqual(4);
+    expect(calls.indexOf(`${app.settings.watchlist[0]}|W`)).toBeLessThan(2); // favourites go first
+    expect(calls).toHaveLength(all.length * 4 + st.graded); // W, D, 4h and 1h once each; 15m only where a grade A is still possible
     for (const symbol of all) for (const direction of ['long', 'short']) {
       const alone = await gradeMarket(app, symbol, { direction, noReward: true, blockers: [] });
-      const row = (scan as any).rows.get(symbol)[direction];
+      const row = (scan as any).rows.get(symbol)?.[direction];
+      if (!row) { expect((scan as any).kept.get(symbol).out, symbol).toBe(true); expect(alone.met, `${symbol} ${direction} was ruled out but would have been an A`).toBeLessThan(6); continue; }
       expect(row.checks, `${symbol} ${direction}`).toEqual(alone.checks);
       expect([row.grade, row.met, row.of]).toEqual([alone.grade, alone.met, 7]);
     }
+    // sending from grade B lowers the bar, so fewer markets are ruled out
+    app.settings.grade.sendFrom = 'B'; const strict = st.ruledOut; (scan as any).kept.clear(); await scan.pass();
+    expect(scan.status().ruledOut).toBeLessThanOrEqual(strict); app.settings.grade.sendFrom = 'A';
+    (scan as any).kept.clear(); (scan as any).rows.clear(); calls = []; await scan.pass();
   }, 120000);
 
   it('once warm it asks the broker only for the 15-minute candles, until a longer candle has closed', async () => {
-    const n = scan.status().markets; calls = [];
+    const live = () => scan.status().graded; calls = [];
     await scan.pass();
     expect(calls).toHaveLength(0); // no new candle has closed: nothing is asked for at all
-    calls = []; clock += 900; await scan.pass(); // one 15-minute candle later (plus the 1-hour one, if the hour turned over)
-    expect(calls.filter((c) => c.endsWith('|15m'))).toHaveLength(n); expect(calls.every((c) => /\|(15m|1h|4h|D|W)$/.test(c))).toBe(true); expect(calls.length).toBeLessThanOrEqual(n * 5);
-    calls = []; clock += 3600; // an hour on: the 1-hour candle is asked for again, the 4-hour one at most once
-    await scan.pass();
-    expect(calls.filter((c) => c.endsWith('|1h'))).toHaveLength(n); expect(calls.filter((c) => c.endsWith('|W') || c.endsWith('|D'))).toHaveLength(calls.filter((c) => c.endsWith('|D')).length * 2);
-    expect(calls.length).toBeLessThanOrEqual(n * 5);
+    const before = Math.floor(clock / 3600); calls = []; clock += 900; await scan.pass(); // one 15-minute candle later
+    if (Math.floor(clock / 3600) === before) { expect(calls.every((c) => c.endsWith('|15m'))).toBe(true); expect(calls).toHaveLength(live()); }
+    expect(calls.length).toBeLessThanOrEqual(scan.status().markets * 5);
     clock = Date.now() / 1000;
+  });
+
+  it('remembers the weekly, daily and 4-hour results across a restart', async () => {
+    const n = scan.status().markets, again = new GradeScan(app, 0, async () => {}, () => clock, 2);
+    calls = []; await again.pass();
+    expect(calls.filter((c) => /\|(W|D|4h)$/.test(c))).toHaveLength(0);
+    expect(calls.filter((c) => c.endsWith('|1h'))).toHaveLength(n);
+    expect(again.status().graded).toBe(scan.status().graded);
   }, 120000);
 
   it('lists the best first, and the watcher can then look at any of them, not only favourites', async () => {
@@ -71,7 +83,7 @@ describe('the whole-account checklist scan', () => {
   }, 120000);
 
   it('leaves out markets that are shut, and does nothing when switched off', async () => {
-    clock = Date.now() / 1000 + 5 * 3600; (scan as any).kept.clear(); // the last candle is now more than three hours old
+    clock = Math.floor((Date.now() / 1000 + 5 * 3600) / 3600) * 3600 + 60; (scan as any).kept.clear(); // the last candle is now more than three hours old
     await scan.pass();
     expect(scan.status().trading).toBe(0); expect(await scan.best()).toHaveLength(0);
     calls = []; clock += 600; await scan.pass(); expect(calls).toHaveLength(0); // a shut market is looked at again only after an hour

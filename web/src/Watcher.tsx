@@ -27,7 +27,7 @@ export function WatcherPanel() {
   const sendFrom = useStore((s) => (s.settings.grade?.sendFrom === 'B' ? 'B' : 'A'));
   const [now, setNow] = useState<Now | null>(null);
   const [open, setOpen] = useState<string>('');
-  const [all, setAll] = useState<{ status: { on: boolean; markets: number; graded: number; trading: number; doneThisPass: number; lastPassAt: number; passes: number; problem: string }; best: { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }[] } | null>(null);
+  const [all, setAll] = useState<{ status: { on: boolean; markets: number; ruledOut?: number; graded: number; trading: number; doneThisPass: number; lastPassAt: number; passes: number; problem: string }; best: { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }[] } | null>(null);
   useEffect(() => {
     let live = true;
     const load = () => get<NonNullable<typeof all>>('/api/gradescan').then((x) => { if (live && x && (x as any).status) setAll(x); }).catch(() => { /* keep what we have */ });
@@ -80,7 +80,7 @@ export function WatcherPanel() {
       {all && (
         <div className="card">
           <div className="row"><b>Best across {all.status.on ? 'every market' : 'your favourites'}</b></div>
-          <div className="mono">{all.status.on ? `${all.status.graded} of ${all.status.markets} markets graded · ${all.status.trading} trading now${all.status.passes ? '' : ' · first pass still running'}` : 'Whole-account scan is off (Settings, Set-up checklist)'}</div>
+          <div className="mono">{all.status.on ? `${all.status.markets} markets · ${all.status.graded} graded · ${all.status.ruledOut ?? 0} ruled out on trend · ${all.status.trading} trading now${all.status.passes ? '' : ` · first trip: ${all.status.doneThisPass} done`}` : 'Whole-account scan is off (Settings, Set-up checklist)'}</div>
           {all.status.problem && <div className="note">{all.status.problem}</div>}
           {all.best.map((x) => (
             <div key={x.symbol + x.direction} className="row" style={{ cursor: 'pointer' }} onClick={() => setSymbol(x.symbol)} title={x.missing.length ? `Not met: ${x.missing.join('; ')}${x.blockers.length ? `. Blocked: ${x.blockers.join('; ')}` : ''}` : 'Every condition met'}>

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { CTRADER_HISTORY_PER_SECOND } from '../server/feed/ctrader';
 import { ALLOWED_OUTGOING, BlockedMessageError, RateLimiter, guardOutgoing } from '../server/feed/allowlist';
 import { CTraderFeed } from '../server/feed/ctrader';
 
@@ -242,7 +243,9 @@ describe('cTrader connection behaviour (against a pretend server)', () => {
   });
 
   it('rate limits: no more than 2 history requests and 10 other requests in any second', async () => {
-    for (const per of [2, 10]) {
+    // the broker documents 5 history requests a second, but on 29/12/2026 it refused at 4 (BLOCKED_PAYLOAD_TYPE), so 2 stays
+    expect(CTRADER_HISTORY_PER_SECOND).toBe(2);
+    for (const per of [CTRADER_HISTORY_PER_SECOND, 10]) {
       const rl = new RateLimiter(per);
       const stamps: number[] = [];
       const all = Array.from({ length: per * 4 }, () => rl.wait().then(() => stamps.push(Date.now())));

@@ -4,14 +4,15 @@
 import type { Candle, Tf } from '../shared/types';
 import { TF_SECONDS } from '../shared/timeframes';
 import { trendOf } from '../shared/engine/scan';
-import type { Grade } from '../shared/engine/grade';
+import { CONDITIONS, gradeBars, trendMet, type Grade } from '../shared/engine/grade';
 import { NEED, gradeBlockers, gradeMarket } from './grade';
 import type { App } from './app';
-import { log } from './store';
+import { load, log, save } from './store';
 
 export interface ScanRow { symbol: string; at: number; long: Grade; short: Grade; quiet?: boolean }
 type Trend = 'up' | 'down' | 'flat' | 'none';
-interface Kept { bucket: Partial<Record<Tf, number>>; trends: Partial<Record<Tf, Trend>>; h1: Candle[]; next: number }
+interface Kept { bucket: Partial<Record<Tf, number>>; trends: Partial<Record<Tf, Trend>>; h1: Candle[]; next: number; out?: boolean }
+type Saved = Record<string, { b: Partial<Record<Tf, number>>; t: Partial<Record<Tf, Trend>> }>;
 
 export class GradeScan {
   private rows = new Map<string, ScanRow>();
@@ -19,7 +20,24 @@ export class GradeScan {
   private running = false; private halt = false; private timer: ReturnType<typeof setTimeout> | null = null;
   private total = 0; private done = 0; private passAt = 0; private passes = 0; private problem = '';
   /** `pause` = milliseconds to wait after each request to the broker. */
-  constructor(private app: App, private pause = 300, private sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), private clock = () => Date.now() / 1000) {}
+  /** `pause` = milliseconds each worker waits after a request to the broker; `workers` = how many markets are worked on at once. */
+  constructor(private app: App, private pause = 100, private sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), private clock = () => Date.now() / 1000, private workers = 2) {
+    // the slow timeframes (weekly, daily, 4-hour) are remembered across restarts, so a restart does not start the long first trip again
+    const had = load<Saved>('gradescan', {});
+    for (const [symbol, v] of Object.entries(had)) if (v && v.b && v.t) this.kept.set(symbol, { bucket: { W: v.b.W, D: v.b.D, '4h': v.b['4h'] }, trends: { W: v.t.W, D: v.t.D, '4h': v.t['4h'] }, h1: [], next: 0 });
+  }
+  private remember() {
+    const out: Saved = {};
+    for (const [symbol, k] of this.kept) if (k.bucket.W !== undefined && k.bucket.D !== undefined && k.bucket['4h'] !== undefined) out[symbol] = { b: { W: k.bucket.W, D: k.bucket.D, '4h': k.bucket['4h'] }, t: { W: k.trends.W, D: k.trends.D, '4h': k.trends['4h'] } };
+    save('gradescan', out);
+  }
+  /** Can either direction still reach the grade that is sent? Both trend conditions are known before the 15-minute candles are asked for. */
+  private hopeless(k: Kept): boolean {
+    const g = this.app.settings.grade as unknown as Record<string, unknown>;
+    const on = CONDITIONS.filter((c) => c.id !== 'reward' && g[c.id] !== false).map((c) => c.id), bars = gradeBars(on.length), bar = g.sendFrom === 'B' ? bars.b : bars.a;
+    const best = (long: boolean) => on.length - (on.includes('trendHigh') && !trendMet(k.trends.D, k.trends.W === 'none' ? 'flat' : k.trends.W, long) ? 1 : 0) - (on.includes('trendMid') && !trendMet(k.trends['4h'], k.trends['1h'] === 'none' ? 'flat' : k.trends['1h'], long) ? 1 : 0);
+    return Math.max(best(true), best(false)) < bar;
+  }
 
   get on() { return this.app.settings.grade.allMarkets !== false; }
   start() { this.halt = false; if (!this.timer) this.timer = setTimeout(() => void this.loop(), 20000); }
@@ -40,16 +58,27 @@ export class GradeScan {
     const list = [...all.filter((n) => fav.has(n)), ...all.filter((n) => !fav.has(n))].slice(0, 2000); // favourites first; 2000 is a ceiling for memory
     this.total = list.length; this.done = 0; this.problem = '';
     for (const n of [...this.rows.keys()]) if (!all.includes(n)) { this.rows.delete(n); this.kept.delete(n); }
-    let failed = 0, i = 0;
+    let failed = 0, next = 0, stop = false;
     const favs = list.filter((n) => fav.has(n));
-    for (const symbol of list) {
-      if (!this.on || this.halt) break;
-      // favourites are kept fresh all the way through a long trip: re-graded as soon as a new 15-minute candle has closed
-      if (i++ % 20 === 0 && i > 1) for (const f of favs) { try { await this.one(f); } catch { /* tried again on the next round */ } }
-      try { await this.one(symbol); failed = 0; }
-      catch (e) { if (++failed >= 8) { this.problem = `Stopped this pass after 8 failures in a row: ${(e as Error).message}`; break; } await this.sleep(this.pause); }
-      this.done++;
-    }
+    const work = async (lead: boolean) => {
+      while (!stop && next < list.length) {
+        if (!this.on || this.halt) return;
+        const i = next++, symbol = list[i];
+        // favourites are kept fresh all the way through a long trip: re-graded as soon as a new 15-minute candle has closed
+        if (lead && i > 0 && i % 20 === 0) for (const f of favs) { try { await this.one(f); } catch { /* tried again on the next round */ } }
+        if (i > 0 && i % 200 === 0) this.remember();
+        try { await this.one(symbol); failed = 0; }
+        catch (e) {
+          const msg = (e as Error).message;
+          if (/BLOCKED/i.test(msg)) { this.problem = 'The broker asked for a pause; waiting a minute.'; await this.sleep(60000); }
+          else if (++failed >= 8) { this.problem = `Stopped this pass after 8 failures in a row: ${msg}`; stop = true; }
+          else await this.sleep(this.pause);
+        }
+        this.done++;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, this.workers) }, (_, w) => work(w === 0)));
+    this.remember();
     this.passAt = Math.floor(this.clock()); this.passes++;
   }
 
@@ -66,6 +95,9 @@ export class GradeScan {
       const c = await fetch(tf);
       k.trends[tf] = c.length < 55 ? 'none' : trendOf(c); if (tf === '1h') k.h1 = c; k.bucket[tf] = b;
     }
+    // if neither direction can still reach the grade that is sent, its 15-minute candles are not asked for until the next hour's candle
+    if (this.hopeless(k)) { k.out = true; this.rows.delete(symbol); k.next = (Math.floor(now / 3600) + 1) * 3600; return; }
+    k.out = false;
     const b15 = Math.floor(now / 900);
     if (k.bucket['15m'] === b15 && this.rows.has(symbol)) return; // nothing new has closed since it was graded
     const m15 = await fetch('15m');
@@ -87,6 +119,6 @@ export class GradeScan {
   }
   status() {
     const live = [...this.rows.values()].filter((r) => !r.quiet).length;
-    return { on: this.on, markets: this.total, graded: this.rows.size, trading: live, doneThisPass: this.done, lastPassAt: this.passAt, passes: this.passes, problem: this.problem };
+    return { on: this.on, markets: this.total, ruledOut: [...this.kept.values()].filter((k) => k.out).length, graded: this.rows.size, trading: live, doneThisPass: this.done, lastPassAt: this.passAt, passes: this.passes, problem: this.problem };
   }
 }

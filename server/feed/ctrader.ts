@@ -30,6 +30,8 @@ const WINDOW: Record<Tf, number> = { '1m': 2 * 86400, '5m': 7 * 86400, '15m': 21
 interface Pending { resolve: (p: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
 type SocketLike = { send(data: string): void; close(): void; readyState: number; on(ev: string, cb: (...a: any[]) => void): void };
 
+export const CTRADER_HISTORY_PER_SECOND = 2;
+
 export class CTraderFeed extends EventEmitter implements Feed {
   mode = 'ctrader' as const;
   private ws: SocketLike | null = null;
@@ -58,7 +60,8 @@ export class CTraderFeed extends EventEmitter implements Feed {
   private depthBook = new Map<string, { price: number; size: number; side: 'bid' | 'ask' }>();
   private depthSeen = 0;
   private depthTimer: ReturnType<typeof setInterval> | null = null;
-  private limitHistory = new RateLimiter(2);
+  // cTrader documents 5 history requests a second per connection, but it refused at 4 on 29/12/2026 (BLOCKED_PAYLOAD_TYPE). 2 is proven; do not raise it without testing.
+  private limitHistory = new RateLimiter(CTRADER_HISTORY_PER_SECOND);
   private limitOther = new RateLimiter(10);
   private everConnected = false;
 

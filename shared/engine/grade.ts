@@ -56,6 +56,11 @@ export const gradeRank = (g: string) => (g === 'A' ? 2 : g === 'B' ? 1 : 0);
 
 const r = (v: number) => Number(v.toPrecision(7));
 
+/** The two trend conditions, from trends alone: the lead timeframe points your way and the other is not against it. */
+export function trendMet(lead: string | undefined, other: string | undefined, long: boolean): boolean {
+  return lead === (long ? 'up' : 'down') && other !== (long ? 'down' : 'up');
+}
+
 export function gradeSetup(inp: GradeInput): Grade {
   const long = inp.direction === 'long', want = long ? 'up' : 'down', against = long ? 'down' : 'up';
   const n = inp.swingStrength || 3, got = (tf: Tf) => inp.candles[tf] || [];
@@ -73,7 +78,7 @@ export function gradeSetup(inp: GradeInput): Grade {
   const pair = (id: string, leadTf: Tf, otherTf: Tf, lead: string, other: string) => {
     const ta = trend(leadTf), tb0 = trend(otherTf), tb = tb0 === 'none' ? 'flat' : tb0;
     if (ta === 'none') return add(id, false, `Not enough ${lead} history`);
-    add(id, ta === want && tb !== against, `${lead} trend ${ta}, ${other} trend ${tb}`);
+    add(id, trendMet(ta, tb, long), `${lead} trend ${ta}, ${other} trend ${tb}`);
   };
   pair('trendHigh', 'D', 'W', 'Daily', 'weekly');
   pair('trendMid', '4h', '1h', '4-hour', '1-hour');
