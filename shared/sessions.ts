@@ -32,7 +32,7 @@ export function localDate(tz: string, unixSec: number) {
 export interface Session { open: number; close: number; } // Unix seconds
 
 /** The cash session (e.g. ASX 10:00-16:00 Sydney) for every weekday touching [from, to]. */
-export function sessionsBetween(from: number, to: number, tz: string, openHHMM: string, closeHHMM: string): Session[] {
+export function sessionsBetween(from: number, to: number, tz: string, openHHMM: string, closeHHMM: string, everyDay = false): Session[] {
   const [oh, om] = openHHMM.split(':').map(Number);
   const [ch, cm] = closeHHMM.split(':').map(Number);
   const out: Session[] = [];
@@ -45,7 +45,7 @@ export function sessionsBetween(from: number, to: number, tz: string, openHHMM: 
     const dow = dt.getUTCDay();
     const open = zonedToUnix(tz, y, m, d, oh, om);
     if (open > to) break;
-    if (dow !== 0 && dow !== 6) {
+    if (everyDay || (dow !== 0 && dow !== 6)) { // everyDay: windows on another city's clock can fall on its Sunday (New York's Sunday evening is Monday morning in Asia)
       const close = zonedToUnix(tz, y, m, d, ch, cm);
       if (close >= from) out.push({ open, close });
     }

@@ -35,14 +35,19 @@ const plugin: IndicatorPlugin = {
     const first = candles[0].time, last = candles[candles.length - 1].time;
     const boxes: BoxOut[] = [];
     for (const z of zones) {
-      const sess = sessionsBetween(Math.max(first, last - (days + 3) * 86400), last, z.tz, z.open, z.close).slice(-days);
+      // Kill zones are on the New York clock, so the Asian one for Monday starts on New York's Sunday evening:
+      // every calendar day is tried and only windows that hold candles are kept and counted.
+      const kill = String(params.mode) === KILL;
+      const sess = sessionsBetween(Math.max(first, last - Math.ceil(days * 1.5 + 5) * 86400), last, z.tz, z.open, z.close, kill);
       let i = 0;
+      const made: BoxOut[] = [];
       for (const s of sess) {
         let hi = -Infinity, lo = Infinity;
         while (i < candles.length && candles[i].time < s.open) i++;
         for (; i < candles.length && candles[i].time < s.close; i++) { hi = Math.max(hi, candles[i].high); lo = Math.min(lo, candles[i].low); }
-        if (hi > -Infinity) boxes.push({ top: hi, bottom: lo, from: s.open, to: s.close, label: z.name, color: String(params[z.key]), border: true, faded: true });
+        if (hi > -Infinity) made.push({ top: hi, bottom: lo, from: s.open, to: s.close, label: z.name, color: String(params[z.key]), border: true, faded: true });
       }
+      boxes.push(...made.slice(-days));
     }
     return { boxes };
   },

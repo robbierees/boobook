@@ -161,6 +161,62 @@ for (const D of sets) describe(`own-design indicators follow their written rules
     }
   });
 
+  it('kill zones: each box is that window on the New York clock, on every day the market traded in it', async () => {
+    const boxes = (await run('killzones', D, { mode: 'Kill zones (New York time)', days: 30 })).boxes!, tz = 'America/New_York';
+    const want: Record<string, [string, string]> = { 'Asia KZ': ['20:00', '23:59'], 'London KZ': ['02:00', '05:00'], 'NY KZ': ['07:00', '10:00'] };
+    for (const b of boxes) {
+      const [open, close] = want[b.label];
+      expect(clock(b.from, tz)).toBe(open); expect(clock(b.to!, tz)).toBe(close);
+      const inside = D.m15.filter((k) => k.time >= b.from && k.time < b.to!);
+      expect(b.top).toBe(Math.max(...inside.map((k) => k.high))); expect(b.bottom).toBe(Math.min(...inside.map((k) => k.low)));
+    }
+    // worked out again from the candles alone: every New York day in the last three weeks with candles inside a window has its box
+    const last = D.m15[D.m15.length - 1].time, day = (t: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(t * 1000));
+    for (const [label, [open, close]] of Object.entries(want)) {
+      const days = new Set(D.m15.filter((k) => k.time > last - 21 * 86400 && clock(k.time, tz) >= open && clock(k.time, tz) < close).map((k) => day(k.time)));
+      const drawn = new Set(boxes.filter((b) => b.label === label).map((b) => day(b.from)));
+      for (const d of days) expect(drawn.has(d), `${label} on ${d} (${weekday(Date.parse(d + 'T12:00:00Z') / 1000, 'UTC')})`).toBe(true);
+    }
+  });
+
+  it('failed zones flipped: a gap or block that was closed through is redrawn the other way round from that candle', async () => {
+    // fair value gaps, with the failed ones: the full list worked out again by hand
+    const boxes = (await run('smc', D, { showOb: false, showFailed: true, max: 20 })).boxes!;
+    const hand: [number, number, number, string, boolean][] = [];
+    for (let i = 2; i < c.length; i++) {
+      const one = c[i - 2], mid = c[i - 1], three = c[i]; if (!(A[i] > 0)) continue;
+      for (const up of [true, false]) {
+        const top = up ? three.low : one.low, bottom = up ? one.high : three.high;
+        if (!(top > bottom) || top - bottom < 0.3 * A[i]) continue;
+        if (up ? !(mid.close > one.high && mid.close > mid.open) : !(mid.close < one.low && mid.close < mid.open)) continue;
+        if (body(mid) < 0.5 * A[i] || body(mid) < 0.5 * (mid.high - mid.low)) continue;
+        let flip = -1, gone = false, tested = false;
+        for (let k = i + 1; k < c.length && !gone; k++) {
+          if (flip < 0) { if (up ? c[k].close < bottom : c[k].close > top) { flip = k; tested = false; } else if (up ? c[k].low <= top : c[k].high >= bottom) tested = true; }
+          else if (up ? c[k].close > top : c[k].close < bottom) gone = true;          // closed back through: finished for good
+          else if (up ? c[k].high >= bottom : c[k].low <= top) tested = true;         // came back to it from the other side
+        }
+        if (gone) continue;
+        // a failed bullish gap is now resistance (▼), a failed bearish gap is now support (▲)
+        hand.push(flip < 0 ? [one.time, top, bottom, `FVG ${up ? '▲' : '▼'}`, tested] : [c[flip].time, top, bottom, `IFVG ${up ? '▼' : '▲'}`, tested]);
+      }
+    }
+    expect(boxes.map((b) => [b.from, b.top, b.bottom, b.label, !!b.faded])).toEqual(hand.slice(-20));
+    expect(boxes.filter((b) => b.label.startsWith('IFVG')).every((b) => b.dashed && b.border)).toBe(true);
+    // breaker blocks: a failed order block, read the other way from the candle that closed through it
+    const obs = (await run('smc', D, { showFvg: false, showFailed: true, max: 20 })).boxes!.filter((b) => b.label.startsWith('Breaker'));
+    for (const b of obs) {
+      const nowUp = b.label.includes('▲'), f = idx(c, b.from); // nowUp: it was a bearish block (a run of rising candles) that price closed above
+      expect(nowUp ? c[f].close > b.top : c[f].close < b.bottom, 'starts at a close through the old block').toBe(true);
+      let found = false; // the old block: 1 to 3 candles of the right colour, high to low, somewhere in the stretch before
+      for (let s0 = 0; s0 < f && !found; s0++) for (const n of [1, 2, 3]) { const r = c.slice(s0, s0 + n); if (s0 + n <= f && r.every((k) => (nowUp ? k.close > k.open : k.close < k.open)) && Math.max(...r.map((k) => k.high)) === b.top && Math.min(...r.map((k) => k.low)) === b.bottom) found = true; }
+      expect(found, 'the box is the old block, high to low').toBe(true);
+      let tested = false;
+      for (let k = f + 1; k < c.length; k++) { expect(nowUp ? c[k].close >= b.bottom : c[k].close <= b.top, 'not closed back through since').toBe(true); if (nowUp ? c[k].low <= b.top : c[k].high >= b.bottom) tested = true; }
+      expect(!!b.faded).toBe(tested);
+    }
+  });
+
   it('volume profile: no volume is lost, the POC is the busiest row and the value area holds 70%', async () => {
     const { profile } = await import('../shared/indicators/plugins/volume-profile');
     const win = D.m15.slice(-150), p = profile(win, 30)!;
