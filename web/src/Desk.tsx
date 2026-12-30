@@ -53,8 +53,8 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'notes', name: 'Notes', about: 'A plain sticky note, saved as you type.', w: 3, h: 1, rows: 4 },
   { type: 'corr', name: 'Correlation grid', about: 'Which of your favourites move together, so two trades are not secretly one.', w: 4, h: 2, rows: 6 },
   { type: 'vol', name: 'Volatility gauge', about: 'How jumpy this market is against its own past, and the VIX fear index.', w: 3, h: 2, rows: 5 },
-  { type: 'costs', name: 'Spread and overnight costs', about: 'The spread right now and what the broker charges to hold a trade overnight.', w: 3, h: 2, rows: 5 },
-  { type: 'earnings', name: 'Earnings calendar', about: 'When your shares and the 50 largest ASX or US companies next report results. No key needed.', w: 4, h: 2, rows: 6 },
+  { type: 'costs', name: 'Spread', about: 'The spread right now: what it costs to get in and out, as a price and as a per cent.', w: 3, h: 2, rows: 5 },
+  // The earnings calendar is NOT offered: its free date source failed a cross-check (see GUIDE.md and BUILD-ON-IT.md). The code is kept for anyone who adds a source they have verified.
   { type: 'cot', name: 'Positioning', about: 'How the big speculators are placed in the futures market, from the weekly US report.', w: 4, h: 2, rows: 6 },
 ];
 const nameOf = (t: AddOnType) => ADDONS.find((a) => a.type === t)?.name || t;

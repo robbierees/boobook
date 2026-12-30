@@ -47,12 +47,6 @@ export function Connections() {
       <div className="conn-grid">{field('aiOtherKey', 'Key for the other AI', !!s.aiOther, 'From that AI service')}</div>
       <div className="row"><button onClick={() => save({ aiOtherKey: f.aiOtherKey }, 'Saved. Now set AI provider to "other" in Settings, AI agent.')}>Save AI key</button></div>
     </div>
-    <div className="card">
-      <b>Earnings calendar: {s.earnings ? 'key saved' : 'optional'}</b>
-      <div className="note">The Earnings calendar widget already shows your own shares and the 50 largest ASX or US companies with no key. This key is an optional extra: it adds every US company reporting in the next two weeks. It is a free key from <b>finnhub.io</b>: sign up there, copy the API key from your dashboard and paste it here. The key is kept on your own server and only ever sent to finnhub.io.</div>
-      <div className="conn-grid">{field('finnhubKey', 'Finnhub API key', !!s.earnings, 'From finnhub.io, Dashboard')}</div>
-      <div className="row"><button onClick={() => save({ finnhubKey: f.finnhubKey }, 'Saved. Add the Earnings calendar widget to a workspace to see it.')}>Save earnings key</button></div>
-    </div>
     {s.oanda && (
       <div className="card">
         <b>OANDA: {s.oandaReady ? 'details saved' : 'add your OANDA details'}</b>

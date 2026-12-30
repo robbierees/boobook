@@ -105,7 +105,11 @@ If it needs data the screen does not have yet, add one address in `server/index.
 
 ### Widgets that use an outside source
 
-Positioning (the US regulator's weekly report), the fear index and the earnings calendar fetch from public sources in `server/outside.ts`. Each one is two small pieces: a function that reads the source's answer (`shared/positioning.ts`, `shared/earnings.ts`, with tests that use real answers) and a fetch with a kept copy so the source is not asked too often. To use a different provider, or add your own country's share market, write those two pieces for it. The ready-made share lists (ASX 50, US 50) are in `shared/sharelists.ts`: add your own market's list there and it becomes a choice. If a source needs a key, store it the way the earnings key is stored in `server/setup.ts`: in the private keys file, never sent to the browser, never logged.
+Positioning (the US regulator's weekly report), the fear index and the earnings calendar fetch from public sources in `server/outside.ts`. Each one is two small pieces: a function that reads the source's answer (`shared/positioning.ts`, `shared/earnings.ts`, with tests that use real answers) and a fetch with a kept copy so the source is not asked too often. To use a different provider, or add your own country's share market, write those two pieces for it. The ready-made share lists (ASX 50, US 50) are in `shared/sharelists.ts`: add your own market's list there and it becomes a choice. **Check an outside source before you show it.** Two things are built but switched off because they have not passed a check:
+- *Earnings calendar* (`EARNINGS_VERIFIED` in `web/src/Widgets.tsx`, and its line in the `ADDONS` list in `Desk.tsx`). The free date source was compared with five companies' own calendars and one was a day out. Turn it on only with a source you have checked against company announcements.
+- *Overnight charges* in the Spread widget (`SWAP_VERIFIED`). The figures come from the broker, but units differ between brokers, so match a few against your broker's own symbol screen first.
+
+If a source needs a key, store it the way the earnings key is stored in `server/setup.ts`: in the private keys file, never sent to the browser, never logged.
 
 ## Recipe 3: add a colour theme
 

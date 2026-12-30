@@ -359,6 +359,8 @@ function VolWidget({ face, symbol }: WidgetProps) {
 
 // ---- Spread and overnight costs ----
 const UNIT = { pips: 'pips', percent: '% a year', points: 'points' } as const;
+/** Overnight charges are read from the broker but not shown until someone has matched them against the broker's own symbol screen (units differ between brokers). */
+export const SWAP_VERIFIED = false;
 function CostsWidget({ face, symbol }: WidgetProps) {
   const digits = useDigits(symbol);
   const { d, failed } = usePoll<Costs & { error?: string }>(symbol ? `/api/costs?symbol=${encodeURIComponent(symbol)}` : null, 30);
@@ -369,11 +371,11 @@ function CostsWidget({ face, symbol }: WidgetProps) {
     <div className="wg">
       <div className="wg-head"><b className="wg-big mono">{px(d.spread, digits)}</b><span>spread ({d.spreadPct}% of price)</span></div>
       {face !== 'small' && <div className="wg-row"><span>Sell at</span><b className="mono">{px(d.bid, digits)}</b><span className="spacer" /><span>Buy at</span><b className="mono">{px(d.ask, digits)}</b></div>}
-      {sw ? <>
+      {SWAP_VERIFIED && sw ? <>
         <div className="wg-row"><span>Hold a buy overnight</span><span className="spacer" /><b className={`mono ${sw.long >= 0 ? 'up' : 'down'}`}>{signed(sw.long)} {UNIT[sw.unit]}</b></div>
         <div className="wg-row"><span>Hold a sell overnight</span><span className="spacer" /><b className={`mono ${sw.short >= 0 ? 'up' : 'down'}`}>{signed(sw.short)} {UNIT[sw.unit]}</b></div>
         {face !== 'small' && <div className="wg-foot">A minus is charged to you, a plus is paid to you. These are the broker's own figures.{sw.tripleDay ? ` Charged three times over on ${sw.tripleDay}s, to cover the weekend.` : ''}</div>}
-      </> : face !== 'small' && <div className="wg-foot">{d.note || 'No overnight charge is published for this market.'}</div>}
+      </> : SWAP_VERIFIED && face !== 'small' && <div className="wg-foot">{d.note || 'No overnight charge is published for this market.'}</div>}
     </div>
   );
 }
@@ -413,7 +415,13 @@ function EarnRow({ r, full }: { r: Earning; full: boolean }) {
   const when = r.hour ? HOUR_WORDS[r.hour] : r.estimated ? 'date not confirmed' : r.estimated === false ? 'confirmed' : '';
   return <div className="wg-row" title={`${r.name || r.symbol} reports ${dayWord(r.date)}${when ? `, ${when}` : ''}`}><b className="mono">{r.symbol.replace(/\.AX$/, '')}</b>{full && r.name && <span className="wg-wide">{r.name}</span>}<span>{dayWord(r.date)}</span><span className="spacer" />{full && bits && <span className="mono wg-wide">{bits}</span>}<span>{when}</span></div>;
 }
-function EarningsWidget({ a, face, save }: WidgetProps) {
+/** Off until the dates come from a source that has been checked. Flip this only after you have verified your source against company announcements. */
+export const EARNINGS_VERIFIED = false;
+function EarningsWidget(p: WidgetProps) {
+  if (!EARNINGS_VERIFIED) return <div className="wg-note">The earnings calendar is switched off. Its free date source was checked against the companies' own calendars and one in five was a day out, so no dates are shown.</div>;
+  return <EarningsList {...p} />;
+}
+function EarningsList({ a, face, save }: WidgetProps) {
   const list = a.opt?.list === 'shares-us' ? 'shares-us' : 'shares-asx';
   const [fast, setFast] = useState(true);   // while companies are still being looked up, ask again sooner
   const { d, failed } = usePoll<EarningsView>(`/api/earnings?list=${list}`, fast ? 21 : 900);
