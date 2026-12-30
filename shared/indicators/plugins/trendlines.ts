@@ -1,6 +1,6 @@
 import type { IndicatorPlugin, SegmentOut } from '../api';
 import type { Candle, Tf } from '../../types';
-import { TF_SECONDS } from '../../timeframes';
+import { TF_SECONDS, finished } from '../../timeframes';
 import { analyse, DEFAULT_ENGINE } from '../../engine';
 
 // Automatic trend lines: the best-scoring lines the measuring engine finds through confirmed swing points,
@@ -13,11 +13,16 @@ export const CARRY: Tf[] = ['W', 'D', '4h', '1h'];
 export const MAJOR: Tf[] = ['W', 'D'];
 const makers = (p: Record<string, unknown>): Tf[] => (p.majorOnly === false ? CARRY : MAJOR);
 
+const waiting = (m: { touches: number }, tf: Tf) => !MAJOR.includes(tf) && m.touches < 3;
+
 function found(c: Candle[], tf: Tf, minScore: number, max: number) {
   if (c.length < 40) return [];
+  // two swings make a line and a third confirms it: on the 4-hour and 1-hour a confirmed line always comes first, and one still waiting for its third is drawn dashed
   // the main line first: the one that has held longest with the most touches, whether it is rising or falling
   const weight = (m: { span?: number; touches: number }) => (m.span || 0) * Math.min(m.touches, 5);
-  return analyse(c, tf, DEFAULT_ENGINE).measures.filter((m) => m.type === 'trendline' && m.anchors.length >= 2 && m.score >= minScore).sort((x, y) => weight(y) - weight(x)).slice(0, max);
+  const all = analyse(c, tf, DEFAULT_ENGINE).measures.filter((m) => m.type === 'trendline' && m.anchors.length >= 2 && m.score >= minScore).sort((x, y) => Number(waiting(x, tf)) - Number(waiting(y, tf)) || weight(y) - weight(x));
+  // the 4-hour and 1-hour give both sides: the best support line under price and the best resistance line above it
+  return MAJOR.includes(tf) ? all.slice(0, max) : ['support', 'resistance'].flatMap((side) => all.filter((m) => m.subtype === side).slice(0, max));
 }
 
 /**
@@ -38,8 +43,8 @@ const plugin: IndicatorPlugin = {
   id: 'trendlines',
   name: 'Trend lines (automatic)',
   params: [
-    { key: 'max', label: 'Lines found on each timeframe', type: 'number', default: 1, min: 1, max: 8 },
-    { key: 'majorOnly', label: 'Weekly and daily lines only (the lower charts show those same lines and make none of their own)', type: 'boolean', default: true },
+    { key: 'max', label: 'Lines found on each timeframe (4-hour and 1-hour: this many support and this many resistance)', type: 'number', default: 1, min: 1, max: 8 },
+    { key: 'majorOnly', label: 'Weekly and daily lines only (untick to add the 4-hour and 1-hour lines: dashed until a third swing touches them)', type: 'boolean', default: true },
     { key: 'carry', label: 'Show every higher-timeframe line on the lower charts too, so all charts match', type: 'boolean', default: true },
     { key: 'minScore', label: 'Lowest quality score to show (0-100)', type: 'number', default: 40, min: 0, max: 100 },
     { key: 'labels', label: 'Show labels', type: 'boolean', default: false },
@@ -55,22 +60,22 @@ const plugin: IndicatorPlugin = {
     const col = (rising: boolean) => String(rising ? params.upColor : params.downColor);
     const segments: SegmentOut[] = [];
     const higher = params.carry === false ? [] : makers(params).filter((t) => TF_SECONDS[t] >= TF_SECONDS[tf]);
-    const own = params.majorOnly === false || MAJOR.includes(tf); // does this chart make lines of its own?
+    const own = makers(params).includes(tf) || (params.majorOnly === false && params.carry === false); // does this chart make lines of its own? Never the 15-minute, unless it is asked to stand alone
     const c = candles.slice(0, -1); // leave out the candle that may still be forming
     // this chart's own lines, from the very same candles the lower charts use for it
-    for (const m of own ? found(higher.includes(tf) ? other(tf).slice(0, -1) : c, tf, minScore, n) : []) {
+    for (const m of own ? found(higher.includes(tf) ? finished(other(tf), tf, candles) : c, tf, minScore, n) : []) {
       const rising = m.anchors[1].price >= m.anchors[0].price;
-      segments.push({ from: m.anchors[0], to: m.anchors[1], extend: true, color: col(rising), label: params.labels ? `${rising ? 'Rising' : 'Falling'} trend line · ${m.touches} touches` : '' });
+      segments.push({ from: m.anchors[0], to: m.anchors[1], extend: true, dashed: waiting(m, tf), color: col(rising), label: params.labels ? `${rising ? 'Rising' : 'Falling'} trend line · ${m.touches} touches` : '' });
     }
     for (const t of higher) {
       if (t === tf) continue;
-      const hc = other(t).slice(0, -1);
+      const hc = finished(other(t), t, candles);
       for (const m of found(hc, t, minScore, n)) {
         const pts = carryDown(hc, m.anchors[0], m.anchors[1], TF_SECONDS[t]);
         const rising = m.anchors[1].price >= m.anchors[0].price, n = pts.length;
         for (let k = 0; k + 1 < n; k++) {
           const last = k === n - 2;
-          segments.push({ from: pts[k], to: pts[k + 1], extend: last, noDots: true, color: col(rising), label: last ? (params.labels ? `${t} ${rising ? 'rising' : 'falling'} trend line · ${m.touches} touches` : t) : '' });
+          segments.push({ from: pts[k], to: pts[k + 1], extend: last, noDots: true, dashed: waiting(m, t), color: col(rising), label: last ? (params.labels ? `${t} ${rising ? 'rising' : 'falling'} trend line · ${m.touches} touches` : t) : '' });
         }
       }
     }

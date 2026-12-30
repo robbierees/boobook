@@ -52,6 +52,7 @@ describe('volume profile', () => {
   });
 });
 
+import { finished } from '../shared/timeframes';
 import tl, { carryDown, CARRY } from '../shared/indicators/plugins/trendlines';
 describe('trend lines match across timeframes', () => {
   // daily candles with a weekend gap: Mon-Fri, then Mon-Fri
@@ -73,6 +74,29 @@ describe('trend lines match across timeframes', () => {
   });
 });
 describe('the same line on the daily chart and the charts below it', () => {
+  it('with the 4-hour and 1-hour lines on: solid from three touches, dashed at two, and the 15-minute never makes one of its own', () => {
+    const wave = (touch: number[], sec: number) => Array.from({ length: 160 }, (_, i) => { const near = Math.min(...touch.map((t) => Math.abs(i - t))), o = 100 + 0.2 * i + Math.min(6, near); return { time: i * sec, open: o, close: o + 0.1, high: o + 0.4, low: o - 0.2, volume: 10 }; });
+    const session = { tz: 'UTC', open: '10:00', close: '16:00' }, params = { max: 1, carry: true, majorOnly: false, minScore: 0, labels: false, upColor: 'u', downColor: 'd' };
+    const run = (tf: '15m' | '4h', h4: any[]) => tl.compute({ symbol: 'X', tf, candles: tf === '4h' ? h4 : wave([20, 70, 120], 900), params, other: ((t: string) => (t === '4h' ? h4 : [])) as never, session }).segments!;
+    const three = wave([20, 80, 140], 14400), two = wave([20, 120], 14400);
+    expect(run('4h', three).length).toBeGreaterThan(0); expect(run('4h', three).every((x) => !x.dashed)).toBe(true);
+    const thin = run('4h', two); expect(thin.length).toBeGreaterThan(0); expect(thin.every((x) => x.dashed)).toBe(true); expect(run('15m', two).every((x) => x.dashed && x.noDots)).toBe(true);
+    const low = run('15m', three); expect(low.length).toBeGreaterThan(0); expect(low.every((x) => x.noDots)).toBe(true); // only the 4-hour line, carried down
+  });
+  it('uses a higher candle the moment it has finished, never one still forming', () => {
+    const h = [0, 3600, 7200].map((time) => ({ time }));
+    expect(finished(h, '1h', [{ time: 10800 }])).toHaveLength(3); // the third hour is over: it counts
+    expect(finished(h, '1h', [{ time: 9900 }])).toHaveLength(2); // still inside the third hour
+    expect(finished(h, '1h', h)).toHaveLength(2); // the 1-hour chart itself: its last candle is the live one
+    expect(finished([], '1h', h)).toEqual([]);
+  });
+  it('the 15-minute shows both 1-hour lines: rising support and falling resistance', () => {
+    // price squeezed between a rising floor and a falling ceiling, touching each in turn
+    const h1 = Array.from({ length: 160 }, (_, i) => { const lo = 100 + 0.1 * i, hi = 140 - 0.1 * i, f = (1 - Math.cos((Math.PI * i) / 15)) / 2, o = lo + 0.4 + (hi - lo - 0.8) * f; return { time: i * 3600, open: o, close: o + 0.05, high: o + 0.4, low: o - 0.4, volume: 10 }; });
+    const m15 = h1.flatMap((x) => [0, 1, 2, 3].map((q) => ({ ...x, time: x.time + q * 900 })));
+    const s = tl.compute({ symbol: 'X', tf: '15m', candles: m15, params: { max: 1, carry: true, majorOnly: false, minScore: 0, labels: false, upColor: 'u', downColor: 'd' }, other: ((t: string) => (t === '1h' ? h1 : [])) as never, session: { tz: 'UTC', open: '10:00', close: '16:00' } }).segments!;
+    expect(s.filter((x) => x.label === '1h').map((x) => x.color).sort()).toEqual(['d', 'u']);
+  });
   it('the daily chart shows the line that lower charts carry down, at the same prices', () => {
     const day = 86400;
     // a steady rise that comes back to the same rising line every 20 days: a clean line with many touches

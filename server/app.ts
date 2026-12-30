@@ -61,6 +61,13 @@ const finishedShares = (c: Candle[], tf: 'D' | 'W'): Candle[] => (c.length && c[
 
 export type OrderReply = OrderCheck & { accountKind?: string; currency?: string; sent?: { status: string; positionId?: string }; planCheck?: PlanCheck; /** no clear answer: it may have gone through */ unknown?: boolean; /** the server never got it */ unseen?: boolean };
 
+/** Two copies of support and resistance draw the same lines twice: keep the newest, showing if either was. A phone or tab left open on an old copy can send the second one back, so every save is tidied too. */
+function oneLevels(w: Workspace): boolean {
+  const twice = w.indicators.filter((i) => i.plugin === 'support-resistance'), keep = twice[twice.length - 1];
+  if (twice.length < 2) return false;
+  keep.visible = twice.some((i) => i.visible); w.indicators = w.indicators.filter((i) => i.plugin !== 'support-resistance' || i === keep); return true;
+}
+
 export class App extends EventEmitter {
   settings: Settings = merge(DEFAULT_SETTINGS, load<Partial<Settings>>('settings', {}));
   workspace: Workspace = merge(DEFAULT_WORKSPACE, load<Partial<Workspace>>('workspace', {}));
@@ -104,10 +111,7 @@ export class App extends EventEmitter {
       if (!this.workspace.indicators.some((i) => i.plugin === 'support-resistance')) { this.workspace.indicators.push({ id: 'support-resistance', plugin: 'support-resistance', params: {}, visible: true }); save('workspace', this.workspace); }
       this.settings.look = 5; save('settings', this.settings);
     }
-    { // two copies draw the same lines twice: keep the newest, showing if either was
-      const twice = this.workspace.indicators.filter((i) => i.plugin === 'support-resistance'), keep = twice[twice.length - 1];
-      if (twice.length > 1) { keep.visible = twice.some((i) => i.visible); this.workspace.indicators = this.workspace.indicators.filter((i) => i.plugin !== 'support-resistance' || i === keep); save('workspace', this.workspace); }
-    }
+    if (oneLevels(this.workspace)) save('workspace', this.workspace);
     if (process.env.MYCHARTS_TOKEN_FILE) this.settings.tokenFile = process.env.MYCHARTS_TOKEN_FILE; // where the bot's key file is on this machine
     // Safety: start on fake prices. Real prices need an explicit click - unless this is the always-on online copy
     // (MYCHARTS_REMEMBER_FEED=1), which goes back to whatever the owner last chose so a restart does not lose real prices.
@@ -750,7 +754,7 @@ export class App extends EventEmitter {
       next.feedMode = this.settings.feedMode; // feed mode only changes through useFeed()
       this.settings = next;
       save('settings', next);
-    } else if (key === 'workspace') { this.workspace = merge(DEFAULT_WORKSPACE, value) as Workspace; save('workspace', this.workspace); }
+    } else if (key === 'workspace') { this.workspace = merge(DEFAULT_WORKSPACE, value) as Workspace; oneLevels(this.workspace); save('workspace', this.workspace); }
     else if (key === 'drawings') { this.drawings = value as Drawing[]; save('drawings', this.drawings); }
     else if (key === 'alerts') { this.alerts = value as Alert[]; save('alerts', this.alerts); }
     else if (key === 'templates') { this.templates = value as Record<string, unknown>; save('templates', this.templates); }

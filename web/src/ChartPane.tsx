@@ -550,7 +550,7 @@ export function ChartPane({ index }: { index: number }) {
     let cancelled = false;
     const key = viewKey.current;
     if (loadedKey.current !== key) return; // the new market's candles are still loading: wait for them, never draw from the old market's
-    const on = indicators.filter((i) => i.visible && PLUGINS[i.plugin]);
+    const on = indicators.filter((i) => i.visible && PLUGINS[i.plugin]).filter((i, k, all) => i.plugin !== 'support-resistance' || all.findIndex((z) => z.plugin === i.plugin) === k); // the levels once, however many copies are saved
     (async () => {
       const need = new Map<Tf, number>();
       for (const i of on) for (const t of PLUGINS[i.plugin].needs?.({ ...defaultParams(PLUGINS[i.plugin]), ...i.params }, panel.tf) || []) need.set(t, Math.max(need.get(t) || 0, PLUGINS[i.plugin].needsCount || (t === 'D' || t === 'W' ? 400 : 1500)));
@@ -685,13 +685,22 @@ export function ChartPane({ index }: { index: number }) {
       }
     }
     // indicator line segments (automatic trend lines)
+    const tags: { x: number; y: number; w: number; text: string }[] = [];
     for (const g of cleanRef.current ? [] : segmentsRef.current) {
       const xa = v.x(g.from.time), ya = v.y(g.from.price), xb = v.x(g.to.time), yb = v.y(g.to.price);
       if (xa === null || ya === null || xb === null || yb === null || xb === xa) continue;
       const slope = (yb - ya) / (xb - xa), xe = g.extend ? v.w : xb, ye = ya + slope * (xe - xa);
-      ctx.strokeStyle = g.color; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(xa, ya); ctx.lineTo(xe, ye); ctx.stroke();
+      ctx.strokeStyle = g.color; ctx.lineWidth = 2;
+      if (g.dashed) { ctx.setLineDash([9, 6]); ctx.lineDashOffset = xa * Math.hypot(1, slope); } // carried on from piece to piece, so many short pieces still read as one dashed line
+      ctx.beginPath(); ctx.moveTo(xa, ya); ctx.lineTo(xe, ye); ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0;
       ctx.fillStyle = g.color; if (!g.noDots) for (const [x, y] of [[xa, ya], [xb, yb]]) { ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill(); }
-      if (g.label) { ctx.fillStyle = '#ffffff'; ctx.fillText(g.label, Math.max(4, Math.min(xb + 6, v.w - ctx.measureText(g.label).width - 6)), yb + (slope < 0 ? 14 : -6)); }
+      if (g.label) {
+        const w = ctx.measureText(g.label).width; let x = Math.max(4, Math.min(xb + 6, v.w - w - 6)); const y = yb + (slope < 0 ? 14 : -6);
+        if (tags.some((q) => q.text === g.label && Math.abs(q.y - y) < 1)) continue; // the same line from a second saved copy
+        // two lines at nearly the same price: put this tag to the left of the other one, never on top of it
+        for (let k = 0, hit; k < 8 && (hit = tags.find((q) => Math.abs(q.y - y) < 13 && x < q.x + q.w + 4 && x + w + 4 > q.x)); k++) x = hit.x - w - 8;
+        tags.push({ x, y, w, text: g.label }); ctx.fillStyle = '#ffffff'; ctx.fillText(g.label, x, y);
+      }
     }
     // indicator marks (candlestick patterns, counts): an arrow on the candle, with its text when there is room
     if (!cleanRef.current && marksRef.current.length) {

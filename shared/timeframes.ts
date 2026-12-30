@@ -1,5 +1,15 @@
 import type { Candle, Tf } from './types';
 
+/**
+ * Only the finished candles of a higher timeframe. Its list sometimes ends with the candle still forming and sometimes
+ * does not, so the last one is dropped only when it could still change: when it runs past the start of the chart's own
+ * latest candle. (Dropping it every time made new lines turn up a whole candle late.) Goes by the chart, not the clock, so replay is safe.
+ */
+export function finished<T extends { time: number }>(higher: T[], tf: Tf, chart: { time: number }[]): T[] {
+  const last = higher[higher.length - 1], now = chart[chart.length - 1];
+  return last && now && last.time + TF_SECONDS[tf] <= now.time ? higher : higher.slice(0, -1);
+}
+
 export const TF_SECONDS: Record<Tf, number> = {
   '1m': 60,
   '5m': 300,

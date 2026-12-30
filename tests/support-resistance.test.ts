@@ -36,6 +36,7 @@ describe('support and resistance on every chart', () => {
     a.setState('workspace', { ...a.workspace, indicators: a.workspace.indicators.map((i: any) => ({ ...i, visible: false })) });
     const b: any = new App(); b.feed.stop(); expect(b.workspace.indicators.every((i: any) => !i.visible)).toBe(true); expect(b.workspace.indicators).toHaveLength(2);
     b.setState('workspace', { ...b.workspace, indicators: [...b.workspace.indicators, { id: 'mine', plugin: 'support-resistance', params: { max: 4 }, visible: true }] });
+    expect(b.workspace.indicators.map((i: any) => i.id)).toEqual(['vwap', 'mine']); // tidied as it is saved, not only at the next start
     const c: any = new App(); c.feed.stop(); expect(c.workspace.indicators.map((i: any) => i.id)).toEqual(['vwap', 'mine']);
   });
 });
