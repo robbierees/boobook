@@ -1,6 +1,7 @@
 // Two public figures fetched from outside and kept for a while: the weekly positioning report and the fear index. Read-only, no keys.
 import { contractsFor, cotUrl, cotView, parseCot, volView, type CotContract, type CotView, type VolView } from '../shared/positioning';
 import { parseShares } from './shares';
+import { ANN_LISTS, parseAnns, type Ann } from '../shared/announcements';
 import { companyAhead, companyUrl, earningsUrl, earningsView, parseCompany, parseEarnings, type Earning, type EarningsView } from '../shared/earnings';
 
 const HEAD = { 'user-agent': 'Mozilla/5.0 (Boobook charts)', accept: 'application/json' };
@@ -27,6 +28,28 @@ export class Outside {
     }
     return { symbol, rows, source };
   }
+  private anns: Record<'today' | 'previous', { at: number; rows: Ann[] } | null> = { today: null, previous: null };
+  /**
+   * Today's and the previous business day's company announcements from the ASX's own public lists, newest first.
+   * Today's list is kept for 90 seconds, yesterday's for an hour. When the ASX cannot be read, `problem` says so and what was last read is returned.
+   */
+  async announcements(): Promise<{ rows: Ann[]; readAt: number; problem?: string }> {
+    let problem: string | undefined;
+    for (const [which, keep] of [['today', 90_000], ['previous', 3_600_000]] as const) {
+      const hit = this.anns[which];
+      if (hit && this.now() - hit.at < keep) continue;
+      try {
+        const r = await this.fetchImpl(ANN_LISTS[which], { headers: { 'user-agent': HEAD['user-agent'], accept: 'text/html' }, signal: AbortSignal.timeout(20000) });
+        if (!r.ok) throw new Error(`the ASX answered ${r.status}`);
+        const html = await r.text(), rows = parseAnns(html);
+        if (!rows.length && /<td/i.test(html) && which === 'today' && html.length > 150_000) throw new Error('the ASX page has changed and could not be read');
+        this.anns[which] = { at: this.now(), rows };
+      } catch (e) { if (which === 'today' || !this.anns[which]) problem = `The ASX announcements list could not be read just now (${(e as Error).message}).`; }
+    }
+    const seen = new Set<string>(), rows = [...(this.anns.today?.rows ?? []), ...(this.anns.previous?.rows ?? [])].filter((a) => !seen.has(`${a.code}:${a.id}`) && !!seen.add(`${a.code}:${a.id}`)).sort((a, b) => b.time - a.time);
+    return { rows, readAt: Math.floor((this.anns.today?.at ?? 0) / 1000), problem };
+  }
+
   private earn: { at: number; rows: Earning[] } | null = null;
   /**
    * Companies reporting in the next two weeks. `key` is the user's own Finnhub key: it is sent in a header to finnhub.io only,

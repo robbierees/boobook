@@ -1,6 +1,9 @@
 // Web server. Listens on 127.0.0.1 ONLY and refuses requests that come from other websites.
 // On the home PC that is the whole story. For the ONLINE copy (MYCHARTS_PUBLIC_HOST etc. set), a separate
 // HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
+import { DrillTrack } from './drilltrack';
+import { finishedDays, followUp } from '../shared/drilltrack';
+import { isDrill, pickAnns } from '../shared/announcements';
 import { brokerShare } from '../shared/earnings';
 import { earningsKey, saveKeys, setupStatus } from './setup';
 import { dividendReminders, dividendRows } from '../shared/dividends';
@@ -84,6 +87,15 @@ async function dividendView() {
 const bigScan = new BigScan();
 const shareDetails = new ShareDetailSource();
 const outside = new Outside();
+const drillTrack = new DrillTrack();
+/** Shares that count as the user's: starred, held, or traded through the broker (starred or open now). Written Yahoo's way: BHP.AX, AAPL. */
+async function myShares(): Promise<string[]> {
+  const t = [...app.settings.watchlist.filter(isShareSymbol).map(tickerOf), ...load<Holding[]>('holdings', []).map((h) => String(h.ticker).toUpperCase())].filter(Boolean);
+  let open: string[] = [];
+  try { open = (await app.trades()).positions.map((x) => x.symbol); } catch { /* no broker connection: starred and held shares still count */ }
+  for (const sym of [...app.settings.watchlist, ...open]) { const x = brokerShare(sym); if (x) t.push(x); }
+  return [...new Set(t)];
+}
 agent.extras = { bigResult: (l, tf) => bigScan.result(l, tf), holdings: () => holdingsView(), details: (t) => shareDetails.details(t), note: (sym) => load<Record<string, string>>('marketNotes', {})[sym] };
 /** One list on one timeframe, for a scheduled scan. A whole-market list is read again first if it is more than 20 hours old. */
 const scans = new Scans(async (u, tf) => {
@@ -214,14 +226,32 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/earnings') {
       const asx = SHARE_LISTS.find((l) => l.id === (q.get('list') === 'shares-us' ? 'shares-us' : 'shares-asx'))?.tickers ?? [];   // the ready-made list shown under your own shares
-      const tickers = [...app.settings.watchlist.filter(isShareSymbol).map(tickerOf), ...load<Holding[]>('holdings', []).map((h) => String(h.ticker).toUpperCase())].filter(Boolean);
-      // shares traded through the broker count as yours too: starred ones and anything open right now
-      let open: string[] = [];
-      try { open = (await app.trades()).positions.map((x) => x.symbol); } catch { /* no broker connection: starred and held shares still show */ }
-      for (const sym of [...app.settings.watchlist, ...open]) { const t = brokerShare(sym); if (t) tickers.push(t); }
-      const mine = [...new Set(tickers)].slice(0, 40).map((t): [string, string] => [t, shareName(t)]);
+      const mine = (await myShares()).slice(0, 40).map((t): [string, string] => [t, shareName(t)]);
       try { json(res, 200, await outside.earningsAll(earningsKey(), mine, asx)); } catch { json(res, 200, { ready: false, note: 'The earnings list could not be read.', from: '', to: '', total: 0, yours: [], coming: [] }); }
       return;
+    }
+    if (p === '/api/announcements') {
+      const show = (['drill', 'sensitive', 'mine', 'all'] as const).find((x) => x === q.get('show')) ?? 'drill';
+      try {
+        const a = await outside.announcements(), tracked = new Set(drillTrack.list().map((e) => e.id));
+        const rows = pickAnns(a.rows, show, show === 'mine' ? await myShares() : []);
+        json(res, 200, { show, total: a.rows.length, readAt: a.readAt, problem: a.problem, rows: rows.slice(0, 150).map((r) => ({ ...r, drill: isDrill(r.headline), tracked: tracked.has(`a-${r.code}-${r.id}`) })) });
+      } catch (e) { json(res, 200, { show, total: 0, readAt: 0, rows: [], problem: (e as Error).message }); }
+      return;
+    }
+    if (p === '/api/tracker' && req.method === 'GET') {
+      const list = drillTrack.list(), prices = new Map<string, Candle[] | null>();
+      for (const code of [...new Set(list.map((e) => e.code))].slice(0, 60)) { try { prices.set(code, await app.shares.daily(`${code}.AX`)); } catch { prices.set(code, null); } }
+      json(res, 200, { entries: list.map((e) => ({ ...e, after: prices.get(e.code) ? followUp(finishedDays(prices.get(e.code)!, Date.now() / 1000), e.time) : null })) });
+      return;
+    }
+    if (p === '/api/tracker' && req.method === 'POST') { try { const b = (await readBody(req)) as any; json(res, 200, { ok: true, entry: drillTrack.put(b?.entry, b?.pdf, b?.pdfName) }); } catch (e) { json(res, 200, { ok: false, error: (e as Error).message }); } return; }
+    if (p === '/api/tracker/delete' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, { ok: drillTrack.remove(String(b?.id || '')) }); return; }
+    if (p === '/api/tracker/file') {
+      const d = drillTrack.doc(String(q.get('id') || ''));
+      if (!d) { json(res, 404, { error: 'no document' }); return; }
+      res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="${d.name.replace(/"/g, '')}"`, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" });
+      res.end(d.bytes); return;
     }
     if (p === '/api/costs') { try { json(res, 200, await app.costs(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/positioning') { try { json(res, 200, await outside.positioning(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
@@ -255,7 +285,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (p === '/api/backup' && req.method === 'GET') {
-      const backup: Backup = { boobook_backup: 1, madeAt: Math.floor(Date.now() / 1000), parts: { settings: settingsForBackup(app.settings), workspace: app.workspace, drawings: app.drawings.filter((d) => !d.replay), alerts: app.alerts, templates: app.templates, plan: app.plan, playbook: app.playbook, aiNotes: app.aiNotes, myjournal: myJournal.list().entries, scans: scans.list(), marketNotes: load<Record<string, string>>('marketNotes', {}), holdings: load<Holding[]>('holdings', []) } };
+      const backup: Backup = { boobook_backup: 1, madeAt: Math.floor(Date.now() / 1000), parts: { settings: settingsForBackup(app.settings), workspace: app.workspace, drawings: app.drawings.filter((d) => !d.replay), alerts: app.alerts, templates: app.templates, plan: app.plan, playbook: app.playbook, aiNotes: app.aiNotes, myjournal: myJournal.list().entries, scans: scans.list(), marketNotes: load<Record<string, string>>('marketNotes', {}), holdings: load<Holding[]>('holdings', []), drilltrack: drillTrack.list() } };
       json(res, 200, backup); return;
     }
     if (p === '/api/backup/restore' && req.method === 'POST') {
@@ -267,6 +297,7 @@ const server = http.createServer(async (req, res) => {
           try {
             if (k === 'settings') app.setState('settings', { ...settingsFromBackup(v, app.settings), tokenFile: app.settings.tokenFile });
             else if (k === 'myjournal') { for (const e of (v as unknown[]).slice(0, 2000).reverse()) { try { myJournal.put(e); } catch { /* one bad entry does not stop the rest */ } } }
+            else if (k === 'drilltrack') { for (const e of (v as unknown[]).slice(0, 500).reverse()) { try { drillTrack.put(e); } catch { /* one bad entry does not stop the rest */ } } }
             else if (k === 'scans') { for (const old of scans.list()) scans.remove(old.id); for (const x of (v as any[]).slice(0, 12)) { try { scans.put({ ...x, id: undefined }); } catch { /* skip a bad or surplus one */ } } }
             else if (k === 'holdings') { const out: Holding[] = []; for (const x of (v as any[]).slice(0, HOLDINGS_MAX)) { try { out.push(cleanHolding(x, `h-${Date.now().toString(36)}${out.length}`)); } catch { /* skip a bad one */ } } save('holdings', out); }
             else if (k === 'marketNotes') save('marketNotes', cleanNotes(v));

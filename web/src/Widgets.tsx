@@ -11,6 +11,7 @@ import { HOUR_WORDS, money, type Earning, type EarningsView } from '../../shared
 import { CITIES, cityClock, span, weekMinute, zoneClocks, type Face } from '../../shared/widgets';
 import { fetchCandles, get } from './api';
 import { PlanLines } from './Plan';
+import { AnnsWidget, TrackerWidget } from './Mining';
 import { setSymbol, useStore } from './store';
 
 /** What every widget is handed: itself, how much room it has, the market it shows, and a way to save its own choices. */
@@ -452,6 +453,8 @@ function EarningsList({ a, face, save }: WidgetProps) {
 /** The new widgets by type. `Desk.tsx` draws the frame around whichever one this returns. */
 export function widgetBody(p: WidgetProps): React.ReactNode | undefined {
   switch (p.a.type) {
+    case 'anns': return <AnnsWidget {...p} />;
+    case 'tracker': return <TrackerWidget {...p} />;
     case 'best': return <BestWidget {...p} />;
     case 'checklist': return <ChecklistWidget {...p} />;
     case 'aipic': return <AiPicWidget {...p} />;

@@ -2,11 +2,11 @@
 // It never holds keys, the broker login, or the private phone-alert channel.
 export const BACKUP_PARTS = [
   ['settings', 'Settings and theme'], ['workspace', 'Workspaces and chart layout'], ['drawings', 'Drawings'], ['alerts', 'Alerts'], ['templates', 'Saved templates'],
-  ['plan', 'Trading plan'], ['playbook', 'Playbook'], ['aiNotes', 'What the AI remembers about you'], ['myjournal', 'Trade journal (words only, not the chart pictures)'], ['scans', 'Scheduled scans'], ['holdings', 'Holdings'], ['marketNotes', 'Notes on markets'],
+  ['plan', 'Trading plan'], ['playbook', 'Playbook'], ['aiNotes', 'What the AI remembers about you'], ['myjournal', 'Trade journal (words only, not the chart pictures)'], ['scans', 'Scheduled scans'], ['holdings', 'Holdings'], ['drilltrack', 'Results tracker (words only, not the PDFs)'], ['marketNotes', 'Notes on markets'],
 ] as const;
 export type BackupPart = (typeof BACKUP_PARTS)[number][0];
 export interface Backup { boobook_backup: 1; madeAt: number; parts: Partial<Record<BackupPart, unknown>> }
-const LISTS: BackupPart[] = ['drawings', 'alerts', 'playbook', 'aiNotes', 'myjournal', 'scans', 'holdings'];
+const LISTS: BackupPart[] = ['drawings', 'alerts', 'playbook', 'aiNotes', 'myjournal', 'scans', 'holdings', 'drilltrack'];
 /** Checks a file is a Boobook backup and returns only the parts this version knows. Throws a plain-English reason. */
 export function readBackup(raw: unknown): Backup {
   const r = raw as any;

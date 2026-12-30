@@ -54,6 +54,8 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'corr', name: 'Correlation grid', about: 'Which of your favourites move together, so two trades are not secretly one.', w: 4, h: 2, rows: 6 },
   { type: 'vol', name: 'Volatility gauge', about: 'How jumpy this market is against its own past, and the VIX fear index.', w: 3, h: 2, rows: 5 },
   { type: 'costs', name: 'Spread', about: 'The spread right now: what it costs to get in and out, as a price and as a per cent.', w: 3, h: 2, rows: 5 },
+  { type: 'anns', name: 'ASX announcements', about: "Today's company announcements from the ASX's own list: drill and assay results, all price-sensitive ones, or just your shares.", w: 6, h: 4, rows: 9 },
+  { type: 'tracker', name: 'Results tracker', about: 'Results you chose to keep, your notes and PDFs, and what the share price did 1 day, 1 week and 1 month later.', w: 6, h: 4, rows: 9 },
   // The earnings calendar is NOT offered: its free date source failed a cross-check (see GUIDE.md and BUILD-ON-IT.md). The code is kept for anyone who adds a source they have verified.
   { type: 'cot', name: 'Positioning', about: 'How the big speculators are placed in the futures market, from the weekly US report.', w: 4, h: 2, rows: 6 },
 ];

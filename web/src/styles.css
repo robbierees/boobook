@@ -1013,3 +1013,32 @@ kbd { display: inline-block; font-family: 'JetBrains Mono', Consolas, monospace;
 .aipic { display: block; width: 100%; height: auto; margin-top: 6px; border: 1px solid var(--line, #262626); border-radius: 6px; cursor: zoom-in; }
 .aipicbig { position: fixed; inset: 0; z-index: 9999; background: rgba(0, 0, 0, 0.92); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
 .aipicbig img { max-width: 98vw; max-height: 96vh; width: auto; height: auto; image-rendering: auto; }
+
+/* ASX announcements and the results tracker */
+.wg-ann { display: flex; align-items: baseline; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line2); font-size: 14px; }
+.wg-ann button, .wg-ann .wg-tag { flex: none; }
+.wg-when { flex: none; font-size: 13px; }
+.wg-headline { flex: 1; min-width: 0; color: #ffffff; }
+a.wg-headline { text-decoration: underline; text-underline-offset: 3px; }
+.wg-tag { font-size: 12px; font-weight: 700; border: 1px solid #ffffff; border-radius: 999px; padding: 0 7px; white-space: nowrap; }
+.wg-trk { display: grid; grid-template-columns: 58px 92px minmax(0, 1fr) repeat(4, 62px); gap: 8px; align-items: baseline; padding: 5px 0; font-size: 14px; cursor: pointer; }
+.wg-trk > :nth-child(n+4) { text-align: right; }
+.wg-trk-head { font-size: 12.5px; font-weight: 700; cursor: default; border-bottom: 1px solid var(--line2); }
+.wg-trk-item { border-bottom: 1px solid var(--line2); }
+.wg-nop { grid-column: span 4; text-align: right; font-size: 13px; }
+.wg-edit { padding: 6px 0 10px; }
+.wg-span { grid-column: 1 / -1; }
+.wg-form textarea, .wg-form select { width: 100%; min-width: 0; font: inherit; }
+.wg-form a, .wg-foot a { color: #ffffff; text-decoration: underline; }
+.wg-drop { outline: 2px dashed #ffffff; outline-offset: -4px; }
+/* Narrow (a phone, or a small widget): the headline gets its own line, and the tracker keeps only the first day and the latest figure. */
+.wg-cq { container-type: inline-size; }
+@container (max-width: 560px) {
+  .wg-ann { flex-wrap: wrap; align-items: center; }
+  .wg-ann .wg-headline { flex: 1 1 200px; order: 5; }
+  .wg-ann > b.wg-tag { order: 4; }
+  .wg-ann > :last-child { margin-left: auto; }
+  .wg-trk { grid-template-columns: 56px minmax(0, 1fr) 60px 60px; }
+  .wg-trk > :nth-child(2), .wg-trk > :nth-child(5), .wg-trk > :nth-child(6) { display: none; }
+  .wg-nop { grid-column: span 2; }
+}
