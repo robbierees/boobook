@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { get } from './api';
 
 /** `rate`: what 1.0 of price on one unit is worth in the account's currency. Missing when the broker gives no way to work it out. */
-export interface MoneyInfo { rate?: number; from?: string; to?: string; step?: number }
+export interface MoneyInfo { rate?: number; from?: string; to?: string; step?: number; /** units in one lot, when the broker says */ lot?: number }
 
 const KEEP = 60000;
 const cache = new Map<string, { at: number; v: MoneyInfo }>();

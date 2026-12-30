@@ -21,7 +21,7 @@ beforeAll(async () => {
 
 describe('AI agent chart tools', () => {
   it('offers chart tools only', () => {
-    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_my_journal', 'get_news', 'get_outlook', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
+    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_models', 'get_my_journal', 'get_news', 'get_outlook', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
   });
 
   it('refuses every tool call when no run is active, and checks the one-run token', async () => {
@@ -148,6 +148,14 @@ describe('AI agent chart tools', () => {
     expect(a.range.similar_past_days).toBeGreaterThan(29); expect(a.range.went_on_to_new_high.n).toBe(a.range.similar_past_days); expect(a.levels.length).toBe(4); expect(a.levels[0].once_touched_closed_beyond.n).toBeGreaterThan(0);
     agent.run = fakeRun({ mode: 'replay', cursor: Math.floor(Date.now() / 1000) - 86400 });
     expect(Object.keys(await agent.callTool('get_analytics', {}))).toEqual(['note']);
+  }, 60000);
+
+  it('reads the models with the check behind each figure, and never in replay', async () => {
+    agent.run = fakeRun(); const at = (await agent.callTool('get_models', {})).price, up = await agent.callTool('get_models', { level: at * 1.05, days: 5 }), down = await agent.callTool('get_models', { level: at * 0.95, days: 5 });
+    expect(up.finish_above_level.chance_pct).toBeLessThan(50); expect(down.finish_above_level.chance_pct).toBeGreaterThan(50); expect(up.finish_above_level.check).toMatch(/unseen days/);
+    expect(up.big_candle_next_hour.check).toMatch(/plain average/); expect(up.next_five_days.check).toMatch(/of the last/); expect(up.links).toBeNull();
+    agent.run = fakeRun({ mode: 'replay', cursor: Math.floor(Date.now() / 1000) - 86400 });
+    expect(Object.keys(await agent.callTool('get_models', { level: at }))).toEqual(['note']);
   }, 60000);
 
   it('in replay: symbol and dates are hidden, and nothing after the replay moment is visible', async () => {

@@ -55,7 +55,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
                     <td className="mono" data-l="Stop">{p.stopLoss !== undefined ? p.stopLoss.toFixed(n) : 'none'}{p.trailing ? ' ⇢' : ''}</td>
                     <td className="mono" data-l="Target">{p.takeProfit !== undefined ? p.takeProfit.toFixed(n) : 'none'}</td>
                     <td className="mono" data-l="Now">{px !== undefined ? px.toFixed(n) : '…'}</td>
-                    <td data-l={tab === 'open' ? 'Move' : 'Away'} className={`mono ${tab === 'open' && move !== null ? (move >= 0 ? 'pos' : 'neg') : ''}`}>{move === null ? '…' : tab === 'open' ? `${move >= 0 ? '+' : ''}${move.toFixed(n)}${risk > 0 ? ` (${rText(move / risk)})` : ''}` : move.toFixed(n)}{money !== undefined && <> · <b>{cash(money, trades?.currency)}</b></>}</td>
+                    <td data-l={tab === 'open' ? 'Move' : 'Away'} className={`mono ${tab === 'open' && move !== null ? (move >= 0 ? 'pos' : 'neg') : ''}`}>{move === null ? '…' : tab === 'open' ? `${move >= 0 ? '+' : ''}${move.toFixed(n)}${risk > 0 && !(money !== undefined && trades?.balance) ? ` (${rText(move / risk)})` : ''}` : move.toFixed(n)}{money !== undefined && !!trades?.balance && <> · <b title="Per cent of your balance">{money > 0 ? '+' : ''}{((money / trades.balance) * 100).toFixed(2)}%</b></>}{money !== undefined && <> · <b>{cash(money, trades?.currency)}</b></>}</td>
                     <td className="mono">{formatTime(p.openedAt, tz)}</td>
                     <td>{can && tradingOn ? (<span className="row trade-acts">
                       <TradeActions p={p} />

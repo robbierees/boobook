@@ -124,6 +124,8 @@ export interface Alert {
   /** Share alerts only: the last daily close the server saw, so a cross is caught even across a restart. */
   seen?: number;
   drawingId?: string;
+  /** Price alerts set on a buy or sell plan (`drawingId`): which of its lines this one stays on. */
+  planPart?: 'entry' | 'stop' | 'target';
   note?: string;
   /** Set on alerts the AI watcher made for itself. The AI can only change or remove these. */
   owner?: 'ai';

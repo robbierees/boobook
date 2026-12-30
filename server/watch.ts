@@ -37,6 +37,10 @@ export function backupRequest(raw: string | undefined, title: string, body: stri
 }
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+/** The next AI alert worth a look. One look a market each 15 minutes: it only reads finished 15-minute candles, so a second look sooner sees the same thing. */
+export function nextAlertLook<T extends { symbol: string; owner?: string; active: boolean; triggeredAt?: number }>(alerts: T[], looked: Map<string, number>, since: number, now: number): T | undefined {
+  return alerts.find((a) => a.owner === 'ai' && !a.active && (a.triggeredAt ?? 0) > (looked.get(a.symbol) ?? since) && now - (looked.get(a.symbol) ?? 0) >= 900);
+}
 export class Watch {
   private files = new Map<string, JournalFile>();
   private syncing = false;

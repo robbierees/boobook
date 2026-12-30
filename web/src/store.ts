@@ -39,6 +39,7 @@ export interface State {
   dialog: DialogReq | null;
   /** The buy/sell plan drawing whose order box is open. */
   orderFor: string | null;
+  /** the ticket opens set to fill at the market */ orderNow?: boolean;
   /** Percent of the balance risked per trade, used by the trade plan tool and the position size helper. */
   riskPct: number;
   menu: { x: number; y: number; title?: string; items: MenuItem[] } | null;

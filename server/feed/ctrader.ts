@@ -457,7 +457,7 @@ export class CTraderFeed extends EventEmitter implements Feed {
     const y = r.symbol?.[0]; if (!y) throw new Error('The broker did not send the trading rules for this market.');
     const mode = y.tradingMode;
     const cents = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? undefined : Number(v) / 100);
-    const rules: VolumeRules = { min: cents(y.minVolume), max: cents(y.maxVolume), step: cents(y.stepVolume), digits: typeof y.digits === 'number' ? y.digits : s.info.digits };
+    const rules: VolumeRules = { ...(cents(y.lotSize) ? { lot: cents(y.lotSize) } : {}), min: cents(y.minVolume), max: cents(y.maxVolume), step: cents(y.stepVolume), digits: typeof y.digits === 'number' ? y.digits : s.info.digits };
     if (mode !== undefined && mode !== 0 && mode !== 'ENABLED') rules.noNew = 'The broker is not taking new trades in this market right now. You can still close or change a trade you have.';
     this.rulesCache.set(s.id, { at: Date.now(), v: rules });
     return rules;

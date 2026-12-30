@@ -1,12 +1,15 @@
 // Drawing shapes on the transparent layer above a chart, and working out what the mouse is over.
 import type { Drawing } from '../../shared/types';
 import { sizeFor } from '../../shared/money';
+import { sizeWords } from '../../shared/tradeplan';
 
 export interface View {
   x: (time: number) => number | null;
   y: (price: number) => number | null;
   w: number;
   h: number;
+  /** The timeframe of this chart: a plan is written out in full only on the one it was made on. */
+  tf?: string;
   /** How many candles lie between two times on this chart (for the measuring ruler). */
   bars?: (from: number, to: number) => number | null;
 }
@@ -52,7 +55,7 @@ export function segments(d: Drawing, v: View): Seg[] {
     }
     case 'long': case 'short': {
       if (p.length < 3) return [];
-      const xl = p[0].x, xr = Math.max(p[1].x, p[2].x, xl + 30);
+      const xl = p[0].x, xr = Math.max(p[1].x, p[2].x, xl + 150); // wide enough to read and to take hold of on any timeframe
       return [{ x1: xl, y1: p[0].y, x2: xr, y2: p[0].y }, { x1: xl, y1: p[1].y, x2: xr, y2: p[1].y }, { x1: xl, y1: p[2].y, x2: xr, y2: p[2].y }];
     }
     default: return [];
@@ -84,10 +87,18 @@ function distToSeg(px: number, py: number, s: Seg): number {
   return Math.hypot(px - (s.x1 + t * dx), py - (s.y1 + t * dy));
 }
 
+/** Width of the tab at the right end of each line of a plan. */
+const TAB = 22;
 /** Which drawing (and which of its handle points, if any) is under the mouse. `reach` widens the grab area for fingers. */
 export function hitTest(list: Drawing[], v: View, px: number, py: number, reach = 1): { id: string; point: number | null } | null {
   for (let i = list.length - 1; i >= 0; i--) {
     const d = list[i];
+    if (d.type === 'long' || d.type === 'short') { // a whole line can be picked up, and the tab at its right end
+      let best = -1, gap = 9 * reach;
+      segments(d, v).forEach((s, k) => { const g = Math.abs(py - s.y1); if (px >= s.x1 - 6 * reach && px <= s.x2 + TAB + 6 * reach && g < gap) { gap = g; best = k; } });
+      if (best >= 0) return { id: d.id, point: best };
+      continue;
+    }
     for (let k = 0; k < d.points.length; k++) {
       const x = d.type === 'hline' ? px : v.x(d.points[k].time), y = v.y(d.points[k].price);
       if (x !== null && y !== null && Math.hypot(px - x, py - y) < 8 * reach) return { id: d.id, point: d.type === 'hline' ? null : k };
@@ -103,38 +114,47 @@ export function hitTest(list: Drawing[], v: View, px: number, py: number, reach 
   for (let i = list.length - 1; i >= 0; i--) {
     const d = list[i];
     const plan = d.type === 'long' || d.type === 'short';
-    if ((d.type !== 'rect' && d.type !== 'measure' && !plan) || d.points.length < (plan ? 3 : 2)) continue;
-    const x1 = v.x(d.points[0].time), x2 = v.x(d.points[1].time), y1 = v.y(d.points[plan ? 2 : 0].price), y2 = v.y(d.points[1].price);
+    if ((d.type !== 'rect' && d.type !== 'measure' && !plan) || d.points.length < 2) continue;
+    if (plan) { const s = segments(d, v); if (s.length === 3 && px >= s[0].x1 && px <= s[0].x2 && py >= Math.min(s[1].y1, s[2].y1) && py <= Math.max(s[1].y1, s[2].y1)) return { id: d.id, point: null }; continue; }
+    const x1 = v.x(d.points[0].time), x2 = v.x(d.points[1].time), y1 = v.y(d.points[0].price), y2 = v.y(d.points[1].price);
     if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
     if (px >= Math.min(x1, x2) && px <= Math.max(x1, x2) && py >= Math.min(y1, y2) && py <= Math.max(y1, y2)) return { id: d.id, point: null };
   }
   return null;
 }
 
-export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View, color: string, selected: boolean, digits: number, riskMoney?: number, money: { rate?: number; step?: number; to?: string } = {}) {
+export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View, color: string, selected: boolean, digits: number, riskMoney?: number, money: { rate?: number; step?: number; to?: string; lot?: number; balance?: number } = {}) {
   ctx.save();
   const plan = planOf(d);
   if (plan) {
     const s = segments(d, v);
     if (s.length === 3) {
       const [e, st, tg] = s, w = e.x2 - e.x1, GREEN = '#4ade80', RED = '#ff7b7b';
-      ctx.font = '600 13px Inter, Segoe UI, sans-serif';
-      ctx.globalAlpha = 0.16; ctx.fillStyle = GREEN; ctx.fillRect(e.x1, Math.min(e.y1, tg.y1), w, Math.abs(tg.y1 - e.y1));
+      ctx.font = '700 15px Inter, Segoe UI, sans-serif';
+      ctx.globalAlpha = 0.2; ctx.fillStyle = GREEN; ctx.fillRect(e.x1, Math.min(e.y1, tg.y1), w, Math.abs(tg.y1 - e.y1));
       ctx.fillStyle = RED; ctx.fillRect(e.x1, Math.min(e.y1, st.y1), w, Math.abs(st.y1 - e.y1)); ctx.globalAlpha = 1;
-      ctx.lineWidth = selected ? 2.5 : 1.5;
+      ctx.lineWidth = selected ? 3 : 2;
       for (const [g, c] of [[tg, GREEN], [st, RED], [e, '#ffffff']] as const) { ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); ctx.stroke(); }
-      const tags: { text: string; y: number }[] = [], tag = (text: string, y: number, above: boolean) => { tags.push({ text, y: above ? y - 6 : y + 16 }); };
-      const paintTag = (text: string, ty: number) => {
-        const tw = ctx.measureText(text).width, x = Math.max(4, Math.min(e.x1 + 4, v.w - tw - 8));
-        ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(x - 3, ty - 13, tw + 6, 17); ctx.fillStyle = '#ffffff'; ctx.fillText(text, x, ty);
+      const tags: { text: string; y: number; c: string }[] = [], tag = (text: string, y: number, above: boolean, c: string) => { tags.push({ text, c, y: above ? y - 9 : y + 20 }); };
+      const paintTag = (text: string, ty: number, c: string) => {
+        const tw = ctx.measureText(text).width, x = Math.max(12, Math.min(e.x1 + 12, v.w - tw - TAB - 10));
+        ctx.fillStyle = '#000000'; ctx.fillRect(x - 10, ty - 16, tw + 17, 22); ctx.fillStyle = c; ctx.fillRect(x - 10, ty - 16, 4, 22); ctx.fillStyle = '#ffffff'; ctx.fillText(text, x, ty);
       };
       const up = d.type === 'long', size = sizeFor(riskMoney, plan.risk, money.rate, money.step);
-      const n = (x: number) => x.toFixed(digits), big = (x: number) => x.toLocaleString('en-AU', { maximumFractionDigits: 2 });
-      tag(`Target ${n(plan.target)}   ${plan.reward >= 0 ? '+' : ''}${n(plan.reward)}   ${plan.rr.toFixed(2)}R`, tg.y1, up);
-      tag(`Stop ${n(plan.stop)}   -${n(Math.abs(plan.risk))}${size ? `   risk ${big(size * plan.risk * money.rate!)}${money.to ? ` ${money.to}` : ''}` : ''}`, st.y1, !up);
-      tag(`${up ? 'BUY' : 'SELL'} ${n(plan.entry)}${size ? `   size ${big(size)}` : ''}${plan.valid ? '' : '   (stop or target is on the wrong side)'}`, e.y1, !up);
-      spread(tags.map((t) => t.y), 18).forEach((y, i) => paintTag(tags[i].text, y));
-      if (selected) for (const pt of d.points) { const x = v.x(pt.time), y = v.y(pt.price); if (x !== null && y !== null) { ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#000000'; ctx.lineWidth = 1; ctx.stroke(); } }
+      const share = (gap: number) => (money.balance ? `${((size! * gap * money.rate!) / money.balance * 100).toFixed(2)}%${v.w > 420 ? `  (${cash(gap)})` : ''}` : cash(gap));
+      const n = (x: number) => x.toFixed(digits), cash = (x: number) => `${(size! * x * money.rate!).toLocaleString('en-AU', { maximumFractionDigits: 0 })}${money.to ? ` ${money.to}` : ''}`;
+      if (v.tf && v.tf !== d.createdTf) tag(`${up ? 'Buy' : 'Sell'} ${n(plan.entry)}`, e.y1, !up, '#ffffff'); // the other timeframes only say where it is
+      else {
+        tag(`Target ${n(plan.target)}${size ? `   make ${share(plan.reward)}` : `   ${plan.rr.toFixed(1)}× the risk`}`, tg.y1, up, GREEN);
+        tag(`Stop ${n(plan.stop)}${size ? `   lose ${share(plan.risk)}` : ''}`, st.y1, !up, RED);
+        tag(`${up ? 'Buy' : 'Sell'} ${n(plan.entry)}${size ? `   ${sizeWords(size, money.lot).replace(/ \(.*/, '')}` : ''}${plan.valid ? '' : '   (stop or target is on the wrong side)'}`, e.y1, !up, '#ffffff');
+      }
+      spread(tags.map((t) => t.y), 24).forEach((y, i) => paintTag(tags[i].text, y, tags[i].c));
+      for (const [g, c] of [[tg, GREEN], [st, RED], [e, '#ffffff']] as const) { // a tab to take hold of, with two grip lines
+        const h = selected ? 22 : 12, x = Math.min(g.x2, v.w - TAB), y = g.y1 - h / 2;
+        ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(x, y, TAB, h, 5); ctx.fill();
+        ctx.fillStyle = '#000000'; ctx.fillRect(x + 6, g.y1 - 3, TAB - 12, 2); ctx.fillRect(x + 6, g.y1 + 2, TAB - 12, 2);
+      }
     }
     ctx.restore(); return;
   }

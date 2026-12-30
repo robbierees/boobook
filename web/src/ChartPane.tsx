@@ -1,3 +1,5 @@
+import { movePart, PARTS, type Side } from '../../shared/tradeplan';
+import { flipPlan, openTicket, placePlan, planAlertsOn, togglePlanAlerts } from './plans';
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { noteFor, saveNote } from './notes';
 import { NoteTag, ShareTag } from './ShareBits';
@@ -163,6 +165,7 @@ export function ChartPane({ index }: { index: number }) {
       },
       y: (p) => series.priceToCoordinate(p),
       w: size.width, h: size.height,
+      tf: live.current.panel.tf,
       bars: (from, to) => { const a = timeToLogical(from), b = timeToLogical(to); return a === null || b === null ? null : Math.round(b - a); },
     };
   };
@@ -205,8 +208,12 @@ export function ChartPane({ index }: { index: number }) {
     series.applyOptions({ autoscaleInfoProvider: (orig: () => { priceRange: { minValue: number; maxValue: number } | null; margins?: unknown } | null) => {
       const base = orig(), L = live.current;
       const t = L.focusTrade && L.showBot && !L.replay?.active ? L.botTrades?.positions.find((x) => x.id === L.focusTrade && x.symbol === L.panel.symbol) : undefined;
-      if (!base || !base.priceRange || !t) return base;
-      const lv = [t.price, t.stopLoss, t.takeProfit].filter((n): n is number => typeof n === 'number' && Number.isFinite(n));
+      if (!base || !base.priceRange) return base;
+      const lv = t ? [t.price, t.stopLoss, t.takeProfit].filter((n): n is number => typeof n === 'number' && Number.isFinite(n)) : [];
+      // plans made on this chart are kept in view too, unless they are so far off that the candles would be squashed; while one is dragged the scale holds still
+      const { minValue: lo, maxValue: hi } = base.priceRange, room = hi - lo;
+      for (const d of L.drawings) if ((d.type === 'long' || d.type === 'short') && d.owner === 'user' && d.symbol === L.panel.symbol && d.createdTf === L.panel.tf) { const at = (drag.current?.id === d.id ? drag.current.orig : d.points).map((x) => x.price); if (Math.max(...at) <= hi + room && Math.min(...at) >= lo - room) lv.push(...at); }
+      if (!lv.length) return base;
       return { ...base, priceRange: { minValue: Math.min(base.priceRange.minValue, ...lv), maxValue: Math.max(base.priceRange.maxValue, ...lv) } };
     } } as never);
     const unregisterShot = registerChart(index, chart, () => canvasRef.current);
@@ -219,7 +226,7 @@ export function ChartPane({ index }: { index: number }) {
       // the price box beside the mouse: the candle under it, in plain numbers
       const tip = tipRef.current;
       if (tip && (p.sourceEvent || !p.point)) { // a price tick redraws the crosshair with no mouse event: leave the box as it is
-        const L = live.current, c = p.sourceEvent && p.point && p.time !== undefined && L.hoverBox && L.tool === 'cursor' && !matchMedia('(pointer: coarse)').matches ? candlesRef.current : null;
+        const L = live.current, c = p.sourceEvent && p.point && p.time !== undefined && L.hoverBox && L.tool === 'cursor' && !el.style.cursor && !matchMedia('(pointer: coarse)').matches ? candlesRef.current : null; // not over a plan or a trade line: the box would cover its figures
         let i = -1;
         if (c) { let lo = 0, hi = c.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m].time <= (p.time as number)) lo = m; else hi = m - 1; } if (c.length && c[lo].time === p.time) i = lo; }
         if (!c || i < 0 || !p.point) tip.style.display = 'none';
@@ -295,6 +302,7 @@ export function ChartPane({ index }: { index: number }) {
       }
       return best;
     };
+    const here = () => { const L = live.current; return { symbol: L.panel.symbol, tf: L.panel.tf, digits: L.digits, candles: candlesRef.current }; };
     const down = (e: PointerEvent) => {
       if (e.button !== 0) return;
       const { x, y } = local(e);
@@ -316,12 +324,7 @@ export function ChartPane({ index }: { index: number }) {
         d.points.push(pt);
         if (d.points.length >= POINTS_NEEDED[d.type]) {
           const id = `u-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-          if (d.type === 'long' || d.type === 'short') { // one click sets the entry; the stop and target open out from it and can then be dragged
-            const cs = candlesRef.current.slice(-15), avg = cs.length ? cs.reduce((a, x) => a + (x.high - x.low), 0) / cs.length : 0;
-            const gap = Math.max(avg * 1.5, pt.price * 0.0005), dir = d.type === 'long' ? 1 : -1, right = pt.time + 25 * TF_SECONDS[L.panel.tf];
-            const r = (x: number) => Number(x.toFixed(L.digits));
-            d.points = [{ time: pt.time, price: r(pt.price) }, { time: right, price: r(pt.price - dir * gap) }, { time: right, price: r(pt.price + dir * gap * 2) }];
-          }
+          if (d.type === 'long' || d.type === 'short') { draft.current = null; placePlan(d.type, { ...here(), price: pt.price, time: pt.time }); dirty.current++; return; } // one click is a finished plan
           const make = (text?: string) => { addDrawing({ id, owner: 'user', symbol: L.panel.symbol, type: d.type, points: d.points, text, createdTf: L.panel.tf, ...(d.type === 'measure' ? { showOn: [L.panel.tf] } : {}), createdAt: Math.floor(Date.now() / 1000) }); set({ tool: 'cursor', selected: id }); };
           draft.current = null;
           if (d.type === 'text') { set({ tool: 'cursor' }); void askText('Text to show on the chart').then((t) => { if (t) make(t); }); }
@@ -350,13 +353,15 @@ export function ChartPane({ index }: { index: number }) {
         if (price !== null) { td.price = Number(Number(price).toFixed(live.current.digits)); dirty.current++; }
         return;
       }
-      el.style.cursor = !td && !drag.current && ownLineAt(x, y) ? 'ns-resize' : '';
+      const over = !td && !drag.current && live.current.tool === 'cursor' && inPane(x, y) ? hitTest(shown().filter((z) => z.type === 'long' || z.type === 'short'), view(), x, y) : null;
+      el.style.cursor = !td && !drag.current && ownLineAt(x, y) ? 'ns-resize' : over ? (over.point === null ? 'move' : 'ns-resize') : '';
       if (draft.current) { draft.current.hover = pointAt(x, y); dirty.current++; }
       const g = drag.current;
       if (g) {
         e.stopPropagation();
         const pt = pointAt(x, y); if (!pt) return;
-        const dt = pt.time - g.start.time, dp = pt.price - g.start.price;
+        const dt = pt.time - g.start.time, dp = pt.price - g.start.price, d = getState().drawings.find((z) => z.id === g.id);
+        if (d && (d.type === 'long' || d.type === 'short') && g.point !== null) { updateDrawing(g.id, { points: movePart(d.type, g.orig, PARTS[g.point], g.orig[g.point].price + dp, live.current.digits) }, false); return; } // the stop and entry carry the target along; see shared/tradeplan.ts
         const pts = g.orig.map((p, i) => (g.point === null || g.point === i ? { time: p.time + dt, price: p.price + dp } : p));
         updateDrawing(g.id, { points: pts }, false);
       }
@@ -376,7 +381,7 @@ export function ChartPane({ index }: { index: number }) {
         });
         return;
       }
-      if (drag.current) { drag.current = null; try { el.releasePointerCapture(e.pointerId); } catch { /* fine */ } } };
+      if (drag.current) { drag.current = null; dirty.current++; try { el.releasePointerCapture(e.pointerId); } catch { /* fine */ } } };
     // ---- right-click: a menu for the price and anything under the pointer
     const context = (e: MouseEvent) => {
       e.preventDefault();
@@ -390,6 +395,16 @@ export function ChartPane({ index }: { index: number }) {
       const d = hit ? L.drawings.find((z) => z.id === hit.id) : undefined;
       if (d) {
         set({ selected: d.id });
+        if ((d.type === 'long' || d.type === 'short') && d.owner === 'user') { // everything you would do with a plan, and nothing else
+          const buy = d.type === 'long', on = planAlertsOn(st.alerts, d.id), off = !L.settings.trading?.enabled;
+          openMenu(e.clientX, e.clientY, [
+            ...(L.replay?.active ? [] : [{ label: off ? 'Send this trade… (switch trading on first)' : `Send this ${buy ? 'buy' : 'sell'}…`, fn: () => openTicket(d.id) }, ...(off ? [] : [{ label: `${buy ? 'Buy' : 'Sell'} now at the market…`, fn: () => openTicket(d.id, true) }]), { sep: true }]),
+            { label: `Switch to a ${buy ? 'sell' : 'buy'}`, fn: () => flipPlan(d.id) },
+            ...(L.replay?.active ? [] : [{ label: on ? 'Stop the alerts on this plan' : 'Alert me at all three prices', fn: () => togglePlanAlerts(d.id) }]),
+            { label: 'Delete this plan', hint: 'Del', danger: true, fn: () => removeDrawing(d.id) },
+          ], `${buy ? 'Buy' : 'Sell'} plan, ${sym}`);
+          return;
+        }
         if (d.type === 'hline' || d.type === 'trend' || d.type === 'ray' || d.type === 'channel') items.push({ label: 'Alert when price touches this line', fn: () => {
           if (lineValueAt(d, Math.floor(Date.now() / 1000)) === null) { toast('This line does not reach the current time, so it cannot be touched'); return; }
           setAlerts([...getState().alerts, { id: `a-${Date.now().toString(36)}`, symbol: d.symbol, kind: 'drawing', drawingId: d.id, active: true, note: d.label || d.type }]); toast('Alert set on this line');
@@ -401,6 +416,13 @@ export function ChartPane({ index }: { index: number }) {
       }
       if (pt) {
         const price = Number(pt.price.toFixed(L.digits)), txt = price.toFixed(L.digits);
+        if (!L.replay?.active) {
+          const now = st.prices[sym], cs = candlesRef.current, last = cs[cs.length - 1]?.time ?? pt.time, go = (side: Side, at: number, time: number, market: boolean) => { const id = placePlan(side, { ...here(), price: at, time }); if (L.settings.trading?.enabled) openTicket(id, market); };
+          const why = (buy: boolean) => (now === undefined ? '' : price > now ? (buy ? 'if price rises to it' : 'when price rises to it') : (buy ? 'when price falls to it' : 'if price falls to it'));
+          items.push({ label: `Buy at ${txt}…`, hint: why(true), fn: () => go('long', price, pt.time, false) }, { label: `Sell at ${txt}…`, hint: why(false), fn: () => go('short', price, pt.time, false) });
+          if (now !== undefined) items.push({ label: 'Buy now…', hint: now.toFixed(L.digits), fn: () => go('long', now, last, true) }, { label: 'Sell now…', hint: now.toFixed(L.digits), fn: () => go('short', now, last, true) });
+          items.push({ sep: true });
+        }
         if (!L.replay?.active) items.push({ label: `Alert at ${txt}`, fn: () => { addPriceAlert(sym, price); } });
         items.push(
           { label: `Horizontal line at ${txt}`, fn: () => { const id = newId(); addDrawing({ id, owner: 'user', symbol: sym, type: 'hline', points: [{ time: pt.time, price }], createdTf: L.panel.tf, createdAt: Math.floor(Date.now() / 1000) }); set({ selected: id }); } },
@@ -411,8 +433,7 @@ export function ChartPane({ index }: { index: number }) {
           { label: 'Draw a box', hint: 'B', fn: () => set({ tool: 'rect' }) },
           { label: 'Measure with a fib', hint: 'F', fn: () => set({ tool: 'fib' }) },
           { label: 'Measure with the ruler', hint: 'M', fn: () => set({ tool: 'measure' }) },
-          { label: 'Plan a buy here (entry, stop, target)', hint: 'L', fn: () => set({ tool: 'long' }) },
-          { label: 'Plan a sell here (entry, stop, target)', hint: 'S', fn: () => set({ tool: 'short' }) },
+          ...(L.replay?.active ? [{ label: 'Plan a buy here', hint: 'L', fn: () => { placePlan('long', { ...here(), price, time: pt.time }); } }, { label: 'Plan a sell here', hint: 'S', fn: () => { placePlan('short', { ...here(), price, time: pt.time }); } }] : []),
           { sep: true },
         );
       }
@@ -786,7 +807,7 @@ export function ChartPane({ index }: { index: number }) {
     }
     // drawings
     for (const d of visibleDrawings(L.drawings, L.panel.symbol, L.panel.tf, L.showAi, !!L.replay?.active)) {
-      paintDrawing(ctx, d, v, d.color || (d.owner === 'ai' ? S.colors.ai : S.colors.user), d.id === L.selected, L.digits, riskMoneyNow(), moneyNow(L.panel.symbol));
+      paintDrawing(ctx, d, v, d.color || (d.owner === 'ai' ? S.colors.ai : S.colors.user), d.id === L.selected, L.digits, riskMoneyNow(), { ...moneyNow(L.panel.symbol), balance: getState().botTrades?.balance });
     }
     // the shape being drawn right now
     const dr = draft.current;

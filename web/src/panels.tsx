@@ -435,7 +435,7 @@ function OwnTrades() {
   return (
     <div className="card">
       <b>Your trades from Boobook</b> <span className="mono">{trades?.accountKind ? `(${trades.accountKind} account)` : ''}</span>
-      {!mine.length && <div className="note">None open. Press “+ New order” in the trades panel, or draw a Buy or Sell plan on a chart, select it, and press “Place this trade”.</div>}
+      {!mine.length && <div className="note">None open. Press “+ New order” in the trades panel, or right-click a chart and choose Buy or Sell.</div>}
       {mine.map((p) => (
         <div key={p.id} className="own-trade">
           <div className="row"><span className="mono">{p.kind === 'order' ? `Waiting ${p.orderType}: ` : ''}{describe(p)}{p.stopLoss ? ` · stop ${p.stopLoss}${p.trailing ? ' (trailing)' : ''}` : ''}{p.takeProfit ? ` · target ${p.takeProfit}` : ''}</span></div>
@@ -869,7 +869,7 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
               <div className="note">Pick a ready-made theme, then fine-tune any colour above. This colours the app itself; candle colours are under Colours. Text always stays white so it is easy to read.</div>
             </>)}
             {title === 'Phone notifications' && <PushHelp />}
-            {title === 'Trading' && <div className="note">Off by default. When on, you get “+ New order” in the trades panel under the charts, a “Place this trade” button on a Buy or Sell plan, and buttons on each of your trades: break-even, close half, trail the stop, change, close. You can also drag a stop or target line on the chart. Every one of them asks you first. Orders go to the broker account you are connected to and are refused if they break the limits above. At most 20 orders a day. Trades placed somewhere else (a bot, or the broker's own app) can only be looked at unless you also tick the last box. The AI can never place, change or close a trade.</div>}
+            {title === 'Trading' && <div className="note">Off by default. When on, you get “+ New order” in the trades panel under the charts, Buy and Sell in the chart’s right-click menu, a “Review and send” button on a plan, and buttons on each of your trades: break-even, close half, trail the stop, change, close. You can also drag a stop or target line on the chart. Every one of them asks you first. Orders go to the broker account you are connected to and are refused if they break the limits above. At most 20 orders a day. Trades placed somewhere else (a bot, or the broker's own app) can only be looked at unless you also tick the last box. The AI can never place, change or close a trade.</div>}
           </div>
         ))}
         {location.protocol === 'https:'

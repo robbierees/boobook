@@ -26,6 +26,11 @@ export function Plot({ height, label, children }: { height: number; label: strin
   return <div ref={ref} className="an-plot" style={{ minHeight: height }}>{w > 0 && <svg width={w} height={height} role="img" aria-label={label}>{children(w)}</svg>}</div>;
 }
 export function Section({ title, answer, className, foot, children }: { title: string; answer?: ReactNode; className: string; foot?: ReactNode; children?: ReactNode }) {
-  return <section className={`an-sec ${className}`}><h2>{title}</h2>{answer && <p className="an-answer">{answer}</p>}{children}{foot && <div className="an-foot">{foot}</div>}</section>;
+  return <section className={`an-sec ${className}`}><h2>{title}</h2>{answer && <p className="an-answer">{answer}</p>}{children}{foot && <details className="an-foot"><summary>How this is worked out</summary><div>{foot}</div></details>}</section>;
+}
+/** The extra detail, out of the way until it is asked for. Nothing in it is read before then. */
+export function More({ what, children }: { what: string; children: ReactNode }) {
+  const [on, setOn] = useState(false);
+  return <><div className="an-more"><button aria-expanded={on} onClick={() => setOn(!on)}>{on ? 'Hide the detail' : 'Show more detail'}</button><span>{what}</span></div>{on && children}</>;
 }
 export const Waiting = ({ rows = 4 }: { rows?: number }) => <div className="an-wait" aria-hidden="true">{Array.from({ length: rows }, (_, i) => <i key={i} style={{ width: `${92 - i * 14}%` }} />)}</div>;

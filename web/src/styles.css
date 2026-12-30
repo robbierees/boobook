@@ -1288,3 +1288,32 @@ input, select, textarea { border-radius: 6px; }
 .an-facts-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; font-size: 16px; } .an-facts-row > div { display: grid; gap: 2px; align-content: start; } .an-facts-row b { font-size: 22px; } .an-stand { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; } .d-up { fill: var(--blue); } .d-down { fill: var(--down); }
 @media (max-width: 800px) { .an-ranks { grid-template-columns: 1fr 1fr; } .an-facts-row, .an-stand { grid-template-columns: 1fr; gap: 12px; } }
 .modal.dialog:has(.tc) .dialog-buttons { position: sticky; bottom: -20px; background: var(--panel); margin: 0 -20px -20px; padding: 10px 20px 20px; border-top: 1px solid var(--edge); z-index: 2; }
+
+/* ---- the card for a buy or sell plan ---- */
+.plancard { position: absolute; z-index: 20; top: 6px; left: 8px; width: min(600px, calc(100% - 16px)); max-height: calc(100% - 12px); overflow-y: auto; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; font-size: 15px; line-height: 1.35; color: #fff; background: #05070c; border: 1px solid #3a4666; border-top: 4px solid #4ade80; border-radius: 8px; box-shadow: 0 12px 30px #000; }
+.plancard.sell { border-top-color: #ff7b7b; } .plancard .err { font-weight: 700; }
+.plancard button { min-height: 34px; font-size: 15px; }
+.pc-head { display: flex; align-items: center; gap: 8px; font-size: 18px; } .pc-side { padding: 2px 9px; border-radius: 5px; background: #4ade80; color: #000; font-weight: 800; } .sell .pc-side { background: #ff7b7b; }
+.pc-state { font-size: 16px; font-weight: 600; }
+.pc-sums { display: grid; grid-template-columns: repeat(3, minmax(0, auto)); justify-content: space-between; gap: 8px 18px; } .small .pc-sums { grid-template-columns: repeat(2, minmax(0, auto)); }
+.pc-sums > div { display: grid; gap: 2px; align-content: start; } .pc-sums b { font-size: 20px; font-variant-numeric: tabular-nums; } .pc-sums .neg { color: #ff9a9a; } .pc-sums .pos { color: #6ee7a0; }
+.pc-row { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; } .pc-name { width: 50px; font-weight: 700; }
+.pc-prices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); } .pc-num { display: grid; gap: 3px; font-weight: 600; } .pc-row:not(.pc-prices) > .pc-num { display: inline-flex; align-items: center; gap: 6px; }
+.pc-box { display: flex; } .pc-box input { flex: 1; min-width: 0; width: 100px; font-size: 17px; font-variant-numeric: tabular-nums; text-align: center; } .pc-box button { flex: none; width: 34px; padding: 0; font-size: 18px; }
+.plancard .pc-send { flex: 1 1 190px; min-height: 44px; font-size: 17px; font-weight: 800; background: #4ade80; border-color: #4ade80; color: #000; } .plancard.sell .pc-send { background: #ff7b7b; border-color: #ff7b7b; } .plancard .pc-send.off { background: transparent; color: #fff; border-color: #fff; } .plancard .pc-send:disabled { opacity: 1; background: #1a2338; color: #fff; border-color: #3a4666; }
+.tc summary { cursor: pointer; padding: 6px 0; font-weight: 700; } .tc details > * + * { margin-top: 6px; }
+@media (max-width: 760px) { .plancard { top: auto; bottom: 4px; left: 4px; width: calc(100% - 8px); max-height: 62%; padding: 10px; gap: 8px; } .plancard button { min-height: 42px; } .pc-prices { grid-template-columns: 1fr; } .pc-prices .pc-num { grid-template-columns: 64px 1fr; align-items: center; } .pc-box button { width: 46px; } }
+
+/* ---- Analytics: plain first, detail on request ---- */
+.an-foot summary { cursor: pointer; font-weight: 600; padding: 4px 0; } .an-foot > div { padding-top: 4px; }
+.an-more { grid-column: 1 / -1; background: #000; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 16px 20px; font-size: 16px; } .an-more button { min-height: 38px; font-size: 16px; font-weight: 700; }
+.an-glance { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 28px; } .an-glance dt { font-size: 15px; font-weight: 700; } .an-glance dd { margin: 3px 0 0; font-size: 19px; line-height: 1.4; }
+.an-what { font-size: 15px; line-height: 1.35; margin-bottom: 6px; } .an-h3 { margin: 10px 0 0; font-size: 16px; } .an-trend { padding: 9px 0; }
+.an-ranks button small { font-size: 14px; }
+@media (max-width: 1100px) { .an-glance { grid-template-columns: 1fr 1fr; } } @media (max-width: 800px) { .an-glance { grid-template-columns: 1fr; } .an-more { padding: 12px; } }
+.an-tips { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 22px 28px; } .an-tips > div { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; border-top: 1px solid var(--edge); padding-top: 12px; } .an-tips h3 { margin: 0; font-size: 18px; } .an-tips p { margin: 0; font-size: 16px; line-height: 1.45; } .an-tips small { font-size: 14px; }
+.order-sums td { font-family: inherit; font-size: 16px; font-weight: 600; padding: 7px 8px; }
+.an-tips .wide { grid-column: span 2; } .an-tips .an-plot, .an-tips details, .an-arms { width: 100%; } .an-tips .an-say { font-size: 19px; line-height: 1.4; } .an-tips .an-foot { margin-top: auto; }
+.an-inputs { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; } .an-num { display: grid; gap: 3px; font-size: 15px; } .an-num input { width: 128px; min-height: 38px; font-size: 17px; }
+.an-arms { display: grid; gap: 8px; font-size: 15px; } .an-arms > div { display: grid; grid-template-columns: 110px 1fr 46px 100px; gap: 10px; align-items: center; } .an-arms b { text-align: right; }
+@media (max-width: 800px) { .an-tips { grid-template-columns: 1fr; } .an-tips .wide { grid-column: auto; } .an-arms > div { grid-template-columns: 92px 1fr 44px; } .an-arms small { display: none; } }

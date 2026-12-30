@@ -4,6 +4,8 @@ import { MarketsRail } from './MarketsRail';
 import { useShareCloses } from './ShareBits';
 import { findShares, shareSymbol } from '../../shared/sharelists';
 import { planOf } from './draw';
+import { PlanCard, PlanFollower } from './PlanCard';
+import { sizeWords } from '../../shared/tradeplan';
 import { Suspense, useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { later } from './later';
 import { Dashboard } from './Dashboard';
@@ -22,8 +24,8 @@ import { send } from './api';
 import { useMoney } from './money';
 import { sizeFor } from '../../shared/money';
 import {
-  askConfirm, askText, loadTrades, clearAiDrawings, getState, keepAiDrawing, redo, removeDrawing, set, setAlerts, addPriceAlert, setSettings, setSymbol, setTf, setWorkspace, startReplay, stepReplay, stopReplay,
-  toast, undo, updateDrawing, useStore, lineValueAt, type Tool, setRiskPct } from './store';
+  askConfirm, askText, loadTrades, clearAiDrawings, getState, keepAiDrawing, redo, removeDrawing, set, setAlerts, setSettings, setSymbol, setTf, setWorkspace, startReplay, stepReplay, stopReplay,
+  toast, undo, updateDrawing, useStore, lineValueAt, type Tool } from './store';
 
 const TOOLS: { id: Tool; label: string; tip: string; glyph: string; key: string }[] = [
   { id: 'cursor', glyph: '↖', label: 'Select', tip: 'Select and move drawings', key: 'v' },
@@ -132,50 +134,22 @@ function ReplayBar() {
   );
 }
 
-/** The numbers and quick actions for a selected buy/sell plan. Planning only: nothing is sent to the broker. */
-function PlanBar({ d }: { d: Drawing }) {
-  const riskPct = useStore((s) => s.riskPct);
-  const balance = useStore((s) => s.botTrades?.balance);
-  const digits = useStore((s) => s.symbols.find((x) => x.name === d.symbol)?.digits ?? 1);
-  const alerts = useStore((s) => s.alerts);
-  const trading = useStore((s) => !!s.settings.trading?.enabled);
-  const m = useMoney(d.symbol);
-  const p = planOf(d); if (!p) return null;
-  const size = sizeFor(balance !== undefined ? (balance * riskPct) / 100 : undefined, p.risk, m.rate, m.step);
-  const money = balance !== undefined ? (balance * riskPct) / 100 : undefined;
-  const f = (x: number) => x.toFixed(digits), big = (x: number) => x.toLocaleString('en-AU', { maximumFractionDigits: 2 });
-  return (
-    <>
-      <span className="mono">Entry {f(p.entry)} · Stop {f(p.stop)} · Target {f(p.target)} · {p.rr.toFixed(2)}R{size ? ` · size ${big(size)} · risk ${big(size * p.risk * m.rate!)}${m.to ? ` ${m.to}` : ''}` : size === 0 ? ' · the smallest size already risks more than this' : money !== undefined && p.risk > 0 && m.step ? ' · size not known: no exchange rate right now' : ''}</span>
-      {!p.valid && <span className="err">The stop or the target is on the wrong side of the entry.</span>}
-      <label className="group">Risk %<input type="number" step="0.25" min={0.05} max={10} value={riskPct} style={{ width: 76 }} onChange={(e) => setRiskPct(Number(e.target.value))} /></label>
-      <button title="Swap between a buy and a sell, keeping the same distances" onClick={() => updateDrawing(d.id, { type: d.type === 'long' ? 'short' : 'long', points: [d.points[0], { ...d.points[1], price: 2 * p.entry - p.stop }, { ...d.points[2], price: 2 * p.entry - p.target }] })}>Flip to {d.type === 'long' ? 'sell' : 'buy'}</button>
-      <button title="Sound an alert when price reaches the entry, the stop and the target" onClick={() => {
-        addPriceAlert(d.symbol, p.entry, 'plan entry'); addPriceAlert(d.symbol, p.stop, 'plan stop'); addPriceAlert(d.symbol, p.target, 'plan target');
-      }}>Alert at all three</button>
-      {trading ? <button className="primary" disabled={!p.valid} title="Opens a confirm box. Nothing is sent until you press the send button there." onClick={() => set({ orderFor: d.id })}>Place this trade…</button>
-        : <span title="Settings, then Trading">To place it for real, switch trading on in Settings.</span>}
-    </>
-  );
-}
-
 function SelectedBar() {
   const d = useStore((s) => s.drawings.find((x) => x.id === s.selected));
   const alerts = useStore((s) => s.alerts);
   const colors = useStore((s) => s.settings.colors);
   if (!d) return null;
+  if ((d.type === 'long' || d.type === 'short') && d.owner === 'user') return <PlanCard key={d.id} d={d} />;
   const all = !d.showOn?.length;
   const toggleTf = (tf: Tf) => {
     const cur = all ? [...TFS] : [...d.showOn!];
     const next = cur.includes(tf) ? cur.filter((x) => x !== tf) : [...cur, tf];
     updateDrawing(d.id, { showOn: next.length === TFS.length ? [] : next.length ? next : [d.createdTf] });
   };
-  const plan = d.type === 'long' || d.type === 'short';
   const canAlert = d.type === 'hline' || d.type === 'trend' || d.type === 'ray' || d.type === 'channel';
   return (
     <div className="selbar">
-      <b>{plan ? (d.type === 'long' ? 'Buy plan' : 'Sell plan') : `${d.owner === 'ai' ? 'AI drawing' : d.origin === 'ai' ? 'Kept AI drawing' : 'Your drawing'}: ${d.type}`}</b>
-      {plan && <PlanBar d={d} />}
+      <b>{`${d.owner === 'ai' ? 'AI drawing' : d.origin === 'ai' ? 'Kept AI drawing' : 'Your drawing'}: ${d.type}`}</b>
       {d.label && <span>“{d.label}”</span>}
       {d.score !== undefined && <span>Quality {d.score}/100</span>}
       {d.invalidation !== undefined && <span>Wrong if price closes beyond {d.invalidation.toFixed(1)}</span>}
@@ -392,7 +366,7 @@ export function App() {
       <div className="wsbar" role="tablist" aria-label="Workspaces">
         <button role="tab" aria-selected={!page && !desk} className={!page && !desk ? 'on' : ''} onClick={() => { setDash(false); showDesk(null); }}>{ICONS.analysis}Charts</button>
         <button role="tab" aria-selected={dash} className={dash ? 'on' : ''} title="Your account, every favourite market, open trades and coming news on one screen" onClick={() => setDash(true)}>{ICONS.dash}Dashboard</button>
-        <button role="tab" aria-selected={page === 'analytics'} className={page === 'analytics' ? 'on' : ''} title="Is today unusual, how far might it go, what happens at the next level, what am I risking, and how did I handle my trades" onClick={() => setPage('analytics')}>{ICONS.analytics}Analytics</button>
+        <button role="tab" aria-selected={page === 'analytics'} className={page === 'analytics' ? 'on' : ''} title="What is moving, how far a market has gone today, the nearest levels, what you could lose, and how your trades are going" onClick={() => setPage('analytics')}>{ICONS.analytics}Analytics</button>
         {(ws.desks || []).map((d) => (<button key={d.id} role="tab" aria-selected={!page && desk?.id === d.id} className={!page && desk?.id === d.id ? 'on' : ''} onClick={() => { setDash(false); showDesk(d.id); }}>{d.name}</button>))}
         <Menu label="+ New workspace" title="Build your own screen from widgets">{(close) => (<>
           {TEMPLATES.filter((t) => !t.market).map((t) => (<button key={t.id} role="menuitem" onClick={() => { close(); setDash(false); void newDesk(t.id); }}><span className="tick" /><span><b>{t.name}</b><br />{t.about}</span></button>))}
@@ -484,7 +458,7 @@ export function App() {
       </Suspense>
       <StatusBar onTrades={desk ? undefined : () => (window.innerWidth <= 700 ? setTradesSheet((v) => !v) : setTradesDock((v) => !v))} tradesOpen={!desk && (window.innerWidth <= 700 ? tradesSheet : tradesDock)} />
       <OrderDialog />
-      <ContextMenu />
+      <PlanFollower /><ContextMenu />
       <Dialog />
       <div className="toasts">{toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}</div>
     </div>
@@ -605,8 +579,13 @@ function OrderDialog() {
     if (!id) { setF(null); setTicketSymbol(''); return; }
     const p = d ? planOf(d) : null;
     setTicketSymbol(d ? d.symbol : here);
-    setF(d && p ? { side: d.type === 'long' ? 'buy' : 'sell', market: false, entry: String(p.entry), stop: String(p.stop), target: String(p.target) } : { side: 'buy', market: true, entry: '', stop: '', target: '' });
+    setF(d && p ? { side: d.type === 'long' ? 'buy' : 'sell', market: !!getState().orderNow, entry: String(p.entry), stop: String(p.stop), target: String(p.target) } : { side: 'buy', market: true, entry: '', stop: '', target: '' });
   }, [id]);
+  useEffect(() => { // a price typed on the ticket moves the line on the chart too
+    if (!d || !f || f.market || d.id !== id) return;
+    const v = [f.entry, f.stop, f.target].map(Number), dir = f.side === 'buy' ? 1 : -1;
+    if (v.every((x) => Number.isFinite(x) && x > 0) && (v[0] - v[1]) * dir > 0 && (v[2] - v[0]) * dir > 0 && v.some((x, i) => x !== d.points[i].price)) updateDrawing(d.id, { points: d.points.map((x, i) => ({ ...x, price: v[i] })) }, false);
+  }, [f]);
   const at = f ? (f.market ? live : Number(f.entry)) : undefined, gap = f && at && Number(f.stop) > 0 ? Math.abs(at - Number(f.stop)) : 0;
   const room = f?.market ? 0.95 : 1; // a market order fills wherever price is when it lands, so leave a little room under the limit
   const suggest = sizeFor(balance !== undefined ? (balance * riskPct * room) / 100 : undefined, gap, m.rate, m.step);
@@ -628,7 +607,7 @@ function OrderDialog() {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); set({ orderFor: null }); } };
     window.addEventListener('keydown', key, true); return () => window.removeEventListener('keydown', key, true);
   }, [id]);
-  const placed = (r: any) => { const st = r.sent.status; toast(`${(r.side || order?.side || '').toUpperCase()} ${r.volume ?? order?.volume} ${r.symbol || symbol}: ${st === 'filled' ? 'filled' : st === 'part-filled' ? 'only part of it was filled. Check the size in the trades panel' : 'accepted by the broker'}. It is in the trades panel under the charts.`); loadTrades(); set({ orderFor: null }); };
+  const placed = (r: any) => { const st = r.sent.status; toast(`${(r.side || order?.side || '').toUpperCase()} ${r.volume ?? order?.volume} ${r.symbol || symbol}: ${st === 'filled' ? 'filled' : st === 'part-filled' ? 'only part of it was filled. Check the size in the trades panel' : 'accepted by the broker'}. It is in the trades panel under the charts.`); loadTrades(); set({ orderFor: null }); if (d && getState().drawings.some((x) => x.id === d.id)) removeDrawing(d.id); /* it is a real order now: the plan goes, so it cannot be sent twice */ };
   useEffect(() => { // the answer went missing: look on the account until it is clear what happened. Nothing can be sent again before then.
     if (!lost) return;
     let on = true, t = 0;
@@ -667,14 +646,14 @@ function OrderDialog() {
         {!f.market && <label className="setting">Entry<input type="number" inputMode="decimal" step="any" value={f.entry} onChange={(e) => setF({ ...f, entry: e.target.value })} /></label>}
         <label className="setting">Stop loss<input type="number" inputMode="decimal" step="any" placeholder={buy ? 'below the entry' : 'above the entry'} value={f.stop} onChange={(e) => setF({ ...f, stop: e.target.value })} /></label>
         <label className="setting">Take profit<input type="number" inputMode="decimal" step="any" placeholder={buy ? 'above the entry' : 'below the entry'} value={f.target} onChange={(e) => setF({ ...f, target: e.target.value })} /></label>
-        <label className="setting">Size (units)<input autoFocus={!matchMedia('(pointer: coarse)').matches /* on a phone the keyboard would cover the whole ticket */} type="number" inputMode="decimal" step="any" min="0" value={size} onChange={(e) => { typed.current = true; setSize(e.target.value); }} /></label>
+        <label className="setting">Size in units{Number(size) > 0 && m.lot && m.lot !== 1 ? ` (${sizeWords(Number(size), m.lot).replace(/ \(.*/, '')})` : ''}<input autoFocus={!matchMedia('(pointer: coarse)').matches /* on a phone the keyboard would cover the whole ticket */} type="number" inputMode="decimal" step="any" min="0" value={size} onChange={(e) => { typed.current = true; setSize(e.target.value); }} /></label>
         {suggest !== undefined && typed.current && String(suggest) !== size && <button type="button" className="linkish" onClick={() => { typed.current = false; setSize(String(suggest)); }}>Use {suggest}, which risks about {riskPct}% of the balance</button>}
-        {check?.ok && <table className="bt-t"><tbody>
-          {check?.ok && <tr><td>Entry</td><td>{f.market ? `about ${check.entry}` : check.entry}</td></tr>}
-          {check?.ok && <tr><td>If the stop is hit</td><td>about -{n(check.risk)}{check.currency ? ` ${check.currency}` : ''} ({check.riskPctOfBalance?.toFixed(2)}% of balance)</td></tr>}
-          {check?.ok && <tr><td>If the target is hit</td><td>about +{n(check.reward)}{check.currency ? ` ${check.currency}` : ''}{check.risk > 0 ? ` (${(check.reward / check.risk).toFixed(1)} times the risk)` : ''}</td></tr>}
+        {check?.ok && <table className="bt-t order-sums"><tbody>
+          {f.market && <tr><td>Entry</td><td>{f.market ? `about ${check.entry}` : check.entry}</td></tr>}
+          {check?.ok && <tr><td>If the stop is hit</td><td>lose {check.riskPctOfBalance !== undefined ? <><b>{check.riskPctOfBalance.toFixed(2)}%</b> of balance, about </> : 'about '}{n(check.risk)}{check.currency ? ` ${check.currency}` : ''}</td></tr>}
+          {check?.ok && <tr><td>If the target is hit</td><td>make {check.riskPctOfBalance !== undefined && check.risk > 0 ? <><b>{((check.riskPctOfBalance * check.reward) / check.risk).toFixed(2)}%</b> of balance, about </> : 'about '}{n(check.reward)}{check.currency ? ` ${check.currency}` : ''}</td></tr>}
         </tbody></table>}
-        {kind && <div>{kind}.</div>}
+        {kind && <div className="pc-state">{kind}.</div>}
         {ready && !lost && <Suspense fallback={null}><TicketCheck order={order} currency={check?.currency} /></Suspense>}
         {lost && <div className="err">{lost}</div>}
         {!lost && refused && <div className="err">Not sent: {refused}</div>}

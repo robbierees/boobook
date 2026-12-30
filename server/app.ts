@@ -151,9 +151,9 @@ export class App extends EventEmitter {
     return readLines<{ time: number; sent?: boolean }>('orders.jsonl').filter((r) => r.sent && new Date(r.time * 1000).toLocaleDateString('en-CA', { timeZone: this.settings.timezone }) === day).length;
   }
   /** What a price move is worth in the account's currency, and the broker's size step, for the size helpers on screen. */
-  async moneyInfo(symbol: string): Promise<{ rate?: number; from?: string; to?: string; step?: number }> {
+  async moneyInfo(symbol: string): Promise<{ rate?: number; from?: string; to?: string; step?: number; lot?: number }> {
     const [m, r] = await Promise.all([this.feed.moneyRate(symbol).catch(() => null), this.feed.volumeRules(symbol).catch(() => null)]);
-    return { ...(m || {}), ...(r?.step ? { step: r.step } : {}) };
+    return { ...(m || {}), ...(r?.step ? { step: r.step } : {}), ...(r?.lot ? { lot: r.lot } : {}) };
   }
   private openCache: { at: number; of: BotTrades; v: number | null } | null = null;
   /** Profit or loss of every open trade right now, in the account's currency (before swap and fees). Null when any one of them cannot be priced. */
@@ -434,7 +434,7 @@ export class App extends EventEmitter {
   /** Runs `build` once at a time per key and keeps the answer for `keepSecs`. */
   /** Share and fund prices that are not on the trading account (screener and mood lists only). Tests swap this for a stand-in. */
   shares = new SharePrices();
-  private kept<T>(key: string, keepSecs: number, build: () => Promise<T>): Promise<T> {
+  kept<T>(key: string, keepSecs: number, build: () => Promise<T>): Promise<T> {
     const k = `${this.settings.feedMode}|${key}`, hit = this.insightCache.get(k);
     if (hit && Date.now() / 1000 - hit.at < keepSecs) return Promise.resolve(hit.data as T);
     let busy = this.insightBusy.get(k) as Promise<T> | undefined;
@@ -618,7 +618,7 @@ export class App extends EventEmitter {
   }
 
   /** A long history, fetched once in six hours and topped up with the newest candles each time. */
-  private async longHistory(symbol: string, tf: Tf, want: number): Promise<Candle[]> {
+  async longHistory(symbol: string, tf: Tf, want: number): Promise<Candle[]> {
     const old = await this.kept(`long|${symbol}|${tf}`, 6 * 3600, () => this.deepCandles(symbol, tf, want, undefined, true));
     return mergeCandles(old, await this.closedCandles(symbol, tf, tf === '15m' ? 120 : 60, undefined, true)).slice(-want);
   }

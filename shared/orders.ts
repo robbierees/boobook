@@ -13,7 +13,7 @@ export const canManage = (label: unknown, cfg: { others?: boolean } | undefined)
 export const NOT_OURS = 'This trade was placed outside Boobook. To close or change it here, switch on "Let me close or change trades placed outside Boobook" in Settings, Trading.';
 
 export interface TradingCfg { enabled: boolean; maxRiskPct: number; maxOpen: number; /** also manage trades placed outside Boobook */ others?: boolean }
-export interface VolumeRules { min?: number; max?: number; step?: number; digits: number; /** set when the broker takes no new trades in this market right now (closing and changing still work) */ noNew?: string }
+export interface VolumeRules { /** units in one lot, when the broker says */ lot?: number; min?: number; max?: number; step?: number; digits: number; /** set when the broker takes no new trades in this market right now (closing and changing still work) */ noNew?: string }
 /** What to change on a trade. Anything left out stays exactly as the broker has it at that moment. */
 export interface AmendChange { stopLoss?: number; takeProfit?: number; trailing?: boolean }
 /** Reads a change off a request. A price that is not a real number is kept as NaN so the checks refuse it, rather than being taken as "leave it". */

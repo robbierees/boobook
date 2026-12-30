@@ -25,7 +25,7 @@ import { isBigList } from '../shared/scans';
 import { SHARE_LISTS, isShareSymbol, shareName, tickerOf } from '../shared/sharelists';
 import { communityPacks } from './library';
 import { checkPlan } from '../shared/plan';
-import { Watch } from './watch';
+import { nextAlertLook, Watch } from './watch';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
 import { GradeScan } from './gradescan';
@@ -43,6 +43,7 @@ import type { Candle, Tf } from '../shared/types';
 import { TFS } from '../shared/types';
 import { localDate } from '../shared/sessions';
 import { App, accountAnalytics, isTf } from './app';
+import { marketModels, tradeModels, wideModels } from './models';
 import { Agent } from './agent';
 import { economy } from './economy';
 import { MyJournal } from './myjournal';
@@ -386,6 +387,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/analytics/before') { try { json(res, 200, await app.before({ symbol: String(q.get('symbol')), side: q.get('side') === 'sell' ? 'sell' : 'buy', entry: Number(q.get('entry')), stop: Number(q.get('stop')), target: Number(q.get('target')), size: Number(q.get('size')) || undefined, hold: q.get('hold') === 'week' ? 'week' : 'day' })); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/analytics/row') { json(res, 200, { row: marketBook.row(String(q.get('symbol'))) ?? null }); return; }
     if (p === '/api/analytics/alike') { try { json(res, 200, q.get('symbol') ? { partners: marketBook.partners(String(q.get('symbol'))) } : marketBook.matrix(String(q.get('symbols') || '').split(',').filter(Boolean))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/analytics/models') { try { const sym = String(q.get('symbol')), part = q.get('part'); json(res, 200, part === 'wide' ? await wideModels(app, marketBook, sym) : part === 'trades' ? await tradeModels(app, myJournal.list().entries, paper.all()) : await marketModels(app, sym)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/analytics/account') { try { json(res, 200, await accountAnalytics(app, myJournal.list().entries, paper.all())); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/timestats') { try { json(res, 200, { stats: await app.timeStats(String(q.get('symbol'))) }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/backtest') {
@@ -557,7 +559,7 @@ app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k o
 const gradeScan = new GradeScan(app);
 const marketBook = new MarketBook(app); gradeScan.book = marketBook; agent.marketBook = marketBook;
 const paper = new PaperBook(app);
-gradeScan.paper = paper; agent.paperForAi = () => paper.forAi();
+gradeScan.paper = paper; agent.paperForAi = () => paper.forAi(); agent.tradeModels = () => tradeModels(app, myJournal.list().entries, paper.all());
 // a finished trade gets its best and worst price once, a couple at a time
 setInterval(() => { void (async () => { for (const e of myJournal.toMeasure().slice(0, 2)) { try { myJournal.measured(e.id, await app.tradeExcursion(e)); } catch { /* the broker was busy: asked again next time */ } } })(); }, 3 * 60000);
 setInterval(() => { if (!app.workspace.replay?.active) void paper.sweep().catch((e) => log(`paper: ${(e as Error).message}`)); }, 10 * 60000);
@@ -565,6 +567,8 @@ setInterval(() => { if (!app.workspace.replay?.active) void paper.sweep().catch(
 setInterval(() => { if (app.plan.on && app.plan.maxDailyLossPct > 0 && app.feed.status().state === 'live') app.planDay().catch(() => undefined); }, 5 * 60000).unref();
 agent.allMarkets = gradeScan; gradeScan.start();
 agent.notify = (title, body, key) => { void watch.push(title, body, key, true); };
+// when each market was last looked at because one of the AI's own alerts was hit
+const alertLooked = new Map<string, number>();
 let lastWatch = Date.now(), lastInstant = 0, watchHandled = Math.floor(Date.now() / 1000);
 setInterval(() => {
   const ai = app.settings.ai;
@@ -586,10 +590,10 @@ setInterval(() => {
     }
   }
   if (agent.watchRunsToday() >= Math.max(1, ai.watchMaxPerDay)) return;
-  const hit = app.alerts.find((a) => a.owner === 'ai' && !a.active && (a.triggeredAt ?? 0) > watchHandled);
+  const hit = nextAlertLook(app.alerts, alertLooked, watchHandled, Math.floor(Date.now() / 1000));
   const due = Date.now() - lastWatch >= Math.max(15, ai.watchEveryMinutes) * 60000;
   if (!hit && !due) return;
-  lastWatch = Date.now(); watchHandled = Math.floor(Date.now() / 1000);
+  lastWatch = Date.now(); if (hit) alertLooked.set(hit.symbol, Math.floor(Date.now() / 1000));
   agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: hit ? { symbol: hit.symbol, reason: `${hit.price}: ${hit.note || ''}` } : {} }).then((r) => log(`watch run${hit ? ` (alert on ${hit.symbol})` : ''}: ${r.ok ? 'started' : r.error}`));
 }, 20000).unref();
 

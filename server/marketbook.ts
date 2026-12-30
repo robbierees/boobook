@@ -3,7 +3,7 @@
 import type { Candle } from '../shared/types';
 import { sectionOf } from '../shared/markets';
 import { isShareSymbol } from '../shared/sharelists';
-import { homeOf, marketBase, marketRow, matrix, middleReturns, ownMove, partners, ranked, returnsOf, type MarketBase, type MarketRow, type MarketsView, type Matrix, type Partners, type Rank } from '../shared/profile';
+import { homeOf, marketBase, marketRow, matrix, middleReturns, ownMove, partners, ranked, returnsOf, sameThing, type MarketBase, type MarketRow, type MarketsView, type Matrix, type Partners, type Rank } from '../shared/profile';
 import type { App } from './app';
 import { quantile } from '../shared/analytics';
 import { appendText, load, log, saveCache } from './store';
@@ -68,6 +68,15 @@ export class MarketBook {
     return { at: Math.floor(this.clock()), rows: this.full(), listed: listed.length, scanning, ...(scanning || all ? {} : { note: 'Only your favourites are here. Turn on “Grade every market on my broker account” in Settings to fill in every market.' }) };
   }
   matrix(symbols: string[]): Matrix { return matrix(symbols.slice(0, 16).map((s) => this.base.get(s)).filter((b): b is MarketBase => !!b)); }
+  /** Daily changes on the same 250 days for up to 100 markets, no more than 20 from one section, so shares cannot drown out the rest. */
+  sameDays(symbol: string): number[][] {
+    const first = this.base.get(symbol); if (!first) return []; const need = first.closes.slice(-251).map((x) => x[0]), used = new Map<string, number>(), out: number[][] = [], seen: string[] = [];
+    for (const b of [first, ...this.base.values()]) {
+      if (out.length >= 100) break; if (b.jump || (used.get(b.section) ?? 0) >= 20 || seen.some((s) => sameThing(s, b.symbol))) continue; const by = new Map(b.closes), have = need.filter((d) => by.has(d)).length; if (have < need.length * 0.94) continue;
+      let last = by.get(need.find((d) => by.has(d))!)!; const c = need.map((d) => (last = by.get(d) ?? last)); out.push(c.slice(1).map((x, i) => 100 * Math.log(x / c[i]))); seen.push(b.symbol); used.set(b.section, (used.get(b.section) ?? 0) + 1);
+    }
+    return out;
+  }
   partners(symbol: string): Partners | null { const b = this.base.get(symbol); return b ? partners(b, [...this.base.values()]) : null; }
   rank(by: Rank, section?: string, keep = 10): { of: number; rows: MarketRow[] } { const rows = this.full().filter((r) => !section || r.section === section); return { of: rows.length, rows: ranked(rows, by, keep) }; }
 }
