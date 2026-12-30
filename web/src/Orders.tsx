@@ -43,7 +43,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
   };
 
   return (
-    <div className="orders" title="Results are in price points. New trades are placed from a Buy or Sell plan drawn on a chart. Trades can be changed here only while trading is switched on in Settings. Trades placed outside Boobook need the second switch there as well.">
+    <div className={`orders${onHide && tab !== 'closed' && !open.length && !waiting.length ? ' empty' : ''}`} title="Results are in price points. New trades are placed from a Buy or Sell plan drawn on a chart. Trades can be changed here only while trading is switched on in Settings. Trades placed outside Boobook need the second switch there as well.">
       <div className="subtabs">
         <button className={tab === 'open' ? 'on' : ''} onClick={() => setTab('open')}>Open trades ({open.length})</button>
         <button className={tab === 'waiting' ? 'on' : ''} onClick={() => setTab('waiting')}>Waiting orders ({waiting.length})</button>

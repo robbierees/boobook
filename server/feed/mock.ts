@@ -143,7 +143,7 @@ export class MockFeed extends EventEmitter implements Feed {
     const entry = mockPrice(a, day - 3600), closedIn = mockPrice(a, day - 86400 * 2), closedOut = mockPrice(a, day - 86400);
     const limit = r(mockPrice(u, now) * 0.992, u.digits);
     return {
-      balance: 10000, accountKind: 'pretend', at: now,
+      balance: 10000, currency: 'AUD', accountKind: 'pretend', at: now,
       positions: [...this.mine, ...([
         { id: 'p1', kind: 'position', symbol: 'AUS200', side: 'buy', volume: 2, price: entry, stopLoss: r(entry * 0.994, a.digits), takeProfit: r(entry * 1.012, a.digits), openedAt: day - 3600, label: 'pretend trade' },
         { id: 'o1', kind: 'order', symbol: 'US500', side: 'buy', volume: 1, price: limit, stopLoss: r(limit * 0.995, u.digits), takeProfit: r(limit * 1.01, u.digits), openedAt: now - 7200, orderType: 'limit', label: 'pretend order' },
@@ -167,6 +167,13 @@ export class MockFeed extends EventEmitter implements Feed {
   /** Pretend overnight charges, steady for each market. */
   async swap(symbol: string) { const s = this.sym(symbol), k = (s.seed % 7) + 1; return { long: -(k * 0.9), short: k * 0.35 - 1, unit: 'pips' as const, tripleDay: 'Wednesday', everyHours: 24, weekends: false }; }
   async quote(symbol: string) { const d = await this.depth(symbol); return { bid: d.bid!, ask: d.ask! }; }
+  /** Pretend, fixed exchange rates to a pretend Australian dollar account. */
+  async moneyRate(symbol: string) {
+    const RATES: Record<string, number> = { AUD: 1, USD: 1.5, JPY: 0.01, HKD: 0.19, EUR: 1.7, GBP: 2 };
+    this.sym(symbol);
+    const from = /^AUS/.test(symbol) || /\.AU$/.test(symbol) ? 'AUD' : /^JPN|JPY$/.test(symbol) ? 'JPY' : /^HK/.test(symbol) ? 'HKD' : /AUD$/.test(symbol) ? 'AUD' : /GBP$/.test(symbol) || /^UK/.test(symbol) ? 'GBP' : /^(GER|EU50|EUSTX|FRA)/.test(symbol) || /EUR$/.test(symbol) ? 'EUR' : 'USD';
+    return { rate: RATES[from], from, to: 'AUD' };
+  }
   async volumeRules(symbol: string): Promise<VolumeRules> { return { min: 0.1, max: 500, step: 0.1, digits: this.sym(symbol).digits }; }
   async placeOrder(plan: OrderPlan) {
     if (!this.trading) throw new Error('BLOCKED: trading is switched off');

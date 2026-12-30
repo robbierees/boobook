@@ -597,7 +597,7 @@ tbody tr:nth-child(even) td { background: #ffffff08; }
 .account-row .tile { grid-column: auto; padding: 10px 14px; } .account-row .big { font-size: 28px; } .account-row .hero .big { font-size: 34px; }
 .addon .heat { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
 .addon .heads { grid-template-columns: 1fr; }
-.addon-menu { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: #070a12; max-height: 46vh; overflow: auto; }
+.addon-menu { grid-auto-rows: max-content; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: #070a12; max-height: 46vh; overflow: auto; }
 .addon-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 9px 12px; height: auto; font-weight: 500; }
 .addon-menu button b { font-weight: 800; }
 .desk-empty { margin: 40px auto; display: flex; flex-direction: column; gap: 6px; align-items: center; text-align: center; font-size: 17px; }
@@ -982,10 +982,10 @@ kbd { display: inline-block; font-family: 'JetBrains Mono', Consolas, monospace;
   .topbar .search input { width: 120px; }
   .topbar .seg button { padding-left: 8px; padding-right: 8px; }
   .tb-wide { display: none; } .tb-narrow { display: inline; }
+  .topbar .balance { font-size: 0; } .topbar .balance b { font-size: 14px; }
 }
 @media (min-width: 701px) and (max-width: 1400px) {
   .topbar .brand { font-size: 0; gap: 0; }
-  .topbar .balance { font-size: 0; } .topbar .balance b { font-size: 14px; }
 }
 @media (min-width: 701px) and (max-width: 1400px) {
   .topbar { gap: 4px; }
@@ -1070,3 +1070,19 @@ a.wg-headline { text-decoration: underline; text-underline-offset: 3px; }
 .orders tr.pick { cursor: pointer; }
 .orders tr.pick:hover td { background: #101a30; }
 .orders tr.picked td { background: #16223d; box-shadow: inset 0 1px 0 var(--blue), inset 0 -1px 0 var(--blue); }
+
+/* an open menu or search list sits above the dashboard and everything else on the page */
+.topbar:has(.menu-list), .topbar:has(.dropdown), .wsbar:has(.menu-list) { z-index: 95; }
+/* the favourites strip shares the row with the tabs on a wide screen, so the charts get the space */
+@media (max-width: 700px), (max-height: 500px) and (max-width: 950px) { .wsbar .in-tabs { display: none; } }
+.wsbar .in-tabs { align-items: center; flex: 1 1 260px; min-width: 200px; border: 0; background: transparent; margin-left: 8px; }
+.wsbar .in-tabs .tk { padding-top: 4px; padding-bottom: 4px; }
+/* nothing open and nothing waiting: the trades panel is one line until a tab is pressed */
+.trades-dock:has(.orders.empty) { height: auto !important; min-height: 0; }
+.trades-dock:has(.orders.empty) .orders-body { display: none; }
+.trades-dock:has(.orders.empty) .dock-grip { display: none; }
+/* the order ticket: long lines wrap instead of running off the side */
+.modal.dialog .bt-t { width: 100%; min-width: 0; }
+.modal.dialog .bt-t td { white-space: normal; }
+/* not enough room beside the tabs: the favourites get their own row back */
+@media (min-width: 701px) and (min-height: 501px) and (max-width: 1400px) { .narrow-strip { display: flex; } .wsbar .in-tabs { display: none; } }

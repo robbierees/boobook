@@ -210,6 +210,7 @@ Both paths call the same `callTool` in `server/agent.ts`, so a tool you add ther
 | `subscribe` / `unsubscribe`, and it emits `tick` and `bar` | live prices and the forming candle |
 | `status()` | the Live / FEED DOWN light |
 | `quote`, `depth`, `trades` | spread, depth ladder, balance and open trades (view only) |
+| `moneyRate` | what a price move of 1.0 on one unit is worth in the account's currency (`shared/money.ts` has the sums). Return `null` if you cannot work it out: sizes are then not shown and orders are refused, rather than guessed |
 | `volumeRules`, `placeOrder`, `amendOwn`, `closeOwn` | orders. **Optional:** leave them throwing "not supported" and you have a view-only connection, which is the right way to start |
 
 Steps:

@@ -34,7 +34,7 @@ export function currenciesFor(name: string): string[] {
 // ---- Broker shares by exchange: TWE.AU is Australian, AAPL.US is American, 0700.HK is Hong Kong ----
 /** The exchange letters after the dot of a broker share ("AU" for TWE.AU or TWE.AU-24), or null when the name is not a share. */
 export function exchangeOf(name: string): string | null { const m = /\.([A-Z]{2})(-\d+)?$/i.exec(String(name || '').trim()); return m ? m[1].toUpperCase() : null; }
-const EXCHANGE_WORDS: Record<string, string> = { AU: 'Australian', US: 'US', HK: 'Hong Kong', UK: 'UK', DE: 'German', FR: 'French', ES: 'Spanish', NL: 'Dutch', IT: 'Italian', CH: 'Swiss', JP: 'Japanese', CA: 'Canadian', SG: 'Singapore', NZ: 'New Zealand' };
+const EXCHANGE_WORDS: Record<string, string> = { AU: 'Australian', US: 'US', HK: 'Hong Kong', UK: 'UK', GB: 'UK', DE: 'German', FR: 'French', ES: 'Spanish', NL: 'Dutch', IT: 'Italian', CH: 'Swiss', JP: 'Japanese', CA: 'Canadian', SG: 'Singapore', NZ: 'New Zealand', BE: 'Belgian', NO: 'Norwegian', SE: 'Swedish', PT: 'Portuguese', IE: 'Irish', DK: 'Danish', AT: 'Austrian', FI: 'Finnish' };
 /** A list name for the shares of one exchange at the broker: "ex:AU". */
 export const exchangeList = (code: string): string => `ex:${code.toUpperCase()}`;
 export const isExchangeList = (universe: string): boolean => /^ex:[A-Z]{2}$/.test(universe);

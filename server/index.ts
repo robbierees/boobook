@@ -212,7 +212,7 @@ const server = http.createServer(async (req, res) => {
       const count = Math.max(1, Math.min(3000, Number(q.get('count')) || 500));
       const asof = Number(q.get('asof')) || 0;
       const to = Number(q.get('to')) || Math.floor(Date.now() / 1000) + 10 * 86400;
-      try { json(res, 200, asof ? await app.candlesAsOf(symbol, tf, Math.min(asof, to), count) : await app.candles(symbol, tf, to, count, q.get('live') === '1' && !q.get('to'))); }
+      try { json(res, 200, asof ? await app.candlesAsOf(symbol, tf, Math.min(asof, to), count, true) : await app.candles(symbol, tf, to, count, q.get('live') === '1' && !q.get('to'), true)); /* a person is waiting: ahead of the background scans */ }
       catch (e) { json(res, 200, { error: (e as Error).message }); }
       return;
     }
@@ -258,6 +258,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/costs') { try { json(res, 200, await app.costs(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/positioning') { try { json(res, 200, await outside.positioning(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/volatility') { try { const [own, fear] = await Promise.all([app.volatility(String(q.get('symbol'))), outside.fearIndex()]); json(res, 200, { symbol: String(q.get('symbol')), own, fear }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/money') { json(res, 200, await app.moneyInfo(String(q.get('symbol')))); return; }
     if (p === '/api/depth') { try { json(res, 200, await app.depth(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/levels') { try { json(res, 200, await app.levels(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/mood') { try { json(res, 200, await app.mood(String(q.get('universe') || 'favourites'), Number(q.get('limit')) || 60)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
@@ -537,6 +538,8 @@ const gradeScan = new GradeScan(app);
 const paper = new PaperBook(app);
 gradeScan.paper = paper; agent.paperForAi = () => paper.forAi();
 setInterval(() => { if (!app.workspace.replay?.active) void paper.sweep().catch((e) => log(`paper: ${(e as Error).message}`)); }, 10 * 60000);
+// with a daily loss limit in use, look at the account every five minutes so the day's starting point is set early in the day
+setInterval(() => { if (app.plan.on && app.plan.maxDailyLossPct > 0 && app.feed.status().state === 'live') app.planDay().catch(() => undefined); }, 5 * 60000).unref();
 agent.allMarkets = gradeScan; gradeScan.start();
 agent.notify = (title, body, key) => { void watch.push(title, body, key, true); };
 let lastWatch = Date.now(), lastInstant = 0, watchHandled = Math.floor(Date.now() / 1000);

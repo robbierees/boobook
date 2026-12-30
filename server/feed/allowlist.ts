@@ -91,21 +91,28 @@ export function guardOutgoing(msg: OutMsg, trading = false): string {
   return JSON.stringify({ clientMsgId: msg.clientMsgId, payloadType: msg.payloadType, payload: msg.payload ?? {} });
 }
 
-/** Simple rate limiter: at most `perSecond` sends in any rolling second, in order. */
+/**
+ * Rate limiter: at most `perSecond` sends in any rolling second. Two queues: urgent (a chart someone is looking at) always
+ * goes before the rest (background scans). Within a queue it is first come, first served. The total rate is the same either way.
+ */
 export class RateLimiter {
   private stamps: number[] = [];
-  private chain: Promise<void> = Promise.resolve();
+  private urgent: (() => void)[] = [];
+  private normal: (() => void)[] = [];
+  private running = false;
   constructor(private perSecond: number, private clock: () => number = Date.now, private sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))) {}
-  wait(): Promise<void> {
-    const next = this.chain.then(async () => {
-      for (;;) {
-        const now = this.clock();
-        this.stamps = this.stamps.filter((t) => now - t < 1000);
-        if (this.stamps.length < this.perSecond) { this.stamps.push(now); return; }
-        await this.sleep(1000 - (now - this.stamps[0]) + 1);
-      }
-    });
-    this.chain = next.catch(() => undefined);
-    return next;
+  wait(urgent = false): Promise<void> {
+    return new Promise((go) => { (urgent ? this.urgent : this.normal).push(go); if (!this.running) void this.run(); });
+  }
+  private async run() {
+    this.running = true;
+    while (this.urgent.length || this.normal.length) {
+      const now = this.clock();
+      this.stamps = this.stamps.filter((t) => now - t < 1000);
+      if (this.stamps.length >= this.perSecond) { await this.sleep(1000 - (now - this.stamps[0]) + 1); continue; } // who goes next is decided after the wait
+      this.stamps.push(now);
+      (this.urgent.shift() ?? this.normal.shift()!)();
+    }
+    this.running = false;
   }
 }

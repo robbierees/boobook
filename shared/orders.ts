@@ -24,7 +24,9 @@ export type OrderCheck = OrderPlan | { ok: false; error: string };
 
 const bad = (error: string): OrderCheck => ({ ok: false, error });
 
-export function planOrder(req: OrderRequest, quote: { bid: number; ask: number }, o: { cfg: TradingCfg; rules: VolumeRules; balance?: number; openCount: number }): OrderCheck {
+export const NO_RATE = "The exchange rate between this market's currency and your account's is not available right now, so the risk limit cannot be checked. Try again in a moment.";
+
+export function planOrder(req: OrderRequest, quote: { bid: number; ask: number }, o: { cfg: TradingCfg; rules: VolumeRules; balance?: number; openCount: number; /** what 1.0 of price on one unit is worth in the account's currency; leave out when unknown and the order is refused */ rate?: number }): OrderCheck {
   if (!o.cfg.enabled) return bad('Trading from the chart is switched off. Turn it on in Settings first.');
   const nums = [req.volume, req.entry, req.stopLoss, req.takeProfit, quote.bid, quote.ask];
   if (!nums.every((n) => typeof n === 'number' && Number.isFinite(n) && n > 0)) return bad('The order has a missing or impossible number.');
@@ -45,7 +47,8 @@ export function planOrder(req: OrderRequest, quote: { bid: number; ask: number }
   if (min !== undefined && req.volume < min - 1e-9) return bad(`The smallest size for ${req.symbol} is ${min}.`);
   if (max !== undefined && req.volume > max + 1e-9) return bad(`The largest size for ${req.symbol} is ${max}.`);
   if (step) { const k = req.volume / step; if (Math.abs(k - Math.round(k)) > 1e-6) return bad(`Size for ${req.symbol} must go in steps of ${step}.`); }
-  const risk = Math.abs(entry - sl) * req.volume, reward = Math.abs(tp - entry) * req.volume;
+  if (!(o.rate !== undefined && Number.isFinite(o.rate) && o.rate > 0)) return bad(NO_RATE);
+  const risk = Math.abs(entry - sl) * req.volume * o.rate, reward = Math.abs(tp - entry) * req.volume * o.rate; // in the account's own currency
   let riskPctOfBalance: number | undefined;
   if (o.balance !== undefined && o.balance > 0) {
     riskPctOfBalance = (risk / o.balance) * 100;
@@ -55,14 +58,18 @@ export function planOrder(req: OrderRequest, quote: { bid: number; ask: number }
 }
 
 /** Checks a new stop and target for a trade that is already placed. `ref` is the live price for an open position, or the order's own price while it is still waiting. */
-export function checkAmend(t: { side: 'buy' | 'sell'; volume: number; price: number; kind: 'position' | 'order' }, stopLoss: number, takeProfit: number, quote: { bid: number; ask: number }, o: { cfg: TradingCfg; digits: number; balance?: number }): { ok: true; stopLoss: number; takeProfit: number; risk: number } | { ok: false; error: string } {
+export function checkAmend(t: { side: 'buy' | 'sell'; volume: number; price: number; kind: 'position' | 'order'; stopLoss?: number }, stopLoss: number, takeProfit: number, quote: { bid: number; ask: number }, o: { cfg: TradingCfg; digits: number; rate?: number; balance?: number }): { ok: true; stopLoss: number; takeProfit: number; risk: number } | { ok: false; error: string } {
   if (!o.cfg.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
   if (![stopLoss, takeProfit, quote.bid, quote.ask].every((n) => typeof n === 'number' && Number.isFinite(n) && n > 0)) return { ok: false, error: 'Type both a stop and a target price.' };
   const r = (x: number) => Number(x.toFixed(o.digits)), sl = r(stopLoss), tp = r(takeProfit), buy = t.side === 'buy';
   const ref = t.kind === 'order' ? t.price : buy ? quote.bid : quote.ask; // a buy is closed at the bid, a sell at the ask
   if (buy ? !(sl < ref && tp > ref) : !(sl > ref && tp < ref)) return { ok: false, error: `${buy ? 'For a buy the stop must be below and the target above' : 'For a sell the stop must be above and the target below'} ${t.kind === 'order' ? "the order's entry price" : 'the current price'} (${r(ref)}).` };
-  const risk = Math.max(0, (t.price - sl) * (buy ? 1 : -1)) * t.volume; // a stop past the entry locks in profit: no risk
-  if (risk > 0) {
+  const away = Math.max(0, (t.price - sl) * (buy ? 1 : -1)); // a stop past the entry locks in profit: no risk
+  const risk = away * t.volume * (o.rate ?? 1);
+  // Moving a stop closer (or leaving it) only ever lowers the risk, so that is never refused.
+  const tighter = t.stopLoss !== undefined && away <= Math.max(0, (t.price - t.stopLoss) * (buy ? 1 : -1)) + 1e-9;
+  if (risk > 0 && !tighter) {
+    if (!(o.rate !== undefined && Number.isFinite(o.rate) && o.rate > 0)) return { ok: false, error: NO_RATE };
     if (!(o.balance !== undefined && o.balance > 0)) return { ok: false, error: 'The account balance is not known yet, so the risk limit cannot be checked.' };
     const pct = (risk / o.balance) * 100;
     if (pct > o.cfg.maxRiskPct + 1e-9) return { ok: false, error: `That stop would risk about ${pct.toFixed(2)}% of the balance. Your limit in Settings is ${o.cfg.maxRiskPct}%.` };

@@ -11,6 +11,7 @@ import { defaultParams } from '../../shared/indicators/api';
 import type { Analysis } from '../../shared/engine';
 import type { Outlook } from '../../shared/engine/outlook';
 import { fetchCandles, get, onMessage, send } from './api';
+import { moneyNow, useMoney } from './money';
 import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
 import { PLUGINS } from './plugins';
 import { currenciesFor } from '../../shared/markets';
@@ -93,6 +94,7 @@ export function ChartPane({ index }: { index: number }) {
   /** A stop or target line of one of the owner's own trades being dragged. Nothing is sent until the confirm box is accepted. */
   const tradeDrag = useRef<{ id: string; which: 'stop' | 'target'; price: number; orig: number; other: number; what: string; held: boolean } | null>(null);
   const riskMoneyNow = () => { const z = getState(), b = z.botTrades?.balance; return b !== undefined ? (b * z.riskPct) / 100 : undefined; };
+  useMoney(useStore((z) => z.drawings.some((d) => (d.type === 'long' || d.type === 'short') && d.symbol === panel.symbol)) ? panel.symbol : ''); // only while a buy or sell plan is on this chart
   useStore((z) => z.riskPct); // repaint trade plans when the risk setting changes
   const heikin = useStore((z) => !!z.workspace.heikin);
   const hkRef = useRef(heikin); hkRef.current = heikin;
@@ -746,7 +748,7 @@ export function ChartPane({ index }: { index: number }) {
     }
     // drawings
     for (const d of visibleDrawings(L.drawings, L.panel.symbol, L.panel.tf, L.showAi, !!L.replay?.active)) {
-      paintDrawing(ctx, d, v, d.color || (d.owner === 'ai' ? S.colors.ai : S.colors.user), d.id === L.selected, L.digits, riskMoneyNow());
+      paintDrawing(ctx, d, v, d.color || (d.owner === 'ai' ? S.colors.ai : S.colors.user), d.id === L.selected, L.digits, riskMoneyNow(), moneyNow(L.panel.symbol));
     }
     // the shape being drawn right now
     const dr = draft.current;

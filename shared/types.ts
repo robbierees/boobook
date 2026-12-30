@@ -257,8 +257,8 @@ export interface BotPosition {
   volume: number; price: number; stopLoss?: number; takeProfit?: number; openedAt: number; orderType?: string; label?: string;
 }
 /** One executed deal (a fill). `closing` deals carry the entry price of the position they closed. */
-export interface BotDeal { id: string; positionId: string; symbol: string; side: 'buy' | 'sell'; volume: number; price: number; time: number; closing: boolean; entryPrice?: number }
-export interface BotTrades { positions: BotPosition[]; deals: BotDeal[]; at: number; balance?: number; accountKind?: 'demo' | 'live' | 'pretend' }
+export interface BotDeal { id: string; positionId: string; symbol: string; side: 'buy' | 'sell'; volume: number; price: number; time: number; closing: boolean; entryPrice?: number; /** what the broker says was made or lost, in the account's currency, before swap and commission */ profit?: number; /** the broker's own exchange rate for this fill, market currency to account currency */ rate?: number }
+export interface BotTrades { positions: BotPosition[]; deals: BotDeal[]; at: number; balance?: number; /** the account's currency, such as AUD */ currency?: string; /** profit or loss of the open trades, when the broker reports it itself */ openProfit?: number; accountKind?: 'demo' | 'live' | 'pretend' }
 
 /** Depth of market: the broker's resting buy and sell quotes for one market. Sizes are in units. View only. */
 export interface DepthLevel { price: number; size: number }

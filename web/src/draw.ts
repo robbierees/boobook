@@ -1,5 +1,6 @@
 // Drawing shapes on the transparent layer above a chart, and working out what the mouse is over.
 import type { Drawing } from '../../shared/types';
+import { sizeFor } from '../../shared/money';
 
 export interface View {
   x: (time: number) => number | null;
@@ -101,7 +102,7 @@ export function hitTest(list: Drawing[], v: View, px: number, py: number, reach 
   return null;
 }
 
-export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View, color: string, selected: boolean, digits: number, riskMoney?: number) {
+export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View, color: string, selected: boolean, digits: number, riskMoney?: number, money: { rate?: number; step?: number; to?: string } = {}) {
   ctx.save();
   const plan = planOf(d);
   if (plan) {
@@ -117,10 +118,10 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
         const tw = ctx.measureText(text).width, x = Math.max(4, Math.min(e.x1 + 4, v.w - tw - 8)), ty = above ? y - 6 : y + 16;
         ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(x - 3, ty - 13, tw + 6, 17); ctx.fillStyle = '#ffffff'; ctx.fillText(text, x, ty);
       };
-      const up = d.type === 'long', size = riskMoney && plan.risk > 0 ? riskMoney / plan.risk : undefined;
+      const up = d.type === 'long', size = sizeFor(riskMoney, plan.risk, money.rate, money.step);
       const n = (x: number) => x.toFixed(digits), big = (x: number) => x.toLocaleString('en-AU', { maximumFractionDigits: 2 });
       tag(`Target ${n(plan.target)}   ${plan.reward >= 0 ? '+' : ''}${n(plan.reward)}   ${plan.rr.toFixed(2)}R`, tg.y1, up);
-      tag(`Stop ${n(plan.stop)}   -${n(Math.abs(plan.risk))}${riskMoney ? `   risk ${big(riskMoney)}` : ''}`, st.y1, !up);
+      tag(`Stop ${n(plan.stop)}   -${n(Math.abs(plan.risk))}${size ? `   risk ${big(size * plan.risk * money.rate!)}${money.to ? ` ${money.to}` : ''}` : ''}`, st.y1, !up);
       tag(`${up ? 'BUY' : 'SELL'} ${n(plan.entry)}${size ? `   size ${big(size)}` : ''}${plan.valid ? '' : '   (stop or target is on the wrong side)'}`, e.y1, !up);
       if (selected) for (const pt of d.points) { const x = v.x(pt.time), y = v.y(pt.price); if (x !== null && y !== null) { ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#000000'; ctx.lineWidth = 1; ctx.stroke(); } }
     }

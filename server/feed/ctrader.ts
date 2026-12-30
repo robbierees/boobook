@@ -8,6 +8,7 @@
 // - At most 2 history requests and 10 other requests per second (stricter than cTrader's own 5 / 50).
 import { swapFromCtrader, type SwapInfo } from '../../shared/positioning';
 import { EventEmitter } from 'node:events';
+import { conversionLegs, currencyName, rateOf, type MoneyRate, type Pair } from '../../shared/money';
 import WebSocket from 'ws';
 import { NOT_OURS, OWN_LABEL, isOwn, type OrderPlan, type VolumeRules } from '../../shared/orders';
 import type { BotDeal, BotPosition, BotTrades, Candle, FeedStatus, SymbolInfo, Tf, Depth } from '../../shared/types';
@@ -47,7 +48,8 @@ export class CTraderFeed extends EventEmitter implements Feed {
   private stopped = true;
   private rereadDone = false;
   private accountId = 0;
-  private symbolsByName = new Map<string, { id: number; info: SymbolInfo }>();
+  private symbolsByName = new Map<string, { id: number; info: SymbolInfo; /** ids of the two currencies: what is bought and what it is priced in */ base?: string; quote?: string }>();
+  private depositAsset = ''; // id of the account's currency
   private symbolsById = new Map<number, string>();
   private digitsLoaded = new Set<number>();
   private hours = new Map<number, TradingHours>(); // each watched market's own trading hours, from the broker
@@ -114,9 +116,9 @@ export class CTraderFeed extends EventEmitter implements Feed {
     this.ws.send(text);
   }
 
-  private async request(payloadType: number, payload: Record<string, unknown>, timeoutMs = 20000): Promise<any> {
+  private async request(payloadType: number, payload: Record<string, unknown>, timeoutMs = 20000, urgent = false): Promise<any> {
     guardOutgoing({ payloadType, payload }, this.trading); // refuse early, before waiting in the queue
-    await (HISTORY_TYPES.has(payloadType) ? this.limitHistory : this.limitOther).wait();
+    await (HISTORY_TYPES.has(payloadType) ? this.limitHistory : this.limitOther).wait(urgent);
     const id = `m${++this.seq}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('timeout')); }, timeoutMs);
@@ -154,11 +156,11 @@ export class CTraderFeed extends EventEmitter implements Feed {
     this.accountId = Number(acct.ctidTraderAccountId);
     await this.request(2102, { ctidTraderAccountId: this.accountId, accessToken: creds.accessToken });
     const sy = await this.request(2114, { ctidTraderAccountId: this.accountId, includeArchivedSymbols: false });
-    this.symbolsByName.clear(); this.symbolsById.clear();
+    this.symbolsByName.clear(); this.symbolsById.clear(); this.depositAsset = ''; this.rateCache.clear();
     for (const s of sy.symbol || []) {
       if (s.enabled === false || !s.symbolName) continue;
       const old = this.symbolsByName.get(s.symbolName);
-      this.symbolsByName.set(s.symbolName, { id: Number(s.symbolId), info: { name: s.symbolName, description: s.description, digits: old?.info.digits ?? 2 } });
+      this.symbolsByName.set(s.symbolName, { id: Number(s.symbolId), info: { name: s.symbolName, description: s.description, digits: old?.info.digits ?? 2 }, base: s.baseAssetId != null ? String(s.baseAssetId) : undefined, quote: s.quoteAssetId != null ? String(s.quoteAssetId) : undefined });
       this.symbolsById.set(Number(s.symbolId), s.symbolName);
     }
     const wasReconnect = this.everConnected;
@@ -288,7 +290,7 @@ export class CTraderFeed extends EventEmitter implements Feed {
     } catch { this.digitsLoaded.delete(s.id); }
   }
 
-  async history(symbol: string, tf: Tf, to: number, count: number): Promise<Candle[]> {
+  async history(symbol: string, tf: Tf, to: number, count: number, urgent = false): Promise<Candle[]> {
     const s = this.symbolsByName.get(symbol);
     if (!s || this.state !== 'live') throw new Error(this.state === 'login-expired' ? 'LOGIN EXPIRED' : 'Feed not connected');
     await this.ensureDigits(symbol);
@@ -297,7 +299,7 @@ export class CTraderFeed extends EventEmitter implements Feed {
     let window = Math.min(WINDOW[tf], Math.ceil(count * TF_SECONDS[tf] * 1.6));
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
-        const r = await this.request(2137, { ctidTraderAccountId: this.accountId, fromTimestamp: Math.max(0, toMs - window * 1000), toTimestamp: toMs, period: PERIOD[tf], symbolId: s.id, count });
+        const r = await this.request(2137, { ctidTraderAccountId: this.accountId, fromTimestamp: Math.max(0, toMs - window * 1000), toTimestamp: toMs, period: PERIOD[tf], symbolId: s.id, count }, 20000, urgent);
         const bars = ((r.trendbar || []) as any[]).map((tb) => this.toCandle(tb)).filter((c): c is Candle => !!c && c.time < to);
         bars.sort((a, b) => a.time - b.time);
         const m = 10 ** s.info.digits;
@@ -362,6 +364,23 @@ export class CTraderFeed extends EventEmitter implements Feed {
       await new Promise((r) => setTimeout(r, 100));
     }
     throw new Error('No live price for this market right now (it may be closed).');
+  }
+
+  private rateCache = new Map<string, { at: number; v: MoneyRate }>();
+  private pairs(): Pair[] { return [...this.symbolsByName.entries()].filter(([, s]) => s.base && s.quote).map(([symbol, s]) => ({ symbol, base: s.base!, quote: s.quote! })); }
+  /** The three-letter name of a currency id, read off the forex pairs (AUDUSD: its base is AUD, its quote is USD). */
+  private assetName(id: string | undefined): string | undefined {
+    return id ? currencyName(this.pairs(), id) : undefined;
+  }
+  /** Uses only what the symbol list (2114) and account (2121) messages already say, and live prices. Kept for a minute. */
+  async moneyRate(symbol: string): Promise<MoneyRate | null> {
+    const s = this.symbolsByName.get(symbol); if (!s?.quote) return null;
+    if (!this.depositAsset) { const t = (await this.request(2121, { ctidTraderAccountId: this.accountId })).trader; if (t?.depositAssetId != null) this.depositAsset = String(t.depositAssetId); }
+    const hit = this.rateCache.get(s.quote); if (hit && Date.now() - hit.at < 60000) return hit.v;
+    const legs = conversionLegs(this.pairs(), s.quote, this.depositAsset); if (!legs) return null;
+    const v = { rate: await rateOf(legs, async (x) => { const q = await this.quote(x); return (q.bid + q.ask) / 2; }), from: this.assetName(s.quote), to: this.assetName(this.depositAsset) };
+    this.rateCache.set(s.quote, { at: Date.now(), v });
+    return v;
   }
 
   private swapCache = new Map<number, { at: number; v: SwapInfo | null }>();
@@ -462,15 +481,16 @@ export class CTraderFeed extends EventEmitter implements Feed {
       for (const d of (dl.deal || []) as any[]) {
         const symbol = this.symbolsById.get(Number(d.symbolId)); const price = num(d.executionPrice);
         if (!symbol || price === undefined || !(d.dealStatus === 2 || d.dealStatus === 'FILLED' || d.dealStatus === 3 || d.dealStatus === 'PARTIALLY_FILLED')) continue;
-        deals.push({ id: `d${d.dealId}`, positionId: `p${d.positionId}`, symbol, side: side(d.tradeSide), volume: Number(d.filledVolume || 0) / 100, price, time: Math.floor(Number(d.executionTimestamp || 0) / 1000), closing: !!d.closePositionDetail, entryPrice: num(d.closePositionDetail?.entryPrice) });
+        deals.push({ id: `d${d.dealId}`, positionId: `p${d.positionId}`, symbol, side: side(d.tradeSide), volume: Number(d.filledVolume || 0) / 100, price, time: Math.floor(Number(d.executionTimestamp || 0) / 1000), closing: !!d.closePositionDetail, entryPrice: num(d.closePositionDetail?.entryPrice), profit: d.closePositionDetail ? Number(d.closePositionDetail.grossProfit || 0) / 10 ** (Number(d.closePositionDetail.moneyDigits) || 2) : undefined, rate: num(d.closePositionDetail?.quoteToDepositConversionRate) });
       }
     } catch { /* fills are a nice-to-have; positions still show */ }
     let balance: number | undefined;
     try { // account balance: stored as a whole number with `moneyDigits` decimal places
       const t = (await this.request(2121, { ctidTraderAccountId: this.accountId })).trader;
       if (t && Number.isFinite(Number(t.balance))) balance = Number(t.balance) / 10 ** (Number(t.moneyDigits) || 2);
+      if (t?.depositAssetId != null) this.depositAsset = String(t.depositAssetId);
     } catch { /* balance is a nice-to-have; positions still show */ }
-    return { positions, deals, at: Math.floor(Date.now() / 1000), balance, accountKind: this.envKind };
+    return { positions, deals, at: Math.floor(Date.now() / 1000), balance, currency: this.assetName(this.depositAsset), accountKind: this.envKind };
   }
 
   private async liveSubscribe(symbol: string, tf: Tf) {

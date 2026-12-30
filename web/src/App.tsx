@@ -17,6 +17,8 @@ import { ChartPane } from './ChartPane';
 import { PlanLines, PlanModal } from './Plan';
 import { AgentPanel, AlertsPanel, BacktestModal, DeskPanel, JournalModal, TrackRecordModal, IndicatorsModal, PlaybookModal, MeasurePanel, MarketsPanel, NewsPanel, OutlookPanel, ScanPanel, ScorecardPanel, SettingsModal, WatchlistPanel } from './panels';
 import { send } from './api';
+import { useMoney } from './money';
+import { sizeFor } from '../../shared/money';
 import {
   askConfirm, askText, clearAiDrawings, getState, keepAiDrawing, redo, removeDrawing, set, setAlerts, setSettings, setSymbol, setTf, setWorkspace, startReplay, stepReplay, stopReplay,
   toast, undo, updateDrawing, useStore, lineValueAt, type Tool, setRiskPct } from './store';
@@ -131,12 +133,14 @@ function PlanBar({ d }: { d: Drawing }) {
   const digits = useStore((s) => s.symbols.find((x) => x.name === d.symbol)?.digits ?? 1);
   const alerts = useStore((s) => s.alerts);
   const trading = useStore((s) => !!s.settings.trading?.enabled);
+  const m = useMoney(d.symbol);
   const p = planOf(d); if (!p) return null;
+  const size = sizeFor(balance !== undefined ? (balance * riskPct) / 100 : undefined, p.risk, m.rate, m.step);
   const money = balance !== undefined ? (balance * riskPct) / 100 : undefined;
   const f = (x: number) => x.toFixed(digits), big = (x: number) => x.toLocaleString('en-AU', { maximumFractionDigits: 2 });
   return (
     <>
-      <span className="mono">Entry {f(p.entry)} · Stop {f(p.stop)} · Target {f(p.target)} · {p.rr.toFixed(2)}R{money !== undefined && p.risk > 0 ? ` · size ${big(money / p.risk)} · risk ${big(money)}` : ''}</span>
+      <span className="mono">Entry {f(p.entry)} · Stop {f(p.stop)} · Target {f(p.target)} · {p.rr.toFixed(2)}R{size ? ` · size ${big(size)} · risk ${big(size * p.risk * m.rate!)}${m.to ? ` ${m.to}` : ''}` : size === 0 ? ' · the smallest size already risks more than this' : money !== undefined && p.risk > 0 && m.step ? ' · size not known: no exchange rate right now' : ''}</span>
       {!p.valid && <span className="err">The stop or the target is on the wrong side of the entry.</span>}
       <label className="group">Risk %<input type="number" step="0.25" min={0.05} max={10} value={riskPct} style={{ width: 76 }} onChange={(e) => setRiskPct(Number(e.target.value))} /></label>
       <button title="Swap between a buy and a sell, keeping the same distances" onClick={() => updateDrawing(d.id, { type: d.type === 'long' ? 'short' : 'long', points: [d.points[0], { ...d.points[1], price: 2 * p.entry - p.stop }, { ...d.points[2], price: 2 * p.entry - p.target }] })}>Flip to {d.type === 'long' ? 'sell' : 'buy'}</button>
@@ -380,8 +384,9 @@ export function App() {
           <div className="menu-head">Ready-made for a market</div>
           {TEMPLATES.filter((t) => t.market).map((t) => (<button key={t.id} role="menuitem" onClick={() => { close(); setDash(false); void newDesk(t.id); }}><span className="tick" /><span><b>{t.name}</b><br />{t.about}</span></button>))}
         </>)}</Menu>
+        {!railOpen && <Ticker where="tabs" />}
       </div>
-      <Ticker hideWide={railOpen} />
+      <Ticker where={railOpen ? 'phone' : 'narrow'} />
       <FeedBanner />
       <div className="main">
         {railOpen && <div className="not-phone rail-wrap"><MarketsRail onClose={() => setRailOpen(false)} /></div>}
@@ -568,11 +573,15 @@ function OrderDialog() {
   const myPlan = useStore((x) => x.plan);
   const [ticks, setTicks] = useState<string[]>([]);
   const p = d ? planOf(d) : null;
+  const m = useMoney(d?.symbol || ''), sized = useRef<string | null>(null);
   useEffect(() => { // start from the size the risk setting suggests, rounded down to one decimal
-    if (!id || !p) return; setCheck(null); setTicks([]);
-    const s = balance !== undefined && p.risk > 0 ? Math.floor(((balance * riskPct) / 100 / p.risk) * 10) / 10 : 0;
-    setSize(s > 0 ? String(s) : '');
-  }, [id]);
+    if (!id || !p) { sized.current = null; return; }
+    if (sized.current !== id) { setCheck(null); setTicks([]); setSize(''); sized.current = null; }
+    if (sized.current === null && m.rate !== undefined) { // once per ticket: a size the owner typed is never overwritten
+      const s = sizeFor(balance !== undefined ? (balance * riskPct) / 100 : undefined, p.risk, m.rate, m.step);
+      setSize((old) => old || (s ? String(s) : '')); sized.current = id;
+    }
+  }, [id, m.rate !== undefined]);
   const order = d && p ? { symbol: d.symbol, side: d.type === 'long' ? 'buy' : 'sell', volume: Number(size), entry: p.entry, stopLoss: p.stop, takeProfit: p.target } : null;
   useEffect(() => { // dry run: the server checks it against the live price and your limits, and sends nothing
     if (!id || !order || !(order.volume > 0)) { setCheck(null); return; }
@@ -602,13 +611,13 @@ function OrderDialog() {
       <div className="modal dialog" role="dialog" aria-modal="true" aria-label="Place this trade">
         <h2>{buy ? 'BUY' : 'SELL'} {d.symbol}</h2>
         <div className="order-acct">{check?.accountKind === 'live' ? 'REAL MONEY ACCOUNT' : check?.accountKind === 'demo' ? 'Demo account (not real money)' : check?.accountKind === 'pretend' ? 'Pretend account (fake prices, nothing is sent anywhere)' : 'Checking the account…'}</div>
-        <label className="setting">Size (units)<input autoFocus={!matchMedia('(pointer: coarse)').matches /* on a phone the keyboard would cover the whole ticket */} type="number" inputMode="decimal" step="0.1" min="0" value={size} onChange={(e) => setSize(e.target.value)} /></label>
+        <label className="setting">Size (units)<input autoFocus={!matchMedia('(pointer: coarse)').matches /* on a phone the keyboard would cover the whole ticket */} type="number" inputMode="decimal" step="any" min="0" value={size} onChange={(e) => setSize(e.target.value)} /></label>
         <table className="bt-t"><tbody>
           <tr><td>Entry</td><td>{check?.ok ? check.entry : p.entry}</td></tr>
           <tr><td>Stop loss</td><td>{p.stop}</td></tr>
           <tr><td>Take profit</td><td>{p.target}</td></tr>
-          {check?.ok && <tr><td>If the stop is hit</td><td>about -{n(check.risk)} ({check.riskPctOfBalance?.toFixed(2)}% of balance)</td></tr>}
-          {check?.ok && <tr><td>If the target is hit</td><td>about +{n(check.reward)}</td></tr>}
+          {check?.ok && <tr><td>If the stop is hit</td><td>about -{n(check.risk)}{check.currency ? ` ${check.currency}` : ''} ({check.riskPctOfBalance?.toFixed(2)}% of balance)</td></tr>}
+          {check?.ok && <tr><td>If the target is hit</td><td>about +{n(check.reward)}{check.currency ? ` ${check.currency}` : ''}</td></tr>}
         </tbody></table>
         {kind && <div>{kind}.</div>}
         {check && !check.ok && <div className="err">{check.error}</div>}
@@ -619,7 +628,7 @@ function OrderDialog() {
           {myPlan.checklist.map((c) => <label key={c} className="check"><input type="checkbox" checked={ticks.includes(c)} onChange={(e) => setTicks(e.target.checked ? [...ticks, c] : ticks.filter((x) => x !== c))} /> {c}</label>)}
         </>)}
         {!check && Number(size) > 0 && <div className="note">Checking with the server…</div>}
-        <div className="note">Money figures are in the market's own currency and ignore spread, slippage and fees. {IS_DEMO ? 'This is a pretend account: nothing is sent anywhere.' : "The stop and target go to the broker with the order. Your trade will sit on the same account as the bot's."}</div>
+        <div className="note">Money figures are in your account's own currency at the current exchange rate, and ignore spread, slippage and fees. {IS_DEMO ? 'This is a pretend account: nothing is sent anywhere.' : "The stop and target go to the broker with the order."}</div>
         <div className="dialog-buttons">
           <button type="button" onClick={close}>Cancel</button>
           <button type="button" className={buy ? 'primary' : 'danger'} disabled={busy || !check?.ok || planBlocks} onClick={go} title={planBlocks ? 'Tick every line of your checklist first' : undefined}>{busy ? 'Sending…' : planBlocks ? (check?.planCheck?.enforce && check.planCheck.breaches.length ? 'Your plan blocks this' : 'Tick the checklist first') : `Send ${buy ? 'BUY' : 'SELL'} order`}</button>
@@ -630,7 +639,7 @@ function OrderDialog() {
 }
 
 /** A strip of your favourite markets with the live price and the change since yesterday's close. Click one to open it. */
-function Ticker({ hideWide }: { hideWide?: boolean }) {
+function Ticker({ where }: { where: 'phone' | 'narrow' | 'tabs' }) {
   const list = useStore((s) => s.settings.watchlist);
   const prices = useStore((s) => s.prices);
   const prev = useStore((s) => s.prevClose);
@@ -639,7 +648,7 @@ function Ticker({ hideWide }: { hideWide?: boolean }) {
   const closes = useShareCloses(list);
   if (!list.length) return null;
   return (
-    <div className={`ticker${hideWide ? ' phone-only-strip' : ''}`} aria-label="Favourite markets, live">
+    <div className={`ticker ${where === 'tabs' ? 'in-tabs' : `phone-only-strip${where === 'narrow' ? ' narrow-strip' : ''}`}`} aria-label="Favourite markets, live">
       {list.slice(0, 30).map((sym) => {
         const p = prices[sym] ?? closes[sym]?.price, pc = prev[sym] ?? closes[sym]?.prev, digits = symbols.find((x) => x.name === sym)?.digits ?? 2;
         const ch = p !== undefined && pc ? ((p - pc) / pc) * 100 : null, dir = ch === null ? '' : ch >= 0 ? 'up' : 'down';

@@ -153,7 +153,7 @@ describe('cTrader connection behaviour (against a pretend server)', () => {
       { id: 'p9', kind: 'position', symbol: 'AUS200', side: 'buy', volume: 2, price: 8601.5, stopLoss: 8550, takeProfit: 8700, openedAt: 1700000000, label: 'x' },
       { id: 'o21', kind: 'order', symbol: 'AUS200', side: 'sell', volume: 1, price: 8650.5, stopLoss: 8690, takeProfit: undefined, openedAt: 1700000100, orderType: 'limit', label: undefined },
     ]);
-    expect(t.deals).toEqual([{ id: 'd31', positionId: 'p8', symbol: 'AUS200', side: 'sell', volume: 2, price: 8620, time: 1700000200, closing: true, entryPrice: 8600 }]);
+    expect(t.deals).toEqual([{ id: 'd31', positionId: 'p8', symbol: 'AUS200', side: 'sell', volume: 2, price: 8620, time: 1700000200, closing: true, entryPrice: 8600, profit: 0.01 }]);
     expect(FakeSocket.all[0].sent.slice(before).map((m) => m.payloadType)).toEqual([2124, 2133, 2121]);
     expect(t.balance).toBe(12345.67);
     expect(t.accountKind).toBe('demo');

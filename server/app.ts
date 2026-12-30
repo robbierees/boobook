@@ -12,6 +12,7 @@ import { backtest, type BacktestResult, type BacktestRule } from '../shared/engi
 import { News } from './news';
 import { outlook, type Outlook } from '../shared/engine/outlook';
 import { EventEmitter } from 'node:events';
+import { openProfitOf } from '../shared/money';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PlaybookEntry, Alert, BotTrades, Candle, Drawing, FeedStatus, Settings, Tf, Workspace } from '../shared/types';
@@ -141,18 +142,42 @@ export class App extends EventEmitter {
     const day = new Date().toLocaleDateString('en-CA', { timeZone: this.settings.timezone });
     return readLines<{ time: number; sent?: boolean }>('orders.jsonl').filter((r) => r.sent && new Date(r.time * 1000).toLocaleDateString('en-CA', { timeZone: this.settings.timezone }) === day).length;
   }
-  /** How today has gone, for the trading plan. The loss is measured on the whole account's balance (the bot's trades included). */
+  /** What a price move is worth in the account's currency, and the broker's size step, for the size helpers on screen. */
+  async moneyInfo(symbol: string): Promise<{ rate?: number; from?: string; to?: string; step?: number }> {
+    const [m, r] = await Promise.all([this.feed.moneyRate(symbol).catch(() => null), this.feed.volumeRules(symbol).catch(() => null)]);
+    return { ...(m || {}), ...(r?.step ? { step: r.step } : {}) };
+  }
+  private openCache: { at: number; of: BotTrades; v: number | null } | null = null;
+  /** Profit or loss of every open trade right now, in the account's currency (before swap and fees). Null when any one of them cannot be priced. */
+  async openProfit(trades: BotTrades): Promise<number | null> {
+    if (trades.openProfit !== undefined) return trades.openProfit;
+    if (this.openCache && this.openCache.of === trades && Date.now() - this.openCache.at < 10000) return this.openCache.v;
+    const each = await Promise.all(trades.positions.filter((p) => p.kind === 'position').map(async (p) => {
+      try { const [q, m] = await Promise.all([this.feed.quote(p.symbol), this.feed.moneyRate(p.symbol)]); return m ? openProfitOf(p, q, m.rate) : null; } catch { return null; }
+    }));
+    const v = each.some((x) => x === null) ? null : each.reduce<number>((a, x) => a + x!, 0);
+    this.openCache = { at: Date.now(), of: trades, v };
+    return v;
+  }
+  /**
+   * How today has gone, for the trading plan. The loss is measured on the whole account, open trades included, against what it
+   * was worth when Boobook first looked today. If an open trade cannot be priced, only closed trades count and `openCounted` is false.
+   */
   async planDay(): Promise<PlanDay & { date: string; balance?: number }> {
     const now = Math.floor(Date.now() / 1000), date = localClock(now, this.plan.tz).date;
     const trades = await this.trades().catch(() => null), balance = trades?.balance;
-    let start = load<{ date: string; balance: number } | null>('planDay', null);
+    const open = trades && balance !== undefined ? await this.openProfit(trades) : null;
+    let start = load<{ date: string; balance: number; equity?: number } | null>('planDay', null);
     if (balance !== undefined && (!start || start.date !== date)) { start = { date, balance }; save('planDay', start); } // the first balance seen each day is the day's starting point
-    const lossPct = balance !== undefined && start && start.date === date && start.balance > 0 ? Math.max(0, ((start.balance - balance) / start.balance) * 100) : 0;
+    if (start && start.date === date && start.equity === undefined && open !== null) { start = { ...start, equity: start.balance + open }; save('planDay', start); }
+    const openCounted = open !== null && start?.date === date && start.equity !== undefined;
+    const from = openCounted ? start!.equity! : start?.balance, worth = balance === undefined ? undefined : openCounted ? balance + open! : balance;
+    const lossPct = worth !== undefined && from !== undefined && start?.date === date && from > 0 ? Math.max(0, ((from - worth) / from) * 100) : 0;
     const tradesToday = readLines<{ time: number; sent?: boolean }>('orders.jsonl').filter((r) => r.sent && localClock(r.time, this.plan.tz).date === date).length;
-    return { date, balance, tradesToday, lossPct, lossesInRow: losingRun((trades?.deals || []).filter((d) => d.closing), date, this.plan.tz) };
+    return { date, balance, tradesToday, lossPct, openCounted, lossesInRow: losingRun((trades?.deals || []).filter((d) => d.closing), date, this.plan.tz) };
   }
   /** Checks an order against the live price and the limits in Settings. With send = false nothing reaches the broker. */
-  async order(req: OrderRequest, send: boolean): Promise<OrderCheck & { accountKind?: string; sent?: { status: string }; planCheck?: PlanCheck }> {
+  async order(req: OrderRequest, send: boolean): Promise<OrderCheck & { accountKind?: string; currency?: string; sent?: { status: string }; planCheck?: PlanCheck }> {
     const cfg = this.settings.trading;
     this.feed.trading = !!cfg.enabled;
     if (!cfg.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
@@ -162,11 +187,12 @@ export class App extends EventEmitter {
     const clean: OrderRequest = { symbol: String(req.symbol), side: req.side, volume: Number(req.volume), entry: Number(req.entry), stopLoss: Number(req.stopLoss), takeProfit: Number(req.takeProfit) };
     this.tradesCache = null;
     const [quote, rules, trades] = [await this.feed.quote(clean.symbol), await this.feed.volumeRules(clean.symbol), await this.trades()];
-    const plan = planOrder(clean, quote, { cfg, rules, balance: trades.balance, openCount: trades.positions.filter((p) => isOwn(p.label)).length });
+    const plan = planOrder(clean, quote, { cfg, rules, balance: trades.balance, rate: (await this.feed.moneyRate(clean.symbol).catch(() => null))?.rate, openCount: trades.positions.filter((p) => isOwn(p.label)).length });
     if (!plan.ok) return { ...plan, accountKind: trades.accountKind };
+    const currency = trades.currency;
     // the owner's own trading plan: warn, or refuse when they have asked for it to be enforced
     const planCheck = checkPlan(this.plan, Math.floor(Date.now() / 1000), await this.planDay(), { symbol: plan.symbol, riskPct: plan.riskPctOfBalance, rr: plan.risk > 0 ? plan.reward / plan.risk : undefined });
-    if (!send) return { ...plan, accountKind: trades.accountKind, planCheck };
+    if (!send) return { ...plan, accountKind: trades.accountKind, currency, planCheck };
     if (planCheck.enforce && planCheck.breaches.length) return { ok: false, error: `Your trading plan does not allow this trade: ${planCheck.breaches.join('. ')}.` };
     try {
       const sent = await this.feed.placeOrder(plan);
@@ -189,7 +215,7 @@ export class App extends EventEmitter {
       if (!x) return { ok: false, error: 'That trade is no longer open.' };
       if (!canManage(x.label, cfg)) return { ok: false, error: NOT_OURS };
       const [quote, rules] = [await this.feed.quote(x.symbol), await this.feed.volumeRules(x.symbol)];
-      const c = checkAmend(x, Number(stopLoss), Number(takeProfit), quote, { cfg, digits: rules.digits, balance: trades.balance });
+      const c = checkAmend(x, Number(stopLoss), Number(takeProfit), quote, { cfg, digits: rules.digits, balance: trades.balance, rate: (await this.feed.moneyRate(x.symbol).catch(() => null))?.rate });
       if (!c.ok) return c;
       const r = await this.feed.amendOwn(x.id, c.stopLoss, c.takeProfit);
       appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), amend: x.id, symbol: x.symbol, stopLoss: c.stopLoss, takeProfit: c.takeProfit });
@@ -247,19 +273,19 @@ export class App extends EventEmitter {
     if (tf !== 'D' && tf !== 'W') throw new Error(SHARE_TF_NOTE);
     return (await this.shares.candles(tickerOf(symbol), tf)).filter((c) => c.time < to).slice(-count);
   }
-  async candles(symbol: string, tf: Tf, to: number, count: number, waitLive = false): Promise<Candle[]> {
+  async candles(symbol: string, tf: Tf, to: number, count: number, waitLive = false, urgent = false): Promise<Candle[]> {
     if (isShareSymbol(symbol)) return this.shareCandles(symbol, tf, to, count);
     if (count > 1000) { // the broker gives at most 1000 candles a request: fetch the newest 1000, then the ones before them
-      const recent = await this.candles(symbol, tf, to, 1000, waitLive);
+      const recent = await this.candles(symbol, tf, to, 1000, waitLive, urgent);
       if (recent.length < 500) return recent;
-      const older = await this.candles(symbol, tf, recent[0].time, count - 1000);
+      const older = await this.candles(symbol, tf, recent[0].time, count - 1000, false, urgent);
       return [...older.filter((c) => c.time < recent[0].time), ...recent];
     }
     const now = Date.now() / 1000;
     const immutable = to + TF_SECONDS[tf] < now; // entirely in the past: safe to cache
     const key = `${symbol}|${tf}|${to}|${count}`;
     if (immutable) { const hit = this.histCache.get(key); if (hit) return hit; }
-    const bars = await this.feed.history(symbol, tf, to, count);
+    const bars = await this.feed.history(symbol, tf, to, count, urgent);
     if (immutable) { if (this.histCache.size > 400) this.histCache.clear(); this.histCache.set(key, bars); return bars; }
     // A request that reaches up to now: make sure the candle forming at this moment is on the end (only if it is fresh).
     // Only wait when this market is sending prices at this moment, so a shut market never slows a chart down.
@@ -272,14 +298,14 @@ export class App extends EventEmitter {
    * the candle that was forming then, rebuilt ONLY from 5-minute candles that had closed by `cursor`.
    * Nothing after the cursor can leak in.
    */
-  async candlesAsOf(symbol: string, tf: Tf, cursor: number, count: number): Promise<Candle[]> {
+  async candlesAsOf(symbol: string, tf: Tf, cursor: number, count: number, urgent = false): Promise<Candle[]> {
     const dur = TF_SECONDS[tf];
     if (isShareSymbol(symbol)) return (await this.shareCandles(symbol, tf, cursor, count + 1)).filter((c) => c.time + dur <= cursor).slice(-count); // finished candles only: there is nothing smaller to rebuild the forming one from
-    const raw = await this.candles(symbol, tf, cursor, count + 1);
+    const raw = await this.candles(symbol, tf, cursor, count + 1, false, urgent);
     const closed = raw.filter((c) => c.time + dur <= cursor);
     const forming = raw.find((c) => c.time < cursor && c.time + dur > cursor);
     if (forming && tf !== '5m') {
-      const five = (await this.candles(symbol, '5m', cursor, Math.ceil(dur / 300) + 2)).filter((c) => c.time >= forming.time && c.time + 300 <= cursor);
+      const five = (await this.candles(symbol, '5m', cursor, Math.ceil(dur / 300) + 2, false, urgent)).filter((c) => c.time >= forming.time && c.time + 300 <= cursor);
       if (five.length) {
         closed.push({
           time: forming.time, open: five[0].open, high: Math.max(...five.map((c) => c.high)), low: Math.min(...five.map((c) => c.low)),

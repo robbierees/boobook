@@ -12,7 +12,7 @@ export interface Feed extends EventEmitter {
   status(): FeedStatus;
   symbols(): Promise<SymbolInfo[]>;
   /** Up to `count` candles that start before `to` (Unix seconds), oldest first. Includes the forming candle. */
-  history(symbol: string, tf: Tf, to: number, count: number): Promise<Candle[]>;
+  history(symbol: string, tf: Tf, to: number, count: number, /** someone is looking at this now: goes ahead of background scans in the queue */ urgent?: boolean): Promise<Candle[]>;
   subscribe(symbol: string, tf: Tf): void;
   unsubscribe(symbol: string, tf: Tf): void;
   /** The bot's open positions, waiting orders and recent fills. Read-only. */
@@ -27,6 +27,8 @@ export interface Feed extends EventEmitter {
   swap?(symbol: string): Promise<import('../../shared/positioning').SwapInfo | null>;
   /** Current sell (bid) and buy (ask) price. */
   quote(symbol: string): Promise<{ bid: number; ask: number }>;
+  /** What 1.0 of price movement on one unit of this market is worth in the account's currency. Null when it cannot be worked out. */
+  moneyRate(symbol: string): Promise<import('../../shared/money').MoneyRate | null>;
   /** Smallest, largest and step size for a market, in units. */
   volumeRules(symbol: string): Promise<VolumeRules>;
   /** Sends one checked order. Resolves with what the broker answered. */

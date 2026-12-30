@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { positionSize, type SizeOut } from '../../shared/sizing';
 import { isShareSymbol } from '../../shared/sharelists';
 import { useStore } from './store';
+import { useMoney } from './money';
 
 function Box({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   return (
@@ -22,14 +23,15 @@ export function SizeModal({ onClose }: { onClose: () => void }) {
   const balance = useStore((s) => s.botTrades?.balance);
   const risk0 = useStore((s) => s.riskPct);
   const share = isShareSymbol(symbol);
-  const [f, setF] = useState({ account: balance !== undefined ? String(Math.round(balance)) : '', risk: String(risk0 || 1), entry: price !== undefined ? String(price) : '', stop: '', target: '', vpp: '1', step: share ? '1' : '0.1' });
+  const [f, setF] = useState({ account: balance !== undefined ? String(Math.round(balance)) : '', risk: String(risk0 || 1), entry: price !== undefined ? String(price) : '', stop: '', target: '', vpp: '', step: '' });
+  const m = useMoney(share ? '' : symbol), vpp0 = m.rate ?? 1, step0 = share ? 1 : m.step ?? 0.1; // used until something else is typed
   const num = (x: string) => (x.trim() === '' ? NaN : Number(x));
   const res = useMemo((): { out?: SizeOut; why?: string } => {
     if (!f.entry || !f.stop) return { why: 'Type the entry and the stop to see the size.' };
-    try { return { out: positionSize({ account: num(f.account), riskPct: num(f.risk), entry: num(f.entry), stop: num(f.stop), target: f.target ? num(f.target) : undefined, valuePerPoint: num(f.vpp), step: num(f.step) }) }; }
+    try { return { out: positionSize({ account: num(f.account), riskPct: num(f.risk), entry: num(f.entry), stop: num(f.stop), target: f.target ? num(f.target) : undefined, valuePerPoint: f.vpp ? num(f.vpp) : vpp0, step: f.step ? num(f.step) : step0 }) }; }
     catch (e) { return { why: (e as Error).message }; }
-  }, [f]);
-  const field = (k: keyof typeof f, label: string, title?: string) => <label className="setting" title={title}>{label}<input inputMode="decimal" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>;
+  }, [f, vpp0, step0]);
+  const field = (k: keyof typeof f, label: string, title?: string, hint?: string) => <label className="setting" title={title}>{label}<input inputMode="decimal" value={f[k]} placeholder={hint} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>;
   const o = res.out;
   return (
     <Box title="Position size" onClose={onClose}>
@@ -40,8 +42,8 @@ export function SizeModal({ onClose }: { onClose: () => void }) {
         {field('entry', 'Entry price')}
         {field('stop', 'Stop price')}
         {field('target', 'Target price (optional)')}
-        <label className="setting" title="Whole shares, or the smallest lot step your broker allows">Smallest size step<select value={f.step} onChange={(e) => setF({ ...f, step: e.target.value })}><option value="1">1 (whole shares or units)</option><option value="0.1">0.1</option><option value="0.01">0.01</option></select></label>
-        {!share && field('vpp', 'Money per unit when price moves 1.0', 'Leave at 1 for shares and for markets where one unit makes one unit of money for each 1.0 move. Your broker\'s contract details give this for other markets.')}
+        <label className="setting" title="Whole shares, or the smallest lot step your broker allows">Smallest size step<select value={f.step} onChange={(e) => setF({ ...f, step: e.target.value })}><option value="">{step0} (this market)</option><option value="1">1 (whole shares or units)</option><option value="0.1">0.1</option><option value="0.01">0.01</option></select></label>
+        {!share && field('vpp', `Money per unit when price moves 1.0${m.to ? ` (${m.to})` : ''}`, m.rate !== undefined ? 'Left empty, it is worked out from the live exchange rate to your account\'s currency.' : 'Leave empty for 1. Your broker\'s contract details give this for each market.', String(Number(vpp0.toPrecision(5))))}
       </div>
       <div className="card size-out">
         {res.why && <div className="note">{res.why}</div>}

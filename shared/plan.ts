@@ -48,8 +48,9 @@ export function localClock(time: number, tz: string): { day: number; minutes: nu
 const mins = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
 const DAY = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
-/** How today has gone so far. `lossPct` is how far the account balance is below where it started the day (0 if it is up). */
-export interface PlanDay { tradesToday: number; lossPct: number; lossesInRow: number }
+/** How today has gone so far. `lossPct` is how far the account, open trades included, is below where it started the day (0 if it is up).
+ *  `openCounted` is false when an open trade could not be priced, so only closed trades are in it. */
+export interface PlanDay { tradesToday: number; lossPct: number; lossesInRow: number; openCounted?: boolean }
 /** The trade being considered. Leave a field out and its rule is not checked. */
 export interface PlanTrade { symbol?: string; riskPct?: number; rr?: number }
 export interface PlanCheck { on: boolean; enforce: boolean; breaches: string[]; passed: string[] }
@@ -69,7 +70,8 @@ export function checkPlan(plan: TradingPlan, time: number, day: PlanDay, trade: 
   if (trade.riskPct !== undefined) rule(trade.riskPct <= plan.riskPct + 1e-9, `Risk ${trade.riskPct.toFixed(2)}% is within your ${plan.riskPct}% a trade`, `Risk ${trade.riskPct.toFixed(2)}% is more than your ${plan.riskPct}% a trade`);
   if (trade.rr !== undefined && plan.minRR > 0) rule(trade.rr >= plan.minRR - 1e-9, `Reward is ${trade.rr.toFixed(1)} times the risk (your minimum is ${plan.minRR})`, `Reward is only ${trade.rr.toFixed(1)} times the risk (your minimum is ${plan.minRR})`);
   if (plan.maxTradesPerDay > 0) rule(day.tradesToday < plan.maxTradesPerDay, `${day.tradesToday} of ${plan.maxTradesPerDay} trades used today`, `You have already taken ${day.tradesToday} trades today (your limit is ${plan.maxTradesPerDay})`);
-  if (plan.maxDailyLossPct > 0) rule(day.lossPct < plan.maxDailyLossPct, day.lossPct > 0 ? `Account is down ${day.lossPct.toFixed(2)}% today (your limit is ${plan.maxDailyLossPct}%)` : 'Account is not down today', `Account is down ${day.lossPct.toFixed(2)}% today: your daily loss limit is ${plan.maxDailyLossPct}%. Stop for the day`);
+  const openNote = day.openCounted === false ? ', closed trades only: an open trade could not be priced' : '';
+  if (plan.maxDailyLossPct > 0) rule(day.lossPct < plan.maxDailyLossPct, day.lossPct > 0 ? `Account is down ${day.lossPct.toFixed(2)}% today (your limit is ${plan.maxDailyLossPct}%${openNote})` : `Account is not down today${openNote}`, `Account is down ${day.lossPct.toFixed(2)}% today: your daily loss limit is ${plan.maxDailyLossPct}%. Stop for the day`);
   if (plan.stopAfterLosses > 0) rule(day.lossesInRow < plan.stopAfterLosses, day.lossesInRow ? `${day.lossesInRow} losing trade${day.lossesInRow > 1 ? 's' : ''} in a row today` : 'No losing run today', `${day.lossesInRow} losing trades in a row today: your plan says stop after ${plan.stopAfterLosses}`);
   return { on: true, enforce: plan.enforce, breaches, passed };
 }

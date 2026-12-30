@@ -7,6 +7,7 @@
 // pricing, account, order and trade endpoints and the instrument, pricing, account, order and transaction definitions.
 // The access token is read from the private keys file each time it connects. It is never logged or sent to the browser.
 import { EventEmitter } from 'node:events';
+import { conversionLegs, rateOf, type MoneyRate, type Pair } from '../../shared/money';
 import fs from 'node:fs';
 import { NOT_OURS, OWN_LABEL, isOwn, type OrderPlan, type VolumeRules } from '../../shared/orders';
 import type { BotPosition, BotTrades, Candle, Depth, FeedStatus, SymbolInfo, Tf } from '../../shared/types';
@@ -201,13 +202,13 @@ export class OandaFeed extends EventEmitter implements Feed {
     return { time, open: this.round(ins, num(m.o)), high: this.round(ins, num(m.h)), low: this.round(ins, num(m.l)), close: this.round(ins, num(m.c)), volume: num(c.volume) };
   }
   /** Up to `count` candles that start before `to` (Unix seconds), oldest first. Midpoint prices; volume is the number of price updates. */
-  async history(symbol: string, tf: Tf, to: number, count: number): Promise<Candle[]> {
+  async history(symbol: string, tf: Tf, to: number, count: number, urgent = false): Promise<Candle[]> {
     this.ready();
     const ins = this.resolve(symbol), g = GRANULARITY[tf];
     if (!g) throw new Error(`OANDA has no ${tf} candles`);
     const q: Record<string, string> = { price: 'M', granularity: g, count: String(Math.max(1, Math.min(5000, Math.floor(count) || 500))) };
     if (to < this.now() / 1000 - 1) q.to = String(Math.floor(to)); // an end time in the future is refused, so "up to now" is asked for by leaving it out
-    await this.histLimit.wait();
+    await this.histLimit.wait(urgent);
     const r = await (await this.request('rest', `${this.acct()}/instruments/${ins.name}/candles`, q)).json();
     const out: Candle[] = [];
     for (const c of r?.candles || []) { const k = this.toCandle(ins, c); if (k && k.time < to) out.push(k); }
@@ -344,10 +345,24 @@ export class OandaFeed extends EventEmitter implements Feed {
   }
 
   // ---- the account
+  private home = '';
+  private rateCache = new Map<string, { at: number; v: MoneyRate }>();
+  /** OANDA names every market BASE_QUOTE (AU200_AUD, EUR_USD), so the currency it is priced in is the last part. Kept for a minute. */
+  async moneyRate(symbol: string): Promise<MoneyRate | null> {
+    const from = this.resolve(symbol).name.split('_').pop() || '';
+    if (!this.home) await this.trades();
+    const hit = this.rateCache.get(from); if (hit && this.now() - hit.at < 60000) return hit.v;
+    const pairs: Pair[] = [...this.instruments.values()].map((i) => { const [base, quote] = i.name.split('_'); return { symbol: i.name, base, quote }; });
+    const legs = conversionLegs(pairs, from, this.home); if (!legs) return null;
+    const v = { rate: await rateOf(legs, async (x) => { const q = await this.quote(x); return (q.bid + q.ask) / 2; }), from, to: this.home };
+    this.rateCache.set(from, { at: this.now(), v });
+    return v;
+  }
   async trades(): Promise<BotTrades> {
     this.ready();
     await this.otherLimit.wait();
     const a = (await (await this.request('rest', this.acct())).json())?.account || {};
+    if (a.currency) this.home = String(a.currency); // the account's home currency
     const stops = new Map<string, number>(), targets = new Map<string, number>();
     const positions: BotPosition[] = [];
     for (const o of a.orders || []) {
@@ -364,7 +379,7 @@ export class OandaFeed extends EventEmitter implements Feed {
       const id = String(t.id);
       positions.push({ id: `p${id}`, kind: 'position', symbol: String(t.instrument), side: u < 0 ? 'sell' : 'buy', volume: Math.abs(u), price: num(t.price), stopLoss: stops.get(id), takeProfit: targets.get(id), openedAt: Math.floor(num(t.openTime)), label: t.clientExtensions?.tag });
     }
-    return { positions, deals: [], at: Math.floor(this.now() / 1000), balance: a.balance === undefined ? undefined : num(a.balance), accountKind: this.creds?.env === 'live' ? 'live' : 'demo' };
+    return { positions, deals: [], at: Math.floor(this.now() / 1000), balance: a.balance === undefined ? undefined : num(a.balance), currency: this.home || undefined, openProfit: a.unrealizedPL === undefined ? undefined : num(a.unrealizedPL), accountKind: this.creds?.env === 'live' ? 'live' : 'demo' };
   }
   async volumeRules(symbol: string): Promise<VolumeRules> {
     const i = this.resolve(symbol);

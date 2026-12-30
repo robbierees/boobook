@@ -13,6 +13,7 @@ import type { Costs, CotContract, CotView, VolView } from '../../shared/position
 import { HOUR_WORDS, money, type Earning, type EarningsView } from '../../shared/earnings';
 import { CITIES, cityClock, span, weekMinute, zoneClocks, type Face } from '../../shared/widgets';
 import { fetchCandles, get } from './api';
+import { useMoney } from './money';
 import { PlanLines } from './Plan';
 import { AnnsWidget, TrackerWidget } from './Mining';
 import { setSymbol, useStore } from './store';
@@ -213,13 +214,14 @@ function PlanWidget({ face }: WidgetProps) {
 function SizeWidget({ a, face, symbol, save }: WidgetProps) {
   const live = useStore((s) => s.prices[symbol]), balance = useStore((s) => s.botTrades?.balance), risk0 = useStore((s) => s.riskPct);
   const digits = useDigits(symbol);
+  const m = useMoney(symbol), vpp0 = m.rate ?? 1, step0 = m.step ?? 0.1;
   const o = a.opt || {}, set1 = (k: string, v: string) => save((x) => { x.opt = { ...x.opt, [k]: v }; });
   const num = (s: string | undefined) => (s === undefined || s.trim() === '' ? NaN : Number(s));
   const account = Number.isFinite(num(o.account)) ? num(o.account) : balance ?? NaN, risk = Number.isFinite(num(o.risk)) ? num(o.risk) : risk0 || 1, entry = Number.isFinite(num(o.entry)) ? num(o.entry) : live ?? NaN;
   const res = useMemo(() => {
     if (!o.stop) return { why: 'Type the stop price to see the size.' };
-    try { return { out: positionSize({ account, riskPct: risk, entry, stop: num(o.stop), valuePerPoint: Number.isFinite(num(o.vpp)) ? num(o.vpp) : 1, step: Number.isFinite(num(o.step)) ? num(o.step) : 0.1 }) }; } catch (e) { return { why: (e as Error).message }; }
-  }, [account, risk, entry, o.stop, o.vpp, o.step]);
+    try { return { out: positionSize({ account, riskPct: risk, entry, stop: num(o.stop), valuePerPoint: Number.isFinite(num(o.vpp)) ? num(o.vpp) : vpp0, step: Number.isFinite(num(o.step)) ? num(o.step) : step0 }) }; } catch (e) { return { why: (e as Error).message }; }
+  }, [account, risk, entry, o.stop, o.vpp, o.step, vpp0, step0]);
   const field = (k: string, label: string, placeholder: string, title?: string) => <label title={title}>{label}<input inputMode="decimal" value={o[k] ?? ''} placeholder={placeholder} onChange={(e) => set1(k, e.target.value)} /></label>;
   return (
     <div className="wg">
@@ -228,8 +230,8 @@ function SizeWidget({ a, face, symbol, save }: WidgetProps) {
         {field('entry', 'Entry', Number.isFinite(entry) ? px(entry, digits) : 'price', 'Left empty, the live price is used')}
         {face !== 'small' && field('risk', 'Risk %', String(risk), 'Left empty, your usual risk setting is used')}
         {face !== 'small' && field('account', 'Account', Number.isFinite(account) ? String(Math.round(account)) : 'size', 'Left empty, your balance is used')}
-        {face !== 'small' && field('vpp', 'Value of 1.0 move', '1', 'Money made or lost per unit when price moves by 1.0. Your broker lists it for each market.')}
-        {face !== 'small' && field('step', 'Smallest size', '0.1')}
+        {face !== 'small' && field('vpp', 'Value of 1.0 move', String(Number(vpp0.toPrecision(5))), `Money made or lost per unit when price moves by 1.0${m.to ? `, in ${m.to}. Left empty, it is worked out from the live exchange rate` : '. Your broker lists it for each market'}.`)}
+        {face !== 'small' && field('step', 'Smallest size', String(step0))}
       </div>
       {res.out ? <div className="wg-head"><b className="wg-big mono">{res.out.units}</b><span>{res.out.side === 'buy' ? 'to buy' : 'to sell'}, risking {res.out.actualRisk.toFixed(2)} ({res.out.actualRiskPct.toFixed(2)}%)</span></div> : <div className="wg-note">{res.why}</div>}
     </div>

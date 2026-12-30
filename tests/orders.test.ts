@@ -7,7 +7,7 @@ const cfg = { enabled: true, maxRiskPct: 1, maxOpen: 3 };
 const rules = { min: 0.1, max: 100, step: 0.1, digits: 1 };
 const quote = { bid: 9000, ask: 9001 };
 const base: OrderRequest = { symbol: 'AUS200', side: 'buy', volume: 1, entry: 9001, stopLoss: 8981, takeProfit: 9041 };
-const plan = (r: Partial<OrderRequest>, o: Partial<{ cfg: typeof cfg; balance: number; openCount: number }> = {}) => planOrder({ ...base, ...r }, quote, { cfg, rules, balance: 10000, openCount: 0, ...o });
+const plan = (r: Partial<OrderRequest>, o: Partial<{ cfg: typeof cfg; balance: number; openCount: number; rate: number | undefined }> = {}) => planOrder({ ...base, ...r }, quote, { cfg, rules, balance: 10000, rate: 1, openCount: 0, ...o });
 
 describe('order messages are blocked unless trading is switched on', () => {
   it('every order message is refused by default', () => {
@@ -91,7 +91,7 @@ describe('pretend feed', () => {
 });
 
 describe('moving a stop and target', () => {
-  const pos = { side: 'buy' as const, volume: 2, price: 9000, kind: 'position' as const }, q = { bid: 9010, ask: 9011 }, o = { cfg, digits: 1, balance: 10000 };
+  const pos = { side: 'buy' as const, volume: 2, price: 9000, kind: 'position' as const }, q = { bid: 9010, ask: 9011 }, o = { cfg, digits: 1, balance: 10000, rate: 1 };
   it('accepts a sensible change and a stop that locks in profit', () => {
     expect(checkAmend(pos, 8980, 9060, q, o)).toMatchObject({ ok: true, risk: 40 });
     expect(checkAmend(pos, 9005, 9060, q, o)).toMatchObject({ ok: true, risk: 0 });

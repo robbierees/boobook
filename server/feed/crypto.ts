@@ -104,10 +104,10 @@ export class CryptoFeed extends EventEmitter implements Feed {
     return [...this.markets.values()].map((m) => ({ name: m.name, description: `${m.base} in US dollars (USDT) · Crypto`, digits: m.digits })).sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
   }
 
-  async history(symbol: string, tf: Tf, to: number, count: number): Promise<Candle[]> {
+  async history(symbol: string, tf: Tf, to: number, count: number, urgent = false): Promise<Candle[]> {
     await this.loaded();
     const m = this.market(symbol);
-    await this.histLimit.wait();
+    await this.histLimit.wait(urgent);
     const q: Record<string, string> = { symbol: m.name, interval: CRYPTO_INTERVAL[tf], limit: String(Math.max(1, Math.min(1000, Math.round(count)))) };
     if (to * 1000 < this.now()) q.endTime = String(to * 1000 - 1); // candles that START before `to`
     const rows = await this.get('/api/v3/klines', q);
@@ -182,6 +182,7 @@ export class CryptoFeed extends EventEmitter implements Feed {
   }
 
   // ---- no account, so no trades and no orders
+  async moneyRate() { return null; } // there is no account to convert to
   async trades(): Promise<BotTrades> { return { positions: [], deals: [], at: Math.floor(this.now() / 1000) }; }
   async volumeRules(symbol: string): Promise<VolumeRules> { await this.loaded(); const m = this.market(symbol); return { min: m.min || undefined, step: m.step, digits: m.digits }; }
   async placeOrder(_plan: OrderPlan): Promise<{ status: string }> { throw new Error(NO_ACCOUNT); }

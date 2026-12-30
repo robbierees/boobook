@@ -20,6 +20,8 @@ import type { IndicatorInstance } from '../../shared/types';
 import { defaultParams } from '../../shared/indicators/api';
 import { formatTime } from '../../shared/sessions';
 import { get, send } from './api';
+import { useMoney } from './money';
+import { sizeFor } from '../../shared/money';
 import { PLUGINS } from './plugins';
 import { IND_GROUPS, IND_INFO } from '../../shared/indicators/info';
 import { askConfirm, askText, marketMenu, setRiskPct, runAgent, set, setAlerts, setAiNotes, setPlaybook, setSettings, setSymbol, setTemplates, setWorkspace, toast, useStore, type PublicSettings } from './store';
@@ -381,7 +383,7 @@ export function DeskPanel() {
   const sb = bids.reduce((a, x) => a + x.size, 0), sa = asks.reduce((a, x) => a + x.size, 0);
   const price = d?.bid ?? k?.price;
   const stopNum = Number(stop), dist = price !== undefined && stop && Number.isFinite(stopNum) ? Math.abs(price - stopNum) : 0;
-  const riskMoney = balance !== undefined ? (balance * riskPct) / 100 : undefined;
+  const riskMoney = balance !== undefined ? (balance * riskPct) / 100 : undefined, m = useMoney(symbol), size = sizeFor(riskMoney, dist, m.rate, m.step);
   return (
     <div className="list">
       <div className="card">
@@ -425,9 +427,9 @@ export function DeskPanel() {
         <label className="setting">Risk per trade (% of balance)<input type="number" step="0.25" min={0.1} max={10} value={riskPct} onChange={(e) => setRiskPct(Number(e.target.value))} /></label>
         <label className="setting">Stop price<input type="number" step="any" placeholder={price !== undefined ? f(price) : ''} value={stop} onChange={(e) => setStop(e.target.value)} /></label>
         {riskMoney === undefined && <div className="note">The account balance is not known yet.</div>}
-        {riskMoney !== undefined && dist > 0 && (
-          <div className="mono">Risk {riskMoney.toLocaleString('en-AU', { maximumFractionDigits: 2 })} · stop is {f(dist)} away · size about <b>{(riskMoney / dist).toLocaleString('en-AU', { maximumFractionDigits: 2 })}</b> units</div>
-        )}
+        {riskMoney !== undefined && dist > 0 && (size !== undefined ? (
+          <div className="mono">Risk {riskMoney.toLocaleString('en-AU', { maximumFractionDigits: 2 })}{m.to ? ` ${m.to}` : ''} · stop is {f(dist)} away · size <b>{size.toLocaleString('en-AU', { maximumFractionDigits: 6 })}</b> units{size === 0 ? ' (even the smallest size risks more than this)' : ''}</div>
+        ) : <div className="note">The exchange rate to your account's currency is not available right now, so no size is shown.</div>)}
         {riskMoney !== undefined && !(dist > 0) && <div className="note">Type where your stop would go to see the size.</div>}
         <div className="note">Simple sum: money at risk ÷ distance to the stop. It assumes the market is priced in your account currency and ignores spread and slippage, so treat it as a guide. This app cannot place trades.</div>
       </div>
