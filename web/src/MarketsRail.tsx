@@ -3,6 +3,8 @@ import { useMemo, useState } from 'react';
 import { SECTIONS, sectionOf } from '../../shared/markets';
 import { isShareSymbol, shareSymbol, findShares } from '../../shared/sharelists';
 import { deleteList, newList, renameList, switchList } from '../../shared/watchlists';
+import { ListSections, newCategory } from './ListSections';
+import { MarketIcon } from './MarketIcon';
 import { useShareCloses } from './ShareBits';
 import type { PublicSettings } from './store';
 import { askConfirm, askText, marketMenu, setSettings, setSymbol, toast, useStore } from './store';
@@ -40,10 +42,10 @@ export function MarketsRail({ onClose }: { onClose: () => void }) {
     const k = quote(name);
     return (
       <div key={name} className={`rail-row${name === current ? ' on' : ''}`} title={`Open ${name.replace(/^\$/, '')}. Right-click for more.`} onClick={() => setSymbol(name)} onContextMenu={(e) => marketMenu(e, name)}>
-        <b>{name.replace(/^\$/, '')}</b>
+        <b><MarketIcon name={name} />{name.replace(/^\$/, '')}</b>
         <span className="mono">{k.price}</span>
         <span className={`mono ${k.pct === null ? '' : `chg-pill ${k.pct >= 0 ? 'up' : 'down'}`}`}>{k.pct === null ? '' : `${k.pct >= 0 ? '▲' : '▼'} ${Math.abs(k.pct).toFixed(2)}%`}</span>
-        <button className="rail-x" aria-label={`Remove ${name} from this list`} title="Remove from this list" onClick={(e) => { e.stopPropagation(); star(name); }}>✕</button>
+        <button className="rail-x" aria-label={`Options for ${name}`} title="Put in a category, remove, set an alert" onClick={(e) => { e.stopPropagation(); marketMenu(e, name); }}>⋯</button>
       </div>
     );
   };
@@ -71,14 +73,11 @@ export function MarketsRail({ onClose }: { onClose: () => void }) {
       <input placeholder={view === 'fav' ? 'Filter this list' : 'Find a market'} value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="rail-body">
         {view === 'fav' && (<>
-          {SECTIONS.map((sec) => {
-            const names = favs.filter((n) => sectionOf(n, symbols.find((x) => x.name === n)?.description) === sec);
-            if (!names.length) return null;
-            return <div key={sec}><div className="rail-sec">{sec}</div>{names.map(favRow)}</div>;
-          })}
+          <ListSections names={favs} current={current} row={favRow} />
           {!list.length && <div className="note">No favourites yet. Press All, then the ☆ beside any market.</div>}
           {list.length > 0 && !favs.length && <div className="note">Nothing in this list matches.</div>}
           {current && !list.includes(current) && <button className="rail-add" onClick={() => star(current)}>★ Add {current.replace(/^\$/, '')}</button>}
+          <button className="rail-add" title="Break this list into your own categories, such as Gold, Watching or Swing trades" onClick={() => void newCategory()}>＋ New category</button>
         </>)}
         {view === 'all' && (<>
           {SECTIONS.map((sec) => {
@@ -91,7 +90,7 @@ export function MarketsRail({ onClose }: { onClose: () => void }) {
                 {isOpen && rows.slice(0, 300).map((s) => (
                   <div key={s.name} className={`rail-row all${s.name === current ? ' on' : ''}`} title={s.description || s.name} onClick={() => setSymbol(s.name)} onContextMenu={(e) => marketMenu(e, s.name)}>
                     <button className={`rail-star${list.includes(s.name) ? ' on' : ''}`} aria-label={list.includes(s.name) ? `Remove ${s.name} from favourites` : `Add ${s.name} to favourites`} title={list.includes(s.name) ? 'In your favourites. Press to remove.' : 'Add to favourites'} onClick={(e) => { e.stopPropagation(); star(s.name); }}>{list.includes(s.name) ? '★' : '☆'}</button>
-                    <b>{s.name}</b><span className="rail-desc">{s.description}</span>
+                    <b><MarketIcon name={s.name} />{s.name}</b><span className="rail-desc">{s.description}</span>
                   </div>
                 ))}
               </div>
@@ -100,7 +99,7 @@ export function MarketsRail({ onClose }: { onClose: () => void }) {
           {shares.length > 0 && <div><div className="rail-sec">Shares (free daily prices)</div>{shares.map(([ticker, name]) => (
             <div key={ticker} className="rail-row all" title={`${name}: open as a daily chart`} onClick={() => setSymbol(shareSymbol(ticker))}>
               <button className={`rail-star${list.includes(shareSymbol(ticker)) ? ' on' : ''}`} aria-label={`Favourite ${ticker}`} onClick={(e) => { e.stopPropagation(); star(shareSymbol(ticker)); }}>{list.includes(shareSymbol(ticker)) ? '★' : '☆'}</button>
-              <b>{ticker}</b><span className="rail-desc">{name}</span>
+              <b><MarketIcon name={shareSymbol(ticker)} />{ticker}</b><span className="rail-desc">{name}</span>
             </div>
           ))}</div>}
           {!symbols.length && <div className="note">The market list has not arrived yet.</div>}

@@ -1,3 +1,4 @@
+import { MarketIcon } from './MarketIcon';
 import { deskMarket } from '../../shared/desktemplates';
 import { useEffect, useState } from 'react';
 import type { WatchSetup } from '../../shared/types';
@@ -95,7 +96,7 @@ export function WatcherPanel() {
           {all.status.problem && <div className="note">{all.status.problem}</div>}
           {all.best.map((x) => (
             <div key={x.symbol + x.direction} className="row" style={{ cursor: 'pointer' }} onClick={() => setSymbol(x.symbol)} title={x.missing.length ? `Not met: ${x.missing.join('; ')}${x.blockers.length ? `. Blocked: ${x.blockers.join('; ')}` : ''}` : 'Every condition met'}>
-              <b>{x.symbol}</b><span className={`dirpill ${x.direction === 'long' ? 'buy' : 'sell'}`}>{x.direction.toUpperCase()}</span><b className="mono">{x.met} of {x.of}</b><span className="spacer" /><span className={`gradepill g${x.grade}`}>Grade {x.grade}</span>
+              <b><MarketIcon name={x.symbol} />{x.symbol}</b><span className={`dirpill ${x.direction === 'long' ? 'buy' : 'sell'}`}>{x.direction.toUpperCase()}</span><b className="mono">{x.met} of {x.of}</b><span className="spacer" /><span className={`gradepill g${x.grade}`}>Grade {x.grade}</span>
             </div>))}
           {all.status.on && !all.best.length && <div className="note">{kind ? `No ${kind} market is graded and trading right now.` : 'Nothing graded yet. The first trip round every market takes a while.'}</div>}
           <div className="note">Press a market to open it. Plain code, no AI run used.{kind ? ` This workspace is about ${kind}, so only ${kind} is listed. Change that with Market on the workspace bar.` : ' The watcher starts each look from the top of this list.'}</div>
@@ -110,9 +111,9 @@ export function WatcherPanel() {
       {!setups.length && <div className="note">Nothing reported yet. Only grade A and B set-ups are listed, so most looks report nothing.</div>}
       {setups.map((s) => { const n = dg(s.symbol); return (
         <div key={s.id} className="card setup" onClick={() => setSymbol(s.symbol)} title={`Open ${s.symbol} on the charts`}>
-          <div className="row"><b>{s.symbol}</b><span className={`dirpill ${s.direction === 'long' ? 'buy' : 'sell'}`}>{s.direction.toUpperCase()}</span><span className="mono">{s.tf}</span><span className="spacer" />{s.sent && <span className="mono" title="This one was sent to your phone">SENT</span>}{s.grade ? <span className={`gradepill g${s.grade}`} title="From the fixed checklist, worked out by code">Grade {s.grade} · {s.met} of {s.of}</span> : <span className="quality" title="The AI's own quality score out of 100 (before the checklist existed)">{s.quality}</span>}</div>
+          <div className="row"><b><MarketIcon name={s.symbol} />{s.symbol}</b><span className={`dirpill ${s.direction === 'long' ? 'buy' : 'sell'}`}>{s.direction.toUpperCase()}</span><span className="mono">{s.tf}</span><span className="spacer" />{s.sent && <span className="mono" title="This one was sent to your phone">SENT</span>}{s.grade ? <span className={`gradepill g${s.grade}`} title="From the fixed checklist, worked out by code">Grade {s.grade} · {s.met} of {s.of}</span> : <span className="quality" title="The AI's own quality score out of 100 (before the checklist existed)">{s.quality}</span>}</div>
           <b>{s.title}</b>
-          <div>{s.summary}</div>
+          <div>{s.summary}</div>{s.careful?.map((w) => <div key={w} className="warnline">{w}</div>)}
           <div className="row wrap mono">{s.entry !== undefined && <span>Entry area {s.entry.toFixed(n)}</span>}<span>Wrong at {s.invalidation?.toFixed(n)}</span>{s.target !== undefined && <span>Objective {s.target.toFixed(n)}</span>}</div>
           {s.checks && <Ticks checks={s.checks} />}
           {s.pic && <img className="aipic" title="Press to open full size" onClick={(e) => { e.stopPropagation(); setBig(`/api/chartpic?setup=${s.id}`); }} src={`/api/chartpic?setup=${s.id}`} alt="The 15-minute chart as the AI saw it" />}

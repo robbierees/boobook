@@ -1,3 +1,4 @@
+import { MarketIcon } from './MarketIcon';
 import { OrdersPanel } from './Orders';
 import { DemoUi, IS_DEMO } from './backend';
 import { MarketsRail } from './MarketsRail';
@@ -60,8 +61,8 @@ function SymbolSearch() {
         onKeyDown={(e) => { if (e.key === 'Enter' && (hits[0] || shares[0])) { setSymbol(hits[0] ? hits[0].name : shareSymbol(shares[0][0])); (e.target as HTMLInputElement).blur(); } }} />
       {open && (
         <div className="dropdown">
-          {hits.map((s) => (<div key={s.name} className="row" onMouseDown={() => setSymbol(s.name)}><b>{s.name}</b> <span>{s.description}</span></div>))}
-          {shares.map(([t, n]) => (<div key={`$${t}`} className="row" title="A share chart from the free price source: daily and weekly candles only" onMouseDown={() => setSymbol(shareSymbol(t))}><b>${t}</b> <span>{n ? `${n} · ` : ''}share chart, free daily prices</span></div>))}
+          {hits.map((s) => (<div key={s.name} className="row" onMouseDown={() => setSymbol(s.name)}><b><MarketIcon name={s.name} />{s.name}</b> <span>{s.description}</span></div>))}
+          {shares.map(([t, n]) => (<div key={`$${t}`} className="row" title="A share chart from the free price source: daily and weekly candles only" onMouseDown={() => setSymbol(shareSymbol(t))}><b><MarketIcon name={shareSymbol(t)} />${t}</b> <span>{n ? `${n} · ` : ''}share chart, free daily prices</span></div>))}
           {!hits.length && !shares.length && <div className="row">No match. For a share your broker does not list, type $ and its ticker, e.g. $BHP.AX or $AAPL</div>}
         </div>
       )}
@@ -553,6 +554,7 @@ function ContextMenu() {
 }
 
 /** The confirm box for a real order. It asks the server to check the order first; nothing is sent until the red or green send button is pressed. */
+const PastLosses = later(() => import('./PastLosses'), 'PastLossesPart');
 const TicketCheck = later(() => import('./BeforeTrade'), 'TicketCheck');
 function OrderDialog() {
   const id = useStore((s) => s.orderFor);
@@ -654,7 +656,7 @@ function OrderDialog() {
           {check?.ok && <tr><td>If the target is hit</td><td>make {check.riskPctOfBalance !== undefined && check.risk > 0 ? <><b>{((check.riskPctOfBalance * check.reward) / check.risk).toFixed(2)}%</b> of balance, about </> : 'about '}{n(check.reward)}{check.currency ? ` ${check.currency}` : ''}</td></tr>}
         </tbody></table>}
         {kind && <div className="pc-state">{kind}.</div>}
-        {ready && !lost && <Suspense fallback={null}><TicketCheck order={order} currency={check?.currency} /></Suspense>}
+        {ready && !lost && <Suspense fallback={null}><PastLosses symbol={order.symbol} side={order.side === 'buy' ? 'long' : 'short'} /><TicketCheck order={order} currency={check?.currency} /></Suspense>}
         {lost && <div className="err">{lost}</div>}
         {!lost && refused && <div className="err">Not sent: {refused}</div>}
         {!lost && check && !check.ok && check.error !== refused && <div className="err">{check.error}</div>}
@@ -692,7 +694,7 @@ function Ticker({ where }: { where: 'phone' | 'narrow' | 'tabs' }) {
         const ch = p !== undefined && pc ? ((p - pc) / pc) * 100 : null, dir = ch === null ? '' : ch >= 0 ? 'up' : 'down';
         return (
           <button key={sym} className={`tk ${dir}${sym === current ? ' on' : ''}`} title={`Open ${sym}`} onClick={() => setSymbol(sym)}>
-            <b>{sym.replace(/^\$/, '')}</b>
+            <b><MarketIcon name={sym} />{sym.replace(/^\$/, '')}</b>
             <span key={String(p)} className="mono tk-px">{p !== undefined ? p.toFixed(digits) : '…'}</span>
             {ch !== null && <span className="mono tk-ch">{ch >= 0 ? '▲' : '▼'} {Math.abs(ch).toFixed(2)}%</span>}
           </button>

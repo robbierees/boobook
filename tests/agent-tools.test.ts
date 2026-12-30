@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 // These grade whole markets on every timeframe: honest work that can pass 5 seconds on a busy machine.
 vi.setConfig({ testTimeout: 30000 });
+import { pastLosses } from '../shared/pastlosses';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,7 +22,7 @@ beforeAll(async () => {
 
 describe('AI agent chart tools', () => {
   it('offers chart tools only', () => {
-    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_models', 'get_my_journal', 'get_news', 'get_outlook', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
+    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_models', 'get_my_journal', 'get_news', 'get_outlook', 'get_past_losses', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
   });
 
   it('refuses every tool call when no run is active, and checks the one-run token', async () => {
@@ -148,6 +149,15 @@ describe('AI agent chart tools', () => {
     expect(a.range.similar_past_days).toBeGreaterThan(29); expect(a.range.went_on_to_new_high.n).toBe(a.range.similar_past_days); expect(a.levels.length).toBe(4); expect(a.levels[0].once_touched_closed_beyond.n).toBeGreaterThan(0);
     agent.run = fakeRun({ mode: 'replay', cursor: Math.floor(Date.now() / 1000) - 86400 });
     expect(Object.keys(await agent.callTool('get_analytics', {}))).toEqual(['note']);
+  }, 60000);
+
+  it('puts past losses in front of the AI when it grades a set-up, and never in replay', async () => {
+    agent.run = fakeRun(); agent.losses = async (symbol: string, side: string) => pastLosses({ symbol, section: 'Indices', side: side as any, trendD: 'down', now: 1e9 }, [1, 2, 3].map((i) => ({ symbol, section: 'Indices', side: 'long' as const, at: 1e9 - i * 86400, won: false, trendD: 'down' as const, pct: -i / 10 })));
+    const g = await agent.callTool('grade_setup', { direction: 'long' }); expect(g.past_losses.losing_trades_in_a_row_now).toBe(3); expect(g.past_losses.warnings[0]).toMatch(/3 losing trades in a row/);
+    const l = await agent.callTool('get_past_losses', { direction: 'long' }); expect(l.losing_trades_like_this.map((x: any) => x.result_pct_of_balance)).toEqual([-0.3, -0.2, -0.1]);
+    expect((await agent.callTool('grade_setup', { direction: 'short' })).past_losses.how_similar_trades_went).toEqual([]);
+    agent.run = fakeRun({ mode: 'replay', cursor: Math.floor(Date.now() / 1000) - 86400 });
+    expect(await agent.callTool('get_past_losses', { direction: 'long' })).toEqual({ note: 'Past trades are hidden during replay.' }); expect((await agent.callTool('grade_setup', { direction: 'long' })).past_losses).toBeUndefined(); agent.losses = null;
   }, 60000);
 
   it('reads the models with the check behind each figure, and never in replay', async () => {

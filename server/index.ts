@@ -26,6 +26,7 @@ import { SHARE_LISTS, isShareSymbol, shareName, tickerOf } from '../shared/share
 import { communityPacks } from './library';
 import { checkPlan } from '../shared/plan';
 import { nextAlertLook, Watch } from './watch';
+import { lossCheck } from './pastlosses';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
 import { GradeScan } from './gradescan';
@@ -388,6 +389,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/analytics/row') { json(res, 200, { row: marketBook.row(String(q.get('symbol'))) ?? null }); return; }
     if (p === '/api/analytics/alike') { try { json(res, 200, q.get('symbol') ? { partners: marketBook.partners(String(q.get('symbol'))) } : marketBook.matrix(String(q.get('symbols') || '').split(',').filter(Boolean))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/analytics/models') { try { const sym = String(q.get('symbol')), part = q.get('part'); json(res, 200, part === 'wide' ? await wideModels(app, marketBook, sym) : part === 'trades' ? await tradeModels(app, myJournal.list().entries, paper.all()) : await marketModels(app, sym)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/losses') { try { json(res, 200, await lossCheck(app, String(q.get('symbol')), q.get('side') === 'short' ? 'short' : 'long', watch.journal().entries, myJournal.list().entries, paper.all(), q.get('from'))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/analytics/account') { try { json(res, 200, await accountAnalytics(app, myJournal.list().entries, paper.all())); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/timestats') { try { json(res, 200, { stats: await app.timeStats(String(q.get('symbol'))) }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/backtest') {
@@ -559,7 +561,7 @@ app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k o
 const gradeScan = new GradeScan(app);
 const marketBook = new MarketBook(app); gradeScan.book = marketBook; agent.marketBook = marketBook;
 const paper = new PaperBook(app);
-gradeScan.paper = paper; agent.paperForAi = () => paper.forAi(); agent.tradeModels = () => tradeModels(app, myJournal.list().entries, paper.all());
+gradeScan.paper = paper; agent.paperForAi = () => paper.forAi(); agent.losses = (symbol, side) => lossCheck(app, symbol, side, watch.journal().entries, myJournal.list().entries, paper.all()); agent.tradeModels = () => tradeModels(app, myJournal.list().entries, paper.all());
 // a finished trade gets its best and worst price once, a couple at a time
 setInterval(() => { void (async () => { for (const e of myJournal.toMeasure().slice(0, 2)) { try { myJournal.measured(e.id, await app.tradeExcursion(e)); } catch { /* the broker was busy: asked again next time */ } } })(); }, 3 * 60000);
 setInterval(() => { if (!app.workspace.replay?.active) void paper.sweep().catch((e) => log(`paper: ${(e as Error).message}`)); }, 10 * 60000);

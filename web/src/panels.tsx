@@ -3,6 +3,8 @@ import { EditStops, TradeActions, describe } from './TradeActions';
 import { Connections } from './Connections';
 import { isShareSymbol } from '../../shared/sharelists';
 import { deleteList, newList, renameList, switchList } from '../../shared/watchlists';
+import { ListSections, newCategory } from './ListSections';
+import { MarketIcon } from './MarketIcon';
 import { useShareCloses } from './ShareBits';
 import { MicButton } from './voice';
 import { THEMES } from './theme';
@@ -106,28 +108,20 @@ export function WatchlistPanel() {
         <button title="Rename this list" onClick={async () => { const n = await askText('Rename this list', listName, 'Rename'); if (n !== null) change((s) => renameList(s, n)); }}>Rename</button>
         <button title="Delete this list" disabled={!others.length} onClick={async () => { if (await askConfirm(`Delete the list “${listName}”?`, 'The markets stay on your broker. Only this list goes.', 'Delete', true)) change((s) => deleteList(s)); }}>Delete</button>
       </div>
-      {SECTIONS.map((sec) => {
-        const names = list.filter((n) => sectionOf(n, symbols.find((x) => x.name === n)?.description) === sec);
-        if (!names.length) return null;
-        return (
-          <details key={sec} open className="section">
-            <summary>{sec} <span className="mono">({names.length})</span></summary>
-            {names.map((name) => (
-              <div key={name} className={`row${name === current ? ' on' : ''}`} onClick={() => setSymbol(name)} onContextMenu={(e) => marketMenu(e, name)}>
-                <b>{name}</b>
+      <ListSections names={list} current={current} row={(name) => (
+              <div className={`row${name === current ? ' on' : ''}`} onClick={() => setSymbol(name)} onContextMenu={(e) => marketMenu(e, name)}>
+                <b><MarketIcon name={name} />{name.replace(/^\$/, '')}</b>
                 <span className="mono">{prices[name] !== undefined ? prices[name].toFixed(symbols.find((x) => x.name === name)?.digits ?? (isShareSymbol(name) ? 2 : 1)) : closes[name] ? closes[name].price.toFixed(2) : ''}</span>
                 {closes[name] && !(prices[name] !== undefined && prevClose[name]) && (() => { const pc = ((closes[name].price - closes[name].prev) / closes[name].prev) * 100; return <span className={`mono chg-pill ${pc >= 0 ? 'up' : 'down'}`} title="The last daily close against the one before">{pc >= 0 ? '▲' : '▼'} {Math.abs(pc).toFixed(2)}%</span>; })()}
                 {prices[name] !== undefined && prevClose[name] ? (() => { const ch = prices[name] - prevClose[name], pc = (ch / prevClose[name]) * 100; return <span className={`mono chg-pill ${ch >= 0 ? 'up' : 'down'}`} title="Change since the previous day's close">{ch >= 0 ? '▲' : '▼'} {Math.abs(ch).toFixed(symbols.find((x) => x.name === name)?.digits ?? 1)} ({pc >= 0 ? '+' : ''}{pc.toFixed(2)}%)</span>; })() : null}
                 {!symbols.some((x) => x.name === name) && (isShareSymbol(name) ? <span title="A share on free daily prices, not your broker">share</span> : <span className="err">not on this feed</span>)}
                 <span className="spacer" />
-                <button title="Remove from favourites" onClick={(e) => { e.stopPropagation(); setSettings((x) => { x.watchlist = x.watchlist.filter((y) => y !== name); }); }}>Remove</button>
+                <button className="rail-more" title="Put in a category, remove, set an alert" aria-label={`Options for ${name}`} onClick={(e) => { e.stopPropagation(); marketMenu(e, name); }}>⋯</button>
               </div>
-            ))}
-          </details>
-        );
-      })}
+      )} />
       <button disabled={list.includes(current)} onClick={() => setSettings((s) => { s.watchlist = [...s.watchlist, current]; })}>★ Add {current} to {listName}</button>
-      <div className="note">Use the search box at the top left to find any symbol on your account, then add it here. Keep several named lists (say “ASX miners”, “Forex majors”, “Ideas”) and switch between them at the top: the list on screen is the one the price strip, the screener and the AI watcher use. Shares can go in a list too. Lists sort themselves into sections (indices, forex, metals and so on). Every favourite shows its live price and its change since the previous day's close.</div>
+      <button onClick={() => void newCategory()}>＋ New category</button>
+      <div className="note">Use the search box at the top left to find any symbol on your account, then add it here. Keep several named lists (say “ASX miners”, “Forex majors”, “Ideas”) and switch between them at the top: the list on screen is the one the price strip, the screener and the AI watcher use. Shares can go in a list too. Break a list into your own categories with “New category”, then drag markets onto it, or press ⋯ beside one. Anything not in a category sits under its usual section (indices, forex, metals and so on). Every favourite shows its live price and its change since the previous day's close.</div>
     </div>
   );
 }
@@ -162,7 +156,7 @@ export function MarketsPanel() {
               const fav = list.includes(s.name);
               return (
                 <div key={s.name} className={`row${s.name === current ? ' on' : ''}`} onClick={() => setSymbol(s.name)} onContextMenu={(e) => marketMenu(e, s.name)} title={s.description || s.name}>
-                  <b>{s.name}</b>
+                  <b><MarketIcon name={s.name} />{s.name}</b>
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{s.description}</span>
                   <span className="spacer" />
                   <button title={fav ? 'Remove from favourites' : 'Add to favourites'} onClick={(e) => { e.stopPropagation(); setSettings((x) => { x.watchlist = fav ? x.watchlist.filter((y) => y !== s.name) : [...x.watchlist, s.name]; }); }}>{fav ? '★' : '☆'}</button>
@@ -202,7 +196,7 @@ export function AlertsPanel() {
       <div className="note">Now: {price ?? '…'}. For a line alert, click one of your lines on the chart and press “Alert on touch”. Alerts are checked by the app's server even with this screen closed. They sound while Boobook is open, and with phone notifications on they also reach your phone.</div>
       {alerts.map((a) => (
         <div key={a.id} className="row alert-row">
-          {a.owner === 'ai' && <span className="who my" title="Set by the AI watcher">AI</span>}<b>{a.symbol}</b>
+          {a.owner === 'ai' && <span className="who my" title="Set by the AI watcher">AI</span>}<b><MarketIcon name={a.symbol} />{a.symbol}</b>
           <span className="alert-what">{a.kind === 'price' ? `${a.dir === 'up' ? 'rises to' : a.dir === 'down' ? 'falls to' : 'reaches'} ${a.price}${a.owner === 'ai' && a.note ? `: ${a.note}` : ''}` : a.kind === 'indicator' || a.kind === 'move' ? alertText(a) : `line: ${a.note || ''}`}</span>
           <span>{a.active ? 'waiting' : a.triggeredAt ? `hit ${formatTime(a.triggeredAt, tz)}` : 'off'}</span>
           {!a.active && <button onClick={() => rearm(a.id)}>Re-arm</button>}
@@ -321,7 +315,7 @@ export function ScanPanel() {
       <div className="note">Trend on each timeframe (blue ▲ up, white ▼ down, – no clear trend). Markets where more timeframes agree are listed first.</div>
       {rows.map((r) => (
         <div key={r.symbol} className="card">
-          <div className="row"><b style={{ cursor: 'pointer' }} onClick={() => setSymbol(r.symbol)} onContextMenu={(e) => marketMenu(e, r.symbol)}>{r.symbol}</b><span className="mono">{r.agreeDirection === 'flat' ? 'mixed' : `${r.agree} of 5 ${r.agreeDirection}`}</span></div>
+          <div className="row"><b style={{ cursor: 'pointer' }} onClick={() => setSymbol(r.symbol)} onContextMenu={(e) => marketMenu(e, r.symbol)}><MarketIcon name={r.symbol} />{r.symbol}</b><span className="mono">{r.agreeDirection === 'flat' ? 'mixed' : `${r.agree} of 5 ${r.agreeDirection}`}</span></div>
           <div className="mtf">{SCAN_TFS.map((t) => <span key={t} className={r.trends[t]} title={`${t}: ${r.trends[t]}`}>{t} {arrow(r.trends[t])}</span>)}</div>
           {r.events.map((e, i) => <div key={i} className="mono">{e.direction === 'up' ? '▲' : e.direction === 'down' ? '▼' : '•'} {e.tf} {formatTime(e.time, tz).split(' ')[1]} · <span style={{ fontFamily: 'inherit' }}>{e.text}</span></div>)}
           {!r.events.length && <div className="note">Nothing new in the last 3 candles (15m and 1h).</div>}

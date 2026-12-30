@@ -1,5 +1,6 @@
 // The small face of the older add-ons: when one is shrunk to a small box it shows its headline here in place of the full panel.
 // Make the widget bigger, or press its full-screen button, and the full panel is back.
+import { MarketIcon } from './MarketIcon';
 import type { AddOnType, Brief, Depth } from '../../shared/types';
 import type { EconData, MoodData, SeasonData, StrengthData } from '../../shared/insights';
 import type { Outlook } from '../../shared/engine/outlook';
@@ -21,7 +22,7 @@ function Favourites() {
   const list = useStore((s) => s.settings.watchlist), prices = useStore((s) => s.prices), prev = useStore((s) => s.prevClose), symbols = useStore((s) => s.symbols);
   if (!list.length) return <div className="wg-note">No favourites yet. Star a market to see it here.</div>;
   return <div className="wg">{list.slice(0, 4).map((n) => { const p = prices[n], c = prev[n], pct = p !== undefined && c ? ((p - c) / c) * 100 : null; return (
-    <div key={n} className="wg-row"><button className="wg-link" onClick={() => setSymbol(n)}>{n}</button><span className="spacer" /><span className="mono wg-wide">{px(p, symbols.find((x) => x.name === n)?.digits ?? 2)}</span>{pct !== null && <b className={`mono ${pct >= 0 ? 'up' : 'down'}`}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</b>}</div>); })}
+    <div key={n} className="wg-row"><button className="wg-link" onClick={() => setSymbol(n)}><MarketIcon name={n} />{n}</button><span className="spacer" /><span className="mono wg-wide">{px(p, symbols.find((x) => x.name === n)?.digits ?? 2)}</span>{pct !== null && <b className={`mono ${pct >= 0 ? 'up' : 'down'}`}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</b>}</div>); })}
     {list.length > 4 && <Foot>and {list.length - 4} more</Foot>}</div>;
 }
 function Markets() {

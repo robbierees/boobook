@@ -1,3 +1,4 @@
+import type { ListGroup, NamedList } from './watchlists';
 // Shared types used by the server, the browser app and the tests.
 
 export type Tf = '1m' | '5m' | '15m' | '30m' | '1h' | '2h' | '4h' | 'D' | 'W' | 'M';
@@ -134,7 +135,7 @@ export interface Alert {
 }
 
 /** A set-up the AI watcher reported. Information only: nothing is ever traded from it. */
-export interface WatchSetup { id: string; time: number; symbol: string; direction: 'long' | 'short'; tf: string; quality: number; title: string; summary: string; entry?: number; invalidation?: number; target?: number;
+export interface WatchSetup { /** warnings from the user's own past losses, when it was reported */ careful?: string[]; id: string; time: number; symbol: string; direction: 'long' | 'short'; tf: string; quality: number; title: string; summary: string; entry?: number; invalidation?: number; target?: number;
   /** From the fixed checklist (shared/engine/grade.ts), worked out by code. */
   grade?: 'A' | 'B' | 'C'; met?: number; of?: number; rr?: number; checks?: { name: string; met: boolean; detail: string }[]; sent?: boolean;
   /** A picture of the 15-minute chart as the AI saw it when it reported, kept on the server. */
@@ -146,7 +147,8 @@ export interface Settings {
   watchlist: string[];
   /** The name of the list in `watchlist`, and your other named lists waiting to be switched to. */
   listName: string;
-  otherLists: { name: string; symbols: string[] }[];
+  otherLists: NamedList[];
+  /** your own categories in the list in use */ listGroups: ListGroup[];
   timezone: string; // display timezone
   sessionTimezone: string; // exchange timezone for the cash session
   /** Countries on the economy read-out: two-letter codes, e.g. AU,US,GB */
@@ -159,6 +161,7 @@ export interface Settings {
   sessionClose: string;
   showSession: boolean;
   /** fill the trade journal in from the account's own trades */ journalAuto: boolean;
+  /** the past-losses check counts only trades opened since this moment (seconds); 0 = all of them */ lossesFrom: number;
   staleSeconds: number; // FEED DOWN after this many seconds without a price while market is open
   colors: { up: string; down: string; user: string; ai: string; session: string; bg: string; grid: string };
   showGrid: boolean;
@@ -218,7 +221,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultSymbol: 'AUS200',
   watchlist: ['AUS200', 'US500', 'JPN225', 'HK50'],
   listName: 'Favourites',
-  otherLists: [],
+  otherLists: [], listGroups: [],
   timezone: 'Australia/Brisbane',
   sessionTimezone: 'Australia/Sydney',
   economyCountries: 'AU,US',
@@ -227,7 +230,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sessionOpen: '10:00',
   sessionClose: '16:00',
   showSession: false,
-  journalAuto: true,
+  journalAuto: true, lossesFrom: 0,
   staleSeconds: 30,
   colors: { up: '#2962ff', down: '#ffffff', user: '#ffd54a', ai: '#4fc3f7', session: '#b388ff', bg: '#000000', grid: '#1f1f1f' },
   showGrid: false,

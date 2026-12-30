@@ -18,6 +18,7 @@ import type { ScreenResult } from '../shared/screener';
 import { checkPlan } from '../shared/plan';
 import { SECTIONS } from '../shared/markets';
 import { RANKS, type Rank } from '../shared/profile';
+import { trendSide, type PastLosses } from '../shared/pastlosses';
 import { chanceAbove, kelly, type TradeModels } from '../shared/models';
 import { marketModels, wideModels } from './models';
 import { VISUALS } from '../shared/visuals';
@@ -77,6 +78,7 @@ const TOOL_DEFS = [
   { name: 'get_my_journal', description: "The user's own trade journal: their latest entries (market, side, result, set-up tag, note) and their win rate and average result overall, by set-up and by market. Use it when asked how they are trading, what works for them, or to review a trade. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_scan', description: "Every market in the user's favourites at a glance: trend on W, D, 4h, 1h and 15m, how many timeframes agree, what just happened (breaks, sweeps, new gaps and order blocks, trend line touches) and how the markets' daily moves correlate. Use it when asked what looks interesting, which market to look at, or how markets relate. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_analytics', description: "The Analytics page for the symbol being looked at: how today's movement compares with the usual for this time of day, how much of an average day is used and how much further similar days went, and how often the next high or low was reached or broken compared with a made-up level the same distance away. Every figure has the number of past days behind it. Also what the user's own open trades would lose if every stop is hit. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
+  { name: 'get_past_losses', description: "Finished trades on the user's account that are like a trade in this direction on the symbol being looked at, losses first: same market, same kind of market, and same side of the daily trend, how many of each lost, the losing trades themselves, any losing run going on now, and the paper record for this kind. Warnings are worked out by code with limits fixed in advance. grade_setup already includes the warnings. Not available in replay.", inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] } }, required: ['direction'] } },
   { name: 'get_models', description: "Trading-firm maths on the symbol being looked at, each with how well it did on days it had not seen: chance of a big 15-minute candle in the next hour, how one-sided trading is, wild or calm against normal, jump days and the worst day in 100, a five-day range with or without a direction, and the user's own record (largest sensible risk, whether results are more than luck, what open trades would lose on a bad day). Give level (a target or stop) and days (1, 5 or 20) for the chance of finishing above it. Set links to true to add which markets move together and whether one moves first (slower). They judge the conditions, size and target of a set-up found on the chart; they do not find entries and never change its grade. Not available in replay.", inputSchema: { type: 'object', properties: { level: { type: 'number' }, days: { type: 'number', enum: [1, 5, 20] }, links: { type: 'boolean' } } } },
   { name: 'rank_markets', description: "Ranks EVERY market the broker lists (not only favourites) by one measure: strongest or weakest trend with 1, 3 and 12 months agreeing, moving on its own (beyond what its index or group explains), moving most today, cheapest to trade, days unusually big for it, nearest its one-year high or low. Each row also has its 5, 20 and 60 day change and its place in the year. A ranking says what has happened, not what will. Not available in replay.", inputSchema: { type: 'object', properties: { by: { type: 'string', enum: Object.keys(RANKS) }, section: { type: 'string', enum: [...SECTIONS] }, count: { type: 'number', description: '1 to 25, default 10' } }, required: ['by'] } },
   { name: 'get_time_stats', description: 'When the symbol being looked at tends to move: average candle size for each hour of the day, how often the day high or low is made in each hour, what the first hour of the cash session tends to lead to, and average range by weekday. Not available in replay.', inputSchema: { type: 'object', properties: {} } },
@@ -114,6 +116,7 @@ How you work:
 - run_backtest tests a strategy from the library on past candles. Use it when the user asks whether a setup works. Report the trade count, the random-entry comparison and the warnings honestly; a small sample or a result no better than random means no evidence of an edge.
 - get_key_levels gives today's, yesterday's and the week's highs and lows with distances, and how much of an average day is used. get_depth gives the spread and the broker's order book.
 - get_scan shows all the user's favourite markets at once (trend agreement across timeframes, what just happened, correlation). get_time_stats shows when a market usually moves. rank_markets ranks every market the broker lists. get_analytics answers "is today unusual", "how far could it still go" and "what usually happens at this level": use it before calling a target realistic, always give its number of days, and never call it a forecast.
+- Past losses first: before you call any set-up ready, or answer whether a trade is a good idea, read the past_losses in grade_setup (or get_past_losses). Say every warning plainly before the reasons for the trade, with its count. Say what would have to be different this time, or that nothing is. If there is a losing run, say so first and that not trading is allowed. Counts under 30 are small: say that too. No warning does not mean the trade is good.
 - get_models: before you call a set-up ready or report one, read it once, with the target as level. Use it as a second opinion on conditions: a wild market or a likely burst means a wider stop and smaller size; a target far outside the usual five-day range is not realistic; a market closely linked to one the user already holds is the same bet twice. Repeat each model's own check when you quote it, and give it no weight where the check says it did not beat a plain average or is too early to say. It never turns a poor set-up into a good one and never changes the grade. Give size as a per cent of the balance.
 - get_outlook tells you what price did after similar past moments. Use it when asked what might happen next. Report it honestly: sample size, how it compares with any ordinary moment, and that it is history, not a prediction. If the lean is "none", say there is no edge in it.
 - get_trading_plan: the user's own plan. If it is in use, check any trade idea against it and say plainly which of its rules the idea meets and which it breaks (market, hours, reward against risk, daily limits, whether it is one of their setups). If the plan says they should not be trading now, say so first. Never suggest bending the plan.
@@ -210,6 +213,8 @@ export class Agent {
     return readLines<{ time: number; instant?: boolean }>('ai-runs.jsonl').filter((r) => r.instant && day(r.time) === today).length;
   }
   private run: Run | null = null;
+  /** Set by the server: finished trades like the one being looked at, losses first. */
+  losses: ((symbol: string, side: 'long' | 'short') => Promise<PastLosses>) | null = null;
   /** Set by the server: the models that read the user's own and the paper trades. */
   tradeModels: (() => Promise<TradeModels>) | null = null;
   /** Set by the server once the background journal exists. */
@@ -385,7 +390,7 @@ export class Agent {
     for (const s of list) { appendLine('setups.jsonl', { ...s, runId: run.id }); this.emit({ kind: 'setup', setup: s }); }
     if (best.sent) {
       const miss = (best.checks || []).filter((c) => !c.met).map((c) => c.name);
-      this.notify?.(`${best.symbol} ${best.direction.toUpperCase()} · grade ${best.grade} (${best.met} of ${best.of})`, `${best.title}. Entry ${best.entry}, wrong at ${best.invalidation}${best.target !== undefined ? `, objective ${best.target}` : ''}. ${miss.length ? `Not met: ${miss.join('; ')}.` : 'Every condition met.'} Information only, not advice.`, `setup:${best.id}`);
+      this.notify?.(`${best.symbol} ${best.direction.toUpperCase()} · grade ${best.grade} (${best.met} of ${best.of})`, `${best.title}. Entry ${best.entry}, wrong at ${best.invalidation}${best.target !== undefined ? `, objective ${best.target}` : ''}. ${miss.length ? `Not met: ${miss.join('; ')}.` : 'Every condition met.'}${best.careful?.length ? ` Careful: ${best.careful.slice(0, 2).join(' ')}` : ''} Information only, not advice.`, `setup:${best.id}`);
     }
   }
 
@@ -514,6 +519,16 @@ export class Agent {
           range: r && { average_day_size: r.atr, used_pct: r.usedPct, high_so_far: r.high, low_so_far: r.low, similar_past_days: r.n, went_on_to_new_high: r.up && { ...r.up.any, middle_day_reached: r.up.midAt, eight_in_ten_stayed_under: r.up.farAt }, went_on_to_new_low: r.down && { ...r.down.any, middle_day_reached: r.down.midAt, eight_in_ten_stayed_above: r.down.farAt } },
           levels: a.levels?.map((l) => ({ name: l.name, price: l.price, side: l.side, touched_today: l.touched, average_days_away: r1(l.away), reached_later_that_day: l.reach, made_up_level_reached_pct: l.reachPlain, once_touched_closed_beyond: l.beyond, made_up_level_closed_beyond_pct: l.beyondPlain })),
           users_open_risk: mine && { currency: mine.currency, lost_if_every_stop_is_hit: mine.risk.allStops, pct_of_balance: mine.risk.pct, trades_with_no_stop: mine.risk.noStop, could_not_be_counted: mine.risk.unknown, acts_like_this_many_separate_bets: mine.risk.bets },
+        };
+      }
+      case 'get_past_losses': {
+        if (args.direction !== 'long' && args.direction !== 'short') throw new Error('direction must be long or short');
+        if (replay || !this.losses) return { note: replay ? 'Past trades are hidden during replay.' : 'Past trades are not available.' };
+        const l = await this.losses(run.symbol, args.direction);
+        return {
+          warnings: l.warnings, finished_trades_on_account: l.trades, note: l.note, losing_trades_in_a_row_now: l.run, how_similar_trades_went: l.groups.map((g) => g.text), paper_record: l.paper?.text,
+          losing_trades_like_this: l.losses.map((x) => ({ symbol: x.symbol, side: x.side, closed: this.t(run, x.at), result_pct_of_balance: x.pct, daily_trend: x.trendD ? `${trendSide(x.side, x.trendD)}` : 'not recorded' })),
+          how_to_use: 'What happened, not what will. The account may include trades placed by the user\'s old trading bot.',
         };
       }
       case 'get_models': {
@@ -720,11 +735,13 @@ export class Agent {
         if (args.direction !== 'long' && args.direction !== 'short') throw new Error('direction must be long or short');
         const num = (v: unknown) => (v === undefined || v === null ? undefined : Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
         const g = await gradeMarket(app, run.symbol, { direction: args.direction, entry: num(args.entry), invalidation: num(args.invalidation), target: num(args.target), asOf: run.cursor });
+        const past = replay ? undefined : await this.losses?.(run.symbol, args.direction).catch(() => undefined);
         const bars = gradeBars(g.of), sendFrom = app.settings.grade.sendFrom === 'B' ? 'B' : 'A';
         return {
           direction: g.direction, grade: g.grade, conditions_met: `${g.met} of ${g.of}`, grade_a_needs: bars.a, grade_b_needs: bars.b, entry_used: g.entry, reward_to_risk: g.rr,
           checklist: g.checks.map((c) => ({ condition: c.name, met: c.met, found: c.detail, rule: CONDITIONS.find((x) => x.id === c.id)!.rule })),
           blocked_by: g.blockers, phone_message_needs_grade: sendFrom,
+          ...(past ? { past_losses: { warnings: past.warnings, how_similar_trades_went: past.groups.map((x) => x.text), losing_trades_in_a_row_now: past.run } } : {}),
           note: 'Worked out by code from finished candles. The grade counts how many of the user\'s conditions line up. It is not a forecast and not advice.',
         };
       }
@@ -752,16 +769,17 @@ export class Agent {
         if (g.blockers.length) throw new Error(`Not reported. Blocked: ${g.blockers.join('; ')}`);
         if (g.grade === 'C') throw new Error(`Not reported: the checklist grades it C (${g.met} of ${g.of}). Not met: ${g.missing.join('; ')}. Set an alert where a missing condition would be met instead.`);
         if (!run.seen?.has(`${run.symbol}|15m`)) throw new Error('Look first: call see_chart on the 15m timeframe of this market with your entry, invalidation and target (and on 4h and 1h for direction), then report it if it still looks right.');
+        const careful = (await this.losses?.(run.symbol, args.direction).catch(() => undefined))?.warnings ?? [];
         const s: WatchSetup = {
           id: crypto.randomUUID(), time: now, symbol: run.symbol, direction: args.direction, tf: '15m', quality: Math.round((100 * g.met) / g.of), title, summary,
-          entry: g.entry, invalidation: inv, target: num(args.target), grade: g.grade, met: g.met, of: g.of, rr: g.rr ?? undefined, checks: g.checks.map((c) => ({ name: c.name, met: c.met, detail: c.detail })),
+          entry: g.entry, invalidation: inv, target: num(args.target), grade: g.grade, met: g.met, of: g.of, rr: g.rr ?? undefined, checks: g.checks.map((c) => ({ name: c.name, met: c.met, detail: c.detail })), ...(careful.length ? { careful } : {}),
         };
         try { // keep the picture the AI was looking at, so the user can judge the same thing
           const pic = drawChart({ candles: await app.closedCandles(run.symbol, '15m', 500), tf: '15m', title: `${run.symbol} 15m ${args.direction} - grade ${g.grade} (${g.met} of ${g.of})`, engine: app.settings.engine, entry: g.entry, invalidation: inv, target: num(args.target) });
           fs.mkdirSync(path.join(DATA, 'setup-pics'), { recursive: true }); fs.writeFileSync(path.join(DATA, 'setup-pics', `${s.id}.png`), pic.png); s.pic = true;
         } catch (e) { log(`setup picture failed: ${(e as Error).message}`); }
         waiting.push(s);
-        return { ok: true, grade: g.grade, conditions_met: `${g.met} of ${g.of}`, not_met: g.missing, note: 'Listed when this run ends. Only the best set-up of the run goes to the phone, and only at the grade the user chose.' };
+        return { ok: true, grade: g.grade, conditions_met: `${g.met} of ${g.of}`, not_met: g.missing, ...(careful.length ? { past_losses_sent_with_it: careful } : {}), note: 'Listed when this run ends. Only the best set-up of the run goes to the phone, and only at the grade the user chose.' };
       }
       case 'set_chart': {
         if (run.watch) throw new Error('Not in a watch run: the screen belongs to the user. Use watch_market.');

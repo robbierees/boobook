@@ -1,3 +1,4 @@
+import { MarketIcon } from './MarketIcon';
 import { PaperWidget } from './Paper';
 import { deskMarket } from '../../shared/desktemplates';
 import { useEffect, useMemo, useState } from 'react';
@@ -51,7 +52,7 @@ export const Wait = ({ failed, what }: { failed: boolean; what: string }) => <di
 export const useDigits = (symbol: string) => useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits ?? 2);
 export const px = (n: number | null | undefined, digits: number) => (typeof n === 'number' && Number.isFinite(n) ? n.toFixed(digits) : '–');
 const Grade = ({ g }: { g: string }) => <span className={`wg-grade g-${g}`}>{g}</span>;
-const Open = ({ symbol }: { symbol: string }) => <button className="wg-link" title={`Open ${symbol} on the chart`} onClick={() => setSymbol(symbol)}>{symbol}</button>;
+const Open = ({ symbol }: { symbol: string }) => <button className="wg-link" title={`Open ${symbol} on the chart`} onClick={() => setSymbol(symbol)}><MarketIcon name={symbol} />{symbol}</button>;
 
 // ---- Best set-ups now ----
 interface Best { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }

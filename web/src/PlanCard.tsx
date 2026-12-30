@@ -1,10 +1,12 @@
 // The card for a selected buy or sell plan: what it would lose and make, what price is doing to it, and the way to send it.
+import { MarketIcon } from './MarketIcon';
 import { useEffect, useState } from 'react';
 import { sizeFor } from '../../shared/money';
 import { movePart, planNow, setMultiple, sizeWords, swingStop, usualGap, type PlanPart, type Side } from '../../shared/tradeplan';
 import { TFS, type Drawing, type Tf } from '../../shared/types';
 import { fetchCandles } from './api';
 import { planOf } from './draw';
+import { PastLossesPart } from './PastLosses';
 import { useMoney } from './money';
 import { flipPlan, followPlans, openTicket, planAlertsOn, togglePlanAlerts } from './plans';
 import { removeDrawing, set, setRiskPct, toast, updateDrawing, useStore } from './store';
@@ -55,7 +57,7 @@ export function PlanCard({ d }: { d: Drawing }) {
     : <button className="pc-send off" title="Opens Settings at the trading switch" onClick={() => openTicket(d.id)}>Switch trading on to send</button>;
   return (
     <div className={`plancard ${buy ? 'buy' : 'sell'}${small ? ' small' : ''}`} role="group" aria-label={`${name} plan for ${d.symbol}`}>
-      <div className="pc-head"><span className="pc-side">{name}</span><b>{d.symbol}</b><span className="spacer" />
+      <div className="pc-head"><span className="pc-side">{name}</span><b><MarketIcon name={d.symbol} />{d.symbol}</b><span className="spacer" />
         <button onClick={() => shrink(!small)} aria-expanded={!small}>{small ? 'Change' : 'Smaller'}</button><button aria-label="Close this card (the plan stays on the chart)" title="Close this card. The plan stays on the chart" onClick={() => set({ selected: null })}>✕</button></div>
       {state && <div className={`pc-state${stale ? ' err' : ''}`}>{state}</div>}
       {!p.valid && <div className="err">The stop or the target is on the wrong side of the entry.</div>}
@@ -64,6 +66,7 @@ export function PlanCard({ d }: { d: Drawing }) {
         <div><span>At the target you make</span><b className="pos">{part(make, balance)}</b>{make !== undefined && <span>{money(make, m.to)}</span>}</div>
         {!small && <div><span>Size</span><b>{sizeText}</b></div>}
       </div>
+      {!replay && <PastLossesPart symbol={d.symbol} side={side} small={small} />}
       {!small && <>
         <div className="pc-row pc-prices"><NumBox label="Entry" value={p.entry} digits={digits} step={nudge} onSet={(v) => move('entry', v)} /><NumBox label="Stop" value={p.stop} digits={digits} step={nudge} onSet={(v) => move('stop', v)} /><NumBox label="Target" value={p.target} digits={digits} step={nudge} onSet={(v) => move('target', v)} /></div>
         <div>The stop is {((p.risk / p.entry) * 100).toFixed(2)}% from your entry and the target is {((p.reward / p.entry) * 100).toFixed(2)}%.</div>

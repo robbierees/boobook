@@ -6,7 +6,7 @@ import { parseAsxDetails, parseFreeDetails, detailLine, bigMoney, asxCode } from
 import { ShareDetailSource } from '../server/sharedetails';
 import { growthStats, rCurve, worthNoting } from '../shared/growth';
 import { digestText } from '../shared/digest';
-import { switchList, newList, renameList, deleteList, cleanLists, listNames, type ListState } from '../shared/watchlists';
+import { switchList, newList, renameList, deleteList, cleanLists, listNames, addGroup, renameGroup, deleteGroup, moveGroup, putInGroup, groupedList, cleanGroups, type ListState } from '../shared/watchlists';
 import type { ScreenRow } from '../shared/screener';
 import type { Candle } from '../shared/types';
 
@@ -170,6 +170,17 @@ describe('named watchlists', () => {
     newList(s, 'Ideas'); expect(() => renameList(s, 'Favourites')).toThrow();
     switchList(s, 'Nope'); expect(s.listName).toBe('Ideas');
   });
+  it('breaks a list into its own categories, and each list keeps its own', () => {
+    const s = start(), sec = (x: string) => (x === 'XAUUSD' ? 'Metals' : 'Indices'), show = () => groupedList(s.watchlist, s.listGroups!, sec).map((g) => `${g.name}: ${g.symbols.join(' ')}`);
+    expect(addGroup(s, ' Swing ')).toBe('Swing'); addGroup(s, 'Day'); expect(() => addGroup(s, 'swing')).toThrow('already'); expect(() => addGroup(s, ' ')).toThrow('name');
+    putInGroup(s, 'US500', 'Swing'); putInGroup(s, 'XAUUSD', 'Swing', 'US500'); // XAUUSD was not in the list, so it is added
+    expect(s.watchlist).toEqual(['AUS200', 'US500', 'XAUUSD']); expect(show()).toEqual(['Swing: XAUUSD US500', 'Day: ', 'Indices: AUS200']);
+    putInGroup(s, 'XAUUSD', 'Day'); moveGroup(s, 'Day', -1); moveGroup(s, 'Day', -1); expect(show()).toEqual(['Day: XAUUSD', 'Swing: US500', 'Indices: AUS200']);
+    newList(s, 'Miners'); expect(s.listGroups).toEqual([]); switchList(s, 'Favourites'); expect(show()[0]).toBe('Day: XAUUSD');
+    renameGroup(s, 'Day', 'Gold'); expect(() => renameGroup(s, 'Gold', 'SWING')).toThrow(); putInGroup(s, 'US500', null); deleteGroup(s, 'Gold');
+    expect(show()).toEqual(['Swing: ', 'Indices: AUS200 US500', 'Metals: XAUUSD']); expect(s.watchlist).toHaveLength(3); // nothing left the list
+  });
+  it('tidies categories: one market is never in two', () => expect(cleanGroups([{ name: 'A', symbols: ['X', 4, 'Y'] }, { name: 'B', symbols: ['X', 'Z'] }, { name: 'a' }, null])).toEqual([{ name: 'A', symbols: ['X', 'Y'] }, { name: 'B', symbols: ['Z'] }]));
   it('tidies lists read from a file', () => expect(cleanLists([{ name: 'A', symbols: ['X', 5] }, { name: 'a', symbols: [] }, { symbols: [] }, 'junk'])).toEqual([{ name: 'A', symbols: ['X'] }]));
 });
 

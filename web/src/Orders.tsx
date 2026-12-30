@@ -1,3 +1,4 @@
+import { MarketIcon } from './MarketIcon';
 import { useState } from 'react';
 import { canManage, isOwn } from '../../shared/orders';
 import { formatTime } from '../../shared/sessions';
@@ -48,7 +49,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
                 return [
                   <tr key={p.id} className={`pick ${focus === p.id ? 'picked' : ''}`} aria-selected={focus === p.id} title="Click to show this on the charts: entry, stop and target. Click again to stop highlighting it." onClick={(e) => { if (!(e.target as HTMLElement).closest('button, input')) showTrade(p); }}>
                     <td><span className={`who ${mine ? 'my' : ''}`}>{mine ? 'MY' : 'OTHER'}</span></td>
-                    <td><button className="linkish" title={`Show this on the charts: entry, stop and target`} onClick={() => showTrade(p)}>{p.symbol}</button></td>
+                    <td><button className="linkish" title={`Show this on the charts: entry, stop and target`} onClick={() => showTrade(p)}><MarketIcon name={p.symbol} />{p.symbol}</button></td>
                     <td><span className={`dirpill ${p.side}`}>{tab === 'open' ? (p.side === 'buy' ? 'LONG' : 'SHORT') : `${p.orderType || 'order'} ${p.side}`}</span></td>
                     <td className="mono" data-l="Size">{p.volume}</td>
                     <td className="mono" data-l={tab === 'open' ? 'Entry' : 'Order price'}>{p.price.toFixed(n)}</td>
@@ -76,7 +77,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
               {closed.map((x) => { const n = d(x.symbol), dir = x.side === 'sell' ? 1 : -1; /* a closing sell ended a buy */ const res = x.entryPrice !== undefined ? (x.price - x.entryPrice) * dir : null; return (
                 <tr key={x.id}>
                   <td className="mono">{formatTime(x.time, tz)}</td>
-                  <td><button className="linkish" onClick={() => setSymbol(x.symbol)}>{x.symbol}</button></td>
+                  <td><button className="linkish" onClick={() => setSymbol(x.symbol)}><MarketIcon name={x.symbol} />{x.symbol}</button></td>
                   <td><span className={`dirpill ${dir === 1 ? 'buy' : 'sell'}`}>{dir === 1 ? 'LONG' : 'SHORT'}</span></td>
                   <td className="mono" data-l="Size">{x.volume}</td>
                   <td className="mono" data-l="Entry">{x.entryPrice !== undefined ? x.entryPrice.toFixed(n) : '…'}</td>

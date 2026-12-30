@@ -1,4 +1,5 @@
 // One shared state object for the whole screen, saved to the local server as it changes.
+import { addGroup, putInGroup } from '../../shared/watchlists';
 import { useSyncExternalStore } from 'react';
 import { notesFromServer } from './notes';
 import { isShareSymbol } from '../../shared/sharelists';
@@ -91,6 +92,15 @@ export function marketMenu(e: { preventDefault(): void; clientX: number; clientY
     { label: 'Open on its own in one big chart', fn: () => { setSymbol(name); set({ maxPane: state.active }); } },
     { sep: true },
     { label: fav ? '★ Remove from Favourites' : '☆ Add to Favourites', fn: () => setSettings((x) => { x.watchlist = fav ? x.watchlist.filter((y) => y !== name) : [...x.watchlist, name]; }) },
+    { label: 'Put in a category…', hint: (state.settings.listGroups || []).find((g) => g.symbols.includes(name) && fav)?.name, fn: () => {
+      const groups = state.settings.listGroups || [], now = fav ? groups.find((g) => g.symbols.includes(name))?.name : undefined, put = (to: string | null) => setSettings((x) => putInGroup(x, name, to));
+      openMenu(e.clientX, e.clientY, [
+        ...groups.map((g) => ({ label: g.name, hint: g.name === now ? '✓' : undefined, fn: () => put(g.name) })),
+        ...(groups.length ? [{ sep: true }] : []),
+        { label: 'New category…', fn: async () => { const n = await askText('Name the new category', '', 'Create'); if (n !== null) setSettings((x) => { try { putInGroup(x, name, addGroup(x, n)); } catch (err) { toast((err as Error).message); } }); } },
+        ...(now ? [{ label: `Take out of ${now}`, fn: () => put(null) }] : []),
+      ], `Put ${name.replace(/^\$/, '')} in`);
+    } },
     { label: 'Alert at a price…', fn: async () => {
       const t = await askText(`Alert on ${name}: at what price?`, price !== undefined ? price.toFixed(digits) : '', 'Set alert');
       const v = Number(t); if (!t || !Number.isFinite(v)) return;

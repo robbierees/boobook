@@ -1,4 +1,5 @@
 // Every market the broker lists, side by side, and the deeper profile of one market. The sums are in shared/profile.ts.
+import { MarketIcon } from './MarketIcon';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { FEW } from '../../shared/analytics';
 import { SECTIONS, exchangeOf } from '../../shared/markets';
@@ -52,7 +53,7 @@ export function MarketsPart({ look }: { look: Look }) {
         <button style={{ alignSelf: 'flex-start' }} aria-expanded={wide} onClick={() => setWide(!wide)}>{wide ? 'Fewer columns' : 'More columns'}</button>
         <div className="an-tablewrap"><table className="an-table"><thead><tr>{COLS.filter(([k]) => wide || FIRST.includes(k)).map(([k, name, why]) => <th key={k} aria-sort={sort.by === k ? (sort.down ? 'descending' : 'ascending') : 'none'}><button className={sort.by === k ? 'on' : ''} title={why} onClick={() => setSort((s) => ({ by: k, down: s.by === k ? !s.down : k !== 'symbol' && k !== 'cost' }))}>{name}{sort.by === k ? (sort.down ? ' ▼' : ' ▲') : ''}</button></th>)}</tr></thead>
           <tbody>{sorted.slice(0, many).map((r) => { const cell: Record<Col, React.ReactNode> = {
-            symbol: <td><button className="linkish" onClick={() => look(r.symbol)}><b>{r.symbol}</b></button> <small>{r.jump ? 'looks like a share split' : r.big ? 'had a day over 40%' : r.stale ? 'not trading' : formatTime(r.at, tz, false)}</small></td>,
+            symbol: <td><button className="linkish" onClick={() => look(r.symbol)}><b><MarketIcon name={r.symbol} />{r.symbol}</b></button> <small>{r.jump ? 'looks like a share split' : r.big ? 'had a day over 40%' : r.stale ? 'not trading' : formatTime(r.at, tz, false)}</small></td>,
             dayPct: <td className={`mono ${tone(r.dayPct)}`}>{r.usedPct === undefined ? 'shut' : pc(r.dayPct, 2)}</td>, move: <td className="mono">{r.usedPct === undefined ? '–' : num(r.move)}</td>,
             own: <td className="mono">{r.own && r.usedPct !== undefined ? (Math.abs(r.own.z) >= OWN_Z ? <b title={`Unusual beyond ${r.own.against}`}>{num(r.own.z)} !</b> : num(r.own.z)) : '–'}</td>,
             r20: <td className={`mono ${tone(r.r20)}`}>{pc(r.r20)}</td>, r60: <td className={`mono ${tone(r.r60)}`}>{pc(r.r60)}</td>, trend: <td className="mono">{r.speeds ? <>{r.speeds.map((x, i) => <Lean key={i} v={x} />)}{num(r.trend)}</> : '–'}</td>,

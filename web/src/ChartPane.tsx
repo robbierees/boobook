@@ -1,3 +1,4 @@
+import { MarketIcon } from './MarketIcon';
 import { movePart, PARTS, type Side } from '../../shared/tradeplan';
 import { flipPlan, openTicket, placePlan, planAlertsOn, togglePlanAlerts } from './plans';
 import { useEffect, useRef, useState, useMemo } from 'react';
@@ -836,7 +837,7 @@ export function ChartPane({ index }: { index: number }) {
       onDrop={(e) => { setOver(false); const from = Number(e.dataTransfer.getData('text/x-chart')); if (Number.isInteger(from) && from !== index) { e.preventDefault(); setWorkspace((w) => { const t = w.panels[from]; w.panels[from] = w.panels[index]; w.panels[index] = t; }); set({ active: index }); } }}>
       <div className="pane-head" draggable title="Drag onto another chart to swap them. Double-click to make this chart full size." onDragStart={(e) => { e.dataTransfer.setData('text/x-chart', String(index)); e.dataTransfer.effectAllowed = 'move'; }} onDoubleClick={() => set({ maxPane: maxPane === index ? null : index, active: index })}>
         <button className="pane-max" aria-label="Full size" title={maxPane === index ? 'Back to all charts' : 'Make this chart full size'} onClick={() => set({ maxPane: maxPane === index ? null : index, active: index })}>{maxPane === index ? '▣ All charts' : '⤢'}</button>
-        <b className="sym">{replayActive ? `${panel.symbol} (replay)` : panel.symbol}</b> <span className="tf">{panel.tf}</span>
+        <b className="sym"><MarketIcon name={panel.symbol} />{replayActive ? `${panel.symbol} (replay)` : panel.symbol}</b> <span className="tf">{panel.tf}</span>
         {isShare && <ShareTag symbol={panel.symbol} />}
         {!replayActive && <NoteTag symbol={panel.symbol} />}
         {last && <span key={last.close} className={`mono px ${(dayChg ?? chg) >= 0 ? 'up' : 'down'}`}>{last.close.toFixed(digits)}</span>}

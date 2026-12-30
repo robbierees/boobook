@@ -1,4 +1,5 @@
 // The screener: pick rules, pick a list of markets and a timeframe, and see which markets match.
+import { MarketIcon } from './MarketIcon';
 import { useEffect, useMemo, useState } from 'react';
 import { downloadCsv } from './csv';
 import type { RunResult } from '../../shared/scans';
@@ -121,7 +122,7 @@ export function ScreenerPanel() {
               <thead><tr>{th('symbol', 'Market')}{th('close', 'Last close')}{th('changePct', 'Change', 'The last finished candle against the one before it')}{th('rsi', 'RSI')}{th('score', 'Trend', 'Trend score, 0 to 100. 80 or more is a strong up-trend, 20 or less a strong down-trend.')}{big && sectors.length > 0 && th('sector', 'Industry')}{big && valued && th('cap', 'Company value')}{big && sized && th('turnover', 'Traded a day', 'Average dollars traded a day over the last 20 days')}{th('hits', 'Rules matched')}</tr></thead>
               <tbody>{rows.slice(0, 200).map((r) => (
                 <tr key={r.symbol} title={d.shares ? 'Click to open this share as a chart (free daily prices, not your broker)' : 'Click to open this market on the chart at this timeframe'} style={{ cursor: 'pointer' }} onClick={() => { setSymbol(d.shares ? shareSymbol(r.symbol) : r.symbol); setTf(d.tf); }} onContextMenu={d.shares ? undefined : (e) => marketMenu(e, r.symbol)}>
-                  <td><b>{r.symbol}</b>{d.shares && d.names?.[r.symbol] ? ` ${d.names[r.symbol]}` : ''}</td><td>{d.shares ? r.close.toFixed(2) : r.close.toFixed(digits(r.symbol))}</td>
+                  <td><b><MarketIcon name={d.shares ? shareSymbol(r.symbol) : r.symbol} />{r.symbol}</b>{d.shares && d.names?.[r.symbol] ? ` ${d.names[r.symbol]}` : ''}</td><td>{d.shares ? r.close.toFixed(2) : r.close.toFixed(digits(r.symbol))}</td>
                   <td className={r.changePct > 0 ? 'pos' : r.changePct < 0 ? 'neg' : ''}>{r.changePct > 0 ? '+' : ''}{r.changePct.toFixed(2)}%</td>
                   <td>{r.rsi ?? 'n/a'}</td><td>{r.score ?? 'n/a'}</td>
                   {big && sectors.length > 0 && <td>{r.sector || ''}</td>}{big && valued && <td>{bigMoney(r.cap)}</td>}{big && sized && <td>{bigMoney(r.turnover)}</td>}
