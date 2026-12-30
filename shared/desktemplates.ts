@@ -1,0 +1,44 @@
+// Ready-made workspaces for one kind of market each. Plain data: which widgets, where, and how big, on the 12-column grid
+// (12 rows to one screen height). To add your own, copy an entry and change the boxes. Everything can be moved afterwards.
+import type { AddOnType } from './types';
+import { sectionOf, type Section } from './markets';
+
+/** One widget in a template: type, left column, top row, width, height, and any choices it starts with. */
+export type TemplateBox = [type: AddOnType, x: number, y: number, w: number, h: number, opt?: Record<string, string>];
+export interface MarketTemplate {
+  id: string; name: string; about: string;
+  /** When set, the new workspace's charts open on a market in this section: see `openOn`. */
+  section?: Section;
+  /** The usual market for this template, by the names brokers commonly use, best first. */
+  prefer?: string[];
+  boxes: TemplateBox[];
+}
+
+export const MARKET_TEMPLATES: MarketTemplate[] = [
+  { id: 'm-forex', name: 'Forex', about: 'Charts, currency strength, sessions clock, spread, news coming up and positioning', section: 'Forex', prefer: ['EURUSD', 'AUDUSD'],
+    boxes: [['charts', 0, 0, 7, 7], ['strength', 7, 0, 5, 7], ['sessions', 0, 7, 3, 5], ['costs', 3, 7, 2, 5], ['calendar', 5, 7, 3, 5], ['cot', 8, 7, 4, 5]] },
+  { id: 'm-indices', name: 'Indices', about: 'Charts, key levels, volatility and the fear index, range used, market mood and news coming up', section: 'Indices', prefer: ['US500', 'SPX500', 'AUS200'],
+    boxes: [['charts', 0, 0, 8, 7], ['levels', 8, 0, 4, 5], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['mood', 0, 7, 4, 5], ['calendar', 4, 7, 4, 5]] },
+  { id: 'm-metals', name: 'Gold and metals', about: 'Charts, positioning, volatility, range used, seasons and headlines', section: 'Metals', prefer: ['XAUUSD', 'GOLD'],
+    boxes: [['charts', 0, 0, 8, 7], ['cot', 8, 0, 4, 5], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['seasons', 0, 7, 5, 5], ['headlines', 5, 7, 3, 5]] },
+  { id: 'm-energy', name: 'Oil and energy', about: 'Charts, positioning, volatility, range used, seasons and headlines', section: 'Energy', prefer: ['SpotCrude', 'XTIUSD', 'USOIL', 'WTI', 'SpotBrent', 'XBRUSD'],
+    boxes: [['charts', 0, 0, 8, 7], ['cot', 8, 0, 4, 5], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['seasons', 0, 7, 5, 5], ['headlines', 5, 7, 3, 5]] },
+  { id: 'm-crypto', name: 'Crypto', about: 'Charts, biggest crypto movers, volatility, range used, key levels and headlines', section: 'Crypto', prefer: ['BTCUSD'],
+    boxes: [['charts', 0, 0, 8, 7], ['movers', 8, 0, 4, 5, { list: 'Crypto' }], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['levels', 0, 7, 4, 5], ['headlines', 4, 7, 4, 5]] },
+  { id: 'm-asx', name: 'ASX shares and miners', about: 'Charts, ASX announcements with drill results, your results tracker and share movers', prefer: ['AUS200'],
+    boxes: [['charts', 0, 0, 7, 7], ['anns', 7, 0, 5, 7], ['tracker', 0, 7, 8, 5], ['movers', 8, 7, 4, 5, { list: 'Shares and other' }]] },
+];
+
+/**
+ * The market a template's charts should open on, or null to leave the charts as they are. In order: your first favourite
+ * in the template's section; the usual market for it, if your broker has one by that name; the broker's first market in
+ * the section that is not a share (a silver miner's share is not "metals").
+ */
+export function openOn(t: Pick<MarketTemplate, 'section' | 'prefer'>, favourites: string[], symbols: { name: string; description?: string }[]): string | null {
+  const descr = new Map(symbols.map((x) => [x.name, x.description || ''])), share = (n: string) => n.includes('.') || n.startsWith('$');
+  const inSection = (n: string) => !!t.section && !share(n) && sectionOf(n, descr.get(n)) === t.section;
+  const fav = favourites.find(inSection); if (fav) return fav;
+  const upper = new Map(symbols.map((x) => [x.name.toUpperCase(), x.name]));
+  for (const p of t.prefer ?? []) { const hit = upper.get(p.toUpperCase()); if (hit) return hit; }
+  return symbols.find((x) => inSection(x.name))?.name ?? null;
+}

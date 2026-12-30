@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { MARKET_TEMPLATES, openOn } from '../shared/desktemplates';
+import { ADDON_TYPES } from '../shared/packs';
+import { SECTIONS } from '../shared/markets';
+import { COLS, ROWS, settle } from '../shared/widgets';
+
+describe('market templates', () => {
+  it('has one for each kind of market, with ids and names that do not repeat', () => {
+    expect(MARKET_TEMPLATES.map((t) => t.section).filter(Boolean).sort()).toEqual(['Crypto', 'Energy', 'Forex', 'Indices', 'Metals']);
+    expect(new Set(MARKET_TEMPLATES.map((t) => t.id)).size).toBe(MARKET_TEMPLATES.length);
+    expect(new Set(MARKET_TEMPLATES.map((t) => t.name)).size).toBe(MARKET_TEMPLATES.length);
+    for (const t of MARKET_TEMPLATES) if (t.section) expect(SECTIONS).toContain(t.section);
+  });
+  for (const t of MARKET_TEMPLATES) {
+    it(`${t.name}: every widget exists, sits inside the grid, and none overlap`, () => {
+      const boxes = t.boxes.map(([type, x, y, w, h], i) => ({ id: `${type}${i}`, type, x, y, w, h }));
+      expect(boxes.filter((b) => b.type === 'charts')).toHaveLength(1);
+      for (const b of boxes) { expect(ADDON_TYPES, b.type).toContain(b.type); expect(b.x).toBeGreaterThanOrEqual(0); expect(b.x + b.w).toBeLessThanOrEqual(COLS); expect(b.w).toBeGreaterThanOrEqual(2); }
+      // settling an already tidy screen moves nothing: so nothing overlaps and there are no gaps above a widget
+      expect(settle(boxes).map((b) => [b.x, b.y, b.w, b.h])).toEqual(boxes.map((b) => [b.x, b.y, b.w, b.h]));
+      expect(Math.max(...boxes.map((b) => b.y + b.h))).toBe(ROWS);                       // fills exactly one screen
+      const cells = boxes.reduce((n, b) => n + b.w * b.h, 0); expect(cells).toBe(COLS * ROWS);   // with no holes
+    });
+  }
+  it('starts the movers lists on a section that exists', () => {
+    for (const t of MARKET_TEMPLATES) for (const b of t.boxes) if (b[0] === 'movers') expect(SECTIONS).toContain(b[5]!.list);
+  });
+
+  // Names as a real broker lists them (Pepperstone on cTrader, 30/12/2026), in the broker's own order.
+  const broker = ['AG.US', 'AUDUSD', 'EURUSD', 'AUS200', 'US500', 'Brent-F', 'BRENTOIL-PERP', 'Crude-F', 'NatGas', 'SpotBrent', 'SpotCrude', 'Copper', 'GOLD-PERP', 'XAGUSD', 'XAUUSD', 'ADAUSD', 'BTCUSD', 'ETHUSD'].map((name) => ({ name, description: name === 'AG.US' ? 'First Majestic Silver Corp' : '' }));
+  const T = (id: string) => MARKET_TEMPLATES.find((t) => t.id === id)!;
+  it('opens on the usual market for each template when you have no favourite there', () => {
+    const fav = ['AUS200', 'US500', 'AUDUSD'];
+    expect(openOn(T('m-metals'), fav, broker)).toBe('XAUUSD');      // not the silver miner's share, and not copper
+    expect(openOn(T('m-energy'), fav, broker)).toBe('SpotCrude');
+    expect(openOn(T('m-crypto'), fav, broker)).toBe('BTCUSD');      // not whichever coin comes first in the alphabet
+    expect(openOn(T('m-asx'), [], broker)).toBe('AUS200');
+  });
+  it('puts your own favourite in that market first', () => {
+    expect(openOn(T('m-forex'), ['AUS200', 'AUDUSD'], broker)).toBe('AUDUSD');
+    expect(openOn(T('m-indices'), ['AUDUSD', 'AUS200', 'US500'], broker)).toBe('AUS200');
+    expect(openOn(T('m-crypto'), ['ETHUSD'], broker)).toBe('ETHUSD');
+    expect(openOn(T('m-metals'), ['AG.US'], broker)).toBe('XAUUSD');   // a starred share does not count as the metal
+  });
+  it('falls back to the broker\'s first market of that kind, and to nothing when there is none', () => {
+    const few = [{ name: 'AG.US', description: 'First Majestic Silver Corp' }, { name: 'XAGUSD' }, { name: 'NatGas' }];
+    expect(openOn(T('m-metals'), [], few)).toBe('XAGUSD');
+    expect(openOn(T('m-energy'), [], few)).toBe('NatGas');
+    expect(openOn(T('m-crypto'), [], few)).toBeNull();
+    expect(openOn(T('m-asx'), [], few)).toBeNull();
+    expect(openOn(T('m-forex'), [], [])).toBeNull();
+  });
+  it('finds a preferred name whatever its capitals', () => { expect(openOn(T('m-energy'), [], [{ name: 'spotcrude' }])).toBe('spotcrude'); });
+});

@@ -10,6 +10,7 @@ import { askConfirm, askText, getState, openMenu, set, setWorkspace, toast, useS
 import { COLS, ROWS, arrange, faceOf, freeSpot, moveTo, resizeTo, settle, type Box, type Face } from '../../shared/widgets';
 import { FOLLOWS_MARKET, widgetBody } from './Widgets';
 import { compactBody } from './Compact';
+import { MARKET_TEMPLATES, openOn } from '../../shared/desktemplates';
 
 /** Every add-on a workspace can hold. To offer a new one, add a line here and a case in `render` below. */
 /** `w` is columns out of 12. `h` is quarter-screens (the older unit, still used by packs); `rows`, when given, is the exact height in twelfths of a screen. */
@@ -64,11 +65,13 @@ const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(
 const make = (type: AddOnType, w?: number, h?: number): AddOn => { const d = ADDONS.find((a) => a.type === type)!; return { id: uid(), type, w: w ?? d.w, h: h ?? d.h }; };
 
 /** Ready-made starting points. Everything can be changed afterwards. */
-export const TEMPLATES: { id: string; name: string; about: string; build: () => AddOn[] }[] = [
+export const TEMPLATES: { id: string; name: string; about: string; build: () => AddOn[]; market?: boolean; /** the market its charts should open on, if any */ open?: () => string | null }[] = [
   { id: 'trading', name: 'Trading desk', about: 'Charts, depth, open trades and the orders table', build: () => [make('charts', 8, 3), make('depth', 4, 2), make('trades', 4, 2), make('orders', 8, 1)] },
   { id: 'news', name: 'News desk', about: 'Charts, news coming up, headlines and the heat map', build: () => [make('charts', 8, 3), make('calendar', 4, 2), make('headlines', 4, 2), make('heat', 8, 1)] },
   { id: 'overview', name: 'Market overview', about: 'Account, heat map, scan, open trades and the AI', build: () => [make('account', 12, 1), make('heat', 8, 2), make('ai', 4, 3), make('scan', 4, 1), make('trades', 4, 1)] },
   { id: 'blank', name: 'Blank', about: 'Start empty and add what you want', build: () => [] },
+  // One for each kind of market. The layouts are plain data in shared/desktemplates.ts.
+  ...MARKET_TEMPLATES.map((t) => ({ id: t.id, name: t.name, about: t.about, market: true, open: () => openOn(t, getState().settings.watchlist, getState().symbols), build: (): AddOn[] => t.boxes.map(([type, x, y, w, h, opt]) => ({ id: uid(), type, x, y, w, h, ...(opt ? { opt: { ...opt } } : {}) })) })),
 ];
 
 const chartsOf = (w: Workspace): ChartSet => ({ layout: w.layout, panels: structuredClone(w.panels), split: w.split });
@@ -89,7 +92,11 @@ export async function newDesk(templateId: string) {
   const name = await askText('Name for the new workspace', t.id === 'blank' ? 'My workspace' : t.name, 'Create');
   if (!name) return;
   const id = `d-${uid()}`;
-  setWorkspace((w) => { w.desks = [...(w.desks || []), { id, name: name.slice(0, 30), addons: t.build() }].slice(0, 12); });
+  const open = t.open?.() ?? null;
+  setWorkspace((w) => {
+    const charts = open ? { ...chartsOf(w), panels: w.panels.map((p) => ({ ...p, symbol: open })) } : undefined;   // same layout and timeframes, on that market
+    w.desks = [...(w.desks || []), { id, name: name.slice(0, 30), addons: t.build(), ...(charts ? { charts } : {}) }].slice(0, 12);
+  });
   showDesk(id);
 }
 const edit = (deskId: string, fn: (d: Desk) => void) => setWorkspace((w) => { const d = w.desks?.find((x) => x.id === deskId); if (d) fn(d); });

@@ -364,7 +364,9 @@ export function App() {
         <button role="tab" aria-selected={dash} className={dash ? 'on' : ''} title="Your account, every favourite market, open trades and coming news on one screen" onClick={() => setDash(true)}>{ICONS.dash}Dashboard</button>
         {(ws.desks || []).map((d) => (<button key={d.id} role="tab" aria-selected={!dash && desk?.id === d.id} className={!dash && desk?.id === d.id ? 'on' : ''} onClick={() => { setDash(false); showDesk(d.id); }}>{d.name}</button>))}
         <Menu label="+ New workspace" title="Build your own screen from widgets">{(close) => (<>
-          {TEMPLATES.map((t) => (<button key={t.id} role="menuitem" onClick={() => { close(); setDash(false); void newDesk(t.id); }}><span className="tick" /><span><b>{t.name}</b><br />{t.about}</span></button>))}
+          {TEMPLATES.filter((t) => !t.market).map((t) => (<button key={t.id} role="menuitem" onClick={() => { close(); setDash(false); void newDesk(t.id); }}><span className="tick" /><span><b>{t.name}</b><br />{t.about}</span></button>))}
+          <div className="menu-head">Ready-made for a market</div>
+          {TEMPLATES.filter((t) => t.market).map((t) => (<button key={t.id} role="menuitem" onClick={() => { close(); setDash(false); void newDesk(t.id); }}><span className="tick" /><span><b>{t.name}</b><br />{t.about}</span></button>))}
         </>)}</Menu>
       </div>
       <Ticker hideWide={railOpen} />
