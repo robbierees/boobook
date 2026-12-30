@@ -1,3 +1,4 @@
+import { NoticeBell, NoticePopups } from './Notices';
 import { MarketIcon } from './MarketIcon';
 import { OrdersPanel } from './Orders';
 import { DemoUi, IS_DEMO } from './backend';
@@ -302,6 +303,7 @@ export function App() {
           <SymbolSearch />
           <button className={`not-phone${railOpen ? ' on' : ''}`} title={railOpen ? 'Hide the markets column' : 'Show your favourites and every market beside the charts'} onClick={() => setRailOpen(!railOpen)}>★ Markets</button>
           <button className="only-phone" title="Your favourites and every market" onClick={() => { setTab('markets'); setSideOpen(true); }}>★ Markets</button>
+          <NoticeBell where="only-phone" />
           <button className={`only-phone${sideOpen ? ' on' : ''}`} title="AI, news, alerts and analysis" aria-label="Panel" onClick={() => { if (!sideOpen && tab === 'markets') setTab('ai'); setSideOpen(!sideOpen); }}>☰</button>
         </div>
         <div className="tb-strip">
@@ -364,6 +366,7 @@ export function App() {
         {botTrades?.balance !== undefined && <span className="balance" title={IS_DEMO ? "A pretend balance, so you can try the order ticket. Nothing here is real." : "The bot account's balance (closed trades only; open trades are not counted until they close). View only."}>{botTrades.accountKind === 'pretend' ? 'Pretend balance' : botTrades.accountKind === 'live' ? 'Balance (LIVE)' : 'Balance (demo)'} <b className="mono">{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
         <span className={`feed ${status.mode} ${status.state}`} title={status.detail}><i />{status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${FEED_NAME[status.mode] || 'cTrader'}: ${status.state}`}</span>
         <i className="tb-sep not-phone" aria-hidden="true" />
+        <NoticeBell where="not-phone" />
         <button onClick={() => setModal('settings')} title="Settings" aria-label="Settings"><span className="tb-wide">Settings</span><span className="tb-narrow" aria-hidden="true">⚙</span></button>
         <button className={`not-phone${sideOpen ? ' on' : ''}`} title={sideOpen ? 'Hide the side panel to give the charts more room' : 'Show the side panel: AI, scan, news, alerts and analysis'} aria-label={sideOpen ? 'Hide the side panel' : 'Show the side panel'} onClick={() => setSideOpen(!sideOpen)}><span className="tb-wide">{sideOpen ? 'Panel ▸' : '◂ Panel'}</span><span className="tb-narrow" aria-hidden="true">Panel</span></button>
         </div>
@@ -465,6 +468,7 @@ export function App() {
       <OrderDialog />
       <PlanFollower /><ContextMenu />
       <Dialog />
+      <NoticePopups />
       <div className="toasts">{toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}</div>
     </div>
   );

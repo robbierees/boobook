@@ -195,7 +195,7 @@ export class Agent {
   /** The last watcher looks, newest first. */
   looks: { id: string; time: number; what: string; reported: string[]; said: string }[] = load('looks', []);
   /** Set by the server: sends a phone notification if the owner switched those on. */
-  notify: ((title: string, body: string, key: string) => void) | null = null;
+  notify: ((title: string, body: string, key: string, go?: import('../shared/types').NoticeGo) => void) | null = null;
   /** The whole-account checklist scan, when the server runs one. */
   allMarkets: import('./gradescan').GradeScan | null = null;
   marketBook: import('./marketbook').MarketBook | null = null;
@@ -402,7 +402,7 @@ export class Agent {
       const miss = (best.checks || []).filter((c) => !c.met).map((c) => c.name);
       const px = (n: number) => String(Number(n.toPrecision(7))), way = best.play ? playSteps(best.play, best.direction, { stop: best.invalidation, target: best.target }, px) : null; // what to watch for, short enough for a phone
       const extra = `${way ? ` ${best.play!.forming ? 'Not ready yet' : 'Next'}: ${way.steps[best.play!.forming ? 1 : 2].text.replace(/^Not ready yet\. /, '')} Failed if ${way.fail}` : ''}${best.models?.length ? ` Models: ${best.models.slice(0, 2).join(' ')}` : ''}${best.record ? ` ${best.record}` : ''}`;
-      this.notify?.(`${best.symbol} ${best.direction.toUpperCase()} · grade ${best.grade} (${best.met} of ${best.of})`, `${best.play ? `${playTitle(best.play, best.direction)}. ` : ''}${best.title}. Entry ${best.entry}, wrong at ${best.invalidation}${best.target !== undefined ? `, objective ${best.target}` : ''}.${extra} ${miss.length ? `Not met: ${miss.join('; ')}.` : 'Every condition met.'}${best.careful?.length ? ` Careful: ${best.careful.slice(0, 2).join(' ')}` : ''} Information only, not advice.`, `setup:${best.id}`);
+      this.notify?.(`${best.symbol} ${best.direction.toUpperCase()} · grade ${best.grade} (${best.met} of ${best.of})`, `${best.play ? `${playTitle(best.play, best.direction)}. ` : ''}${best.title}. Entry ${best.entry}, wrong at ${best.invalidation}${best.target !== undefined ? `, objective ${best.target}` : ''}.${extra} ${miss.length ? `Not met: ${miss.join('; ')}.` : 'Every condition met.'}${best.careful?.length ? ` Careful: ${best.careful.slice(0, 2).join(' ')}` : ''} Information only, not advice.`, `setup:${best.id}`, best.entry !== undefined && best.invalidation !== undefined ? { symbol: best.symbol, side: best.direction, entry: best.entry, stop: best.invalidation, ...(best.target !== undefined ? { target: best.target } : {}) } : undefined);
     }
   }
 

@@ -1,10 +1,11 @@
 // One shared state object for the whole screen, saved to the local server as it changes.
-import { planMarket } from './plans';
+import { openNotice, planMarket } from './plans';
+import { IS_DEMO } from './backend';
 import { addGroup, putInGroup } from '../../shared/watchlists';
 import { useSyncExternalStore } from 'react';
 import { notesFromServer } from './notes';
 import { isShareSymbol } from '../../shared/sharelists';
-import type { PlaybookEntry, Alert, BotTrades, Drawing, DrawingType, FeedStatus, Settings, SymbolInfo, Tf, Workspace } from '../../shared/types';
+import type { PlaybookEntry, Alert, BotTrades, Drawing, DrawingType, FeedStatus, Notice, Settings, SymbolInfo, Tf, Workspace } from '../../shared/types';
 import { TF_SECONDS } from '../../shared/timeframes';
 import { DEFAULT_PLAN, type TradingPlan } from '../../shared/plan';
 import { get, onMessage, send, setSubs, fetchCandles } from './api';
@@ -38,6 +39,7 @@ export interface State {
   calendar: { title: string; currency: string; time: number; impact: string }[];
   agent: { busy: boolean; log: AgentMsg[]; runsToday: number };
   toasts: { id: number; text: string }[];
+  notices: Notice[]; noticeSeen: number; popups: Notice[];
   dialog: DialogReq | null;
   /** The buy/sell plan drawing whose order box is open. */
   orderFor: string | null;
@@ -56,7 +58,7 @@ export interface State {
   aiNotes: string[]; // previous day's close for each favourite
 }
 
-let state = { ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, focusTrade: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
+let state = { notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, focusTrade: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
 const subs = new Set<() => void>();
 export const getState = () => state;
 export function set(patch: Partial<State>) { state = { ...state, ...patch }; for (const s of subs) s(); }
@@ -112,6 +114,31 @@ export function marketMenu(e: { preventDefault(): void; clientX: number; clientY
     { label: 'Copy the name', fn: () => { void navigator.clipboard?.writeText(name); toast(`Copied ${name}`); } },
   ], name);
 }
+
+// ---------- in-app notifications ----------
+/** The market a notice is about: its title starts with the name. */
+export function noticeSymbol(n: Notice, symbols: { name: string }[]): string | undefined {
+  return symbols.filter((s) => n.title === s.name || n.title.startsWith(`${s.name} `) || n.title.startsWith(`${s.name}:`)).sort((a, b) => b.name.length - a.name.length)[0]?.name;
+}
+export function closePopup(id?: string) { set({ popups: id ? state.popups.filter((x) => x.id !== id) : [] }); }
+export function addNotice(n: Notice) {
+  if (state.notices.some((x) => x.id === n.id)) return;
+  set({ notices: [n, ...state.notices].slice(0, 100) });
+  if (n.urgent) beep();
+  if (!state.settings.noticePopups) return;
+  set({ popups: [n, ...state.popups].slice(0, 20) });
+  if (!n.urgent) setTimeout(() => closePopup(n.id), 15000);
+}
+export function loadNotices() { return get<{ list: Notice[]; seenAt: number }>('/api/notices').then((d) => { if (!IS_DEMO) set({ notices: d.list, noticeSeen: d.seenAt }); }).catch(() => undefined); }
+/** A phone message was tapped: the address carries its id (or a cookie does, when the sign-in page came first). */
+function openTapped() {
+  const url = new URL(location.href), id = url.searchParams.get('n') || document.cookie.match(/(?:^|; )bb_open=([0-9a-f-]{36})/)?.[1]; if (!id || IS_DEMO) return;
+  document.cookie = 'bb_open=; Path=/; Max-Age=0'; url.searchParams.delete('n'); history.replaceState(null, '', url.pathname + url.search + url.hash);
+  const n = state.notices.find((x) => x.id === id);
+  if (n) void openNotice(n); else toast('That message is no longer in the list, so there is nothing to open.');
+}
+export function seeNotices() { set({ noticeSeen: Math.max(Date.now(), state.notices[0]?.time ?? 0) }); void send('POST', '/api/notices/seen', {}).catch(() => undefined); }
+export function clearNotices() { set({ notices: [], popups: [] }); void send('POST', '/api/notices/clear', {}).catch(() => undefined); }
 
 export function toast(text: string) {
   const id = Date.now() + Math.random();
@@ -316,17 +343,20 @@ export async function boot() {
   loadTrades();
   loadCalendar();
   loadFavourites();
+  void loadNotices().then(openTapped);
   onMessage((m) => {
     if (m.t === 'status') set({ status: m.status });
-    else if (m.t === 'link') set({ linkUp: m.up });
+    else if (m.t === 'link') { if (m.up && !state.linkUp) loadNotices(); set({ linkUp: m.up }); }
+    else if (m.t === 'notice') addNotice(m.n);
+    else if (m.t === 'notices') set({ notices: m.list, noticeSeen: m.seenAt, ...(m.list.length ? {} : { popups: [] }) });
     else if (m.t === 'notes') notesFromServer(m.notes);
     else if (m.t === 'state') {
       if (m.key === 'workspace') { set({ workspace: m.value }); syncSubs(); }
       else if (m.key === 'settings') { const modeChanged = m.value.feedMode !== state.settings.feedMode; set({ settings: m.value }); syncSubs(); if (modeChanged) { get<SymbolInfo[]>('/api/symbols').then((symbols) => { set({ symbols }); syncSubs(); loadFavourites(true); }); loadTrades(); } else loadFavourites(); }
       else {
-        if (m.key === 'alerts') for (const a of m.value as Alert[]) { // an alert the server just found: sound it here
+        if (m.key === 'alerts') for (const a of m.value as Alert[]) { // on the try-it site there is no server to send a notice, so it is made here
           const old = state.alerts.find((x) => x.id === a.id);
-          if (a.triggeredAt && old?.active && !a.active) { beep(); toast(a.kind === 'price' || a.kind === 'drawing' ? `ALERT ${a.symbol}: price ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${a.hitAt ?? a.price ?? ''}${a.note ? ` - ${a.note}` : ''}` : `ALERT ${a.symbol} ${alertText(a)}`); }
+          if (IS_DEMO && a.triggeredAt && old?.active && !a.active) { const say = (a.kind === 'price' || a.kind === 'drawing' ? `ALERT ${a.symbol}: price ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${a.hitAt ?? a.price ?? ''}${a.note ? ` - ${a.note}` : ''}` : `ALERT ${a.symbol} ${alertText(a)}`); addNotice({ id: `${a.id}-${a.triggeredAt}`, time: Date.now(), title: `${a.symbol} alert`, body: say.replace(/^ALERT /, ''), urgent: true }); }
         }
         set({ [m.key]: m.value } as any);
       }
@@ -340,7 +370,7 @@ export async function boot() {
       if (ev.kind === 'start') { log.push({ kind: 'user', text: ev.user }); set({ agent: { busy: true, log, runsToday: ev.runsToday } }); }
       else if (ev.kind === 'text') { log.push({ kind: 'text', text: ev.text }); set({ agent: { ...a, log } }); }
       else if (ev.kind === 'tool') { log.push({ kind: 'tool', text: ev.name === 'WebSearch' && ev.input?.query ? `Searched the web for “${String(ev.input.query).slice(0, 80)}”` : ev.name === 'WebFetch' && ev.input?.url ? `Read ${String(ev.input.url).replace(/^https?:\/\/(www\.)?/, '').split(/[/?#]/)[0]}` : ev.name === 'add_drawing' && ev.input?.label ? `Drew “${String(ev.input.label).slice(0, 80)}”${ev.input.timeframe ? ` on the ${ev.input.timeframe} chart` : ''}` : String(ev.name) }); set({ agent: { ...a, log } }); }
-      else if (ev.kind === 'setup') toast(`AI set-up: ${ev.setup?.symbol} ${ev.setup?.direction}. See AI, Watcher.`);
+      else if (ev.kind === 'setup' && !ev.setup?.sent) toast(`AI set-up: ${ev.setup?.symbol} ${ev.setup?.direction}. See AI, Watcher.`);
       else if (ev.kind === 'error') { log.push({ kind: 'error', text: ev.text }); set({ agent: { ...a, log } }); }
       else if (ev.kind === 'done') set({ agent: { ...a, busy: false, runsToday: ev.runsToday } });
     }

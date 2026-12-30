@@ -2,6 +2,8 @@
 // Read-only towards cTrader (it only uses the existing view-only trade and candle reads). Phone notifications are
 // OFF until the owner switches them on in Settings; when on, short alert texts are posted to the ntfy.sh service
 // under a private random topic name. Nothing else leaves this computer.
+import type { NoticeGo } from '../shared/types';
+import { noticeLink, Notices } from './notices';
 import { randomBytes } from 'node:crypto';
 import type { Alert, BotTrades, Candle, Tf } from '../shared/types';
 import type { App } from './app';
@@ -53,8 +55,12 @@ export class Watch {
 
   /** every alert is checked in here; a message goes to the phone when that is switched on */
   readonly alerts: AlertWatch;
+  /** the same messages, for the bell and pop-ups inside the app */
+  readonly notices = new Notices();
+  /** the web address of the online copy, so a tap on a phone message can open it; not set on a home PC */
+  publicHost: string | undefined;
   constructor(private app: App, private post: (url: string, init: RequestInit) => Promise<{ ok: boolean; status: number }> = fetch) {
-    this.alerts = new AlertWatch(app, async () => { await loadAddons(); return INDICATORS; }, (title, body, key) => { if (app.settings.push.alerts) void this.push(title, body, key, true); });
+    this.alerts = new AlertWatch(app, async () => { await loadAddons(); return INDICATORS; }, (title, body, key) => { if (app.settings.push.alerts) void this.push(title, body, key, true); else this.notices.add(title, body, key, true); });
     app.on('trades', () => { void this.tick(); });
     setInterval(() => { void this.tick(); }, 60000).unref();
     setTimeout(() => { void this.tick(); }, 8000).unref();
@@ -127,26 +133,28 @@ export class Watch {
     if (s.push.enabled && !s.push.topic) this.app.setState('settings', { ...s, push: { ...s.push, topic: `boobook-${randomBytes(12).toString('hex')}` } });
   }
   /** Messages the notification service refused for now (busy or down), waiting to be tried again. Kept on disk so a restart does not lose them. */
-  private waiting: { title: string; body: string; urgent: boolean; tries: number; next: number; first: number }[] = load('push-queue', []);
+  private waiting: { title: string; body: string; urgent: boolean; click?: string; tries: number; next: number; first: number }[] = load('push-queue', []);
   queued() { return this.waiting.length; }
   /** True when the message was sent, or is safely queued to be tried again. False when notifications are off, the message is a repeat, or the hourly cap was hit. */
-  async push(title: string, body: string, key?: string, urgent = false): Promise<boolean> {
+  async push(title: string, body: string, key?: string, urgent = false, go?: NoticeGo): Promise<boolean> {
     const p = this.app.settings.push;
+    if (key && this.pushed.has(key)) return false;
+    const note = this.notices.add(title, body, key, urgent, go), click = note ? noticeLink(this.publicHost, note.id) : undefined;
     if (!p.enabled || !p.topic) return false;
-    if (key) { if (this.pushed.has(key)) return false; this.pushed.add(key); save('pushed', [...this.pushed].slice(-500)); }
+    if (key) { this.pushed.add(key); save('pushed', [...this.pushed].slice(-500)); }
     const now = Date.now(); this.sentAt = this.sentAt.filter((x) => now - x < 3600000);
     if (this.sentAt.length >= 30) { this.lastPushError = 'More than 30 messages were sent in the last hour, so this one was held back.'; return false; } // never more than 30 an hour
     this.sentAt.push(now);
-    if (await this.deliver(title, body, urgent)) return true;
-    if (this.waiting.length < 40) { this.waiting.push({ title, body, urgent, tries: 1, next: now + 60000, first: now }); save('push-queue', this.waiting); return true; }
+    if (await this.deliver(title, body, urgent, click)) return true;
+    if (this.waiting.length < 40) { this.waiting.push({ title, body, urgent, click, tries: 1, next: now + 60000, first: now }); save('push-queue', this.waiting); return true; }
     return false;
   }
   /** One attempt: the ntfy channel first, then the backup channel if one is set. */
-  private async deliver(title: string, body: string, urgent: boolean): Promise<boolean> {
+  private async deliver(title: string, body: string, urgent: boolean, click?: string): Promise<boolean> {
     const p = this.app.settings.push;
     let why = '';
     try {
-      const r = await this.post(`${NTFY}/${p.topic}`, { method: 'POST', body, headers: { Title: title.replace(/[^\x20-\x7e]/g, ''), Priority: urgent ? 'high' : 'default', Tags: 'chart_with_upwards_trend' } });
+      const r = await this.post(`${NTFY}/${p.topic}`, { method: 'POST', body, headers: { Title: title.replace(/[^\x20-\x7e]/g, ''), Priority: urgent ? 'high' : 'default', Tags: 'chart_with_upwards_trend', ...(click ? { Click: click } : {}) } });
       if (r.ok) { this.lastPushError = ''; this.sentToday += 1; return true; }
       why = r.status === 429 ? 'The free notification service is limiting messages from this server right now (it answered 429, too many).' : `The notification service answered ${r.status}`;
     } catch (e) { why = `The notification service could not be reached (${(e as Error).message})`; }
@@ -163,7 +171,7 @@ export class Watch {
     const now = Date.now(), due = this.waiting.filter((m) => m.next <= now);
     if (!due.length) return;
     for (const m of due) {
-      const sent = this.app.settings.push.enabled && (await this.deliver(m.title, m.tries > 1 && now - m.first > 20 * 60000 ? `${m.body}\n(delayed ${Math.round((now - m.first) / 60000)} minutes: the message service was busy)` : m.body, m.urgent));
+      const sent = this.app.settings.push.enabled && (await this.deliver(m.title, m.tries > 1 && now - m.first > 20 * 60000 ? `${m.body}\n(delayed ${Math.round((now - m.first) / 60000)} minutes: the message service was busy)` : m.body, m.urgent, m.click));
       if (sent || !this.app.settings.push.enabled || m.tries >= RETRY_MIN.length) { this.waiting = this.waiting.filter((x) => x !== m); if (!sent) log('phone message dropped after its last retry'); }
       else { m.next = now + RETRY_MIN[m.tries] * 60000; m.tries += 1; break; } // still refused: leave the rest for the next round
     }
@@ -184,13 +192,12 @@ export class Watch {
       if (this.app.settings.journalAuto) this.onTrades?.(trades);
       await this.retryWaiting();
       const p = this.app.settings.push;
-      if (!p.enabled) return;
       const now = Date.now() / 1000, tz = this.app.settings.timezone;
       if (p.news) {
         const ccy = new Set(this.app.settings.watchlist.flatMap(currenciesFor));
         for (const e of (await this.app.news.load()).calendar) if (e.impact === 'High' && ccy.has(e.currency) && e.time - now > 0 && e.time - now <= 900) await this.push(`${e.currency} news in ${Math.max(1, Math.round((e.time - now) / 60))} min`, `${e.title} at ${formatTime(e.time, tz, false)}. Prices can jump around it.`, `news:${e.currency}:${e.title}:${e.time}`, true);
       }
-      if (p.scanEvents) {
+      if (p.enabled && p.scanEvents) {
         const d = await this.app.scan();
         // every new event of one round goes in ONE message: a message each used up the free service's allowance in bursts
         const fresh: { symbol: string; tf: string; text: string }[] = [];

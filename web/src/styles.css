@@ -1336,3 +1336,24 @@ input, select, textarea { border-radius: 6px; }
 .po-pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; }
 .po-pics .diagram { margin: 0; }
 .po-type { display: flex; gap: 8px; width: 100%; text-align: left; justify-content: flex-start; margin-top: 4px; }
+
+/* in-app notifications: pop-up cards and the bell */
+.nt-pops { position: fixed; right: 16px; top: 112px; z-index: 94; width: min(400px, calc(100vw - 16px)); display: grid; gap: 8px; }
+.nt-card { background: #10182b; color: #ffffff; border: 1px solid #ffffff; border-left: 5px solid var(--blue); border-radius: 10px; padding: 10px 12px; display: grid; gap: 7px; box-shadow: 0 14px 40px #000; font-size: 14px; line-height: 1.45; }
+.nt-card.urgent { border-left-color: var(--up); }
+.nt-card .row, .nt-list .row { flex-wrap: nowrap; align-items: flex-start; }
+.nt-card b, .nt-list b { font-size: 15px; overflow-wrap: anywhere; }
+.nt-body { white-space: pre-line; overflow-wrap: anywhere; }
+.nt-short { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.nt-all { justify-self: end; }
+.nt-bell { position: relative; display: inline-flex; }
+.nt-bell > button { position: relative; display: inline-flex; align-items: center; justify-content: center; }
+.nt-count { position: absolute; top: -6px; right: -7px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #ffffff; color: #000000; font-size: 12px; font-weight: 800; line-height: 18px; text-align: center; }
+.nt-list { position: fixed; right: 16px; top: 56px; z-index: 96; width: min(440px, calc(100vw - 16px)); max-height: calc(100dvh - 80px); overflow: auto; background: #080c16; color: #ffffff; border: 1px solid #ffffff; border-radius: 10px; padding: 12px; box-shadow: 0 14px 40px #000; font-size: 14px; line-height: 1.45; white-space: normal; }
+.nt-item { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--edge); }
+.nt-item .mono { white-space: nowrap; }
+@media (max-width: 700px), (max-height: 500px) and (max-width: 950px) { .nt-pops, .nt-list { right: 8px; left: 8px; width: auto; } .nt-pops { top: calc(8px + env(safe-area-inset-top)); } .nt-list { top: calc(60px + env(safe-area-inset-top)); } }
+.nt-body.tap { cursor: pointer; }
+.nt-card .spacer, .nt-list .spacer { display: block !important; flex: 1; }
+@media (min-width: 1251px) and (max-width: 1400px) { .topbar .balance { display: none; } .topbar .search input { width: 90px; } }
+@media (max-width: 700px) { .tb-main { gap: 5px; } .tb-main > button, .tb-main .nt-bell > button { padding-left: 9px; padding-right: 9px; } .nt-list .row, .nt-card .row { flex-wrap: wrap; } }

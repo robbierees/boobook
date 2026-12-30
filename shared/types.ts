@@ -171,6 +171,8 @@ export interface Settings {
   theme: Theme;
   look: number; // bumped when the default look changes, so saved settings pick the new look up once
   alertSound: boolean;
+  /** show a card on screen when something happens (the bell keeps the list either way) */
+  noticePopups: boolean;
   alertVolume: number; // 0..1
   /** Phone notifications through the ntfy app. Off until the owner switches it on. The topic is a private random name made by the server. */
   push: { enabled: boolean; topic: string; alerts: boolean; news: boolean; scanEvents: boolean; /** one summary message each Saturday at digestTime (display timezone) */ digest: boolean; digestTime: string; /** optional second channel used when the first refuses a message: a Discord or Slack webhook address */ backupUrl: string };
@@ -239,6 +241,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: { primary: '#2962ff', highlight: '#4cc9ff', up: '#3ee08f', down: '#ff6b81', tint: '#0c1a3d', accent: '#d4ff3a' },
   look: 4,
   alertSound: true,
+  noticePopups: true,
   alertVolume: 0.6,
   push: { enabled: false, topic: '', alerts: true, news: true, scanEvents: false, digest: true, digestTime: '08:00', backupUrl: '' },
   trading: { enabled: false, maxRiskPct: 1, maxOpen: 3, others: false },
@@ -302,3 +305,7 @@ export interface PlaybookEntry { id: string; title: string; body: string; update
 
 /** A briefing the AI wrote: the morning brief or the week in review. */
 export interface Brief { id: string; kind: 'day' | 'week'; time: number; text: string }
+
+/** One in-app notification. `time` is in milliseconds. */
+export interface Notice { id: string; time: number; title: string; body: string; /** stays on screen until closed */ urgent?: boolean; /** what a tap opens: a set-up with its plan */ go?: NoticeGo }
+export interface NoticeGo { symbol: string; side: 'long' | 'short'; entry: number; stop: number; target?: number }

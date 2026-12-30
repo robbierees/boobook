@@ -790,7 +790,7 @@ function PushHelp() {
 // ---------------- Settings ----------------
 const LABELS: Record<string, string> = {
   defaultSymbol: 'Default symbol', timezone: 'Show times in (timezone)', sessionTimezone: 'Cash session timezone', sessionOpen: 'Cash session opens (exchange time)', sessionClose: 'Cash session closes (exchange time)',
-  showSession: 'Show session open/close lines', journalAuto: 'Fill my trade journal in from the trades on my account', staleSeconds: 'FEED DOWN warning after (seconds without a price)', alertSound: 'Alert sound', alertVolume: 'Alert volume (0 to 1)',
+  showSession: 'Show session open/close lines', journalAuto: 'Fill my trade journal in from the trades on my account', staleSeconds: 'FEED DOWN warning after (seconds without a price)', alertSound: 'Alert sound', noticePopups: 'Pop-up messages on screen (the bell at the top keeps them all)', alertVolume: 'Alert volume (0 to 1)',
   'colors.up': 'Up candle', 'colors.down': 'Down candle', 'colors.user': 'My drawings', 'colors.ai': 'AI drawings', 'colors.session': 'Session lines', 'colors.bg': 'Background', 'colors.grid': 'Grid line colour', showGrid: 'Show grid lines',
   'theme.primary': 'Main colour (selected buttons, chips, glow)', 'theme.highlight': 'Highlight colour (markers, active tab)', 'theme.up': 'Up / profit colour', 'theme.down': 'Down / loss colour', 'theme.tint': 'Background glow', 'theme.accent': 'Main action buttons',
   'trading.enabled': 'Let me place, change and close trades from Boobook', 'trading.maxRiskPct': 'Most I can risk on one trade (% of balance)', 'trading.maxOpen': 'Most Boobook trades open at once', 'trading.others': 'Let me close or change trades placed outside Boobook (a bot, or the broker\'s own app)',
@@ -804,7 +804,7 @@ const LABELS: Record<string, string> = {
   'scoring.horizonBars': 'Scorecard: candles that count after a call', 'scoring.targetR': 'Scorecard: win needs this many × risk', 'scoring.baselineSamples': 'Scorecard: random levels per call',
 };
 const GROUPS: [string, string[]][] = [
-  ['General', ['defaultSymbol', 'timezone', 'journalAuto', 'economyCountries', 'shareTickers', 'libraryRepo', 'staleSeconds', 'alertSound', 'alertVolume']],
+  ['General', ['defaultSymbol', 'timezone', 'journalAuto', 'economyCountries', 'shareTickers', 'libraryRepo', 'staleSeconds', 'noticePopups', 'alertSound', 'alertVolume']],
   ['ASX cash session', ['showSession', 'sessionTimezone', 'sessionOpen', 'sessionClose']],
   ['Colours', ['colors.up', 'colors.down', 'colors.user', 'colors.ai', 'colors.session', 'colors.bg', 'showGrid', 'colors.grid']],
   ['Theme', ['theme.primary', 'theme.highlight', 'theme.up', 'theme.down', 'theme.tint', 'theme.accent']],

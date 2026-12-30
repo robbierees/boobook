@@ -3,6 +3,7 @@
 // HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
 import { KIND_IDS } from '../shared/playout';
 import { amendOf } from '../shared/orders';
+import { isNoticeId } from './notices';
 import { DrillTrack } from './drilltrack';
 import { finishedDays, followUp } from '../shared/drilltrack';
 import { isDrill, pickAnns } from '../shared/announcements';
@@ -195,7 +196,7 @@ async function signInGate(req: http.IncomingMessage, res: http.ServerResponse, p
   }
   if (p === '/auth/logout' && req.method === 'POST') { res.writeHead(303, { location: '/login', 'set-cookie': auth.clearCookie() }); res.end(); return true; }
   if (auth.signedIn(req.headers.cookie)) return false;
-  if (p.startsWith('/api/')) json(res, 401, { error: 'Please sign in' }); else { res.writeHead(302, { location: '/login', 'cache-control': 'no-store' }); res.end(); }
+  if (p.startsWith('/api/')) json(res, 401, { error: 'Please sign in' }); else { const n = q.get('n'); res.writeHead(302, { location: '/login', 'cache-control': 'no-store', ...(isNoticeId(n) ? { 'set-cookie': `bb_open=${n}; Path=/; Max-Age=1800; Secure; SameSite=Lax` } : {}) }); res.end(); } // the tapped message is remembered until after the sign-in
   return true;
 }
 
@@ -235,6 +236,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/myjournal/delete' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, { ok: myJournal.remove(String(b?.id || '')), ...myJournal.list() }); return; }
     if (p === '/api/myjournal/shot') { const img = myJournal.shot(String(q.get('id') || '')); if (!img) { json(res, 404, { error: 'no picture' }); return; } res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=60', 'x-content-type-options': 'nosniff' }); res.end(img); return; }
     if (p === '/api/journal') { json(res, 200, watch.journal()); return; }
+    if (p === '/api/notices' && req.method === 'GET') { json(res, 200, watch.notices.view()); return; }
+    if (p === '/api/notices/seen' && req.method === 'POST') { watch.notices.seen(); json(res, 200, { ok: true }); return; }
+    if (p === '/api/notices/clear' && req.method === 'POST') { watch.notices.clear(); json(res, 200, { ok: true }); return; }
     if (p === '/api/push/test' && req.method === 'POST') {
       watch.ensureTopic();
       const before = watch.queued(), ok = await watch.push('Boobook test', 'Phone notifications are working.'), queued = watch.queued() > before;
@@ -569,7 +573,9 @@ setInterval(() => { if (!app.workspace.replay?.active) void paper.sweep().catch(
 // with a daily loss limit in use, look at the account every five minutes so the day's starting point is set early in the day
 setInterval(() => { if (app.plan.on && app.plan.maxDailyLossPct > 0 && app.feed.status().state === 'live') app.planDay().catch(() => undefined); }, 5 * 60000).unref();
 agent.allMarkets = gradeScan; gradeScan.start();
-agent.notify = (title, body, key) => { void watch.push(title, body, key, true); };
+watch.notices.onChange = (n) => broadcast(n ? { t: 'notice', n } : { t: 'notices', ...watch.notices.view() });
+watch.publicHost = PUBLIC?.host;
+agent.notify = (title, body, key, go) => { void watch.push(title, body, key, true, go); };
 // when each market was last looked at because one of the AI's own alerts was hit
 const alertLooked = new Map<string, number>();
 let lastWatch = Date.now(), lastInstant = 0, watchHandled = Math.floor(Date.now() / 1000);
