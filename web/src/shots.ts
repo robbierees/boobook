@@ -19,7 +19,7 @@ export function snapChart(index: number, label: string, maxWidth = 1100): string
     const g = out.getContext('2d')!;
     g.drawImage(shot, 0, 0, out.width, out.height);
     if (over && over.width && over.height) g.drawImage(over, 0, 0, out.width, out.height); // trend lines, zones and trade plans sit on their own layer
-    g.font = '600 14px Inter, Segoe UI, sans-serif'; g.fillStyle = '#ffffff'; g.textBaseline = 'top';
+    g.font = '600 14px Inter, Segoe UI, Boobook Sans, sans-serif'; g.fillStyle = '#ffffff'; g.textBaseline = 'top';
     g.fillText(label, 10, 8);
     return out.toDataURL('image/jpeg', 0.82);
   } catch { return null; }

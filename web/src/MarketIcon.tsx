@@ -42,7 +42,7 @@ const FLAG: Record<string, () => ReactNode> = {
   TW: () => [R(0, 0, 24, 24, '#e0202f'), R(0, 0, 12.5, 12.5, '#1b2f8a'), dot(6.8, 7, 3, '#ffffff')],
 };
 const TONE = { gold: ['#f2c14e', '#a87410'], silver: ['#d5dbe3', '#7d8794'], white: ['#eceae4', '#8f8b80'], copper: ['#e2905a', '#8c4a22'], grey: ['#b9c0ca', '#626b78'] } as const;
-const word = (t: string, fill: string, size = t.length > 2 ? 8.5 : t.length > 1 ? 10.5 : 15) => <text key="t" x="12" y="12.4" textAnchor="middle" dominantBaseline="central" fontFamily="Inter, system-ui, sans-serif" fontWeight="800" fontSize={size} fill={fill}>{t}</text>;
+const word = (t: string, fill: string, size = t.length > 2 ? 8.5 : t.length > 1 ? 10.5 : 15) => <text key="t" x="12" y="12.4" textAnchor="middle" dominantBaseline="central" fontFamily="Inter, Boobook Sans, system-ui, sans-serif" fontWeight="800" fontSize={size} fill={fill}>{t}</text>;
 const Svg = ({ cls, children }: { cls: string; children: ReactNode }) => <svg viewBox="0 0 24 24" className={cls}>{children}</svg>;
 
 const about = new WeakMap<SymbolInfo[], Map<string, string>>(); // the descriptions, looked up once per market list

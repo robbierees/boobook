@@ -195,7 +195,7 @@ export function ChartPane({ index }: { index: number }) {
     const tz = () => live.current.settings.timezone;
     const chart = createChart(el, {
       autoSize: true,
-      layout: { background: { color: settings.colors.bg }, textColor: '#ffffff', fontFamily: 'Inter, Segoe UI, sans-serif', fontSize: 13, attributionLogo: false, panes: { separatorColor: '#444444' } },
+      layout: { background: { color: settings.colors.bg }, textColor: '#ffffff', fontFamily: 'Inter, Segoe UI, Boobook Sans, sans-serif', fontSize: 13, attributionLogo: false, panes: { separatorColor: '#444444' } },
       grid: { vertLines: { color: settings.colors.grid, visible: settings.showGrid }, horzLines: { color: settings.colors.grid, visible: settings.showGrid } },
       crosshair: { mode: 0 },
       rightPriceScale: { borderVisible: false },
@@ -672,7 +672,7 @@ export function ChartPane({ index }: { index: number }) {
     const c = candlesRef.current; if (!c.length) return;
     const v = view();
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, v.w, v.h); ctx.clip();
-    ctx.font = '600 13px Inter, Segoe UI, sans-serif';
+    ctx.font = '600 13px Inter, Segoe UI, Boobook Sans, sans-serif';
     const S = L.settings, tfSec = TF_SECONDS[L.panel.tf];
 
     // cash-session open / close lines
@@ -714,7 +714,7 @@ export function ChartPane({ index }: { index: number }) {
     // indicator marks (candlestick patterns, counts): an arrow on the candle, with its text when there is room
     if (!cleanRef.current && marksRef.current.length) {
       const sp = chart.timeScale().options().barSpacing, used: { x: number; y: number }[] = [];
-      ctx.font = '600 11px Inter, Segoe UI, sans-serif';
+      ctx.font = '600 11px Inter, Segoe UI, Boobook Sans, sans-serif';
       for (const m of marksRef.current) {
         const x = v.x(m.time), y0 = v.y(m.price); if (x === null || y0 === null || x < 0 || x > v.w) continue;
         const d = m.above ? -1 : 1, y = y0 + d * 6;
@@ -725,7 +725,7 @@ export function ChartPane({ index }: { index: number }) {
         used.push({ x, y: ty });
         ctx.fillStyle = '#ffffff'; ctx.fillText(m.text, x - w / 2, ty);
       }
-      ctx.font = '600 13px Inter, Segoe UI, sans-serif';
+      ctx.font = '600 13px Inter, Segoe UI, Boobook Sans, sans-serif';
     }
     // indicator boxes (fair value gaps, order blocks)
     for (const b of cleanRef.current ? [] : boxesRef.current) {

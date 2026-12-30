@@ -23,7 +23,7 @@ Without the author's written permission, you may not:
 
 ## Other people's software
 
-Boobook includes or depends on software written by others, which stays under its own licences. These include TradingView Lightweight Charts (Apache License 2.0), React (MIT License) and ws (MIT License). Their licence texts are in each package's folder inside `node_modules` after installation. The on-screen credit and link for Lightweight Charts at the bottom of Settings must stay.
+Boobook includes or depends on software written by others, which stays under its own licences. These include TradingView Lightweight Charts (Apache License 2.0), React (MIT License) and ws (MIT License). The two fonts in `web/src/fonts`, Inter (Copyright 2020 The Inter Project Authors) and Cascadia Code (Copyright 2019 Microsoft Corporation), are under the SIL Open Font License 1.1; their licence texts are beside them. Their licence texts are in each package's folder inside `node_modules` after installation. The on-screen credit and link for Lightweight Charts at the bottom of Settings must stay.
 
 ## No warranty
 
