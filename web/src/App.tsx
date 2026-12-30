@@ -1,3 +1,4 @@
+import { OrdersPanel } from './Orders';
 import { DemoUi, IS_DEMO } from './backend';
 import { MarketsRail } from './MarketsRail';
 import { useShareCloses } from './ShareBits';
@@ -240,6 +241,17 @@ export function App() {
   useEffect(() => { try { localStorage.setItem('boobook-rail', railOpen ? '1' : '0'); } catch { /* private browsing */ } }, [railOpen]);
   useEffect(() => { const wide = () => { if (!matchMedia('(max-width: 700px), (max-height: 500px) and (max-width: 950px)').matches) setTab((t) => (t === 'markets' ? 'ai' : t)); }; wide(); addEventListener('resize', wide); return () => removeEventListener('resize', wide); }, []);
   const [analysisView, setAnalysisView] = useState<'desk' | 'outlook' | 'measure' | 'score'>('desk');
+  const [dockH, setDockH] = useState(() => clampDock(Number(localStorage.getItem('boobook-trades-dock-h')) || DOCK_H));
+  useEffect(() => { try { localStorage.setItem('boobook-trades-dock-h', String(dockH)); } catch { /* private browsing */ } }, [dockH]);
+  const dragDock = (e: React.PointerEvent) => {
+    e.preventDefault(); const y0 = e.clientY, h0 = dockH;
+    const move = (ev: PointerEvent) => setDockH(clampDock(h0 + (y0 - ev.clientY)));
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  };
+  // The open-trades panel under the charts on the Charts page. Remembered; starts open on a big screen.
+  const [tradesDock, setTradesDock] = useState(() => { const v = localStorage.getItem('boobook-trades-dock'); return v ? v === '1' : window.innerWidth > 1100; });
+  useEffect(() => { try { localStorage.setItem('boobook-trades-dock', tradesDock ? '1' : '0'); } catch { /* private browsing */ } }, [tradesDock]);
   const [sideOpen, setSideOpen] = useState(() => localStorage.getItem('cv.sideOpen') !== '0' && window.innerWidth > 1100);
   const [sideW, setSideW] = useState(() => Math.max(320, Math.min(760, Number(localStorage.getItem('cv.sideW')) || 400)));
   useEffect(() => { localStorage.setItem('cv.sideOpen', sideOpen ? '1' : '0'); localStorage.setItem('cv.sideW', String(sideW)); }, [sideOpen, sideW]);
@@ -381,9 +393,12 @@ export function App() {
         </div>}
         {dash && <Dashboard onClose={() => setDash(false)} />}
         {desk ? <DeskView key={desk.id} desk={desk} charts={<div className="center"><SelectedBar /><ChartGrid /></div>} /> : (
-        <div className="center">
-          <SelectedBar />
-          <ChartGrid />
+        <div className="center-col">
+          <div className="center">
+            <SelectedBar />
+            <ChartGrid />
+          </div>
+          {tradesDock && <div className="trades-dock" style={{ height: dockH }}><div className="dock-grip" role="separator" aria-orientation="horizontal" title="Drag up or down to make the trades panel taller or shorter. Double-click to put it back." onPointerDown={dragDock} onDoubleClick={() => setDockH(DOCK_H)} /><OrdersPanel onHide={() => setTradesDock(false)} /></div>}
         </div>)}
         {sideOpen && !desk && (
           <div className="side" style={{ width: sideW }}>
@@ -446,7 +461,7 @@ export function App() {
       {modal === 'journal' && <JournalModal onClose={() => setModal(null)} />}
       {modal === 'record' && <TrackRecordModal onClose={() => setModal(null)} />}
       </Suspense>
-      <StatusBar />
+      <StatusBar onTrades={desk ? undefined : () => setTradesDock((v) => !v)} tradesOpen={!desk && tradesDock} />
       <OrderDialog />
       <ContextMenu />
       <Dialog />
@@ -649,7 +664,16 @@ export function sessionOpen(tz: string, from: number, to: number, now: Date): bo
 }
 
 /** The strip along the bottom: connection, which trading sessions are open, open trades, AI runs and the clock. */
-function StatusBar() {
+/** Height of the trades panel under the charts: its usual size, and the limits when it is dragged (the charts always keep some room). */
+const DOCK_H = 220;
+const clampDock = (h: number) => Math.round(Math.max(110, Math.min(h, Math.max(110, window.innerHeight - 500))));
+/** The "Open trades" count on the bottom bar. On the Charts page it is a button that shows or hides the trades panel under the charts. */
+function TradesItem({ onTrades, tradesOpen, children }: { onTrades?: () => void; tradesOpen?: boolean; children: React.ReactNode }) {
+  return onTrades
+    ? <button className={`sb-item sb-btn ${tradesOpen ? 'on' : ''}`} title={tradesOpen ? 'Hide the open trades panel' : 'Show the open trades panel under the charts'} aria-pressed={!!tradesOpen} onClick={onTrades}>{children} <span aria-hidden>{tradesOpen ? '▾' : '▴'}</span></button>
+    : <span className="sb-item">{children}</span>;
+}
+function StatusBar({ onTrades, tradesOpen }: { onTrades?: () => void; tradesOpen?: boolean }) {
   const status = useStore((s) => s.status);
   const trades = useStore((s) => s.botTrades);
   const runs = useStore((s) => s.agent.runsToday);
@@ -665,7 +689,7 @@ function StatusBar() {
     <div className="statusbar">
       <span className={`sb-item sb-feed ${live ? 'live' : status.mode === 'mock' ? 'mock' : 'bad'}`}><i />{status.mode === 'mock' ? 'Fake prices' : live ? `${FEED_NAME[status.mode] || 'cTrader'} live` : `${FEED_NAME[status.mode] || 'cTrader'} ${status.state}`}{trades?.accountKind && trades.accountKind !== 'pretend' ? ` · ${trades.accountKind}` : ''}</span>
       <span className="sb-item sb-sessions" title="Which of the world's main trading sessions are open right now">{SESSIONS.map(([name, z, a, b]) => (<span key={name} className={sessionOpen(z, a, b, now) ? 'open' : ''}><i />{name}</span>))}</span>
-      {IS_DEMO ? <span className="sb-item">Open trades <b className="mono">{mine}</b></span> : <span className="sb-item">Open trades <b className="mono">{pos.length - mine}</b> other · <b className="mono">{mine}</b> mine</span>}
+      {IS_DEMO ? <TradesItem onTrades={onTrades} tradesOpen={tradesOpen}>Open trades <b className="mono">{mine}</b></TradesItem> : <TradesItem onTrades={onTrades} tradesOpen={tradesOpen}>Open trades <b className="mono">{pos.length - mine}</b> other · <b className="mono">{mine}</b> mine</TradesItem>}
       <span className="sb-item">Alerts <b className="mono">{alerts}</b></span>
       <span className="sb-item">AI runs <b className="mono">{runs}/{maxRuns}</b></span>
       <span className="spacer" />

@@ -1056,3 +1056,14 @@ a.wg-headline { text-decoration: underline; text-underline-offset: 3px; }
   .wg-pap { grid-template-columns: minmax(0, 1fr) 48px 48px 60px; }
   .wg-pap > :nth-child(3), .wg-pap > :nth-child(4), .wg-pap > :nth-child(5) { display: none; }
 }
+
+/* Open trades under the charts on the Charts page */
+.center-col { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.trades-dock { flex: 0 0 auto; position: relative; display: flex; min-height: 0; border-top: 1px solid #22304f; background: #05070d; }
+.dock-grip { position: absolute; z-index: 5; left: 0; right: 0; top: -4px; height: 9px; cursor: ns-resize; touch-action: none; }
+.dock-grip:hover, .dock-grip:active { background: var(--blue); opacity: 0.7; }
+.orders .subtabs .orders-hide { flex: 0 0 auto; }
+.sb-btn { background: none; border: 0; border-right: 1px solid var(--line); border-radius: 0; color: #ffffff; font: inherit; cursor: pointer; box-shadow: none; }
+.sb-btn:hover, .sb-btn.on { background: #16223d; }
+.sb-btn:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
+@media (max-width: 700px) { .trades-dock { display: none; } }

@@ -10,7 +10,7 @@ type Reply = { ok: boolean; error?: string };
 const post = (url: string, body: unknown) => send<Reply>('POST', url, body).catch((e) => ({ ok: false, error: String(e.message || e) }) as Reply);
 
 /** The orders blotter: open trades, waiting orders and closed trades in one table. Your own Boobook trades can be changed or closed here when trading is switched on; the bot's are look-only. */
-export function OrdersPanel() {
+export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
   const trades = useStore((s) => s.botTrades);
   const prices = useStore((s) => s.prices);
   const symbols = useStore((s) => s.symbols);
@@ -49,6 +49,7 @@ export function OrdersPanel() {
         <button className={tab === 'closed' ? 'on' : ''} onClick={() => setTab('closed')}>Closed ({closed.length})</button>
         <span className="spacer" />
         <span className="mono">{trades?.accountKind ? `${trades.accountKind} account` : ''}</span>
+        {onHide && <button className="orders-hide" title="Hide this panel. Bring it back with Open trades on the bar at the bottom." onClick={onHide}>▾ Hide</button>}
       </div>
       <div className="orders-body">
         {tab !== 'closed' && (rows.length ? (
