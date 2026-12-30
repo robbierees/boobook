@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import type { WatchSetup } from '../../shared/types';
 import { formatTime } from '../../shared/sessions';
 import { get, send } from './api';
-import { askConfirm, setSettings, setSymbol, toast, useStore } from './store';
+import { marketMenu, askConfirm, setSettings, setSymbol, toast, useStore } from './store';
 
 interface Check { id?: string; name: string; met: boolean; detail: string }
 interface Side { grade: 'A' | 'B' | 'C'; met: number; of: number; checks: Check[]; blockers: string[] }
@@ -95,7 +95,7 @@ export function WatcherPanel() {
           {!kind && <div className="mono">{all.status.on ? `${all.status.markets} markets · ${all.status.graded} graded · ${all.status.ruledOut ?? 0} ruled out on trend · ${all.status.trading} trading now${all.status.passes ? '' : ` · first trip: ${all.status.doneThisPass} done`}` : 'Whole-account scan is off (Settings, Set-up checklist)'}</div>}
           {all.status.problem && <div className="note">{all.status.problem}</div>}
           {all.best.map((x) => (
-            <div key={x.symbol + x.direction} className="row" style={{ cursor: 'pointer' }} onClick={() => setSymbol(x.symbol)} title={x.missing.length ? `Not met: ${x.missing.join('; ')}${x.blockers.length ? `. Blocked: ${x.blockers.join('; ')}` : ''}` : 'Every condition met'}>
+            <div key={x.symbol + x.direction} className="row" style={{ cursor: 'pointer' }} onClick={() => setSymbol(x.symbol)} onContextMenu={(e) => marketMenu(e, x.symbol)} title={x.missing.length ? `Not met: ${x.missing.join('; ')}${x.blockers.length ? `. Blocked: ${x.blockers.join('; ')}` : ''}` : 'Every condition met'}>
               <b><MarketIcon name={x.symbol} />{x.symbol}</b><span className={`dirpill ${x.direction === 'long' ? 'buy' : 'sell'}`}>{x.direction.toUpperCase()}</span><b className="mono">{x.met} of {x.of}</b><span className="spacer" /><span className={`gradepill g${x.grade}`}>Grade {x.grade}</span>
             </div>))}
           {all.status.on && !all.best.length && <div className="note">{kind ? `No ${kind} market is graded and trading right now.` : 'Nothing graded yet. The first trip round every market takes a while.'}</div>}
@@ -103,14 +103,14 @@ export function WatcherPanel() {
         </div>)}
       {mine.length > 0 && (
         <div className="card"><b>Levels the AI is waiting on</b>
-          {mine.map((a) => (<div key={a.id} className="ev" style={{ cursor: 'pointer' }} onClick={() => setSymbol(a.symbol)}><span className="cur">{a.symbol}</span><span className="ev-t"><b className="mono">{a.price}</b> {a.note}</span></div>))}
+          {mine.map((a) => (<div key={a.id} className="ev" style={{ cursor: 'pointer' }} onClick={() => setSymbol(a.symbol)} onContextMenu={(e) => marketMenu(e, a.symbol)}><span className="cur">{a.symbol}</span><span className="ev-t"><b className="mono">{a.price}</b> {a.note}</span></div>))}
         </div>
       )}
       {big && <div className="aipicbig" onClick={() => setBig('')} title="Press anywhere to close"><img src={big} alt="The chart as the AI sees it, full size" /></div>}
       <div className="row"><b>Set-ups found</b><span className="spacer" />{setups.length > 0 && <button onClick={async () => { if (await askConfirm('Clear the set-ups list?', 'Only the list is cleared.', 'Clear', true)) { await send('POST', '/api/setups/clear', {}); setD(d ? { ...d, setups: [] } : d); } }}>Clear</button>}</div>
       {!setups.length && <div className="note">Nothing reported yet. Only grade A and B set-ups are listed, so most looks report nothing.</div>}
       {setups.map((s) => { const n = dg(s.symbol); return (
-        <div key={s.id} className="card setup" onClick={() => setSymbol(s.symbol)} title={`Open ${s.symbol} on the charts`}>
+        <div key={s.id} className="card setup" onClick={() => setSymbol(s.symbol)} onContextMenu={(e) => marketMenu(e, s.symbol)} title={`Open ${s.symbol} on the charts`}>
           <div className="row"><b><MarketIcon name={s.symbol} />{s.symbol}</b><span className={`dirpill ${s.direction === 'long' ? 'buy' : 'sell'}`}>{s.direction.toUpperCase()}</span><span className="mono">{s.tf}</span><span className="spacer" />{s.sent && <span className="mono" title="This one was sent to your phone">SENT</span>}{s.grade ? <span className={`gradepill g${s.grade}`} title="From the fixed checklist, worked out by code">Grade {s.grade} · {s.met} of {s.of}</span> : <span className="quality" title="The AI's own quality score out of 100 (before the checklist existed)">{s.quality}</span>}</div>
           <b>{s.title}</b>
           <div>{s.summary}</div>{s.careful?.map((w) => <div key={w} className="warnline">{w}</div>)}

@@ -4,7 +4,7 @@ import type { NewsData } from '../../server/news';
 import type { ScanData } from '../../server/app';
 import { formatTime } from '../../shared/sessions';
 import { get } from './api';
-import { setSymbol, useStore } from './store';
+import { marketMenu, setSymbol, useStore } from './store';
 
 const SCAN_TFS = ['W', 'D', '4h', '1h', '15m'] as const;
 const money = (n: number) => n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -76,7 +76,7 @@ export function HeatMap({ go = justOpen }: { go?: Go }) {
   return (<>
     <div className="heat">
       {tiles.map((t) => { const s = t.ch === null ? 0 : Math.min(1, Math.abs(t.ch) / 2), dir = t.ch === null ? '' : t.ch >= 0 ? 'up' : 'down', row = scan?.rows?.find((r) => r.symbol === t.sym); return (
-        <button key={t.sym} className={`heat-tile ${dir}`} style={{ ['--s' as string]: s }} onClick={() => go(t.sym)} title={`Open ${t.sym} on the charts`}>
+        <button key={t.sym} className={`heat-tile ${dir}`} style={{ ['--s' as string]: s }} onClick={() => go(t.sym)} onContextMenu={(e) => marketMenu(e, t.sym)} title={`Open ${t.sym} on the charts`}>
           <b><MarketIcon name={t.sym} />{t.sym}</b>
           <span className="mono heat-px">{t.p !== undefined ? t.p.toFixed(digitsOf(t.sym)) : '…'}</span>
           <span className="mono heat-ch">{t.ch === null ? '' : `${t.ch >= 0 ? '▲' : '▼'} ${Math.abs(t.ch).toFixed(2)}%`}</span>
@@ -102,7 +102,7 @@ export function OpenTrades({ go = justOpen }: { go?: Go }) {
       const span = p.stopLoss !== undefined && p.takeProfit !== undefined ? p.takeProfit - p.stopLoss : 0;
       const at = (v: number) => `${Math.max(0, Math.min(1, (v - p.stopLoss!) / span)) * 100}%`;
       return (
-        <div key={p.id} className="trade" onClick={() => go(p.symbol)} title={`Open ${p.symbol} on the charts`}>
+        <div key={p.id} className="trade" onClick={() => go(p.symbol)} onContextMenu={(e) => marketMenu(e, p.symbol)} title={`Open ${p.symbol} on the charts`}>
           <div className="row"><span className={`who ${who === 'MY' ? 'my' : ''}`}>{who}</span><b><MarketIcon name={p.symbol} />{p.symbol}</b><span className={`dirpill ${p.side}`}>{p.kind === 'order' ? `${p.orderType || 'order'} ${p.side}` : p.side === 'buy' ? 'LONG' : 'SHORT'}</span><span className="mono">{p.volume} @ {p.price.toFixed(d)}</span><span className="spacer" />
             {move !== null && <b className={`mono ${move >= 0 ? 'pos' : 'neg'}`}>{move >= 0 ? '+' : ''}{move.toFixed(d)}{risk > 0 ? ` (${(move / risk >= 0 ? '+' : '') + (move / risk).toFixed(1)}R)` : ''}</b>}
             {p.kind === 'order' && <span>waiting</span>}</div>
@@ -132,7 +132,7 @@ export function Agreeing({ go = justOpen }: { go?: Go }) {
   return (<>
     {!scan && <div className="note">Scanning your favourites… about 10 seconds the first time.</div>}
     {scan && !best.length && <div className="note">No market has a clear direction across timeframes right now.</div>}
-    {best.map((r) => (<div key={r.symbol} className="ev" style={{ cursor: 'pointer' }} onClick={() => go(r.symbol)}><span className={`cur ${r.agreeDirection}`}>{r.agreeDirection === 'up' ? '▲' : '▼'}</span><span className="ev-t"><b><MarketIcon name={r.symbol} />{r.symbol}</b> {r.agree} of 5 timeframes {r.agreeDirection}</span></div>))}
+    {best.map((r) => (<div key={r.symbol} className="ev" style={{ cursor: 'pointer' }} onClick={() => go(r.symbol)} onContextMenu={(e) => marketMenu(e, r.symbol)}><span className={`cur ${r.agreeDirection}`}>{r.agreeDirection === 'up' ? '▲' : '▼'}</span><span className="ev-t"><b><MarketIcon name={r.symbol} />{r.symbol}</b> {r.agree} of 5 timeframes {r.agreeDirection}</span></div>))}
   </>);
 }
 

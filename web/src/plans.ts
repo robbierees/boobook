@@ -2,7 +2,8 @@
 import { newPlan, flip, PARTS, type Side } from '../../shared/tradeplan';
 import { TF_SECONDS } from '../../shared/timeframes';
 import { type Alert, type Candle, type Tf } from '../../shared/types';
-import { addDrawing, getState, openSettings, set, setAlerts, toast, updateDrawing } from './store';
+import { fetchCandles } from './api';
+import { addDrawing, getState, openSettings, set, setAlerts, setSymbol, toast, updateDrawing } from './store';
 
 const tag = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 /** Puts a finished plan on the chart and selects it. */
@@ -15,6 +16,17 @@ export function placePlan(side: Side, o: { symbol: string; tf: Tf; price: number
 export function openTicket(id: string, now = false) {
   if (!getState().settings.trading?.enabled) { toast('Trading is switched off. Switch it on here, then send the plan from the chart.'); openSettings('Trading'); return; }
   set({ orderFor: id, orderNow: now });
+}
+/** Buy or sell from a market's name anywhere in the app: brings its chart up with a finished plan at the price now. With trading on, the ticket opens too. */
+export async function planMarket(symbol: string, side: Side) {
+  setSymbol(symbol); window.dispatchEvent(new CustomEvent('boobook-charts'));
+  const s = getState(), tf = s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)].tf;
+  let candles: Candle[] = [];
+  try { candles = await fetchCandles(symbol, tf, { count: 300, live: true }); } catch { /* said below */ }
+  const last = candles[candles.length - 1], now = getState(), price = now.prices[symbol] ?? last?.close;
+  if (!last || price === undefined) { toast(`No price for ${symbol} yet. Try again in a moment.`); return; }
+  const id = placePlan(side, { symbol, tf, price, time: last.time, candles, digits: now.symbols.find((x) => x.name === symbol)?.digits ?? 2 });
+  if (now.settings.trading?.enabled) openTicket(id, true);
 }
 export function flipPlan(id: string) { const d = getState().drawings.find((x) => x.id === id); if (d) updateDrawing(id, flip(d)); }
 

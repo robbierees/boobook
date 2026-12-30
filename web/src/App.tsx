@@ -24,7 +24,7 @@ import { secId, AgentPanel, AlertsPanel, BacktestModal, DeskPanel, JournalModal,
 import { send } from './api';
 import { useMoney } from './money';
 import { sizeFor } from '../../shared/money';
-import {
+import { marketMenu,
   askConfirm, askText, loadTrades, clearAiDrawings, getState, keepAiDrawing, redo, removeDrawing, set, setAlerts, setSettings, setSymbol, setTf, setWorkspace, startReplay, stepReplay, stopReplay,
   toast, undo, updateDrawing, useStore, lineValueAt, type Tool } from './store';
 
@@ -256,6 +256,10 @@ export function App() {
   const closePage = useCallback(() => setPage(null), []);
   const [aiView, setAiView] = useState<'chat' | 'watch'>('chat');
   const desk = ws?.desk ? (ws.desks || []).find((d) => d.id === ws.desk) || null : null; // ws is not there until the app has loaded
+  useEffect(() => { // a buy or sell started from a market's name: bring the charts to the front so the plan can be seen
+    const show = () => { setPage(null); setModal(null); const w = getState().workspace, on = (w.desks || []).find((d) => d.id === w.desk); if (on && !on.addons.some((a) => a.type === 'charts')) showDesk(null); if (window.innerWidth <= 700) setSideOpen(false); };
+    window.addEventListener('boobook-charts', show); return () => window.removeEventListener('boobook-charts', show);
+  }, []);
   const [modal, setModal] = useState<'settings' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | 'library' | 'holdings' | 'compare' | 'setup' | 'growth' | 'size' | 'keys' | 'tour' | null>(null);
 
   const modalRef = useRef(modal);
@@ -693,7 +697,7 @@ function Ticker({ where }: { where: 'phone' | 'narrow' | 'tabs' }) {
         const p = prices[sym] ?? closes[sym]?.price, pc = prev[sym] ?? closes[sym]?.prev, digits = symbols.find((x) => x.name === sym)?.digits ?? 2;
         const ch = p !== undefined && pc ? ((p - pc) / pc) * 100 : null, dir = ch === null ? '' : ch >= 0 ? 'up' : 'down';
         return (
-          <button key={sym} className={`tk ${dir}${sym === current ? ' on' : ''}`} title={`Open ${sym}`} onClick={() => setSymbol(sym)}>
+          <button key={sym} className={`tk ${dir}${sym === current ? ' on' : ''}`} title={`Open ${sym}. Right-click to buy, sell and more`} onClick={() => setSymbol(sym)} onContextMenu={(e) => marketMenu(e, sym)}>
             <b><MarketIcon name={sym} />{sym.replace(/^\$/, '')}</b>
             <span key={String(p)} className="mono tk-px">{p !== undefined ? p.toFixed(digits) : '…'}</span>
             {ch !== null && <span className="mono tk-ch">{ch >= 0 ? '▲' : '▼'} {Math.abs(ch).toFixed(2)}%</span>}

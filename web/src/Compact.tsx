@@ -10,7 +10,7 @@ import type { Costs } from '../../shared/positioning';
 import { SECTIONS, sectionOf } from '../../shared/markets';
 import { span } from '../../shared/widgets';
 import { Wait, px, useDigits, usePoll } from './Widgets';
-import { setSymbol, useStore } from './store';
+import { marketMenu, setSymbol, useStore } from './store';
 
 interface NewsData { calendar: { title: string; currency: string; time: number; impact: string }[]; headlines: { source: string; title: string; time: number }[] }
 interface ScanData { rows: { symbol: string; trends: Record<string, 'up' | 'down' | 'flat'>; agree: number; agreeDirection: 'up' | 'down' | 'flat' }[]; error?: string }
@@ -22,7 +22,7 @@ function Favourites() {
   const list = useStore((s) => s.settings.watchlist), prices = useStore((s) => s.prices), prev = useStore((s) => s.prevClose), symbols = useStore((s) => s.symbols);
   if (!list.length) return <div className="wg-note">No favourites yet. Star a market to see it here.</div>;
   return <div className="wg">{list.slice(0, 4).map((n) => { const p = prices[n], c = prev[n], pct = p !== undefined && c ? ((p - c) / c) * 100 : null; return (
-    <div key={n} className="wg-row"><button className="wg-link" onClick={() => setSymbol(n)}><MarketIcon name={n} />{n}</button><span className="spacer" /><span className="mono wg-wide">{px(p, symbols.find((x) => x.name === n)?.digits ?? 2)}</span>{pct !== null && <b className={`mono ${pct >= 0 ? 'up' : 'down'}`}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</b>}</div>); })}
+    <div key={n} className="wg-row"><button className="wg-link" onClick={() => setSymbol(n)} onContextMenu={(e) => marketMenu(e, n)}><MarketIcon name={n} />{n}</button><span className="spacer" /><span className="mono wg-wide">{px(p, symbols.find((x) => x.name === n)?.digits ?? 2)}</span>{pct !== null && <b className={`mono ${pct >= 0 ? 'up' : 'down'}`}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</b>}</div>); })}
     {list.length > 4 && <Foot>and {list.length - 4} more</Foot>}</div>;
 }
 function Markets() {

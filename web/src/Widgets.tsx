@@ -17,7 +17,7 @@ import { fetchCandles, get } from './api';
 import { useMoney } from './money';
 import { PlanLines } from './Plan';
 import { AnnsWidget, TrackerWidget } from './Mining';
-import { setSymbol, useStore } from './store';
+import { marketMenu, setSymbol, useStore } from './store';
 
 /** What every widget is handed: itself, how much room it has, the market it shows, and a way to save its own choices. */
 export interface WidgetProps { a: AddOn; face: Face; symbol: string; save: (fn: (a: AddOn) => void) => void }
@@ -52,7 +52,7 @@ export const Wait = ({ failed, what }: { failed: boolean; what: string }) => <di
 export const useDigits = (symbol: string) => useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits ?? 2);
 export const px = (n: number | null | undefined, digits: number) => (typeof n === 'number' && Number.isFinite(n) ? n.toFixed(digits) : '–');
 const Grade = ({ g }: { g: string }) => <span className={`wg-grade g-${g}`}>{g}</span>;
-const Open = ({ symbol }: { symbol: string }) => <button className="wg-link" title={`Open ${symbol} on the chart`} onClick={() => setSymbol(symbol)}><MarketIcon name={symbol} />{symbol}</button>;
+const Open = ({ symbol }: { symbol: string }) => <button className="wg-link" title={`Open ${symbol} on the chart`} onClick={() => setSymbol(symbol)} onContextMenu={(e) => marketMenu(e, symbol)}><MarketIcon name={symbol} />{symbol}</button>;
 
 // ---- Best set-ups now ----
 interface Best { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }

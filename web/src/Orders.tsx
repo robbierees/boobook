@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { canManage, isOwn } from '../../shared/orders';
 import { formatTime } from '../../shared/sessions';
 import { EditStops, TradeActions, cash, worth } from './TradeActions';
-import { openSettings, set, setSymbol, showTrade, useStore } from './store';
+import { marketMenu, openSettings, set, setSymbol, showTrade, useStore } from './store';
 
 type Tab = 'open' | 'waiting' | 'closed';
 
@@ -49,7 +49,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
                 return [
                   <tr key={p.id} className={`pick ${focus === p.id ? 'picked' : ''}`} aria-selected={focus === p.id} title="Click to show this on the charts: entry, stop and target. Click again to stop highlighting it." onClick={(e) => { if (!(e.target as HTMLElement).closest('button, input')) showTrade(p); }}>
                     <td><span className={`who ${mine ? 'my' : ''}`}>{mine ? 'MY' : 'OTHER'}</span></td>
-                    <td><button className="linkish" title={`Show this on the charts: entry, stop and target`} onClick={() => showTrade(p)}><MarketIcon name={p.symbol} />{p.symbol}</button></td>
+                    <td><button className="linkish" title={`Show this on the charts: entry, stop and target`} onClick={() => showTrade(p)} onContextMenu={(e) => marketMenu(e, p.symbol)}><MarketIcon name={p.symbol} />{p.symbol}</button></td>
                     <td><span className={`dirpill ${p.side}`}>{tab === 'open' ? (p.side === 'buy' ? 'LONG' : 'SHORT') : `${p.orderType || 'order'} ${p.side}`}</span></td>
                     <td className="mono" data-l="Size">{p.volume}</td>
                     <td className="mono" data-l={tab === 'open' ? 'Entry' : 'Order price'}>{p.price.toFixed(n)}</td>

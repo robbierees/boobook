@@ -1,4 +1,5 @@
 // One shared state object for the whole screen, saved to the local server as it changes.
+import { planMarket } from './plans';
 import { addGroup, putInGroup } from '../../shared/watchlists';
 import { useSyncExternalStore } from 'react';
 import { notesFromServer } from './notes';
@@ -87,7 +88,9 @@ export function marketMenu(e: { preventDefault(): void; clientX: number; clientY
   e.preventDefault();
   const fav = state.settings.watchlist.includes(name), price = state.prices[name];
   const digits = state.symbols.find((x) => x.name === name)?.digits ?? 1;
+  const trade = !state.workspace.replay?.active && state.symbols.some((x) => x.name === name), at = price !== undefined ? price.toFixed(digits) : undefined; // not for a share your broker does not have, and not in replay
   openMenu(e.clientX, e.clientY, [
+    ...(trade ? [{ label: 'Buy…', hint: at, fn: () => { void planMarket(name, 'long'); } }, { label: 'Sell…', hint: at, fn: () => { void planMarket(name, 'short'); } }, { sep: true }] : []),
     { label: 'Open on the selected chart', fn: () => setSymbol(name) },
     { label: 'Open on its own in one big chart', fn: () => { setSymbol(name); set({ maxPane: state.active }); } },
     { sep: true },

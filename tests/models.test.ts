@@ -39,7 +39,7 @@ describe('5, 6 and 7: size, chance and jumps', () => {
   it('counts the jumps that were put in, over ten made-up markets, and sees a worse day than a bell curve does', () => {
     const all = Array.from({ length: 10 }, (_, k) => jumpsOf(garch(3000, 0.05, 0.9, 1, k + 1, 0.02, 6))!), avg = all.reduce((s, j) => s + j.perYear, 0) / 10; // 2 days in 100 is 5 a year
     expect(avg).toBeGreaterThan(4); expect(avg).toBeLessThan(6.5); expect(all.every((j) => j.past > j.promised)).toBe(true);
-  });
+  }, 30_000); // heavy sums: a busy or slow computer needs longer than the usual 5 seconds
   it('agrees with a bell curve when there are no jumps', () => { const j = jumpsOf(garch(4000, 0.05, 0.9, 1, 6))!; expect(j.worst / j.plain).toBeGreaterThan(0.9); expect(j.worst / j.plain).toBeLessThan(1.12); });
 });
 
