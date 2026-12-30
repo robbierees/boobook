@@ -1,7 +1,7 @@
 // Web server. Listens on 127.0.0.1 ONLY and refuses requests that come from other websites.
 // On the home PC that is the whole story. For the ONLINE copy (MYCHARTS_PUBLIC_HOST etc. set), a separate
 // HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
-import { saveKeys, setupStatus } from './setup';
+import { earningsKey, saveKeys, setupStatus } from './setup';
 import { dividendReminders, dividendRows } from '../shared/dividends';
 import type { ShareDetails } from '../shared/sharedetails';
 import { BENCHMARKS, benchmarkIndex, holdingsHistory } from '../shared/holdings';
@@ -211,6 +211,11 @@ const server = http.createServer(async (req, res) => {
       const before = watch.queued(), ok = await watch.push('Boobook test', 'Phone notifications are working.'), queued = watch.queued() > before;
       json(res, 200, { ok: ok && !queued, queued, error: queued ? `${watch.lastPushError} The test is waiting and will be tried again by itself.` : ok ? '' : watch.lastPushError || 'Notifications are switched off, or too many were sent this hour.' }); return;
     }
+    if (p === '/api/earnings') {
+      const mine = [...app.settings.watchlist.filter(isShareSymbol).map((x) => x.slice(1)), ...load<Holding[]>('holdings', []).map((h) => h.ticker)].map((t) => String(t).toUpperCase().replace(/\.US$/, ''));
+      try { json(res, 200, await outside.earnings(earningsKey(), mine)); } catch { json(res, 200, { ready: false, note: 'The earnings list could not be read.', from: '', to: '', total: 0, yours: [], coming: [] }); }
+      return;
+    }
     if (p === '/api/costs') { try { json(res, 200, await app.costs(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/positioning') { try { json(res, 200, await outside.positioning(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/volatility') { try { const [own, fear] = await Promise.all([app.volatility(String(q.get('symbol'))), outside.fearIndex()]); json(res, 200, { symbol: String(q.get('symbol')), own, fear }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
@@ -370,6 +375,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/setup' && req.method === 'GET') { json(res, 200, setupStatus(app.settings.tokenFile)); return; }
     if (p === '/api/setup/keys' && req.method === 'POST') { // values go straight to the private keys file; nothing is echoed back or logged
       const err = saveKeys(app.settings.tokenFile, await readBody(req));
+      outside.forgetEarnings();
       json(res, 200, err ? { ok: false, error: err } : { ok: true, ...setupStatus(app.settings.tokenFile) });
       return;
     }

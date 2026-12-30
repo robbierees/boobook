@@ -7,6 +7,7 @@ import type { PlanCheck, PlanDay } from '../../shared/plan';
 import type { JournalStats } from '../../shared/myjournal';
 import type { ScreenResult } from '../../shared/screener';
 import type { Costs, CotContract, CotView, VolView } from '../../shared/positioning';
+import { HOUR_WORDS, money, type Earning, type EarningsView } from '../../shared/earnings';
 import { CITIES, cityClock, span, weekMinute, zoneClocks, type Face } from '../../shared/widgets';
 import { fetchCandles, get } from './api';
 import { PlanLines } from './Plan';
@@ -405,6 +406,28 @@ function CotWidget({ face, symbol }: WidgetProps) {
   );
 }
 
+// ---- Earnings calendar ----
+const dayWord = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+function EarnRow({ r, full }: { r: Earning; full: boolean }) {
+  return <div className="wg-row" title={`${r.symbol} reports ${dayWord(r.date)}, ${HOUR_WORDS[r.hour]} (US market time)`}><b className="mono">{r.symbol}</b><span>{dayWord(r.date)}</span><span className="spacer" />{full && <span className="mono wg-wide">{[r.epsEstimate === null ? '' : `EPS est. ${r.epsEstimate.toFixed(2)}`, r.revenueEstimate === null ? '' : `rev. ${money(r.revenueEstimate)}`].filter(Boolean).join(' · ')}</span>}<span>{r.hour ? HOUR_WORDS[r.hour] : ''}</span></div>;
+}
+function EarningsWidget({ face }: WidgetProps) {
+  const { d, failed } = usePoll<EarningsView>('/api/earnings', 1800);
+  if (!d) return <Wait failed={failed} what="the earnings calendar" />;
+  if (!d.ready) return <div className="wg-note">{d.note === 'needs-key' ? <>The earnings calendar needs a free key from finnhub.io. Sign up there, copy your API key, and paste it in <b>Settings, Connections, Earnings calendar</b>. It stays on your own server.</> : d.note}</div>;
+  const rest = d.coming.filter((r) => !d.yours.some((y) => y.symbol === r.symbol && y.date === r.date));
+  if (face === 'small') { const n = d.yours[0] || d.coming[0]; return <div className="wg">{n ? <><div className="wg-head"><b className="wg-big mono">{n.symbol}</b><span>reports {dayWord(n.date)}</span></div><div className="wg-foot">{d.yours.length ? `${d.yours.length} of yours` : 'None of yours'} and {d.total} US companies in all report in the next two weeks.</div></> : <div className="wg-note">No US company reports in the next two weeks.</div>}</div>; }
+  return (
+    <div className="wg">
+      <div className="wg-head"><b>Yours</b><span>shares you hold or have starred</span></div>
+      {d.yours.length ? d.yours.map((r) => <EarnRow key={r.symbol + r.date} r={r} full={face === 'large'} />) : <div className="wg-foot">None of yours report in the next two weeks.</div>}
+      <div className="wg-head wg-sep"><b>Coming up</b><span>{d.total} US companies, biggest first each day</span></div>
+      <div className="wg-scroll">{rest.map((r) => <EarnRow key={r.symbol + r.date} r={r} full={face === 'large'} />)}</div>
+      <div className="wg-foot">US companies only. Times are US market time. From Finnhub.</div>
+    </div>
+  );
+}
+
 /** The new widgets by type. `Desk.tsx` draws the frame around whichever one this returns. */
 export function widgetBody(p: WidgetProps): React.ReactNode | undefined {
   switch (p.a.type) {
@@ -425,6 +448,7 @@ export function widgetBody(p: WidgetProps): React.ReactNode | undefined {
     case 'vol': return <VolWidget {...p} />;
     case 'costs': return <CostsWidget {...p} />;
     case 'cot': return <CotWidget {...p} />;
+    case 'earnings': return <EarningsWidget {...p} />;
     default: return undefined;
   }
 }

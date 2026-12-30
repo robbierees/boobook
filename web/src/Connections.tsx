@@ -4,9 +4,9 @@ import { toast } from './store';
 
 interface Setup {
   own: boolean; broker: { clientId: boolean; clientSecret: boolean; accessToken: boolean; account: boolean }; brokerReady: boolean; env: 'demo' | 'live'; ai: boolean;
-  oanda?: { token: boolean; account: boolean }; oandaReady?: boolean; oandaEnv?: 'practice' | 'live'; aiOther?: boolean;
+  oanda?: { token: boolean; account: boolean }; oandaReady?: boolean; oandaEnv?: 'practice' | 'live'; aiOther?: boolean; earnings?: boolean;
 }
-const BLANK = { clientId: '', clientSecret: '', accessToken: '', account: '', aiKey: '', aiOtherKey: '', oandaToken: '', oandaAccount: '' };
+const BLANK = { clientId: '', clientSecret: '', accessToken: '', account: '', aiKey: '', aiOtherKey: '', oandaToken: '', oandaAccount: '', finnhubKey: '' };
 const CTRADER_KEYS = ['clientId', 'clientSecret', 'accessToken', 'account', 'aiKey'] as const;
 
 /** Your own broker and AI keys. What you type is saved in a private file on the computer running Boobook and never shown again. */
@@ -46,6 +46,12 @@ export function Connections() {
       <div className="note">The AI panel uses Claude by default. To use a different AI, paste its API key here, then in Settings under AI agent set <b>AI provider</b> to <b>other</b> and fill in its address and model. Any service that speaks the OpenAI format works: OpenAI <b>https://api.openai.com/v1</b>, Google Gemini <b>https://generativelanguage.googleapis.com/v1beta/openai</b>, OpenRouter <b>https://openrouter.ai/api/v1</b>, or Ollama on this computer <b>http://127.0.0.1:11434/v1</b> (no key needed). It gets the same chart tools and can never place trades. Web search stays a Claude-only extra.</div>
       <div className="conn-grid">{field('aiOtherKey', 'Key for the other AI', !!s.aiOther, 'From that AI service')}</div>
       <div className="row"><button onClick={() => save({ aiOtherKey: f.aiOtherKey }, 'Saved. Now set AI provider to "other" in Settings, AI agent.')}>Save AI key</button></div>
+    </div>
+    <div className="card">
+      <b>Earnings calendar: {s.earnings ? 'key saved' : 'optional'}</b>
+      <div className="note">The Earnings calendar widget shows which US companies report results in the next two weeks. It uses a free key from <b>finnhub.io</b>: sign up there, copy the API key from your dashboard and paste it here. The key is kept on your own server and only ever sent to finnhub.io.</div>
+      <div className="conn-grid">{field('finnhubKey', 'Finnhub API key', !!s.earnings, 'From finnhub.io, Dashboard')}</div>
+      <div className="row"><button onClick={() => save({ finnhubKey: f.finnhubKey }, 'Saved. Add the Earnings calendar widget to a workspace to see it.')}>Save earnings key</button></div>
     </div>
     {s.oanda && (
       <div className="card">

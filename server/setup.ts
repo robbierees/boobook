@@ -7,9 +7,9 @@ import path from 'node:path';
 import { DATA } from './store';
 
 export const KEYS_FILE = path.join(DATA, 'keys.env');
-const FIELDS = ['CTRADER_CLIENT_ID', 'CTRADER_CLIENT_SECRET', 'CTRADER_ACCESS_TOKEN', 'CTRADER_ACCOUNT_ID', 'CTRADER_ENV', 'ANTHROPIC_API_KEY', 'OANDA_ACCESS_TOKEN', 'OANDA_ACCOUNT_ID', 'OANDA_ENV', 'AI_OTHER_KEY'] as const;
+const FIELDS = ['CTRADER_CLIENT_ID', 'CTRADER_CLIENT_SECRET', 'CTRADER_ACCESS_TOKEN', 'CTRADER_ACCOUNT_ID', 'CTRADER_ENV', 'ANTHROPIC_API_KEY', 'OANDA_ACCESS_TOKEN', 'OANDA_ACCOUNT_ID', 'OANDA_ENV', 'AI_OTHER_KEY', 'FINNHUB_KEY'] as const;
 /** OANDA details are always kept in this copy's own keys file, even when the cTrader details are borrowed from another program's file. */
-const OANDA_INPUTS = ['oandaToken', 'oandaAccount', 'oandaEnv', 'aiOtherKey'];
+const OANDA_INPUTS = ['oandaToken', 'oandaAccount', 'oandaEnv', 'aiOtherKey', 'finnhubKey'];
 type Field = (typeof FIELDS)[number];
 
 /** Does this copy keep its own keys? False when it borrows another program's key file. */
@@ -42,6 +42,7 @@ export function setupStatus(tokenFile: string, file = KEYS_FILE) {
     env: k.CTRADER_ENV === 'live' ? 'live' : 'demo',
     ai: !!k.ANTHROPIC_API_KEY,
     aiOther: !!mine.AI_OTHER_KEY,
+    earnings: !!mine.FINNHUB_KEY,
   };
 }
 
@@ -49,7 +50,7 @@ export function setupStatus(tokenFile: string, file = KEYS_FILE) {
 export function saveKeys(tokenFile: string, body: Record<string, unknown>, file = KEYS_FILE): string | null {
   const own = ownsKeys(tokenFile), filled = (n: string) => body[n] !== undefined && body[n] !== null && String(body[n]).trim() !== '';
   if (!own && !OANDA_INPUTS.some(filled)) return 'This copy uses a key file that belongs to another program, so keys cannot be changed here';
-  const map: Record<string, Field> = { clientId: 'CTRADER_CLIENT_ID', clientSecret: 'CTRADER_CLIENT_SECRET', accessToken: 'CTRADER_ACCESS_TOKEN', account: 'CTRADER_ACCOUNT_ID', env: 'CTRADER_ENV', aiKey: 'ANTHROPIC_API_KEY', aiOtherKey: 'AI_OTHER_KEY', oandaToken: 'OANDA_ACCESS_TOKEN', oandaAccount: 'OANDA_ACCOUNT_ID', oandaEnv: 'OANDA_ENV' };
+  const map: Record<string, Field> = { clientId: 'CTRADER_CLIENT_ID', clientSecret: 'CTRADER_CLIENT_SECRET', accessToken: 'CTRADER_ACCESS_TOKEN', account: 'CTRADER_ACCOUNT_ID', env: 'CTRADER_ENV', aiKey: 'ANTHROPIC_API_KEY', aiOtherKey: 'AI_OTHER_KEY', finnhubKey: 'FINNHUB_KEY', oandaToken: 'OANDA_ACCESS_TOKEN', oandaAccount: 'OANDA_ACCOUNT_ID', oandaEnv: 'OANDA_ENV' };
   const next = read(file);
   for (const [name, field] of Object.entries(map)) {
     if (!own && !OANDA_INPUTS.includes(name)) continue; // a borrowed cTrader file is never written, and its values are never copied here
@@ -73,4 +74,9 @@ export function saveKeys(tokenFile: string, body: Record<string, unknown>, file 
 /** The key for "another AI" (ChatGPT, Gemini and so on), read fresh from this copy's own keys file. Blank if none. Never logged. */
 export function otherAiKey(file = KEYS_FILE): string {
   try { const m = fs.readFileSync(file, 'utf8').match(/^\s*AI_OTHER_KEY\s*=\s*["']?([^"'\r\n]+)["']?\s*$/m); return m ? m[1] : ''; } catch { return ''; }
+}
+
+/** The key for the earnings calendar (Finnhub), read fresh from this copy's own keys file. Blank if none. Never logged. */
+export function earningsKey(file = KEYS_FILE): string {
+  try { const m = fs.readFileSync(file, 'utf8').match(/^\s*FINNHUB_KEY\s*=\s*["']?([^"'\r\n]+)["']?\s*$/m); return m ? m[1] : ''; } catch { return ''; }
 }
