@@ -14,9 +14,9 @@ const plugin: IndicatorPlugin = {
   id: 'support-resistance',
   name: 'Support and resistance',
   group: 'Structure',
-  about: 'The prices where the market really turned. Weekly levels are the thickest, then daily, 4-hour and 1-hour, each in its own colour. A chart shows its own levels and the bigger ones. The 15-minute shows only the nearest.',
+  about: 'The prices where the market really turned. Weekly levels are the thickest, then daily, 4-hour and 1-hour, each in its own colour. A chart shows only the major ones around price: its own nearest and the nearest bigger one, above and below.',
   params: [
-    { key: 'max', label: 'Most 4-hour and 1-hour lines to find', type: 'number', default: 8, min: 1, max: 8 },
+    { key: 'each', label: 'How many of each, above and below price', type: 'number', default: 1, min: 1, max: 4 },
     { key: 'labels', label: 'Show labels', type: 'boolean', default: true },
     { key: 'colorW', label: 'Weekly colour', type: 'color', default: '#ff7a1a' },
     { key: 'color', label: 'Daily colour', type: 'color', default: '#ffd166' },
@@ -30,7 +30,7 @@ const plugin: IndicatorPlugin = {
     // the newest candle of each may still be forming, so it is left out: a line never moves because of an unfinished candle
     const done = (t: 'W' | 'D' | '4h' | '1h', n: number) => finished(other(t), t, candles).slice(-n), price = candles[candles.length - 1].close;
     const sec = TF_SECONDS[tf], small = sec < 86400;
-    return { levels: levelsFor(sec, price, { W: done('W', 208), D: sec <= 86400 ? done('D', 400) : [], h4: small ? done('4h', 200) : [], h1: small ? done('1h', 300) : [] }, Math.max(1, Math.min(8, Number(params.max) || 8))).map((l) => ({
+    return { levels: levelsFor(sec, price, { W: done('W', 208), D: sec <= 86400 ? done('D', 400) : [], h4: small ? done('4h', 200) : [], h1: small ? done('1h', 300) : [] }, Math.max(1, Math.min(4, Math.round(Number(params.each)) || 1))).map((l) => ({
       price: l.price, from: candles[0].time, solid: true, width: LOOK[l.tf].width, color: String(params[LOOK[l.tf].key] || LOOK[l.tf].color),
       label: params.labels === false ? '' : `${LOOK[l.tf].name} ${price >= l.price ? 'support' : 'resistance'}`,
     })) };

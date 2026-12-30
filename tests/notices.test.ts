@@ -28,7 +28,7 @@ describe('in-app notifications', () => {
   it('the phone message opens the same notice, and the link gives nothing away', async () => {
     app.setState('settings', { ...app.settings, push: { ...app.settings.push, enabled: true } }); watch.ensureTopic(); watch.publicHost = 'charts.example.com';
     expect(await watch.push('AUS200 LONG', 'body', 'k2', true, go)).toBe(true);
-    const n = watch.notices.view().list[0], link = sent[0].headers.Click; expect(link).toBe(`https://charts.example.com/?n=${n.id}`); expect(N.isNoticeId(n.id)).toBe(true); expect(link).not.toMatch(/AUS|100|120/);
+    const n = watch.notices.view().list[0], link = sent[0].headers.Click; expect(link).toBe(`https://charts.example.com/?n=${n.id}`); expect(N.isNoticeId(n.id)).toBe(true); expect(n.id).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/); // the address and a random code, nothing else
     watch.publicHost = undefined; await watch.push('x', 'y', 'k3'); expect('Click' in sent[1].headers).toBe(false); // a home PC has no address to open
   });
   it('is marked read, cleared, capped, and still there after a restart', () => {

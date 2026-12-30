@@ -130,7 +130,8 @@ describe('the server checks them, and fires each once', () => {
     await watch.alerts.checkIndicators(); expect(sent).toHaveLength(1);
   });
   it('a move alert fires once a day, and stays quiet when a market is shut', async () => {
-    app.closedCandles = async () => bars([99, 100], 86400); const min = bars([102, 102], 60); app.candles = async () => min;
+    const days = bars([99, 100], 86400), min = bars([102, 102], 60); app.closedCandles = async () => days; // made once: a day's candle keeps its time
+    app.candles = async () => min;
     app.setState('alerts', [{ id: 'm1', symbol: 'AUS200', kind: 'move', active: true, move: { pct: 2, mins: 0, dir: 'either' } }]);
     await watch.alerts.checkMoves(); await new Promise((r) => setTimeout(r, 20));
     expect(app.alerts[0].active).toBe(false); expect(sent).toHaveLength(2); expect(sent[1]).toContain('AUS200 rose 3.00%');
