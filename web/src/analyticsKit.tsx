@@ -7,9 +7,11 @@ export type Loaded<T> = T & { error?: string };
 export function useLive<T>(url: string | null, secs: number): Loaded<T> | null {
   const [d, setD] = useState<{ url: string; v: Loaded<T> } | null>(null);
   useEffect(() => {
-    if (!url) return; let on = true;
-    const read = () => { if (document.visibilityState === 'hidden') return; get<Loaded<T>>(url).then((v) => { if (on) setD({ url, v }); }).catch((e) => { if (on) setD((was) => (was?.url === url && !was.v.error ? was : { url, v: { error: String((e as Error).message) } as Loaded<T> })); }); };
-    read(); const t = window.setInterval(read, secs * 1000); return () => { on = false; window.clearInterval(t); };
+    if (!url) return; let on = true, asked = 0;
+    const read = (first = false) => { if (!first && document.visibilityState === 'hidden') return; asked = Date.now(); get<Loaded<T>>(url).then((v) => { if (on) setD({ url, v }); }).catch((e) => { if (on) setD((was) => (was?.url === url && !was.v.error ? was : { url, v: { error: String((e as Error).message) } as Loaded<T> })); }); };
+    const back = () => { if (document.visibilityState === 'visible' && Date.now() - asked >= secs * 1000) read(); }; // figures that went old while the tab was away are read as soon as it is looked at
+    read(true); const t = window.setInterval(() => read(), secs * 1000); document.addEventListener('visibilitychange', back);
+    return () => { on = false; window.clearInterval(t); document.removeEventListener('visibilitychange', back); };
   }, [url, secs]);
   return d && d.url === url ? d.v : null; // never another market's figures under this market's name
 }
