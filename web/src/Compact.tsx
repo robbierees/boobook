@@ -73,7 +73,7 @@ function SeasonsSmall({ symbol }: { symbol: string }) {
   if (!d?.months) return <Wait failed={failed} what={`${symbol}'s seasons`} />;
   const now = new Date().getMonth(), m = d.months.find((x) => x.month === now); // months are numbered 0 (January) to 11, as the full panel reads them
   if (!m || !m.years) return <div className="wg-note">{d.note || 'Not enough years of history.'}</div>;
-  return <div className="wg"><Line big={`${m.avgPct >= 0 ? '+' : ''}${m.avgPct.toFixed(1)}%`} tone={m.avgPct >= 0 ? 'up' : 'down'} rest={`${symbol} in a usual ${MONTHS[m.month]}`} /><Foot>Up in {Math.round(m.upPct)}% of {m.years} years.</Foot></div>;
+  return <div className="wg"><Line big={`${m.avgPct >= 0 ? '+' : ''}${m.avgPct.toFixed(1)}%`} tone={m.avgPct >= 0 ? 'up' : 'down'} rest={`${symbol} in a usual ${MONTHS[m.month]}`} /><Foot>Up in {Math.round((m.upPct * m.years) / 100)} of {m.years} years.</Foot></div>;
 }
 function MoodSmall() {
   const { d, failed } = usePoll<MoodData & { error?: string }>('/api/mood?universe=favourites&limit=60', 600);

@@ -26,7 +26,8 @@ export function MyJournalModal({ onClose }: { onClose: () => void }) {
   const [edit, setEdit] = useState<{ id: string; setup: string; note: string } | null>(null);
   // the picture is taken when the window opens, before the form covers the chart in the user's mind: it is the chart they were looking at
   const image = useMemo(() => snapChart(active, `${panel.symbol} · ${panel.tf} · ${formatTime(Date.now() / 1000, tz)}`), []);
-  useEffect(() => { get<Data>('/api/myjournal').then(setD).catch((e) => setMsg(String(e.message))); }, []);
+  const trades = useStore((s) => s.botTrades); // read again whenever the trades on the account do, so a trade that closes shows its result here by itself
+  useEffect(() => { get<Data>('/api/myjournal').then(setD).catch((e) => setMsg(String(e.message))); }, [trades]);
   const tags = useMemo(() => [...new Set((d?.entries || []).map((e) => e.setup).filter(Boolean))].slice(0, 30), [d]);
 
   const save = async () => {
@@ -36,11 +37,13 @@ export function MyJournalModal({ onClose }: { onClose: () => void }) {
     if (!r.ok) { setMsg(r.error || 'Could not save'); return; }
     setD(r); setF({ ...f, r: '', note: '' }); setMsg('Saved.');
   };
-  const setResult = async (e: JournalEntry, result: JournalResult) => { const r = await send<Data>('POST', '/api/myjournal', { entry: { ...e, image: undefined, result } }); if (r.ok) setD(r); };
-  const setR = async (e: JournalEntry, v: string) => { const r = await send<Data>('POST', '/api/myjournal', { entry: { ...e, image: undefined, r: v === '' ? null : Number(v) } }); if (r.ok) setD(r); };
-  const saveEdit = async (e: JournalEntry) => { if (!edit) return; const r = await send<Data>('POST', '/api/myjournal', { entry: { ...e, image: undefined, setup: edit.setup, note: edit.note } }); if (r.ok) { setD(r); setEdit(null); } else setMsg(r.error || 'Could not save'); };
+  // only what was touched is sent: a trade that closed while this window was open keeps the result the server has filled in
+  const change = async (e: JournalEntry, c: Partial<Pick<JournalEntry, 'result' | 'r' | 'setup' | 'note'>>) => { const r = await send<Data>('POST', '/api/myjournal', { id: e.id, change: c }).catch(() => ({ ok: false, error: 'The server is not answering, so that was not saved.' }) as Data); if (r.ok) setD(r); else setMsg(r.error || 'Could not save'); return !!r.ok; };
+  const setResult = (e: JournalEntry, result: JournalResult) => change(e, { result });
+  const setR = (e: JournalEntry, v: string) => change(e, { r: v === '' ? null : Number(v) });
+  const saveEdit = async (e: JournalEntry) => { if (edit && (await change(e, { setup: edit.setup, note: edit.note }))) setEdit(null); };
   const remove = async (e: JournalEntry) => { if (!(await askConfirm(`Delete the ${e.symbol} entry from ${formatTime(e.time, tz)}? This cannot be undone.`))) return; setD(await send<Data>('POST', '/api/myjournal/delete', { id: e.id })); };
-  const row = (b: JournalBucket) => <tr key={b.name}><td>{b.name}</td><td>{b.trades}{b.trades < 30 ? ' *' : ''}</td><td>{b.winPct === null ? 'n/a' : `${b.winPct}%`}</td><td>{b.avgR === null ? 'n/a' : `${b.avgR > 0 ? '+' : ''}${b.avgR}R`}</td><td>{b.totalR === null ? 'n/a' : `${b.totalR > 0 ? '+' : ''}${b.totalR}R`}</td></tr>;
+  const row = (b: JournalBucket) => <tr key={b.name}><td>{b.name}</td><td>{b.trades}{b.trades < 30 ? ' *' : ''}</td><td>{b.winPct === null ? 'n/a' : b.trades < 30 ? `${b.wins} of ${b.wins + b.losses}` : `${b.winPct}%`}</td><td>{b.avgR === null ? 'n/a' : `${b.avgR > 0 ? '+' : ''}${b.avgR}R`}</td><td>{b.totalR === null ? 'n/a' : `${b.totalR > 0 ? '+' : ''}${b.totalR}R`}</td></tr>;
   const shown = (d?.entries || []).filter((e) => !filter || e.setup.toLowerCase() === filter || e.symbol === filter);
 
   return (
@@ -82,11 +85,12 @@ export function MyJournalModal({ onClose }: { onClose: () => void }) {
               <div className="scr-row"><b style={{ cursor: 'pointer' }} title="Open this market on the chart" onClick={() => { setSymbol(e.symbol); onClose(); }}>{e.symbol}{e.tf ? ` · ${e.tf}` : ''}</b><span className="mono">{formatTime(e.time, tz)}</span>{e.side !== 'none' && <span className={`rot ${e.side === 'long' ? 'rot-leading' : 'rot-lagging'}`}>{e.side}</span>}{e.setup && <span className="rot">{e.setup}</span>}</div>
               <div className="scr-row">
                 <select value={e.result} aria-label="Result" onChange={(ev) => setResult(e, ev.target.value as JournalResult)}>{RESULTS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
-                <label>R <input type="number" step="0.1" defaultValue={e.r ?? ''} style={{ width: 70 }} onBlur={(ev) => { if (ev.target.value !== String(e.r ?? '')) setR(e, ev.target.value); }} /></label>
+                <label>R <input key={`${e.id}${e.r}`} type="number" step="0.1" defaultValue={e.r ?? ''} style={{ width: 70 }} onBlur={(ev) => { if (ev.target.value !== String(e.r ?? '')) setR(e, ev.target.value); }} /></label>
                 <button onClick={() => setEdit(edit?.id === e.id ? null : { id: e.id, setup: e.setup, note: e.note })}>{edit?.id === e.id ? 'Leave as is' : e.note || e.setup ? 'Edit' : 'Write it up'}</button>
                 <button onClick={() => remove(e)}>Delete</button>
               </div>
-              {e.auto && <div className="mono">{e.auto.size} units, in at {e.auto.entry}{e.auto.exit !== undefined ? `, out at ${e.auto.exit}` : ''}{e.auto.stop !== undefined ? `, stop ${e.auto.stop}` : ', stop not seen'}{e.auto.profit !== undefined ? <> · <b className={e.auto.profit >= 0 ? 'pos' : 'neg'}>{e.auto.profit >= 0 ? '+' : ''}{e.auto.profit.toFixed(2)} {e.auto.currency || ''}</b> before fees{e.auto.done ? '' : ' so far'}</> : ''}</div>}
+              {e.auto && <div className="mono">{e.auto.size} units, in at {e.auto.entry}{e.auto.exit !== undefined ? (e.auto.done ? `, out at ${e.auto.exit}` : `, ${Number(Object.values(e.auto.exits).reduce((n, v) => n + v.size, 0).toFixed(6))} of them out at ${e.auto.exit}, the rest ${e.auto.gone ? 'not accounted for' : 'still open'}`) : ''}{e.auto.stop !== undefined ? `, ${e.auto.stopLate ? 'stop when first seen' : 'stop'} ${e.auto.stop}` : ', stop not seen'}{e.auto.profit !== undefined ? <> · <b className={e.auto.profit >= 0 ? 'pos' : 'neg'}>{e.auto.profit >= 0 ? '+' : ''}{e.auto.profit.toFixed(2)} {e.auto.currency || ''}</b> before fees{e.auto.done ? '' : ' so far'}</> : ''}</div>}
+              {e.auto?.stopLate && e.auto.done && e.r === null && <div>No R is worked out: the trade was already running when Boobook first saw its stop, so it may have been moved. Type your own if you know it.</div>}
               {e.auto?.gone && e.result === 'open' && <div>This trade has closed, but your broker did not say at what price. Pick the result above.</div>}
               {edit?.id === e.id && <div className="jr-note"><input list="jr-tags" value={edit.setup} maxLength={60} placeholder="Set-up, e.g. trend line retest" onChange={(ev) => setEdit({ ...edit, setup: ev.target.value })} /><textarea value={edit.note} maxLength={2000} placeholder="Why did you take it? What would you do differently?" onChange={(ev) => setEdit({ ...edit, note: ev.target.value })} /><button className="on" onClick={() => saveEdit(e)}>Save</button></div>}
               {e.note && edit?.id !== e.id && <div className="jr-text">{e.note}</div>}

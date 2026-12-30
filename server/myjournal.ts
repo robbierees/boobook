@@ -1,7 +1,7 @@
 // Your own trade journal on disk: the entries in one file, each chart picture as its own JPEG beside it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { JOURNAL_MAX, cleanEntry, fillJournal, journalStats, type JournalEntry } from '../shared/myjournal';
+import { JOURNAL_MAX, cleanEntry, fillJournal, journalStats, patchEntry, trimJournal, type JournalEntry } from '../shared/myjournal';
 import type { BotTrades } from '../shared/types';
 import { DATA, load, save } from './store';
 
@@ -14,15 +14,23 @@ export class MyJournal {
   private auto = load<{ since: number; skip: string[] }>('myjournal-auto', { since: 0, skip: [] });
   /** Adds and finishes entries from the account's own trades. Runs once a minute; writes only when something changed. */
   fill(t: BotTrades): number {
+    if (t.accountKind === 'pretend') return 0; // practice trades on fake prices never go in the real journal
     if (!this.auto.since) { this.auto.since = Math.floor(Date.now() / 1000); save('myjournal-auto', this.auto); }
     const changed = fillJournal(this.entries, t, this.auto.since, new Set(this.auto.skip));
     for (const e of changed) this.put(e, undefined, true);
     return changed.length;
   }
+  /** Finished trades whose best and worst price still have to be looked up, newest first. */
+  toMeasure() { return this.entries.filter((e) => e.auto?.done && !e.auto.unseen && !e.auto.stopLate && e.auto.best === undefined && e.auto.stop !== undefined && e.side !== 'none' && Object.values(e.auto.exits).some((x) => x.time)); }
+  measured(id: string, v: { best: number; worst: number } | null) {
+    const e = this.entries.find((x) => x.id === id); if (!e?.auto) return;
+    this.put({ ...e, auto: { ...e.auto, ...(v ? v : { unseen: true }) } }, undefined, true);
+  }
   list() { return { entries: this.entries, stats: journalStats(this.entries) }; }
   /** Adds an entry or replaces the one with the same id. A picture, if sent, must be a JPEG no bigger than about 1.5 MB. */
   put(raw: unknown, image?: unknown, fromAccount = false) {
     const e = cleanEntry(raw, Date.now() / 1000), had = this.entries.find((x) => x.id === e.id);
+    if (!had && !fromAccount && this.entries.length >= JOURNAL_MAX && !trimJournal(this.entries, JOURNAL_MAX - 1).gone.length) throw new Error(`The journal is full (${JOURNAL_MAX} entries of your own). Save it as a spreadsheet, then delete some old ones.`);
     if (had?.auto && !fromAccount) e.auto = had.auto; // the account's figures are never changed from the screen
     if (typeof image === 'string' && image) {
       const m = JPEG.exec(image);
@@ -34,10 +42,14 @@ export class MyJournal {
       e.shot = true;
     } else e.shot = !!had?.shot && fs.existsSync(file(e.id));
     this.entries = [e, ...this.entries.filter((x) => x.id !== e.id)].sort((a, b) => b.time - a.time);
-    for (const old of this.entries.slice(JOURNAL_MAX)) this.dropShot(old.id);
-    this.entries = this.entries.slice(0, JOURNAL_MAX);
+    this.entries = trimJournal(this.entries).keep;
     save('myjournal', this.entries);
     return e;
+  }
+  /** Changes only the fields given, on the entry as it is now. */
+  change(id: unknown, change: unknown) {
+    const had = this.entries.find((x) => x.id === id); if (!had) throw new Error('That entry is not there any more');
+    return this.put(patchEntry(had, change));
   }
   remove(id: string) {
     if (!this.entries.some((x) => x.id === id)) return false;

@@ -42,9 +42,14 @@ export function save<T>(key: string, value: T): void {
   fs.renameSync(tmp, f); // write-then-rename so a crash can't leave a half-written file
 }
 
+/** For things the app can work out again (the market book): small on disk, and no backup copies. */
+export function saveCache<T>(key: string, value: T): void { cache.set(key, value); const f = file(key), tmp = `${f}.tmp`; fs.writeFileSync(tmp, JSON.stringify(value)); fs.renameSync(tmp, f); }
+
 export function appendLine(name: string, obj: unknown): void {
   fs.appendFileSync(path.join(DATA, name), JSON.stringify(obj) + '\n');
 }
+
+export function appendText(name: string, text: string): void { fs.appendFileSync(path.join(DATA, name), text); }
 
 export function readLines<T>(name: string): T[] {
   try {

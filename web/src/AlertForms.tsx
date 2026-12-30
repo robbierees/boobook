@@ -1,6 +1,6 @@
 // The two alert forms that the server checks for you: a per cent move, and a rule on any indicator in the list.
 import { useEffect, useMemo, useState } from 'react';
-import { COND_LABEL, COND_VALUE, indChoices, moveText, type IndChoices, type IndicatorCond, type IndOp, type IndPart, type MoveRule } from '../../shared/alerts';
+import { COND_LABEL, COND_VALUE, indChoices, moveHit, moveText, type IndChoices, type IndicatorCond, type IndOp, type IndPart, type MoveRule } from '../../shared/alerts';
 import { cleanParams } from '../../shared/indicators/api';
 import { TFS, type Alert, type Candle, type Tf } from '../../shared/types';
 import { sharedCandles } from './ChartPane';
@@ -11,6 +11,7 @@ const add = (a: Omit<Alert, 'id' | 'active'>, said: string) => { setAlerts([...g
 
 export function MoveAlert({ symbol, share }: { symbol: string; share: boolean }) {
   const [pct, setPct] = useState('1'), [mins, setMins] = useState(0), [dir, setDir] = useState<MoveRule['dir']>('either');
+  const now = useStore((s) => s.prices[symbol]), close = useStore((s) => s.prevClose[symbol]), today = now !== undefined && close ? ((now - close) / close) * 100 : undefined;
   const rule: MoveRule = { pct: Number(pct), mins: share ? 0 : mins, dir };
   return (
     <div className="card">
@@ -18,7 +19,11 @@ export function MoveAlert({ symbol, share }: { symbol: string; share: boolean })
       <label className="setting">Moves by (%)<input type="number" min="0.05" step="0.1" value={pct} onChange={(e) => setPct(e.target.value)} /></label>
       <label className="setting">Which way<select value={dir} onChange={(e) => setDir(e.target.value as MoveRule['dir'])}><option value="either">Up or down</option><option value="up">Up</option><option value="down">Down</option></select></label>
       <label className="setting">Over<select value={share ? 0 : mins} disabled={share} onChange={(e) => setMins(Number(e.target.value))}><option value={0}>The day (since the last daily close)</option><option value={15}>15 minutes</option><option value={60}>1 hour</option><option value={240}>4 hours</option></select></label>
-      <button onClick={() => { if (!(rule.pct > 0)) { toast('Type a per cent first'); return; } add({ symbol, kind: 'move', move: rule }, `Alert added: ${symbol} ${moveText(rule)}`); }}>Add move alert</button>
+      {today !== undefined && <div className="note">Today so far: <b>{today >= 0 ? '+' : ''}{today.toFixed(2)}%</b> since the last daily close ({close}).</div>}
+      <button onClick={() => {
+        if (!(rule.pct >= 0.01 && rule.pct <= 100)) { toast('Type a per cent between 0.01 and 100'); return; }
+        if (!rule.mins && today !== undefined && moveHit(rule, today)) { toast(`${symbol} has already moved ${today >= 0 ? '+' : ''}${today.toFixed(2)}% today, so this would go off straight away. Pick a bigger move or the other direction.`); return; }
+        add({ symbol, kind: 'move', move: rule }, `Alert added: ${symbol} ${moveText(rule)}`); }}>Add move alert</button>
     </div>
   );
 }
@@ -72,6 +77,8 @@ export function IndicatorAlert({ symbol, share, tfNow }: { symbol: string; share
     if (!plugin) {
       const need = COND_VALUE[cond] !== undefined, v = val ? Number(val) : COND_VALUE[cond];
       if (need && !Number.isFinite(v)) { toast('Type a number first'); return; }
+      if (cond.startsWith('rsi') && !(v! > 0 && v! < 100)) { toast('RSI only runs from 0 to 100'); return; }
+      if (cond.includes('ema') && need && !(v! >= 2 && v! <= 500)) { toast('The EMA length must be between 2 and 500'); return; }
       add({ ...base, cond, value: need ? v : undefined }, 'Indicator alert added. It is checked each time a candle closes.'); return;
     }
     if (needsNumber && (val === '' || !Number.isFinite(Number(val)))) { toast('Type the number first'); return; }

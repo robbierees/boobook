@@ -11,12 +11,14 @@ import { load, log, save } from './store';
 
 export interface ScanRow { symbol: string; at: number; long: Grade; short: Grade; quiet?: boolean }
 type Trend = 'up' | 'down' | 'flat' | 'none';
-interface Kept { bucket: Partial<Record<Tf, number>>; trends: Partial<Record<Tf, Trend>>; refs: Partial<Record<Tf, Ref[]>>; h1: Candle[]; next: number; out?: boolean }
+interface Kept { bucket: Partial<Record<Tf, number>>; trends: Partial<Record<Tf, Trend>>; refs: Partial<Record<Tf, Ref[]>>; h1: Candle[]; next: number; out?: boolean; /** too little history for the market book */ short?: boolean }
 type Saved = Record<string, { b: Partial<Record<Tf, number>>; t: Partial<Record<Tf, Trend>>; r?: Partial<Record<Tf, Ref[]>> }>;
 
 export class GradeScan {
   /** Set by the server: the paper-trade book, told about every market as it is graded. */
   paper: { names(symbols: { name: string; description?: string }[]): void; see(row: ScanRow, m15: Candle[], h1: Candle[]): void } | null = null;
+  /** Set by the server: the market book, handed every daily and hourly candle this scan reads. */
+  book: Pick<import('./marketbook').MarketBook, 'names' | 'has' | 'daily' | 'today' | 'cost' | 'remember'> | null = null;
   private rows = new Map<string, ScanRow>();
   private kept = new Map<string, Kept>();
   private running = false; private halt = false; private timer: ReturnType<typeof setTimeout> | null = null;
@@ -55,7 +57,7 @@ export class GradeScan {
 
   /** One trip round every market. Public so tests can drive it. */
   async pass(): Promise<void> {
-    const listed = await this.app.feed.symbols(); this.paper?.names(listed);
+    const listed = await this.app.feed.symbols(); this.paper?.names(listed); this.book?.names(listed);
     const all = listed.map((s) => s.name).filter((n) => !n.startsWith('$'));
     const fav = new Set(this.app.settings.watchlist);
     const list = [...all.filter((n) => fav.has(n)), ...all.filter((n) => !fav.has(n))].slice(0, 2000); // favourites first; 2000 is a ceiling for memory
@@ -81,7 +83,7 @@ export class GradeScan {
       }
     };
     await Promise.all(Array.from({ length: Math.max(1, this.workers) }, (_, w) => work(w === 0)));
-    this.remember();
+    this.remember(); this.book?.remember();
     this.passAt = Math.floor(this.clock()); this.passes++;
   }
 
@@ -90,16 +92,19 @@ export class GradeScan {
     let k = this.kept.get(symbol); if (!k) { k = { bucket: {}, trends: {}, refs: {}, h1: [], next: 0 }; this.kept.set(symbol, k); }
     if (now < k.next) return; // a market that is shut is looked at again once an hour
     const need = Object.fromEntries(NEED) as Record<Tf, number>;
-    const fetch = async (tf: Tf) => { const c = await this.app.closedCandles(symbol, tf, need[tf]); await this.sleep(this.pause); return c; };
+    const fetch = async (tf: Tf) => { const c = await this.app.closedCandles(symbol, tf, tf === 'D' && this.book ? Math.max(need.D, 330) : need[tf]); await this.sleep(this.pause); return c; };
     // longer timeframes: asked for again only when a new candle of that timeframe has closed
     for (const tf of ['W', 'D', '4h', '1h'] as Tf[]) {
       const b = Math.floor(now / (tf === 'W' ? 86400 : TF_SECONDS[tf])); // the week's candle is checked once a day
-      if (k.bucket[tf] === b) continue;
-      const c = await fetch(tf);
+      if (k.bucket[tf] === b && (tf !== 'D' || !this.book || this.book.has(symbol) || k.short)) continue;
+      const all = await fetch(tf), c = all.slice(-need[tf]); // the grade always sees the same number of candles
       k.trends[tf] = c.length < 55 ? 'none' : trendOf(c);
       // the trend lines, zones and channel edges of the slow charts are kept with the trend, so the candles need not be
+      if (tf === 'D' && this.book) { this.book.daily(symbol, all); k.short = !this.book.has(symbol); }
+      let again = false; if (tf === '1h' && this.book) again = !this.book.today(symbol, c); // a day is missing: the daily candles are read again next time
+      if (tf === '1h' && this.book && c.length && now - (c[c.length - 1].time + 3600) < 3600) await this.book.cost(symbol).catch(() => undefined); // trading right now: note the spread
       if (tf === '1h') k.h1 = c; else k.refs[tf] = refsOf(c, tf, { ...this.app.settings.engine });
-      k.bucket[tf] = b;
+      k.bucket[tf] = b; if (again) delete k.bucket.D;
     }
     // if neither direction can still reach the grade that is sent, its 15-minute candles are not asked for until the next hour's candle
     if (this.hopeless(k)) { k.out = true; this.rows.delete(symbol); k.next = (Math.floor(now / 3600) + 1) * 3600; return; }

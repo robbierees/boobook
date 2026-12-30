@@ -47,6 +47,10 @@ Work on **fake prices** while you build. Everything works there, including a pre
 | `shared/sizing.ts`, `shared/dividends.ts`, `shared/csv.ts` | Position size sums, dividends for holdings (and their phone reminders), and the spreadsheet export. Their screens are in `web/src/Help.tsx` and `web/src/Extras.tsx`. |
 | `web/src/notes.ts`, `web/src/Help.tsx` | Notes on a market (kept on the server under `marketNotes`), the shortcut sheet and the quick tour. |
 | `server/watch.ts` (`push`, `deliver`, `retryWaiting`, `backupRequest`) | Phone messages: the retry queue and the backup channel. To add another channel (Telegram, email, Pushover), add a branch to `backupRequest`. |
+| `shared/analytics.ts`, `web/src/Analytics.tsx` | The Analytics page: the sums (plain functions, finished candles only, tested on made-up markets in `tests/analytics.test.ts`) and the drawings. To add a question, add a function to the first, call it in `analytics()` in `server/app.ts`, and a `Section` to the second. Keep the rule that nothing under 30 cases is shown as a percentage. |
+| `shared/profile.ts`, `server/marketbook.ts`, `web/src/AnalyticsMore.tsx` | Every market side by side: one row for each market the broker lists. The background scan (`server/gradescan.ts`) hands over the candles it has already read. To add a ranking, add its name to `RANKS` and its rule to `ranked()`. Tests in `tests/profile.test.ts` and `tests/before.test.ts`. |
+| `shared/before.ts`, `web/src/BeforeTrade.tsx` | Before a trade: stop or target first, cost, effect on the account, and a bad day on today's trades. |
+| `server/alerts.ts` | The alert checker: when each kind of alert goes off, tested in `tests/alerts-fixed.test.ts`. |
 | `shared/screener.ts` | The screener's rules. Each rule is one line in `SCREEN_RULES` and one `hit(...)` line in `screenOne`; add both and it appears on the screen and in the AI's tool. Tests in `tests/screener.test.ts`. |
 | `server/agent.ts` | The AI: the tools it may use, its instructions, and how it is started. |
 | `server/watch.ts` | The watcher, alerts and phone notifications. |
@@ -91,6 +95,8 @@ Two rules that keep an indicator honest:
 - **Need another timeframe?** Add `needs: () => ['D']` and read it with `other('D')`. Look at `prev-levels.ts` or `trendlines.ts` for examples.
 
 Good files to copy from: `sma.ts` (simplest), `rsi.ts` (sub panel), `pivots.ts` (levels), `smc.ts` (boxes), `candle-patterns.ts` (marks).
+
+If the lines your indicator draws for today come from **yesterday's** day or week candle (a yesterday's-high line, for example), set `wantsToday: true` on it, so alerts on those lines know that a new day has begun. Do not read the running day's own high, low or close.
 
 ## Recipe 2: add a workspace widget
 

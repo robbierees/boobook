@@ -6,7 +6,7 @@
 // `cryptoAllowed` below is the complete list of requests this file may send. Nothing here needs or sends a key.
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
-import type { OrderPlan, VolumeRules } from '../../shared/orders';
+import type { AmendChange, OrderPlan, VolumeRules } from '../../shared/orders';
 import type { BotTrades, Candle, Depth, FeedStatus, SymbolInfo, Tf } from '../../shared/types';
 import { RateLimiter } from './allowlist';
 import type { Feed } from './types';
@@ -187,5 +187,5 @@ export class CryptoFeed extends EventEmitter implements Feed {
   async volumeRules(symbol: string): Promise<VolumeRules> { await this.loaded(); const m = this.market(symbol); return { min: m.min || undefined, step: m.step, digits: m.digits }; }
   async placeOrder(_plan: OrderPlan): Promise<{ status: string }> { throw new Error(NO_ACCOUNT); }
   async closeOwn(_id: string, _volume?: number): Promise<{ status: string }> { throw new Error(NO_ACCOUNT); }
-  async amendOwn(_id: string, _stopLoss: number, _takeProfit: number | undefined, _trailing?: boolean): Promise<{ status: string }> { throw new Error(NO_ACCOUNT); }
+  async amendOwn(_id: string, _change: AmendChange): Promise<{ status: string }> { throw new Error(NO_ACCOUNT); }
 }

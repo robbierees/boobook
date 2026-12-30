@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
-import type { BotPosition } from '../../shared/types';
+import { canManage, isOwn } from '../../shared/orders';
 import { formatTime } from '../../shared/sessions';
-import { TradeActions, postOrder as post, targetOf } from './TradeActions';
-import { askConfirm, set, setSymbol, showTrade, toast, useStore } from './store';
+import { EditStops, TradeActions, cash, worth } from './TradeActions';
+import { openSettings, set, setSymbol, showTrade, useStore } from './store';
 
 type Tab = 'open' | 'waiting' | 'closed';
 
 /** The orders blotter: open trades, waiting orders and closed trades in one table. Your own Boobook trades can be changed or closed here when trading is switched on; the bot's are look-only. */
+/** "+0.4R"; a move too small to show is plain 0.0R, never -0.0R. */
+const rText = (r: number) => { const v = Number(r.toFixed(1)) || 0; return `${v > 0 ? '+' : ''}${v.toFixed(1)}R`; };
 export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
   const trades = useStore((s) => s.botTrades);
   const prices = useStore((s) => s.prices);
@@ -17,36 +18,20 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
   const tz = useStore((s) => s.settings.timezone);
   const focus = useStore((s) => s.focusTrade);
   const [tab, setTab] = useState<Tab>('open');
-  const [edit, setEdit] = useState<{ id: string; sl: string; tp: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
+  const [edit, setEdit] = useState<string | null>(null);
   const d = (sym: string) => symbols.find((x) => x.name === sym)?.digits ?? 2;
   const all = trades?.positions || [];
   const open = all.filter((p) => p.kind === 'position'), waiting = all.filter((p) => p.kind === 'order');
   const closed = (trades?.deals || []).filter((x) => x.closing).sort((a, b) => b.time - a.time).slice(0, 60);
   const rows = tab === 'open' ? open : waiting;
-  const what = (p: BotPosition) => `${p.side.toUpperCase()} ${p.volume} ${p.symbol} at ${p.price}`;
-
-  const amend = async (p: BotPosition) => {
-    if (!edit) return; setErr('');
-    if (!(await askConfirm('Change the stop and target?', `${what(p)}\nNew stop ${edit.sl} · new target ${edit.tp || 'none'}`, 'Send the change'))) return;
-    setBusy(true); const r = await post('/api/order/amend', { id: p.id, stopLoss: Number(edit.sl), takeProfit: targetOf(edit.tp) }); setBusy(false);
-    if (r.ok) { toast('Stop and target changed'); setEdit(null); } else setErr(r.error || 'Not changed.');
-  };
-  const close = async (p: BotPosition) => {
-    const order = p.kind === 'order';
-    if (!(await askConfirm(order ? 'Cancel this waiting order?' : 'Close this trade now at the market price?', what(p), order ? 'Cancel the order' : 'Close the trade', true))) return;
-    const r = await post('/api/order/close', { id: p.id });
-    toast(r.ok ? (order ? 'Order cancelled' : 'Close sent to the broker') : `Not done: ${r.error}`);
-  };
-
   return (
-    <div className={`orders${onHide && tab !== 'closed' && !open.length && !waiting.length ? ' empty' : ''}`} title="Results are in price points. New trades are placed from a Buy or Sell plan drawn on a chart. Trades can be changed here only while trading is switched on in Settings. Trades placed outside Boobook need the second switch there as well.">
+    <div className={`orders${onHide && tab !== 'closed' && !open.length && !waiting.length ? ' empty' : ''}`} title="Results are in price points, and in money where the exchange rate is known. R is the result as a multiple of what the first stop risked. New trades are placed from a Buy or Sell plan drawn on a chart. Trades can be changed here only while trading is switched on in Settings. Trades placed outside Boobook need the second switch there as well.">
       <div className="subtabs">
         <button className={tab === 'open' ? 'on' : ''} onClick={() => setTab('open')}>Open trades ({open.length})</button>
         <button className={tab === 'waiting' ? 'on' : ''} onClick={() => setTab('waiting')}>Waiting orders ({waiting.length})</button>
         <button className={tab === 'closed' ? 'on' : ''} onClick={() => setTab('closed')}>Closed ({closed.length})</button>
         {tradingOn && <button className="orders-new" title="Open an order ticket for the market on your chart: type the prices, or fill now at the market. Nothing is sent until you press the send button there." onClick={() => set({ orderFor: 'new' })}>+ New order</button>}
+        {!tradingOn && trades?.accountKind && <button className="linkish trade-off" title="Trading from Boobook is switched off, so trades can only be looked at" onClick={() => openSettings('Trading')}>Trading is off. Turn it on in Settings</button>}
         <span className="spacer" />
         <span className="mono">{trades?.accountKind ? `${trades.accountKind} account` : ''}</span>
         {onHide && <button className="orders-hide" title="Hide this panel. Bring it back with Open trades on the bar at the bottom." onClick={onHide}>▾ Hide</button>}
@@ -59,7 +44,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
               {rows.map((p) => {
                 const mine = isOwn(p.label), can = canManage(p.label, tradingCfg), px = prices[p.symbol], n = d(p.symbol), dir = p.side === 'buy' ? 1 : -1;
                 const move = px === undefined ? null : tab === 'open' ? (px - p.price) * dir : Math.abs(px - p.price);
-                const risk = p.stopLoss !== undefined ? Math.abs(p.price - p.stopLoss) : 0;
+                const first = p.firstStop ?? p.stopLoss, risk = first !== undefined ? Math.max(0, (p.price - first) * dir) : 0, money = tab === 'open' && px !== undefined ? worth(p, px) : undefined; // R is measured against the first stop, not one that has been moved since
                 return [
                   <tr key={p.id} className={`pick ${focus === p.id ? 'picked' : ''}`} aria-selected={focus === p.id} title="Click to show this on the charts: entry, stop and target. Click again to stop highlighting it." onClick={(e) => { if (!(e.target as HTMLElement).closest('button, input')) showTrade(p); }}>
                     <td><span className={`who ${mine ? 'my' : ''}`}>{mine ? 'MY' : 'OTHER'}</span></td>
@@ -70,21 +55,15 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
                     <td className="mono" data-l="Stop">{p.stopLoss !== undefined ? p.stopLoss.toFixed(n) : 'none'}{p.trailing ? ' ⇢' : ''}</td>
                     <td className="mono" data-l="Target">{p.takeProfit !== undefined ? p.takeProfit.toFixed(n) : 'none'}</td>
                     <td className="mono" data-l="Now">{px !== undefined ? px.toFixed(n) : '…'}</td>
-                    <td data-l={tab === 'open' ? 'Move' : 'Away'} className={`mono ${tab === 'open' && move !== null ? (move >= 0 ? 'pos' : 'neg') : ''}`}>{move === null ? '…' : tab === 'open' ? `${move >= 0 ? '+' : ''}${move.toFixed(n)}${risk > 0 ? ` (${move / risk >= 0 ? '+' : ''}${(move / risk).toFixed(1)}R)` : ''}` : move.toFixed(n)}</td>
+                    <td data-l={tab === 'open' ? 'Move' : 'Away'} className={`mono ${tab === 'open' && move !== null ? (move >= 0 ? 'pos' : 'neg') : ''}`}>{move === null ? '…' : tab === 'open' ? `${move >= 0 ? '+' : ''}${move.toFixed(n)}${risk > 0 ? ` (${rText(move / risk)})` : ''}` : move.toFixed(n)}{money !== undefined && <> · <b>{cash(money, trades?.currency)}</b></>}</td>
                     <td className="mono">{formatTime(p.openedAt, tz)}</td>
                     <td>{can && tradingOn ? (<span className="row trade-acts">
                       <TradeActions p={p} />
-                      <button title="Type a new stop and target" onClick={() => { setErr(''); setEdit(edit?.id === p.id ? null : { id: p.id, sl: String(p.stopLoss ?? ''), tp: String(p.takeProfit ?? '') }); }}>{edit?.id === p.id ? 'Leave as is' : 'Change'}</button>
-                      <button className="danger" onClick={() => close(p)}>{tab === 'open' ? 'Close' : 'Cancel'}</button>
-                    </span>) : can ? 'Trading is switched off' : <span title="Placed outside Boobook. Settings, Trading has a switch to let you close or change these here.">Placed elsewhere</span>}</td>
+                      <button title="Type a new stop or target" onClick={() => setEdit(edit === p.id ? null : p.id)}>{edit === p.id ? 'Leave as is' : 'Change'}</button>
+                    </span>) : can ? 'Trading is off' : <span title="Placed outside Boobook. Settings, Trading has a switch to let you close or change these here.">Placed elsewhere</span>}</td>
                   </tr>,
-                  edit?.id === p.id && (
-                    <tr key={`${p.id}-edit`}><td colSpan={11}><span className="row">
-                      <label>New stop <input type="number" step="any" value={edit.sl} onChange={(e) => setEdit({ ...edit, sl: e.target.value })} /></label>
-                      <label>New target <input type="number" step="any" value={edit.tp} onChange={(e) => setEdit({ ...edit, tp: e.target.value })} /></label>
-                      <button className="primary" disabled={busy} onClick={() => amend(p)}>{busy ? 'Sending…' : 'Send the change'}</button>
-                      {err && <span className="err">{err}</span>}
-                    </span></td></tr>),
+                  edit === p.id && (
+                    <tr key={`${p.id}-edit`}><td colSpan={11}><EditStops p={p} onDone={() => setEdit(null)} /></td></tr>),
                 ];
               })}
             </tbody>

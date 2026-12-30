@@ -66,12 +66,14 @@ export function outlook(c: Candle[], tf: Tf, horizons = [5, 10, 20], k = 40): Ou
     const up = picked.map((j) => { let b = 0; for (let s = 1; s <= h; s++) b = Math.max(b, (c[idx[j] + s].high - closes[idx[j]]) / A[idx[j]]); return b; });
     const dn = picked.map((j) => { let b = 0; for (let s = 1; s <= h; s++) b = Math.min(b, (c[idx[j] + s].low - closes[idx[j]]) / A[idx[j]]); return b; });
     const p = m.filter((x) => x > 0).length / m.length, pb = base.filter((x) => x > 0).length / base.length;
-    const se = Math.sqrt((pb * (1 - pb)) / m.length);
+    // moments whose look-ahead overlaps are not separate cases: only the ones at least h candles apart count towards how sure this is
+    let apart = 0, lastAt = -Infinity; for (const i of picked.map((j) => idx[j]).sort((a, b) => a - b)) if (i - lastAt >= h) { apart++; lastAt = i; }
+    const se = Math.sqrt((pb * (1 - pb)) / Math.max(1, apart));
     return {
       bars: h, higherPct: Math.round(p * 100), median: q(m, 0.5) * scale, p25: q(m, 0.25) * scale, p75: q(m, 0.75) * scale,
       bestTypical: q(sortNum(up), 0.5) * scale, worstTypical: q(sortNum(dn), 0.5) * scale,
       baselineHigherPct: Math.round(pb * 100), baselineMedian: q(base, 0.5) * scale,
-      lean: m.length >= 20 && Math.abs(p - pb) > 2 * se ? (p > pb ? 'up' : 'down') : 'none',
+      lean: apart >= 20 && Math.abs(p - pb) > 2 * se ? (p > pb ? 'up' : 'down') : 'none',
     };
   });
   const raw = Array.from({ length: H }, (_, s) => { const m = sortNum(picked.map((j) => move(idx[j], s + 1))); return [q(m, 0.25), q(m, 0.5), q(m, 0.75)]; });

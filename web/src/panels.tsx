@@ -1,5 +1,5 @@
 import { IndicatorAlert, MoveAlert } from './AlertForms';
-import { TradeActions, targetOf } from './TradeActions';
+import { EditStops, TradeActions, describe } from './TradeActions';
 import { Connections } from './Connections';
 import { isShareSymbol } from '../../shared/sharelists';
 import { deleteList, newList, renameList, switchList } from '../../shared/watchlists';
@@ -26,7 +26,7 @@ import { useMoney } from './money';
 import { sizeFor } from '../../shared/money';
 import { PLUGINS } from './plugins';
 import { IND_GROUPS, IND_INFO } from '../../shared/indicators/info';
-import { askConfirm, askText, marketMenu, setRiskPct, runAgent, set, setAlerts, setAiNotes, setPlaybook, setSettings, setSymbol, setTemplates, setWorkspace, toast, useStore, type PublicSettings } from './store';
+import { askConfirm, askText, marketMenu, openSettings, setRiskPct, runAgent, set, addPriceAlert, rearm, setAlerts, setAiNotes, setPlaybook, setSettings, setSymbol, setTemplates, setWorkspace, toast, useStore, type PublicSettings } from './store';
 
 // ---------------- AI agent ----------------
 export function AgentPanel() {
@@ -193,19 +193,19 @@ export function AlertsPanel() {
         <input type="number" style={{ flex: '1 1 120px', minWidth: 0 }} placeholder={`Price for ${symbol}`} value={level} onChange={(e) => setLevel(e.target.value)} />
         <button onClick={() => {
           const p = Number(level);
-          if (!level || !Number.isFinite(p)) { toast('Type a price first'); return; }
-          setAlerts([...alerts, { id: `a-${Date.now().toString(36)}`, symbol, kind: 'price', price: p, active: true }]); setLevel('');
+          if (!level) { toast('Type a price first'); return; }
+          if (addPriceAlert(symbol, p)) setLevel('');
         }}>Add price alert</button>
       </div>
       <MoveAlert symbol={symbol} share={share} />
       <IndicatorAlert symbol={symbol} share={share} tfNow={tfNow} />
-      <div className="note">Now: {price ?? '…'}. For a line alert, click one of your lines on the chart and press “Alert on touch”. Price and line alerts sound while this app is open; with phone notifications on they also reach your phone.</div>
+      <div className="note">Now: {price ?? '…'}. For a line alert, click one of your lines on the chart and press “Alert on touch”. Alerts are checked by the app's server even with this screen closed. They sound while Boobook is open, and with phone notifications on they also reach your phone.</div>
       {alerts.map((a) => (
         <div key={a.id} className="row alert-row">
           {a.owner === 'ai' && <span className="who my" title="Set by the AI watcher">AI</span>}<b>{a.symbol}</b>
-          <span className="alert-what">{a.kind === 'price' ? `price ${a.price}${a.owner === 'ai' && a.note ? `: ${a.note}` : ''}` : a.kind === 'indicator' || a.kind === 'move' ? alertText(a) : `line: ${a.note || ''}`}</span>
+          <span className="alert-what">{a.kind === 'price' ? `${a.dir === 'up' ? 'rises to' : a.dir === 'down' ? 'falls to' : 'reaches'} ${a.price}${a.owner === 'ai' && a.note ? `: ${a.note}` : ''}` : a.kind === 'indicator' || a.kind === 'move' ? alertText(a) : `line: ${a.note || ''}`}</span>
           <span>{a.active ? 'waiting' : a.triggeredAt ? `hit ${formatTime(a.triggeredAt, tz)}` : 'off'}</span>
-          {!a.active && <button onClick={() => setAlerts(alerts.map((x) => (x.id === a.id ? { ...x, active: true, triggeredAt: undefined } : x)))}>Re-arm</button>}
+          {!a.active && <button onClick={() => rearm(a.id)}>Re-arm</button>}
           <button onClick={() => setAlerts(alerts.filter((x) => x.id !== a.id))}>Delete</button>
         </div>
       ))}
@@ -418,7 +418,7 @@ export function DeskPanel() {
           <div className="mono">Risk {riskMoney.toLocaleString('en-AU', { maximumFractionDigits: 2 })}{m.to ? ` ${m.to}` : ''} · stop is {f(dist)} away · size <b>{size.toLocaleString('en-AU', { maximumFractionDigits: 6 })}</b> units{size === 0 ? ' (even the smallest size risks more than this)' : ''}</div>
         ) : <div className="note">The exchange rate to your account's currency is not available right now, so no size is shown.</div>)}
         {riskMoney !== undefined && !(dist > 0) && <div className="note">Type where your stop would go to see the size.</div>}
-        <div className="note">Simple sum: money at risk ÷ distance to the stop. It assumes the market is priced in your account currency and ignores spread and slippage, so treat it as a guide. This app cannot place trades.</div>
+        <div className="note">Simple sum: money at risk ÷ distance to the stop. It assumes the market is priced in your account currency and ignores spread and slippage, so treat it as a guide.</div>
       </div>
     </div>
   );
@@ -430,44 +430,18 @@ function OwnTrades() {
   const on = useStore((s) => s.settings.trading?.enabled);
   const cfg = useStore((s) => s.settings.trading);
   const mine = (trades?.positions || []).filter((p) => canManage(p.label, cfg));   // with the switch on, trades placed elsewhere are listed too
-  const [edit, setEdit] = useState<{ id: string; sl: string; tp: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
+  const [edit, setEdit] = useState<string | null>(null);
   if (!on && !mine.length) return null;
-  const amend = async (id: string, what: string) => {
-    if (!edit) return; setErr('');
-    if (!(await askConfirm('Change the stop and target?', `${what}\nNew stop ${edit.sl} · new target ${edit.tp || 'none'}`, 'Send the change'))) return;
-    setBusy(true);
-    const r = await send<{ ok: boolean; error?: string }>('POST', '/api/order/amend', { id, stopLoss: Number(edit.sl), takeProfit: targetOf(edit.tp) }).catch((e) => ({ ok: false, error: String(e.message || e) }));
-    setBusy(false);
-    if (r.ok) { toast('Stop and target changed'); setEdit(null); } else setErr(r.error || 'Not changed.');
-  };
-  const close = async (id: string, what: string, kind: string) => {
-    if (!(await askConfirm(kind === 'order' ? `Cancel this waiting order?` : `Close this trade now at the market price?`, what, kind === 'order' ? 'Cancel the order' : 'Close the trade', true))) return;
-    const r = await send<{ ok: boolean; error?: string }>('POST', '/api/order/close', { id }).catch((e) => ({ ok: false, error: String(e.message || e) }));
-    toast(r.ok ? (kind === 'order' ? 'Order cancelled' : 'Close sent to the broker') : `Not done: ${r.error}`);
-  };
   return (
     <div className="card">
       <b>Your trades from Boobook</b> <span className="mono">{trades?.accountKind ? `(${trades.accountKind} account)` : ''}</span>
       {!mine.length && <div className="note">None open. Press “+ New order” in the trades panel, or draw a Buy or Sell plan on a chart, select it, and press “Place this trade”.</div>}
-      {mine.map((p) => { const what = `${p.side.toUpperCase()} ${p.volume} ${p.symbol} at ${p.price}`; return (
+      {mine.map((p) => (
         <div key={p.id} className="own-trade">
-          <div className="row"><span className="mono">{p.kind === 'order' ? `Waiting ${p.orderType}: ` : ''}{what}{p.stopLoss ? ` · stop ${p.stopLoss}${p.trailing ? ' (trailing)' : ''}` : ''}{p.takeProfit ? ` · target ${p.takeProfit}` : ''}</span></div>
-          <div className="row">
-            <TradeActions p={p} />
-            <button onClick={() => setEdit(edit?.id === p.id ? null : { id: p.id, sl: String(p.stopLoss ?? ''), tp: String(p.takeProfit ?? '') })}>{edit?.id === p.id ? 'Leave as is' : 'Move stop / target'}</button>
-            <button className="danger" onClick={() => close(p.id, what, p.kind)}>{p.kind === 'order' ? 'Cancel' : 'Close'}</button>
-          </div>
-          {edit?.id === p.id && (
-            <>
-              <label className="setting">New stop<input type="number" step="any" value={edit.sl} onChange={(e) => setEdit({ ...edit, sl: e.target.value })} /></label>
-              <label className="setting">New target<input type="number" step="any" value={edit.tp} onChange={(e) => setEdit({ ...edit, tp: e.target.value })} /></label>
-              <button className="primary" disabled={busy} onClick={() => amend(p.id, what)}>{busy ? 'Sending…' : 'Send the change'}</button>
-              {err && <div className="err">{err}</div>}
-            </>
-          )}
-        </div>); })}
+          <div className="row"><span className="mono">{p.kind === 'order' ? `Waiting ${p.orderType}: ` : ''}{describe(p)}{p.stopLoss ? ` · stop ${p.stopLoss}${p.trailing ? ' (trailing)' : ''}` : ''}{p.takeProfit ? ` · target ${p.takeProfit}` : ''}</span></div>
+          {on ? <div className="row"><TradeActions p={p} /><button onClick={() => setEdit(edit === p.id ? null : p.id)}>{edit === p.id ? 'Leave as is' : 'Change stop or target'}</button></div> : <button className="linkish" onClick={() => openSettings('Trading')}>Trading is off. Turn it on in Settings</button>}
+          {on && edit === p.id && <EditStops p={p} onDone={() => setEdit(null)} />}
+        </div>))}
       <div className="note">Trades placed from Boobook appear here. Trades placed somewhere else appear too once you switch that on in Settings, Trading.</div>
     </div>
   );
@@ -825,7 +799,7 @@ const LABELS: Record<string, string> = {
   showSession: 'Show session open/close lines', journalAuto: 'Fill my trade journal in from the trades on my account', staleSeconds: 'FEED DOWN warning after (seconds without a price)', alertSound: 'Alert sound', alertVolume: 'Alert volume (0 to 1)',
   'colors.up': 'Up candle', 'colors.down': 'Down candle', 'colors.user': 'My drawings', 'colors.ai': 'AI drawings', 'colors.session': 'Session lines', 'colors.bg': 'Background', 'colors.grid': 'Grid line colour', showGrid: 'Show grid lines',
   'theme.primary': 'Main colour (selected buttons, chips, glow)', 'theme.highlight': 'Highlight colour (markers, active tab)', 'theme.up': 'Up / profit colour', 'theme.down': 'Down / loss colour', 'theme.tint': 'Background glow', 'theme.accent': 'Main action buttons',
-  'trading.enabled': 'Let me place trades from a buy/sell plan', 'trading.maxRiskPct': 'Most I can risk on one trade (% of balance)', 'trading.maxOpen': 'Most Boobook trades open at once', 'trading.others': 'Let me close or change trades placed outside Boobook (a bot, or the broker\'s own app)',
+  'trading.enabled': 'Let me place, change and close trades from Boobook', 'trading.maxRiskPct': 'Most I can risk on one trade (% of balance)', 'trading.maxOpen': 'Most Boobook trades open at once', 'trading.others': 'Let me close or change trades placed outside Boobook (a bot, or the broker\'s own app)',
   'push.digest': 'Weekly digest every Saturday (your markets, holdings, scans, next week’s news)', 'push.digestTime': 'Weekly digest time (24-hour, like 08:00)',
   'push.backupUrl': 'Backup channel: a Discord or Slack webhook address (optional)',
   'push.enabled': 'Send notifications to my phone', 'push.alerts': 'My price and line alerts', 'push.news': 'High-impact news 15 minutes before', 'push.scanEvents': 'New events on my favourites (can be busy)',
@@ -848,7 +822,7 @@ const GROUPS: [string, string[]][] = [
   ['Scorecard rules', ['scoring.horizonBars', 'scoring.targetR', 'scoring.baselineSamples']],
 ];
 
-const secId = (t: string) => `set-${t.toLowerCase().replace(/[^a-z]+/g, '-')}`;
+export const secId = (t: string) => `set-${t.toLowerCase().replace(/[^a-z]+/g, '-')}`;
 /** Every timezone the browser knows, Australian ones first. The one in use is always in the list. */
 const zones = (now: string) => { const all = [...new Set([now, ...((Intl as any).supportedValuesOf?.('timeZone') as string[] || []), 'UTC'])].filter(Boolean); return [...all.filter((z) => z.startsWith('Australia/')), ...all.filter((z) => !z.startsWith('Australia/')).sort()]; };
 export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed: (mode: 'mock' | 'ctrader' | 'oanda' | 'crypto', confirm?: string) => void }) {
@@ -895,7 +869,7 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
               <div className="note">Pick a ready-made theme, then fine-tune any colour above. This colours the app itself; candle colours are under Colours. Text always stays white so it is easy to read.</div>
             </>)}
             {title === 'Phone notifications' && <PushHelp />}
-            {title === 'Trading' && <div className="note">Off by default. When on, the Buy and Sell plan tools get a “Place this trade” button, and you can move the stop and target of your own trades under Analysis, Depth. Every order shows a confirm box first, goes to the same cTrader account the bot uses, and is refused if it breaks the limits above. At most 20 orders a day. Trades placed somewhere else (a bot, or the broker's own app) cannot be touched from here unless you also tick the last box: then you can close them or move their stop and target, each with a confirm box. The AI can never place, change or close a trade.</div>}
+            {title === 'Trading' && <div className="note">Off by default. When on, you get “+ New order” in the trades panel under the charts, a “Place this trade” button on a Buy or Sell plan, and buttons on each of your trades: break-even, close half, trail the stop, change, close. You can also drag a stop or target line on the chart. Every one of them asks you first. Orders go to the broker account you are connected to and are refused if they break the limits above. At most 20 orders a day. Trades placed somewhere else (a bot, or the broker's own app) can only be looked at unless you also tick the last box. The AI can never place, change or close a trade.</div>}
           </div>
         ))}
         {location.protocol === 'https:'

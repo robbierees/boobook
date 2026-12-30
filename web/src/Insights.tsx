@@ -76,10 +76,10 @@ export function SeasonsPanel() {
           const diff = m.avgPct - d.normalPct, a = Math.min(0.6, (0.6 * Math.abs(diff)) / scale);
           return (
             <div key={m.month} className={`season${m.month === now ? ' now' : ''}`} style={{ background: m.years ? (diff >= 0 ? `rgba(62,224,143,${a})` : `rgba(255,107,129,${a})`) : 'transparent' }}
-              title={m.years ? `${MONTHS[m.month]}: finished higher in ${m.upPct}% of ${m.years} years. Best ${signed(m.best)}%, worst ${signed(m.worst)}%.${m.holds ? ' Leaned the same way in both halves of the history.' : ''}` : 'No history for this month'}>
+              title={m.years ? `${MONTHS[m.month]}: finished higher in ${Math.round((m.upPct * m.years) / 100)} of ${m.years} years. Best ${signed(m.best)}%, worst ${signed(m.worst)}%.${m.holds ? ' Leaned the same way in both halves of the history.' : ''}` : 'No history for this month'}>
               <b>{MONTHS[m.month]}{m.holds ? ' ✓' : ''}</b>
               <span className="mono big">{m.years ? `${signed(m.avgPct, 1)}%` : 'n/a'}</span>
-              <span className="mono">{m.years ? `${m.upPct}% up · ${m.years}y` : ''}</span>
+              <span className="mono">{m.years ? (m.years >= 30 ? `${m.upPct}% up · ${m.years}y` : `up ${Math.round((m.upPct * m.years) / 100)} of ${m.years}`) : ''}</span>
             </div>);
         })}</div>
         <div className="note">Average change in each calendar month and how often it finished higher. Green is better than this market's normal month ({signed(d.normalPct)}%), red is worse. ✓ means it leaned the same way in both halves of the history. The outlined month is the one we are in.</div>

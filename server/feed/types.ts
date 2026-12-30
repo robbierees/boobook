@@ -1,5 +1,5 @@
 import type { EventEmitter } from 'node:events';
-import type { OrderPlan, VolumeRules } from '../../shared/orders';
+import type { AmendChange, OrderPlan, VolumeRules } from '../../shared/orders';
 import type { BotTrades, Candle, Depth, FeedStatus, SymbolInfo, Tf } from '../../shared/types';
 
 /** Events: 'bar' (symbol, tf, candle), 'tick' (symbol, price), 'status' (), 'reconnected' (), 'trades-changed' () */
@@ -27,6 +27,8 @@ export interface Feed extends EventEmitter {
   swap?(symbol: string): Promise<import('../../shared/positioning').SwapInfo | null>;
   /** Current sell (bid) and buy (ask) price. */
   quote(symbol: string): Promise<{ bid: number; ask: number }>;
+  /** The same, for a background look at a market nobody is watching: lets go of it straight after. */
+  peek?(symbol: string): Promise<{ bid: number; ask: number }>;
   /** What 1.0 of price movement on one unit of this market is worth in the account's currency. Null when it cannot be worked out. */
   moneyRate(symbol: string): Promise<import('../../shared/money').MoneyRate | null>;
   /** Smallest, largest and step size for a market, in units. */
@@ -36,6 +38,6 @@ export interface Feed extends EventEmitter {
   /** Closes a position (or just `volume` units of it) or cancels a waiting order, only if Boobook placed it (label check). */
   closeOwn(id: string, volume?: number): Promise<{ status: string }>;
   /** Changes the stop and target of a trade, only if Boobook placed it (label check). */
-  /** `takeProfit` is left out for a trade with no target. `trailing`: true or false switches the broker's trailing stop; left out, it stays as it is. */
-  amendOwn(id: string, stopLoss: number, takeProfit: number | undefined, trailing?: boolean): Promise<{ status: string }>;
+  /** Anything left out of `change` stays as the broker has it when the message is sent, never as a screen remembers it. */
+  amendOwn(id: string, change: AmendChange): Promise<{ status: string }>;
 }

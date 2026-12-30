@@ -71,6 +71,8 @@ export interface IndicatorPlugin {
   needs?: (params: Record<string, number | string | boolean>, tf: Tf) => Tf[];
   /** How many candles of each needed timeframe this indicator wants (default 1500, or 400 for daily and weekly). */
   needsCount?: number;
+  /** Set this when the lines for today come from YESTERDAY's day or week candle: alerts are then also given the day or week that is still running, only so the indicator knows it has begun. Never read its high, low or close. */
+  wantsToday?: boolean;
   compute: (ctx: IndicatorCtx) => IndicatorOutput;
 }
 

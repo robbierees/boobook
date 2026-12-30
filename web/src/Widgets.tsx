@@ -188,7 +188,7 @@ function RangeWidget({ face, symbol }: WidgetProps) {
     <div className="wg">
       <div className="wg-head"><b className="wg-big mono">{used}%</b><span>of an average day used</span></div>
       <div className="wg-bar" role="img" aria-label={`${used} per cent of an average day's range used`}><i style={{ width: `${Math.min(100, used)}%` }} className={used >= 100 ? 'full' : ''} /></div>
-      {face !== 'small' && <div className="wg-foot">{symbol} has moved {px(d.rangeToday, digits)} today. An average day is {px(d.atrDaily, digits)}.{used >= 100 ? ' The usual day is already done, so a further push is less likely.' : ''}</div>}
+      {face !== 'small' && <div className="wg-foot">{symbol} has moved {px(d.rangeToday, digits)} today. An average day is {px(d.atrDaily, digits)}.{used >= 100 ? ' It has already moved as far as an average day. That does not stop it going further: Analytics shows how often it has.' : ''}</div>}
     </div>
   );
 }
@@ -304,10 +304,10 @@ function JournalWidget({ face }: WidgetProps) {
   if (!o.trades) return <div className="wg-note">No finished trades in your journal yet. Add them under Tools, My journal, and the numbers show here.</div>;
   const r = (n: number | null) => (n === null ? '–' : `${n >= 0 ? '+' : ''}${n.toFixed(2)}R`);
   const list = (title: string, rows: JournalStats['bySetup']) => rows.length > 0 && (<><span className="lab">{title}</span>{rows.slice(0, face === 'large' ? 6 : 3).map((b) => (
-    <div key={b.name} className="wg-row"><span>{b.name}</span><span className="spacer" /><span className="mono">{b.trades} trades</span><span className="mono">{b.winPct === null ? '–' : `${Math.round(b.winPct)}%`}</span><b className={`mono ${(b.totalR ?? 0) >= 0 ? 'up' : 'down'}`}>{r(b.totalR)}</b></div>))}</>);
+    <div key={b.name} className="wg-row"><span>{b.name}</span><span className="spacer" /><span className="mono">{b.trades} trades</span><span className="mono">{b.winPct === null ? '–' : b.trades < 30 ? `won ${b.wins}` : `${Math.round(b.winPct)}%`}</span><b className={`mono ${(b.totalR ?? 0) >= 0 ? 'up' : 'down'}`}>{r(b.totalR)}</b></div>))}</>);
   return (
     <div className="wg">
-      <div className="wg-head"><b className="wg-big mono">{o.winPct === null ? '–' : `${Math.round(o.winPct)}%`}</b><span>won of {o.trades} trades</span><span className="spacer" /><b className={`mono ${(o.totalR ?? 0) >= 0 ? 'up' : 'down'}`}>{r(o.totalR)}</b></div>
+      <div className="wg-head"><b className="wg-big mono">{o.winPct === null ? '–' : o.trades < 30 ? o.wins : `${Math.round(o.winPct)}%`}</b><span>won of {o.trades} trades</span><span className="spacer" /><b className={`mono ${(o.totalR ?? 0) >= 0 ? 'up' : 'down'}`}>{r(o.totalR)}</b></div>
       {face !== 'small' && <div className="wg-row"><span>Average trade</span><span className="spacer" /><b className="mono">{r(o.avgR)}</b></div>}
       {face !== 'small' && list('By set-up', s.bySetup)}
       {face === 'large' && list('By market', s.bySymbol)}

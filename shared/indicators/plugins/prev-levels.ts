@@ -32,6 +32,7 @@ const plugin: IndicatorPlugin = {
     if (p.week && TF_SECONDS[tf] < 604800) n.push('W');
     return n;
   },
+  wantsToday: true,
   compute: ({ candles, tf, params, other }) => {
     if (!candles.length) return {};
     const from = candles[0].time, to = candles[candles.length - 1].time;

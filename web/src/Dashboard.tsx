@@ -158,7 +158,7 @@ export function Dashboard({ onClose }: { onClose: () => void }) {
         <h1>Dashboard</h1>
         <span className="mono">{formatTime(Math.floor(now), tz)}</span>
         <span className="spacer" />
-        <button className="primary" onClick={onClose}>Back to charts</button>
+        <button onClick={onClose}>Back to charts</button>
       </div>
       {replay && <div className="note">Replay is running. The dashboard shows live markets, so its numbers are not part of the replay.</div>}
       <div className="dash-grid">

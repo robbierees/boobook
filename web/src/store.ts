@@ -13,7 +13,7 @@ export type Tool = 'cursor' | DrawingType;
 export interface AgentMsg { kind: 'user' | 'text' | 'tool' | 'error' | 'info'; text: string }
 
 export interface MenuItem { label?: string; hint?: string; fn?: () => void; sep?: boolean; disabled?: boolean; danger?: boolean }
-export interface DialogReq { kind: 'confirm' | 'text'; title: string; text?: string; value?: string; okLabel?: string; danger?: boolean; done: (v: string | boolean | null) => void }
+export interface DialogReq { kind: 'confirm' | 'text'; title: string; text?: string; value?: string; okLabel?: string; danger?: boolean; noLabel?: string; done: (v: string | boolean | null) => void }
 export interface State {
   ready: boolean;
   settings: PublicSettings;
@@ -62,16 +62,18 @@ export function useStore<T>(sel: (s: State) => T): T {
 }
 
 const timers: Record<string, number> = {};
-function persist(key: 'settings' | 'workspace' | 'drawings' | 'alerts' | 'templates' | 'playbook' | 'plan' | 'aiNotes') {
+function persist(key: 'settings' | 'workspace' | 'drawings' | 'templates' | 'playbook' | 'plan' | 'aiNotes') {
   clearTimeout(timers[key]);
   timers[key] = window.setTimeout(() => { send('PUT', `/api/state/${key}`, { value: (state as any)[key] }); }, 250);
 }
 
 export function setRiskPct(v: number) { if (!Number.isFinite(v) || v <= 0) return; const r = Math.min(10, v); localStorage.setItem('cv.riskPct', String(r)); set({ riskPct: r }); }
 /** An in-app yes/no box. Resolves true when the user agrees. */
-export function askConfirm(title: string, text?: string, okLabel = 'Yes', danger = false): Promise<boolean> {
-  return new Promise((resolve) => set({ dialog: { kind: 'confirm', title, text, okLabel, danger, done: (v) => { set({ dialog: null }); resolve(v === true); } } }));
+export function askConfirm(title: string, text?: string, okLabel = 'Yes', danger = false, noLabel?: string): Promise<boolean> {
+  return new Promise((resolve) => set({ dialog: { kind: 'confirm', title, text, okLabel, danger, noLabel, done: (v) => { set({ dialog: null }); resolve(v === true); } } }));
 }
+/** Opens Settings, at one of its sections. */
+export const openSettings = (section?: string) => { window.dispatchEvent(new CustomEvent('boobook-settings', { detail: section })); };
 /** An in-app box that asks for a line of text. Resolves null when cancelled or left empty. */
 export function askText(title: string, value = '', okLabel = 'Save'): Promise<string | null> {
   return new Promise((resolve) => set({ dialog: { kind: 'text', title, value, okLabel, done: (v) => { set({ dialog: null }); resolve(typeof v === 'string' && v.trim() ? v.trim() : null); } } }));
@@ -91,7 +93,7 @@ export function marketMenu(e: { preventDefault(): void; clientX: number; clientY
     { label: 'Alert at a price…', fn: async () => {
       const t = await askText(`Alert on ${name}: at what price?`, price !== undefined ? price.toFixed(digits) : '', 'Set alert');
       const v = Number(t); if (!t || !Number.isFinite(v)) return;
-      setAlerts([...state.alerts, { id: `a-${Date.now().toString(36)}`, symbol: name, kind: 'price', price: v, active: true }]); toast(`Alert set on ${name} at ${v}`);
+      addPriceAlert(name, v);
     } },
     { label: 'Copy the name', fn: () => { void navigator.clipboard?.writeText(name); toast(`Copied ${name}`); } },
   ], name);
@@ -207,7 +209,28 @@ export function redo() {
 }
 
 // ---- alerts
-export function setAlerts(next: Alert[]) { set({ alerts: next }); persist('alerts'); }
+/** Shows the change at once and sends the server only what is different, straight away. */
+export function setAlerts(next: Alert[]) {
+  const old = state.alerts, put = next.filter((a) => !old.includes(a)), drop = old.filter((a) => !next.some((b) => b.id === a.id)).map((a) => a.id);
+  set({ alerts: next });
+  if (put.length || drop.length) void send<{ alerts?: Alert[] }>('POST', '/api/alerts', { put, drop }).then((r) => { if (r.alerts) set({ alerts: r.alerts }); }).catch(() => toast('The alert could not be saved: the server is not answering. Try again in a moment.'));
+}
+/** Whether a new alert would make sense, or why not. */
+export function priceAlertProblem(symbol: string, price: number): string {
+  const now = state.prices[symbol] ?? state.prevClose[symbol];
+  if (!Number.isFinite(price) || price <= 0) return 'Type a price above zero first';
+  if (now === undefined) return '';
+  if (price === now) return `Price is at ${now} right now, so this would go off straight away`;
+  return Math.abs(price - now) / now > 0.5 ? `${price} is more than 50% away from the price now (${now}). Check the number` : '';
+}
+/** Adds a price alert, or says why not. True when it was added. */
+export function addPriceAlert(symbol: string, price: number, note?: string): boolean {
+  const no = priceAlertProblem(symbol, price); if (no) { toast(no); return false; }
+  const now = state.prices[symbol] ?? state.prevClose[symbol], dir = now === undefined ? undefined : price > now ? 'up' as const : 'down' as const;
+  setAlerts([...state.alerts, { id: `a-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, symbol, kind: 'price', price, active: true, ...(dir ? { dir } : {}), ...(note ? { note } : {}) }]);
+  toast(`Alert set: ${symbol} ${dir === 'up' ? 'rises to' : dir === 'down' ? 'falls to' : 'reaches'} ${price}`); return true;
+}
+export const rearm = (id: string) => setAlerts(state.alerts.map((x) => (x.id === id ? { ...x, active: true, triggeredAt: undefined, hitAt: undefined, armedAt: Date.now(), seen: undefined } : x)));
 export function setPlaybook(next: PlaybookEntry[]) { set({ playbook: next }); persist('playbook'); }
 export function setPlan(next: TradingPlan) { set({ plan: next }); persist('plan'); }
 export function setAiNotes(next: string[]) { set({ aiNotes: next }); persist('aiNotes'); }
@@ -232,26 +255,6 @@ export function beep() {
 export { lineValueAt } from '../../shared/lines';
 import { lineValueAt } from '../../shared/lines';
 import { alertText } from '../../shared/alerts';
-
-function checkAlerts(symbol: string, prev: number | undefined, price: number, time: number) {
-  if (prev === undefined || state.workspace.replay?.active) return;
-  let changed = false;
-  const next = state.alerts.map((a) => {
-    if (!a.active || a.symbol !== symbol) return a;
-    let level: number | null = null;
-    if (a.kind === 'price') level = a.price ?? null;
-    else if (a.kind === 'drawing') { const d = state.drawings.find((x) => x.id === a.drawingId); level = d ? lineValueAt(d, time) : null; }
-    if (level === null) return a;
-    if ((prev < level && price >= level) || (prev > level && price <= level) || price === level) {
-      changed = true;
-      beep();
-      toast(`ALERT ${symbol}: price ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${level.toFixed(1)}${a.note ? ' - ' + a.note : ''}`);
-      return { ...a, active: false, triggeredAt: Math.floor(Date.now() / 1000) };
-    }
-    return a;
-  });
-  if (changed) setAlerts(next);
-}
 
 // ---- replay
 export function startReplay(cursor: number) { setWorkspace((w) => { w.replay = { active: true, cursor }; }); set({ feedEpoch: state.feedEpoch + 1, selected: null }); }
@@ -307,9 +310,9 @@ export async function boot() {
       if (m.key === 'workspace') { set({ workspace: m.value }); syncSubs(); }
       else if (m.key === 'settings') { const modeChanged = m.value.feedMode !== state.settings.feedMode; set({ settings: m.value }); syncSubs(); if (modeChanged) { get<SymbolInfo[]>('/api/symbols').then((symbols) => { set({ symbols }); syncSubs(); loadFavourites(true); }); loadTrades(); } else loadFavourites(); }
       else {
-        if (m.key === 'alerts') for (const a of m.value as Alert[]) { // an indicator alert the server just fired: sound it here too
+        if (m.key === 'alerts') for (const a of m.value as Alert[]) { // an alert the server just found: sound it here
           const old = state.alerts.find((x) => x.id === a.id);
-          if ((a.kind === 'indicator' || a.kind === 'move') && a.triggeredAt && old?.active && !a.active) { beep(); toast(`ALERT ${a.symbol} ${alertText(a)}`); }
+          if (a.triggeredAt && old?.active && !a.active) { beep(); toast(a.kind === 'price' || a.kind === 'drawing' ? `ALERT ${a.symbol}: price ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${a.hitAt ?? a.price ?? ''}${a.note ? ` - ${a.note}` : ''}` : `ALERT ${a.symbol} ${alertText(a)}`); }
         }
         set({ [m.key]: m.value } as any);
       }
@@ -317,7 +320,7 @@ export async function boot() {
     else if (m.t === 'reconnected') { loadTrades(); set({ feedEpoch: state.feedEpoch + 1 }); get<SymbolInfo[]>('/api/symbols').then((symbols) => { set({ symbols }); syncSubs(); loadFavourites(true); }).catch(() => undefined); }
     else if (m.t === 'bar') {
       const prev = state.prices[m.symbol];
-      if (prev !== m.bar.close) { state.prices = { ...state.prices, [m.symbol]: m.bar.close }; checkAlerts(m.symbol, prev, m.bar.close, Math.floor(Date.now() / 1000)); }
+      if (prev !== m.bar.close) { state.prices = { ...state.prices, [m.symbol]: m.bar.close }; }
     } else if (m.t === 'agent') {
       const ev = m.ev; const a = state.agent; const log = [...a.log];
       if (ev.kind === 'start') { log.push({ kind: 'user', text: ev.user }); set({ agent: { busy: true, log, runsToday: ev.runsToday } }); }

@@ -8,6 +8,12 @@ import { MY_SHARES, SHARE_TF_NOTE, isShareList, isShareSymbol, shareTickers, tic
 import type { Depth } from '../shared/types';
 import { correlation, lastMoveAtr, recentEvents, timeStats, trendOf, type ScanEvent, type TimeStats, type Trend } from '../shared/engine/scan';
 import { mergeCandles, withLiveBar } from '../shared/timeframes';
+import { dotsOf, edge, elapsedOf, excursion, handling, levelOdds, marketTz, openRisk, rangeLeft, sameClock, splitDays, unusual, type AccountAnalytics, type MarketAnalytics, type OpenRisk, type TradeDot, type TradeSet } from '../shared/analytics';
+import { badDay, tripOdds, whatIf, type BadDay, type BeforeTrade, type TripOdds, type WhatIf } from '../shared/before';
+import { profile, type Profile } from '../shared/profile';
+import type { JournalEntry } from '../shared/myjournal';
+import type { PaperTrade } from '../shared/paper';
+import { withToday } from '../shared/today';
 import { backtest, type BacktestResult, type BacktestRule } from '../shared/engine/backtest';
 import { News } from './news';
 import { outlook, type Outlook } from '../shared/engine/outlook';
@@ -18,7 +24,7 @@ import path from 'node:path';
 import type { PlaybookEntry, Alert, BotTrades, Candle, Drawing, FeedStatus, Settings, Tf, Workspace } from '../shared/types';
 import { DEFAULT_SETTINGS, DEFAULT_WORKSPACE, TFS } from '../shared/types';
 import { cleanPlan, checkPlan, localClock, losingRun, type TradingPlan, type PlanCheck, type PlanDay } from '../shared/plan';
-import { halfSize, NOT_OURS, OWN_LABEL, canManage, isOwn, checkAmend, planOrder, type OrderCheck, type OrderRequest } from '../shared/orders';
+import { halfSize, isUnknown, NOT_OURS, type AmendChange, type OrderPlan, OWN_LABEL, canManage, isOwn, checkAmend, planOrder, type OrderCheck, type OrderRequest } from '../shared/orders';
 import { TF_SECONDS, aggregate, barEnd, closedOnly } from '../shared/timeframes';
 import { marketOpenAt } from '../shared/sessions';
 import { analyse, type Analysis } from '../shared/engine';
@@ -51,6 +57,8 @@ function merge<T>(base: T, over: any): T {
 const SHARES_DOWN = 'The share-price service did not answer for any ticker in this list. It is a free public service and is sometimes busy: try again in a few minutes. (The try-it site cannot fetch share prices at all; your own copy can.)';
 /** Drops the last candle while its day or week is still running. */
 const finishedShares = (c: Candle[], tf: 'D' | 'W'): Candle[] => (c.length && c[c.length - 1].time + (tf === 'W' ? 7 : 1) * 86400 > Date.now() / 1000 ? c.slice(0, -1) : c);
+
+export type OrderReply = OrderCheck & { accountKind?: string; currency?: string; sent?: { status: string; positionId?: string }; planCheck?: PlanCheck; /** no clear answer: it may have gone through */ unknown?: boolean; /** the server never got it */ unseen?: boolean };
 
 export class App extends EventEmitter {
   settings: Settings = merge(DEFAULT_SETTINGS, load<Partial<Settings>>('settings', {}));
@@ -176,77 +184,153 @@ export class App extends EventEmitter {
     const tradesToday = readLines<{ time: number; sent?: boolean }>('orders.jsonl').filter((r) => r.sent && localClock(r.time, this.plan.tz).date === date).length;
     return { date, balance, tradesToday, lossPct, openCounted, lossesInRow: losingRun((trades?.deals || []).filter((d) => d.closing), date, this.plan.tz) };
   }
+  private sends = new Map<string, { at: number; p: Promise<OrderReply> }>(); private sending = false;
+  /**
+   * Checks an order, and with send = true places it. `ref` is the ticket's own number: the same ticket can never place two orders,
+   * however often the message arrives. One order at a time.
+   */
+  async order(req: OrderRequest, send: boolean, ref?: string): Promise<OrderReply> {
+    if (!send) return this.checkOrPlace(req, false);
+    const had = ref ? this.sends.get(ref) : undefined; if (had) return had.p;
+    if (ref && this.intent(ref)) return this.orderResult(ref); // sent just before a restart
+    if (this.sending) return { ok: false, error: 'Another order is still being sent. Wait for it to finish.' };
+    this.sending = true;
+    const p = this.checkOrPlace(req, true, ref).catch((e): OrderReply => ({ ok: false, error: (e as Error).message })).finally(() => { this.sending = false; });
+    if (ref) { this.sends.set(ref, { at: Date.now(), p }); for (const k of [...this.sends.keys()].slice(0, -50)) this.sends.delete(k); }
+    return p;
+  }
+  private intent(ref: string) { return readLines<{ time: number; ref: string; plan: OrderPlan; before: string[] }>('orders-sending.jsonl').filter((x) => x.ref === ref).pop(); }
+  /** What became of a ticket whose answer was lost. Looks on the account itself before saying anything. */
+  async orderResult(ref: string): Promise<OrderReply> {
+    const had = await this.sends.get(ref)?.p; if (had && !(!had.ok && had.unknown)) return had;
+    const sent = this.intent(ref); if (!sent) return { ok: false, unseen: true, error: 'The order never reached the server, so nothing was sent to your broker.' };
+    let t: BotTrades;
+    try { this.tradesCache = null; t = await this.trades(); } catch { return { ok: false, unknown: true, error: 'Your account cannot be read right now. Still checking what happened to this order.' }; }
+    const { plan } = sent, now = Date.now() / 1000;
+    const same = (x: { symbol: string; side: string; volume: number }) => x.symbol === plan.symbol && x.side === plan.side && x.volume <= plan.volume + 1e-9;
+    const on = t.positions.find((x) => same(x) && isOwn(x.label) && !sent.before.includes(x.id)), was = on ? undefined : t.deals.find((d) => same(d) && !d.closing && d.time >= sent.time - 5 && !sent.before.includes(d.positionId));
+    this.emit('trades');
+    let r: OrderReply;
+    if (on || was) r = { ...plan, accountKind: t.accountKind, sent: { status: on?.kind === 'order' ? 'accepted' : 'filled' } };
+    else if (now - sent.time < 25) return { ok: false, unknown: true, error: 'Your broker has not confirmed this order yet. Checking your account…' };
+    else r = { ok: false, error: 'Your account was read just now and this order is not on it, so it did not go through. You can send it again.' };
+    this.sends.set(ref, { at: Date.now(), p: Promise.resolve(r) });
+    return r;
+  }
   /** Checks an order against the live price and the limits in Settings. With send = false nothing reaches the broker. */
-  async order(req: OrderRequest, send: boolean): Promise<OrderCheck & { accountKind?: string; currency?: string; sent?: { status: string }; planCheck?: PlanCheck }> {
+  private async checkOrPlace(req: OrderRequest, send: boolean, ref?: string): Promise<OrderReply> {
     const cfg = this.settings.trading;
     this.feed.trading = !!cfg.enabled;
     if (!cfg.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
     if (this.feed.viewOnly) return { ok: false, error: 'This broker connection is view-only for now, so orders cannot be sent from Boobook.' };
     if (this.workspace.replay?.active) return { ok: false, error: 'Orders cannot be placed during replay.' };
     if (this.ordersToday() >= 20) return { ok: false, error: 'Twenty orders have already been sent from Boobook today. That is the daily limit.' };
-    const clean: OrderRequest = { symbol: String(req.symbol), side: req.side, volume: Number(req.volume), entry: Number(req.entry), stopLoss: Number(req.stopLoss), takeProfit: Number(req.takeProfit), ...(req.market === true ? { market: true } : {}) };
-    this.tradesCache = null;
+    const clean: OrderRequest = { symbol: String(req.symbol), side: req.side, volume: Number(req.volume), entry: Number(req.entry), stopLoss: Number(req.stopLoss), takeProfit: Number(req.takeProfit), ...(req.market === true ? { market: true } : {}), ...(req.type === 'market' || req.type === 'limit' || req.type === 'stop' ? { type: req.type } : {}) };
+    if (send) this.tradesCache = null; // a dry run may use a list a few seconds old
+    if (send && this.status().stale) return { ok: false, error: 'Live prices have stopped arriving, so nothing was sent. Wait for them to come back.' };
     const [quote, rules, trades] = [await this.feed.quote(clean.symbol), await this.feed.volumeRules(clean.symbol), await this.trades()];
     const plan = planOrder(clean, quote, { cfg, rules, balance: trades.balance, rate: (await this.feed.moneyRate(clean.symbol).catch(() => null))?.rate, openCount: trades.positions.filter((p) => isOwn(p.label)).length });
     if (!plan.ok) return { ...plan, accountKind: trades.accountKind };
+    if (trades.netting && trades.positions.some((p) => p.kind === 'position' && p.symbol === plan.symbol)) return { ok: false, accountKind: trades.accountKind, error: `Your account keeps only one trade per market, so this would change the ${plan.symbol} trade you already have. Close or change that one instead.` };
     const currency = trades.currency;
     // the owner's own trading plan: warn, or refuse when they have asked for it to be enforced
     const planCheck = checkPlan(this.plan, Math.floor(Date.now() / 1000), await this.planDay(), { symbol: plan.symbol, riskPct: plan.riskPctOfBalance, rr: plan.risk > 0 ? plan.reward / plan.risk : undefined });
     if (!send) return { ...plan, accountKind: trades.accountKind, currency, planCheck };
     if (planCheck.enforce && planCheck.breaches.length) return { ok: false, error: `Your trading plan does not allow this trade: ${planCheck.breaches.join('. ')}.` };
+    const what = ref ? { ref } : {};
     try {
+      if (ref) appendLine('orders-sending.jsonl', { time: Math.floor(Date.now() / 1000), ref, plan, before: trades.positions.map((p) => p.id) });
       const sent = await this.feed.placeOrder(plan);
-      appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), sent: true, ...plan, result: sent, account: trades.accountKind });
+      appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), sent: true, ...what, ...plan, ...(planCheck.breaches.length ? { brokePlan: planCheck.breaches } : {}), result: sent, account: trades.accountKind });
       log(`order: ${plan.side} ${plan.volume} ${plan.symbol} ${plan.type} -> ${sent.status}`);
       this.tradesCache = null; this.emit('trades');
       return { ...plan, accountKind: trades.accountKind, sent };
     } catch (e) {
-      appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), sent: false, ...plan, error: (e as Error).message });
-      return { ok: false, error: (e as Error).message };
+      const unknown = isUnknown(e); // may be live: it counts as sent, and the ticket is not allowed to send again until the account has been read
+      appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), sent: unknown, ...(unknown ? { unknown } : {}), ...what, ...plan, error: (e as Error).message });
+      this.tradesCache = null; this.emit('trades');
+      return { ok: false, ...(unknown ? { unknown } : {}), error: (e as Error).message };
     }
   }
-  /** Moves the stop and target of a trade Boobook placed. Checked against the live price and the risk limit first. */
-  async amendOwn(id: string, stopLoss: number, takeProfit: number | undefined, trailing?: boolean): Promise<{ ok: boolean; error?: string; status?: string }> {
+  private acting = new Set<string>();
+  /** One thing at a time on each trade, so two presses (or two devices) can never act on the same trade at once. */
+  private async alone<T extends { ok: boolean; error?: string; unknown?: boolean }>(id: string, fn: () => Promise<T>): Promise<T | { ok: false; error: string; unknown?: boolean }> {
+    if (this.acting.has(id)) return { ok: false, error: 'Boobook is still working on this trade. Wait a moment and look again.' };
+    this.acting.add(id);
+    try { return await fn(); }
+    catch (e) { if (isUnknown(e)) { this.tradesCache = null; this.emit('trades'); return { ok: false, unknown: true, error: (e as Error).message }; } return { ok: false, error: (e as Error).message }; }
+    finally { this.acting.delete(id); }
+  }
+  /**
+   * Changes a trade. Only what is in `change` is touched; the rest stays as the broker has it now. `seenStop` is the stop that was on the
+   * owner's screen: if the broker has moved it since, a new stop that would put it further back is refused.
+   */
+  amendOwn(id: string, change: AmendChange, seenStop?: number): Promise<{ ok: boolean; error?: string; status?: string; unknown?: boolean }> { return this.alone(String(id), () => this.amendNow(String(id), change, seenStop)); }
+  private async amendNow(id: string, change: AmendChange, seenStop?: number): Promise<{ ok: boolean; error?: string; status?: string }> {
+    const { trailing } = change;
     const cfg = this.settings.trading; this.feed.trading = !!cfg.enabled; this.feed.manageOthers = !!cfg.enabled && !!cfg.others;
     if (!cfg.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
-    try {
+    if (change.stopLoss === undefined && change.takeProfit === undefined && trailing === undefined) return { ok: false, error: 'Nothing to change.' };
       this.tradesCache = null;
       const trades = await this.trades(), x = trades.positions.find((p) => p.id === String(id));
       if (!x) return { ok: false, error: 'That trade is no longer open.' };
       if (!canManage(x.label, cfg)) return { ok: false, error: NOT_OURS };
       if (trailing && x.kind !== 'position') return { ok: false, error: 'A trailing stop can only be set on an open trade.' };
       const [quote, rules] = [await this.feed.quote(x.symbol), await this.feed.volumeRules(x.symbol)];
-      const c = checkAmend(x, Number(stopLoss), takeProfit, quote, { cfg, digits: rules.digits, balance: trades.balance, rate: (await this.feed.moneyRate(x.symbol).catch(() => null))?.rate });
+      if (change.stopLoss !== undefined && seenStop !== undefined && x.stopLoss !== undefined && Math.abs(seenStop - x.stopLoss) > 0.5 * 10 ** -rules.digits && (x.stopLoss - change.stopLoss) * (x.side === 'buy' ? 1 : -1) > 0) return { ok: false, error: `The stop has moved to ${Number(x.stopLoss.toFixed(rules.digits))} since your screen last updated, and this would put it further back. Nothing was changed.` };
+      const c = checkAmend(x, change.stopLoss ?? x.stopLoss ?? NaN, change.takeProfit ?? x.takeProfit, quote, { cfg, digits: rules.digits, balance: trades.balance, rate: (await this.feed.moneyRate(x.symbol).catch(() => null))?.rate });
       if (!c.ok) return c;
-      const r = await this.feed.amendOwn(x.id, c.stopLoss, c.takeProfit, trailing);
+      const r = await this.feed.amendOwn(x.id, { ...(change.stopLoss !== undefined ? { stopLoss: c.stopLoss } : {}), ...(change.takeProfit !== undefined ? { takeProfit: c.takeProfit } : {}), ...(trailing !== undefined ? { trailing } : {}) });
       appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), amend: x.id, symbol: x.symbol, stopLoss: c.stopLoss, takeProfit: c.takeProfit, ...(trailing === undefined ? {} : { trailing }) });
       log(`order: amend ${x.id} -> ${r.status}`);
       this.tradesCache = null; this.emit('trades');
       return { ok: true, ...r };
-    } catch (e) { return { ok: false, error: (e as Error).message }; }
   }
-  /** Closes or cancels. With `half`, only half of an open trade is closed, in the broker's own size steps. */
-  async closeOwn(id: string, half = false): Promise<{ ok: boolean; error?: string; status?: string; closed?: number }> {
+  /** Closes or cancels. With `half`, only half of an open trade is closed, in the broker's own size steps. `seen` is the size on the owner's screen: if it has changed since, nothing is closed. */
+  closeOwn(id: string, half = false, seen?: number): Promise<{ ok: boolean; error?: string; status?: string; closed?: number; unknown?: boolean }> { return this.alone(String(id), () => this.closeNow(String(id), half, seen)); }
+  /** What closing half would do, for the confirm box. Sends nothing. */
+  async halfOf(id: string): Promise<{ ok: boolean; error?: string; closed?: number; size?: number }> {
+    try { const x = (await this.trades()).positions.find((p) => p.id === String(id)); if (!x || x.kind !== 'position') return { ok: false, error: 'That trade is no longer open.' };
+      const part = halfSize(x.volume, await this.feed.volumeRules(x.symbol)); return part === undefined ? { ok: false, error: this.tooSmall(x) } : { ok: true, closed: part, size: x.volume }; }
+    catch (e) { return { ok: false, error: (e as Error).message }; }
+  }
+  private tooSmall(x: { volume: number; symbol: string }) { return `This trade is too small to split: its size is ${x.volume}, and half of that is less than the smallest size your broker allows for ${x.symbol}.`; }
+  private async closeNow(id: string, half: boolean, seen?: number): Promise<{ ok: boolean; error?: string; status?: string; closed?: number }> {
     this.feed.trading = !!this.settings.trading.enabled; this.feed.manageOthers = !!this.settings.trading.enabled && !!this.settings.trading.others;
     if (!this.settings.trading.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
-    try {
       this.tradesCache = null; let part: number | undefined;
       if (half) {
         const x = (await this.trades()).positions.find((p) => p.id === String(id));
         if (!x || x.kind !== 'position') return { ok: false, error: 'That trade is no longer open.' };
         if (!canManage(x.label, this.settings.trading)) return { ok: false, error: NOT_OURS };
+        if (seen !== undefined && Math.abs(seen - x.volume) > 1e-9) return { ok: false, error: `This trade is now ${x.volume} in size, not the ${seen} your screen showed. Nothing was closed.` };
         part = halfSize(x.volume, await this.feed.volumeRules(x.symbol));
-        if (part === undefined) return { ok: false, error: `This trade is too small to split: ${x.volume} is the size, and the broker has a smallest size for ${x.symbol}.` };
+        if (part === undefined) return { ok: false, error: this.tooSmall(x) };
       }
       const r = await this.feed.closeOwn(String(id), part); appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), close: String(id), ...(part !== undefined ? { part } : {}), status: r.status }); log(`order: close ${id} -> ${r.status}`); this.tradesCache = null; this.emit('trades'); return { ok: true, ...r, ...(part !== undefined ? { closed: part } : {}) };
+  }
+
+  private firstStops = load<Record<string, number>>('firstStops', {});
+  private rates = new Map<string, { at: number; rate?: number }>();
+  /** Adds what the broker does not say: the first stop each trade was seen with, and what its price moves are worth in money. */
+  private noteTrades(t: BotTrades) {
+    const key = (p: { id: string }) => `${this.feed.mode}-${t.accountKind || ''}-${p.id}`, open = t.positions.filter((p) => p.kind === 'position'), before = JSON.stringify(this.firstStops), head = `${this.feed.mode}-`;
+    const keep = Object.fromEntries(Object.entries(this.firstStops).filter(([k]) => !k.startsWith(head) || open.some((p) => key(p) === k)));
+    for (const p of open) { if (keep[key(p)] === undefined && p.stopLoss !== undefined) keep[key(p)] = p.stopLoss; if (keep[key(p)] !== undefined) p.firstStop = keep[key(p)]; }
+    if (JSON.stringify(keep) !== before) { this.firstStops = keep; save('firstStops', keep); }
+    for (const s of new Set(open.map((p) => p.symbol))) { // looked up in the background, so the list itself never waits for it
+      const hit = this.rates.get(s);
+      if (!hit || Date.now() - hit.at > 60000) { this.rates.set(s, { at: Date.now(), rate: hit?.rate }); void this.feed.moneyRate(s).then((r) => { this.rates.set(s, { at: Date.now(), rate: r?.rate }); if (!hit) this.emit('trades'); }).catch(() => undefined); }
+      if (hit?.rate) for (const p of open) if (p.symbol === s) p.rate = hit.rate;
     }
-    catch (e) { return { ok: false, error: (e as Error).message }; }
   }
 
   /** The bot's positions, orders and recent fills (read-only). Asked for at most once every 10 seconds. */
   async trades(): Promise<BotTrades> {
     if (this.tradesCache && Date.now() - this.tradesCache.at < 10000) return this.tradesCache.data;
     const data = await this.feed.trades();
+    data.account = this.feed.mode === 'ctrader' ? data.accountKind || 'demo' : `${this.feed.mode}-${data.accountKind || 'demo'}`;
+    this.noteTrades(data);
     this.tradesCache = { at: Date.now(), data };
     return data;
   }
@@ -318,7 +402,7 @@ export class App extends EventEmitter {
     const closed = raw.filter(ended);
     const forming = raw.find((c) => c.time < cursor && !ended(c));
     if (forming && tf === 'M') { // a month of 5-minute candles is far too many: use its days, the last one itself rebuilt the same way
-      const days = (await this.candlesAsOf(symbol, 'D', cursor, 26, urgent)).filter((c) => c.time >= forming.time);
+      const days = (await this.candlesAsOf(symbol, 'D', cursor, 33, urgent)).filter((c) => c.time >= forming.time);
       if (days.length) closed.push({ ...aggregate(days, 'M').slice(-1)[0], time: forming.time, open: days[0].open, high: Math.max(...days.map((c) => c.high)), low: Math.min(...days.map((c) => c.low)), volume: days.reduce((a, c) => a + c.volume, 0) });
       return closed.slice(-count);
     }
@@ -335,9 +419,9 @@ export class App extends EventEmitter {
   }
 
   /** Closed candles for the measuring engine, respecting replay. */
-  async closedCandles(symbol: string, tf: Tf, count: number, asOf?: number): Promise<Candle[]> {
+  async closedCandles(symbol: string, tf: Tf, count: number, asOf?: number, /** someone is waiting: ahead of the background scan */ urgent = false): Promise<Candle[]> {
     const now = asOf ?? Date.now() / 1000;
-    const bars = asOf ? await this.candlesAsOf(symbol, tf, asOf, count + 1) : await this.candles(symbol, tf, Math.ceil(now) + TF_SECONDS[tf], count + 1);
+    const bars = asOf ? await this.candlesAsOf(symbol, tf, asOf, count + 1, urgent) : await this.candles(symbol, tf, Math.ceil(now) + TF_SECONDS[tf], count + 1, false, urgent);
     return closedOnly(bars, tf, now).slice(-count);
   }
 
@@ -361,7 +445,7 @@ export class App extends EventEmitter {
     return busy;
   }
   /** Runs `job` over a list a few at a time; the feed's own limiter sets the real pace. */
-  private async each<T>(list: T[], job: (item: T) => Promise<void>, workers = 4) {
+  async each<T>(list: T[], job: (item: T) => Promise<void>, workers = 4) {
     let next = 0;
     await Promise.all(Array.from({ length: workers }, async () => { while (next < list.length) await job(list[next++]); }));
   }
@@ -533,6 +617,70 @@ export class App extends EventEmitter {
     return { symbol, price, atrDaily: A, rangeToday: today.high - today.low, usedPct: A > 0 ? Math.round(((today.high - today.low) / A) * 100) : 0, levels: rows.map((r) => ({ ...r, away: r.price - price, awayAtr: A > 0 ? (r.price - price) / A : 0 })).sort((x, y) => y.price - x.price) };
   }
 
+  /** A long history, fetched once in six hours and topped up with the newest candles each time. */
+  private async longHistory(symbol: string, tf: Tf, want: number): Promise<Candle[]> {
+    const old = await this.kept(`long|${symbol}|${tf}`, 6 * 3600, () => this.deepCandles(symbol, tf, want, undefined, true));
+    return mergeCandles(old, await this.closedCandles(symbol, tf, tf === '15m' ? 120 : 60, undefined, true)).slice(-want);
+  }
+  /** The Analytics page for one market (shared/analytics.ts has the sums). Finished candles only. */
+  async analytics(symbol: string): Promise<MarketAnalytics> {
+    if (isShareSymbol(symbol)) return { symbol, at: Math.floor(Date.now() / 1000), asOf: 0, note: 'This needs candles through the day, and free share data only has one a day. Pick the same share at your broker, or another market.' };
+    return this.kept(`analytics|${symbol}`, 60, async () => {
+      const [h1, m15, d, w] = await Promise.all([this.longHistory(symbol, '1h', 8000), this.longHistory(symbol, '15m', 4500), this.closedCandles(symbol, 'D', 420, undefined, true), this.closedCandles(symbol, 'W', 100, undefined, true)]);
+      const now = Math.floor(Date.now() / 1000), last = m15[m15.length - 1];
+      if (!last || !h1.length || d.length < 40) return { symbol, at: now, asOf: 0, note: 'There is not enough history for this market yet.' };
+      const daily = withToday(d, 'D', m15), tz = marketTz(symbol), hours = sameClock(splitDays(h1, daily), tz), quarters = splitDays(m15, daily), gone = elapsedOf(hours, 3600), ranges = atrCalc(daily, 14), shut = now - last.time - 900 > 3900,
+        base = { symbol, at: now, asOf: last.time + 900, price: last.close, atr: ranges[ranges.length - (daily.length > d.length && !shut ? 2 : 1)], /* a day that is still running never counts in the average */ ...(shut ? { shut } : {}), days: hours.length - 1, from: hours[0]?.start };
+      if (daily.length === d.length || shut) return { ...base, note: 'Not trading right now. How busy today is, how far it might go and the next levels fill in after its first hour of trading. The rest is below.' };
+      if (gone < 3600) return { ...base, unusual: unusual(quarters, marketTz(symbol)), note: 'The day has only just begun. The rest fills in after its first hour.' };
+      return { ...base, unusual: unusual(quarters, marketTz(symbol)), range: rangeLeft(hours, gone), levels: levelOdds(hours, daily, w, gone) };
+    });
+  }
+  /** The deeper read-out of one market: how big its days are, what follows certain days, and when it moves (shared/profile.ts). */
+  async marketProfile(symbol: string): Promise<{ profile: Profile | null; note?: string }> {
+    if (isShareSymbol(symbol)) return { profile: null };
+    return this.kept(`profile|${symbol}`, 1800, async () => {
+      const [d, h1] = await Promise.all([this.longHistory(symbol, 'D', 2000), this.longHistory(symbol, '1h', 8000)]), p = profile(d, h1, marketTz(symbol));
+      return p ? { profile: p } : { profile: null, note: 'This market has fewer than 100 days of history, which is too little for the deeper figures.' };
+    });
+  }
+  /** What is at risk across every open trade, with the last 60 days of each market to see which ones move together. */
+  async openRisk(): Promise<{ risk: OpenRisk; bad: BadDay | null; balance?: number; currency?: string }> {
+    const t = await this.trades(), { daily, prices } = await this.riskHistory(t), atrs = Object.fromEntries(Object.entries(daily).map(([s, c]) => [s, c.length > 20 ? atrOf(c, 14) : undefined]));
+    return { risk: openRisk(t.positions, prices, daily, t.balance), bad: badDay(t.positions, prices, daily, atrs, t.balance), balance: t.balance, currency: t.currency };
+  }
+  /** What a trade of this shape has done before at this hour, what it costs, and what it does to the account. Nothing is sent anywhere. */
+  async before(x: { symbol: string; side: 'buy' | 'sell'; entry: number; stop: number; target: number; size?: number; hold?: 'day' | 'week' }): Promise<BeforeTrade> {
+    const gap = Math.abs(x.entry - x.stop), aim = Math.abs(x.target - x.entry); if (![x.entry, x.stop, x.target].every((n) => Number.isFinite(n) && n > 0) || !gap || !aim) throw new Error('Needs an entry, a stop and a target');
+    let spread = await (this.feed.peek ? this.feed.peek(x.symbol) : this.feed.quote(x.symbol)).then((q): number | undefined => q.ask - q.bid).catch(() => undefined), trip: TripOdds | null = null, note: string | undefined, atrNow: number | undefined, shut = false;
+    if (isShareSymbol(x.symbol)) note = 'Free share data has one candle a day, which cannot say what is reached first.';
+    else {
+      const k = await this.kept(`before|${x.symbol}`, 120, async () => { const [h1, d] = await Promise.all([this.longHistory(x.symbol, '1h', 8000), this.closedCandles(x.symbol, 'D', 420, undefined, true)]), daily = withToday(d, 'D', h1), end = daily[daily.length - 1], shut = daily.length === d.length || Date.now() / 1000 - h1[h1.length - 1].time - 3600 > 3900;
+        return { days: d.length > 40 ? sameClock(splitDays(h1, shut ? [...daily, { ...end, time: end.time + 86400 }] : daily), marketTz(x.symbol)) : [], shut }; }); // shut: the trade would begin on the next day, so the last one is a finished day like the others
+      shut = k.shut; if (shut) spread = undefined; // the last price left on a shut market can have a far wider spread than you would pay
+
+      if (k.days.length > 1) { atrNow = k.days[k.days.length - 1].atr; trip = tripOdds(k.days, Math.max(3600, elapsedOf(k.days, 3600)), x.side, gap, aim, spread, x.hold, 250, k.shut); }
+      if (!trip) note = 'There is not enough history for this market yet.';
+    }
+    let what: WhatIf | undefined;
+    if (x.size && x.size > 0) { const t = await this.trades(), h = await this.riskHistory(t, x.symbol), rate = (await this.feed.moneyRate(x.symbol).catch(() => null))?.rate; what = whatIf(t.positions, { symbol: x.symbol, side: x.side, size: x.size, entry: x.entry, stop: x.stop, rate }, h.prices, h.daily, t.balance); }
+    return { trip, what, spread, atr: atrNow, note, ...(shut ? { shut } : {}) };
+  }
+  /** Prices and the last year of days for every market with an open trade (and one more). */
+  private async riskHistory(t: BotTrades, extra?: string) {
+    const symbols = [...new Set([...(extra ? [extra] : []), ...t.positions.filter((p) => p.kind === 'position').map((p) => p.symbol)])].slice(0, 30), daily: Record<string, Candle[]> = {}, prices: Record<string, number> = {};
+    await this.each(symbols, async (s) => { try { daily[s] = await this.kept(`risk|${s}`, 3600, () => this.closedCandles(s, 'D', 270, undefined, true)); } catch { /* treated as moving with the rest */ } try { const c = await this.candles(s, '1m', Math.ceil(Date.now() / 1000) + 60, 2, false, true); if (c.length) prices[s] = c[c.length - 1].close; } catch { /* its value is left out */ } });
+    return { daily, prices };
+  }
+  /** Best and worst price of a finished trade, from 1-minute candles (15-minute for one that ran longer than a day and a half). */
+  async tradeExcursion(e: JournalEntry): Promise<{ best: number; worst: number } | null> {
+    const a = e.auto!, to = Math.max(...Object.values(a.exits).map((x) => x.time || 0)), tf: Tf = to - e.time > 36 * 3600 ? '15m' : '1m', step = TF_SECONDS[tf], need = Math.ceil((to - e.time) / step) + 5;
+    if (need > 3000) return null;
+    let c = await this.candles(e.symbol, tf, to + step, Math.min(1000, need));
+    for (let i = 0; i < 3 && c.length && c[0].time > e.time + step; i++) { const older = await this.candles(e.symbol, tf, c[0].time, 1000); if (!older.length || older[0].time >= c[0].time) break; c = mergeCandles(older, c); }
+    return c.length && c[0].time <= e.time + 2 * step ? excursion(c, step, { side: e.side as 'long' | 'short', entry: a.entry, stop: a.stop!, from: e.time, to, exit: a.exit! }) : null;
+  }
+
   /** When this market moves: by hour, by weekday, and what the first hour of the cash session tends to lead to. */
   async timeStats(symbol: string): Promise<TimeStats | null> {
     const s = this.settings;
@@ -540,10 +688,10 @@ export class App extends EventEmitter {
   }
 
   /** A long run of closed candles, fetched in pages (the broker gives at most 1000 at a time). */
-  async deepCandles(symbol: string, tf: Tf, want: number, asOf?: number): Promise<Candle[]> {
-    let all = await this.closedCandles(symbol, tf, 1000, asOf);
+  async deepCandles(symbol: string, tf: Tf, want: number, asOf?: number, urgent = false): Promise<Candle[]> {
+    let all = await this.closedCandles(symbol, tf, 1000, asOf, urgent);
     for (let page = 0; page < 8 && all.length && all.length < want; page++) {
-      const older = await this.candles(symbol, tf, all[0].time, 1000);
+      const older = await this.candles(symbol, tf, all[0].time, 1000, false, urgent);
       if (!older.length || older[0].time >= all[0].time) break;
       all = mergeCandles(older, all);
     }
@@ -563,6 +711,16 @@ export class App extends EventEmitter {
     return analyse(await this.closedCandles(symbol, tf, 300, asOf), tf, this.settings.engine);
   }
 
+  /** Adds, changes or takes away single alerts. A screen sends only what its owner touched, so it can never undo an alert that has just gone off or drop one it has not heard of yet. */
+  changeAlerts(put: unknown, drop: unknown): Alert[] {
+    const gone = new Set(Array.isArray(drop) ? drop.map(String) : []), next = this.alerts.filter((a) => !gone.has(a.id));
+    for (const x of Array.isArray(put) ? put : []) {
+      if (!x || typeof x.id !== 'string' || typeof x.symbol !== 'string' || !['price', 'drawing', 'indicator', 'move'].includes(x.kind)) continue;
+      if (x.kind === 'price' && !(Number(x.price) > 0)) continue;
+      const i = next.findIndex((a) => a.id === x.id); if (i < 0) next.push(x as Alert); else next[i] = x as Alert;
+    }
+    this.setState('alerts', next); return this.alerts;
+  }
   setState(key: string, value: unknown, from?: unknown) {
     // refuse anything of the wrong shape, so a bad save can never wipe what is in memory
     const isObj = !!value && typeof value === 'object' && !Array.isArray(value);
@@ -635,3 +793,12 @@ export const isTf = (x: unknown): x is Tf => typeof x === 'string' && (TFS as st
 export interface ScanRow { symbol: string; trends: Record<Tf, Trend>; agree: number; agreeDirection: Trend; events: ScanEvent[]; todayMoveAtr: number | null }
 export interface ScanData { at: number; rows: ScanRow[]; corr: { symbols: string[]; matrix: (number | null)[][] }; problems: string[] }
 export interface KeyLevels { symbol: string; price: number; atrDaily: number; rangeToday: number; usedPct: number; levels: { name: string; price: number; away?: number; awayAtr?: number }[] }
+
+/** The account half of the Analytics page. Your own trades and the paper record are never mixed. */
+export async function accountAnalytics(app: App, journal: JournalEntry[], paper: PaperTrade[]): Promise<AccountAnalytics> {
+  const set = (dots: TradeDot[], rs: { r: number; at: number }[], closed: number): TradeSet => ({ dots: dots.slice(-400), handling: handling(dots), edge: edge(rs), closed });
+  const done = journal.filter((e) => ['win', 'loss', 'even'].includes(e.result)).sort((x, y) => x.time - y.time), shut = paper.filter((t) => t.status !== 'open' && t.r !== undefined).sort((x, y) => (x.closedAt ?? 0) - (y.closedAt ?? 0));
+  const paperDots = shut.filter((t) => t.best !== undefined && t.worst !== undefined).map((t) => ({ id: t.id, symbol: t.symbol, side: t.direction, time: t.at, r: t.r!, best: t.best!, worst: t.worst! }));
+  const out: AccountAnalytics = { at: Math.floor(Date.now() / 1000), mine: set(dotsOf(done), done.filter((e) => e.r !== null).map((e) => ({ r: e.r!, at: e.time })), done.length), paper: set(paperDots, shut.map((t) => ({ r: t.r!, at: t.closedAt ?? t.at })), shut.length) };
+  try { return { ...out, ...(await app.openRisk()) }; } catch (e) { return { ...out, riskError: (e as Error).message }; }
+}

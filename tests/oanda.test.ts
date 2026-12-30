@@ -24,7 +24,7 @@ const candle = (time: number, o: number, h: number, l: number, c: number, comple
 const price = (instrument: string, bid: string, ask: string, time: number, tradeable = true) => JSON.stringify({ type: 'PRICE', instrument, time: `${time}.123456789`, tradeable, bids: [{ price: bid, liquidity: 10000000 }, { price: '1.10000', liquidity: 10000000 }], asks: [{ price: ask, liquidity: 10000000 }], closeoutBid: bid, closeoutAsk: ask });
 
 /** A stand-in for the internet: answers from the tables below and remembers everything it was asked. */
-function fakeOanda(opts: { status?: number; candles?: (q: URLSearchParams, instrument: string) => unknown[]; account?: unknown; order?: { status: number; body: unknown } } = {}) {
+function fakeOanda(opts: { status?: number; candles?: (q: URLSearchParams, instrument: string) => unknown[]; account?: unknown; closed?: unknown[]; order?: { status: number; body: unknown } } = {}) {
   const calls: { url: string; path: string; q: URLSearchParams; headers: Record<string, string>; method: string; body: any }[] = [];
   const stream: { push: (line: string) => void; end: () => void } = { push: () => undefined, end: () => undefined };
   const fetchImpl: FetchLike = async (url, init) => {
@@ -49,17 +49,18 @@ function fakeOanda(opts: { status?: number; candles?: (q: URLSearchParams, instr
     if (u.pathname.endsWith('/instruments')) return json(INSTRUMENTS);
     if (u.pathname.endsWith('/candles')) { const ins = u.pathname.split('/')[5]; return json({ instrument: ins, granularity: u.searchParams.get('granularity'), candles: opts.candles ? opts.candles(u.searchParams, ins) : [] }); }
     if (u.pathname.endsWith('/pricing')) return json({ prices: [JSON.parse(price(u.searchParams.get('instruments')!, '1.13015', '1.13028', 1700000000))], time: '1700000000.000000000' });
+    if (u.pathname.endsWith('/trades')) return json({ trades: opts.closed || [], lastTransactionID: '6356' });
     return json({ account: opts.account || {}, lastTransactionID: '6356' });
   };
   return { fetchImpl, calls, stream };
 }
 
 describe('OANDA: only reading is allowed', () => {
-  it('allows the five read requests and nothing else', () => {
-    for (const p of [`/v3/accounts/${ACCOUNT}`, `/v3/accounts/${ACCOUNT}/instruments`, `/v3/accounts/${ACCOUNT}/pricing`, `/v3/accounts/${ACCOUNT}/pricing/stream`, `/v3/accounts/${ACCOUNT}/instruments/EUR_USD/candles`]) expect(oandaAllowed('GET', p)).toBe(true);
+  it('allows the six read requests and nothing else', () => {
+    for (const p of [`/v3/accounts/${ACCOUNT}`, `/v3/accounts/${ACCOUNT}/instruments`, `/v3/accounts/${ACCOUNT}/pricing`, `/v3/accounts/${ACCOUNT}/pricing/stream`, `/v3/accounts/${ACCOUNT}/instruments/EUR_USD/candles`, `/v3/accounts/${ACCOUNT}/trades`]) expect(oandaAllowed('GET', p)).toBe(true);
     // placing, changing and closing are all blocked, whatever the method
     for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) for (const p of [`/v3/accounts/${ACCOUNT}/orders`, `/v3/accounts/${ACCOUNT}/trades/12/close`, `/v3/accounts/${ACCOUNT}/positions/EUR_USD/close`, `/v3/accounts/${ACCOUNT}/configuration`, `/v3/accounts/${ACCOUNT}`]) expect(oandaAllowed(m, p)).toBe(false);
-    for (const p of [`/v3/accounts/${ACCOUNT}/orders`, `/v3/accounts/${ACCOUNT}/trades`, `/v3/accounts/${ACCOUNT}/transactions`, `/v3/accounts`, `/v3/accounts/${ACCOUNT}/instruments/EUR_USD/candles/../../orders`]) expect(oandaAllowed('GET', p)).toBe(false);
+    for (const p of [`/v3/accounts/${ACCOUNT}/orders`, `/v3/accounts/${ACCOUNT}/trades/12`, `/v3/accounts/${ACCOUNT}/transactions`, `/v3/accounts`, `/v3/accounts/${ACCOUNT}/instruments/EUR_USD/candles/../../orders`]) expect(oandaAllowed('GET', p)).toBe(false);
   });
   it('refuses every order method while Trading is off, and sends nothing', async () => {
     const net = fakeOanda(); const feed = new OandaFeed(keysFile(), net.fetchImpl);
@@ -68,7 +69,7 @@ describe('OANDA: only reading is allowed', () => {
     expect(feed.trading).toBe(false);
     await expect(feed.placeOrder(PLAN)).rejects.toThrow(/Blocked/);
     await expect(feed.closeOwn('p7')).rejects.toThrow(/Blocked/);
-    await expect(feed.amendOwn('p7', 1, 2)).rejects.toThrow(/Blocked/);
+    await expect(feed.amendOwn('p7', { stopLoss: 1, takeProfit: 2 })).rejects.toThrow(/Blocked/);
     expect(net.calls.length).toBe(before);
     expect(net.calls.every((c) => c.method === 'GET')).toBe(true);
     feed.stop();
@@ -103,7 +104,7 @@ describe('OANDA: orders, only with Trading switched on', () => {
     expect(r).toEqual({ status: 'filled', positionId: 'p901', orderId: 'o900' });
     const c = net.calls.at(-1)!;
     expect(c.method).toBe('POST'); expect(c.path).toBe(`/v3/accounts/${ACCOUNT}/orders`); expect(c.headers['Content-Type']).toBe('application/json');
-    expect(c.body).toEqual({ order: { type: 'MARKET', instrument: 'EUR_USD', units: '1000', timeInForce: 'FOK', positionFill: 'DEFAULT', clientExtensions: TAG, tradeClientExtensions: TAG, stopLossOnFill: { price: '1.12000', timeInForce: 'GTC' }, takeProfitOnFill: { price: '1.15000', timeInForce: 'GTC' } } });
+    expect(c.body).toEqual({ order: { type: 'MARKET', instrument: 'EUR_USD', units: '1000', timeInForce: 'FOK', positionFill: 'OPEN_ONLY', priceBound: '1.13131', clientExtensions: TAG, tradeClientExtensions: TAG, stopLossOnFill: { price: '1.12000', timeInForce: 'GTC' }, takeProfitOnFill: { price: '1.15000', timeInForce: 'GTC' } } });
     feed.stop();
   });
 
@@ -148,14 +149,14 @@ describe('OANDA: orders, only with Trading switched on', () => {
     await feed.closeOwn('p7', 400);
     expect(net.calls.at(-1)!.body).toEqual({ units: '400' });
     await feed.closeOwn('p7', p.volume * 10); expect(net.calls.at(-1)!.body).toEqual({ units: 'ALL' }); // never more than the trade holds
-    await feed.amendOwn('p7', 1.125, undefined, true);
+    await feed.amendOwn('p7', { stopLoss: 1.125, trailing: true });
     const b = net.calls.at(-1)!.body;
     expect(b.stopLoss).toEqual({ price: '1.12500', timeInForce: 'GTC' }); expect(b.takeProfit).toBeUndefined(); expect(b.trailingStopLoss).toMatchObject({ timeInForce: 'GTC' }); expect(Number(b.trailingStopLoss.distance)).toBeGreaterThan(0);
-    await feed.amendOwn('p7', 1.125, 1.16, false); expect(net.calls.at(-1)!.body).not.toHaveProperty('trailingStopLoss'); // it was not trailing: nothing to switch off
+    await feed.amendOwn('p7', { stopLoss: 1.125, takeProfit: 1.16, trailing: false }); expect(net.calls.at(-1)!.body).not.toHaveProperty('trailingStopLoss'); // it was not trailing: nothing to switch off
     const net2 = fakeOanda({ account: { ...MINE_AND_THEIRS, orders: [{ id: '30', type: 'TRAILING_STOP_LOSS', tradeID: '7', trailingStopValue: '1.12700', distance: '0.003' }] } }), feed2 = new OandaFeed(keysFile(), net2.fetchImpl);
     await feed2.start(); feed2.trading = true;
     expect((await feed2.trades()).positions.find((x) => x.id === 'p7')).toMatchObject({ stopLoss: 1.127, trailing: true }); // where OANDA has moved it to
-    await feed2.amendOwn('p7', 1.127, 1.16, false); expect(net2.calls.at(-1)!.body).toMatchObject({ trailingStopLoss: null, stopLoss: { price: '1.12700' } });
+    await feed2.amendOwn('p7', { stopLoss: 1.127, takeProfit: 1.16, trailing: false }); expect(net2.calls.at(-1)!.body).toMatchObject({ trailingStopLoss: null, stopLoss: { price: '1.12700' } });
     feed2.stop();
     feed.stop();
   });
@@ -169,18 +170,18 @@ describe('OANDA: orders, only with Trading switched on', () => {
     const sent = () => net.calls.filter((c) => c.method !== 'GET').length;
     for (const id of ['p8', 'o22']) {
       await expect(feed.closeOwn(id)).rejects.toThrow(/placed outside Boobook/);
-      await expect(feed.amendOwn(id, 1.1, 1.2)).rejects.toThrow(/placed outside Boobook/);
+      await expect(feed.amendOwn(id, { stopLoss: 1.1, takeProfit: 1.2 })).rejects.toThrow(/placed outside Boobook/);
     }
     expect(sent()).toBe(0);   // nothing reached the broker
     await expect(feed.closeOwn('p999')).rejects.toThrow(/no longer open/);
     expect(sent()).toBe(0);
 
-    expect(await feed.amendOwn('p7', 1.125, 1.16)).toEqual({ status: 'changed' });
+    expect(await feed.amendOwn('p7', { stopLoss: 1.125, takeProfit: 1.16 })).toEqual({ status: 'changed' });
     let c = net.calls.at(-1)!;
     expect([c.method, c.path]).toEqual(['PUT', `/v3/accounts/${ACCOUNT}/trades/7/orders`]);
     expect(c.body).toEqual({ stopLoss: { price: '1.12500', timeInForce: 'GTC' }, takeProfit: { price: '1.16000', timeInForce: 'GTC' } });
 
-    expect(await feed.amendOwn('o21', 8660, 8490)).toEqual({ status: 'changed' });
+    expect(await feed.amendOwn('o21', { stopLoss: 8660, takeProfit: 8490 })).toEqual({ status: 'changed' });
     c = net.calls.at(-1)!;
     expect([c.method, c.path]).toEqual(['PUT', `/v3/accounts/${ACCOUNT}/orders/21`]);
     expect(c.body.order).toMatchObject({ type: 'LIMIT', instrument: 'AU200_AUD', units: '-2.5', price: '8600.0', clientExtensions: TAG, stopLossOnFill: { price: '8660.0' }, takeProfitOnFill: { price: '8490.0' } });
@@ -284,18 +285,26 @@ describe('OANDA: live prices', () => {
 describe('OANDA: the account, read only', () => {
   it('shows the balance, open trades with their stop and target, and waiting orders', async () => {
     const account = { id: ACCOUNT, currency: 'AUD', balance: '10250.5000', NAV: '10262.1', trades: [
-      { id: '6368', instrument: 'EUR_USD', price: '1.13200', openTime: '1699990000.000000000', state: 'OPEN', initialUnits: '-1000', currentUnits: '-600', unrealizedPL: '11.6', stopLossOrderID: '6370', takeProfitOrderID: '6369' },
+      { id: '6368', instrument: 'EUR_USD', price: '1.13200', openTime: '1699990000.000000000', state: 'OPEN', initialUnits: '-1000', currentUnits: '-600', unrealizedPL: '11.6', averageClosePrice: '1.13000', realizedPL: '0.8', stopLossOrderID: '6370', takeProfitOrderID: '6369' },
     ], orders: [
       { id: '6369', type: 'TAKE_PROFIT', tradeID: '6368', price: '1.12000', state: 'PENDING', createTime: '1699990000.000000000' },
       { id: '6370', type: 'STOP_LOSS', tradeID: '6368', price: '1.14000', state: 'PENDING', createTime: '1699990000.000000000' },
       { id: '6375', type: 'LIMIT', instrument: 'AU200_AUD', units: '2', price: '8000.0', state: 'PENDING', createTime: '1699995000.000000000' },
     ] };
-    const { fetchImpl, calls } = fakeOanda({ account });
+    const { fetchImpl, calls } = fakeOanda({ account, closed: [{ id: '6300', instrument: 'AU200_AUD', price: '8000.0', openTime: '1699900000.0', closeTime: '1699950000.0', state: 'CLOSED', initialUnits: '2', currentUnits: '0', averageClosePrice: '8050.0', realizedPL: '100.0' }] });
     const feed = new OandaFeed(keysFile(), fetchImpl, () => 1_700_000_000_000);
     await feed.start();
     const t = await feed.trades();
-    expect(calls.at(-1)!.path).toBe(`/v3/accounts/${ACCOUNT}`);
-    expect(t.balance).toBe(10250.5); expect(t.accountKind).toBe('demo'); expect(t.deals).toEqual([]);
+    expect(calls.slice(-2).map((c) => c.path)).toEqual([`/v3/accounts/${ACCOUNT}`, `/v3/accounts/${ACCOUNT}/trades`]);
+    expect(t.balance).toBe(10250.5); expect(t.accountKind).toBe('demo');
+    // finished trades come from OANDA's own list, and the closed part of an open trade is counted too
+    expect(calls.at(-1)!.q.get('state')).toBe('CLOSED');
+    expect(t.deals).toEqual([
+      { id: 'i6368', positionId: 'p6368', symbol: 'EUR_USD', side: 'sell', volume: 1000, price: 1.132, time: 1699990000, closing: false },
+      { id: 'c6368', positionId: 'p6368', symbol: 'EUR_USD', side: 'buy', volume: 400, price: 1.13, time: 1700000000, closing: true, entryPrice: 1.132, profit: 0.8 },
+      { id: 'i6300', positionId: 'p6300', symbol: 'AU200_AUD', side: 'buy', volume: 2, price: 8000, time: 1699900000, closing: false },
+      { id: 'c6300', positionId: 'p6300', symbol: 'AU200_AUD', side: 'sell', volume: 2, price: 8050, time: 1699950000, closing: true, entryPrice: 8000, profit: 100 },
+    ]);
     expect(t.positions).toEqual([
       { id: 'o6375', kind: 'order', symbol: 'AU200_AUD', side: 'buy', volume: 2, price: 8000, openedAt: 1699995000, orderType: 'limit' },
       { id: 'p6368', kind: 'position', symbol: 'EUR_USD', side: 'sell', volume: 600, price: 1.132, stopLoss: 1.14, takeProfit: 1.12, openedAt: 1699990000 },

@@ -4,7 +4,7 @@ import { MarketsRail } from './MarketsRail';
 import { useShareCloses } from './ShareBits';
 import { findShares, shareSymbol } from '../../shared/sharelists';
 import { planOf } from './draw';
-import { Suspense, useEffect, useMemo, useState, useRef } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { later } from './later';
 import { Dashboard } from './Dashboard';
 import { applyTheme } from './theme';
@@ -17,12 +17,12 @@ const KEY_TFS: Tf[] = ['1m', '5m', '15m', '1h', '4h', 'D', 'W'];
 import { formatTime, zonedToUnix } from '../../shared/sessions';
 import { ChartPane } from './ChartPane';
 import { PlanLines, PlanModal } from './Plan';
-import { AgentPanel, AlertsPanel, BacktestModal, DeskPanel, JournalModal, TrackRecordModal, IndicatorsModal, PlaybookModal, MeasurePanel, MarketsPanel, NewsPanel, OutlookPanel, ScanPanel, ScorecardPanel, SettingsModal, WatchlistPanel } from './panels';
+import { secId, AgentPanel, AlertsPanel, BacktestModal, DeskPanel, JournalModal, TrackRecordModal, IndicatorsModal, PlaybookModal, MeasurePanel, MarketsPanel, NewsPanel, OutlookPanel, ScanPanel, ScorecardPanel, SettingsModal, WatchlistPanel } from './panels';
 import { send } from './api';
 import { useMoney } from './money';
 import { sizeFor } from '../../shared/money';
 import {
-  askConfirm, askText, clearAiDrawings, getState, keepAiDrawing, redo, removeDrawing, set, setAlerts, setSettings, setSymbol, setTf, setWorkspace, startReplay, stepReplay, stopReplay,
+  askConfirm, askText, loadTrades, clearAiDrawings, getState, keepAiDrawing, redo, removeDrawing, set, setAlerts, addPriceAlert, setSettings, setSymbol, setTf, setWorkspace, startReplay, stepReplay, stopReplay,
   toast, undo, updateDrawing, useStore, lineValueAt, type Tool, setRiskPct } from './store';
 
 const TOOLS: { id: Tool; label: string; tip: string; glyph: string; key: string }[] = [
@@ -82,7 +82,11 @@ function Menu({ label, title, children }: { label: string; title?: string; child
   return (
     <span className="menu" ref={ref}>
       <button className={open ? 'on' : ''} title={title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{label} ▾</button>
-      {open && <div className="menu-list" role="menu">{children(() => setOpen(false))}</div>}
+      {open && <div className="menu-list" role="menu" ref={(el) => { // moved left when it would run off the side of the window
+        if (!el || el.dataset.placed) return; el.dataset.placed = '1';
+        const b = el.getBoundingClientRect(), over = b.right - (document.documentElement.clientWidth - 8);
+        if (over > 0 && b.left > 8) el.style.marginLeft = `${-Math.min(over, b.left - 8)}px`;
+      }}>{children(() => setOpen(false))}</div>}
     </span>
   );
 }
@@ -147,8 +151,7 @@ function PlanBar({ d }: { d: Drawing }) {
       <label className="group">Risk %<input type="number" step="0.25" min={0.05} max={10} value={riskPct} style={{ width: 76 }} onChange={(e) => setRiskPct(Number(e.target.value))} /></label>
       <button title="Swap between a buy and a sell, keeping the same distances" onClick={() => updateDrawing(d.id, { type: d.type === 'long' ? 'short' : 'long', points: [d.points[0], { ...d.points[1], price: 2 * p.entry - p.stop }, { ...d.points[2], price: 2 * p.entry - p.target }] })}>Flip to {d.type === 'long' ? 'sell' : 'buy'}</button>
       <button title="Sound an alert when price reaches the entry, the stop and the target" onClick={() => {
-        const mk = (price: number, note: string, i: number) => ({ id: `a-${Date.now().toString(36)}${i}`, symbol: d.symbol, kind: 'price' as const, price, active: true, note });
-        setAlerts([...alerts, mk(p.entry, 'plan entry', 0), mk(p.stop, 'plan stop', 1), mk(p.target, 'plan target', 2)]); toast('Three alerts set: entry, stop and target');
+        addPriceAlert(d.symbol, p.entry, 'plan entry'); addPriceAlert(d.symbol, p.stop, 'plan stop'); addPriceAlert(d.symbol, p.target, 'plan target');
       }}>Alert at all three</button>
       {trading ? <button className="primary" disabled={!p.valid} title="Opens a confirm box. Nothing is sent until you press the send button there." onClick={() => set({ orderFor: d.id })}>Place this trade…</button>
         : <span title="Settings, then Trading">To place it for real, switch trading on in Settings.</span>}
@@ -211,6 +214,7 @@ function FeedBanner() {
 
 // The Tools windows load only when first opened, so the charts appear sooner.
 const ScreenerModal = later(() => import('./Screener'), 'ScreenerModal');
+const AnalyticsPage = later(() => import('./Analytics'), 'AnalyticsPage');
 const InsightsModal = later(() => import('./Insights'), 'InsightsModal');
 const LibraryModal = later(() => import('./Library'), 'LibraryModal');
 const MyJournalModal = later(() => import('./MyJournal'), 'MyJournalModal');
@@ -225,6 +229,10 @@ const FEED_NAME: Record<string, string> = { oanda: 'OANDA', crypto: 'Crypto', ct
 export function App() {
   const ready = useStore((s) => s.ready);
   // a brand-new copy (nothing drawn, no alerts) opens the quick tour once
+  useEffect(() => { // anything on the page can open Settings at one of its sections
+    const open = (e: Event) => { setModal('settings'); const to = (e as CustomEvent).detail; if (to) window.setTimeout(() => document.getElementById(secId(to))?.scrollIntoView({ block: 'start' }), 120); };
+    window.addEventListener('boobook-settings', open); return () => window.removeEventListener('boobook-settings', open);
+  }, []);
   useEffect(() => {
     if (!ready) return;
     try { if (localStorage.getItem('boobook-tour')) return; const z = getState(); localStorage.setItem('boobook-tour', 'seen'); if (!z.drawings.length && !z.alerts.length && !new URLSearchParams(location.search).has('notour')) setModal('tour'); } catch { /* private browsing: no tour */ }
@@ -269,7 +277,8 @@ export function App() {
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   };
-  const [dash, setDash] = useState(false);
+  const [page, setPage] = useState<'dash' | 'analytics' | null>(null), dash = page === 'dash', setDash = (on: boolean) => setPage(on ? 'dash' : null); // the full-screen pages over the charts
+  const closePage = useCallback(() => setPage(null), []);
   const [aiView, setAiView] = useState<'chat' | 'watch'>('chat');
   const desk = ws?.desk ? (ws.desks || []).find((d) => d.id === ws.desk) || null : null; // ws is not there until the app has loaded
   const [modal, setModal] = useState<'settings' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | 'library' | 'holdings' | 'compare' | 'setup' | 'growth' | 'size' | 'keys' | 'tour' | null>(null);
@@ -381,9 +390,10 @@ export function App() {
         </div>
       </div>
       <div className="wsbar" role="tablist" aria-label="Workspaces">
-        <button role="tab" aria-selected={!dash && !desk} className={!dash && !desk ? 'on' : ''} onClick={() => { setDash(false); showDesk(null); }}>{ICONS.analysis}Charts</button>
+        <button role="tab" aria-selected={!page && !desk} className={!page && !desk ? 'on' : ''} onClick={() => { setDash(false); showDesk(null); }}>{ICONS.analysis}Charts</button>
         <button role="tab" aria-selected={dash} className={dash ? 'on' : ''} title="Your account, every favourite market, open trades and coming news on one screen" onClick={() => setDash(true)}>{ICONS.dash}Dashboard</button>
-        {(ws.desks || []).map((d) => (<button key={d.id} role="tab" aria-selected={!dash && desk?.id === d.id} className={!dash && desk?.id === d.id ? 'on' : ''} onClick={() => { setDash(false); showDesk(d.id); }}>{d.name}</button>))}
+        <button role="tab" aria-selected={page === 'analytics'} className={page === 'analytics' ? 'on' : ''} title="Is today unusual, how far might it go, what happens at the next level, what am I risking, and how did I handle my trades" onClick={() => setPage('analytics')}>{ICONS.analytics}Analytics</button>
+        {(ws.desks || []).map((d) => (<button key={d.id} role="tab" aria-selected={!page && desk?.id === d.id} className={!page && desk?.id === d.id ? 'on' : ''} onClick={() => { setDash(false); showDesk(d.id); }}>{d.name}</button>))}
         <Menu label="+ New workspace" title="Build your own screen from widgets">{(close) => (<>
           {TEMPLATES.filter((t) => !t.market).map((t) => (<button key={t.id} role="menuitem" onClick={() => { close(); setDash(false); void newDesk(t.id); }}><span className="tick" /><span><b>{t.name}</b><br />{t.about}</span></button>))}
           <div className="menu-head">Ready-made for a market</div>
@@ -402,6 +412,7 @@ export function App() {
           <button disabled={!canRedo} onClick={redo} title="Redo (Ctrl+Y)"><span className="glyph">↷</span>Redo</button>
         </div>}
         {dash && <Dashboard onClose={() => setDash(false)} />}
+        {page === 'analytics' && <AnalyticsPage onClose={closePage} />}
         {desk ? <DeskView key={desk.id} desk={desk} charts={<div className="center"><SelectedBar /><ChartGrid /></div>} /> : (
         <div className="center-col">
           <div className="center">
@@ -516,7 +527,8 @@ function ChartGrid() {
 function Dialog() {
   const d = useStore((s) => s.dialog);
   const [v, setV] = useState('');
-  useEffect(() => { setV(d?.value ?? ''); }, [d]);
+  const born = useRef(0);
+  useEffect(() => { setV(d?.value ?? ''); born.current = Date.now(); }, [d]);
   useEffect(() => {
     if (!d) return;
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); d.done(null); } };
@@ -526,13 +538,13 @@ function Dialog() {
   if (!d) return null;
   const ok = () => d.done(d.kind === 'text' ? v : true);
   return (
-    <div className="modal-back dialog-back" onMouseDown={(e) => { if (e.target === e.currentTarget) d.done(null); }}>
+    <div className="modal-back dialog-back" onMouseDown={(e) => { if (e.target === e.currentTarget && Date.now() - born.current > 500) d.done(null); /* the second half of a double click must not shut the box it just opened */ }}>
       <form className="modal dialog" role="dialog" aria-modal="true" aria-label={d.title} onSubmit={(e) => { e.preventDefault(); ok(); }}>
         <h2>{d.title}</h2>
         {d.text && <div className="dialog-text">{d.text}</div>}
         {d.kind === 'text' && <input autoFocus value={v} onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()} />}
         <div className="dialog-buttons">
-          <button type="button" onClick={() => d.done(null)}>Cancel</button>
+          <button type="button" onClick={() => d.done(null)}>{d.noLabel || 'Cancel'}</button>
           <button type="submit" autoFocus={d.kind === 'confirm'} className={d.danger ? 'danger' : 'primary'}>{d.okLabel || 'OK'}</button>
         </div>
       </form>
@@ -567,6 +579,7 @@ function ContextMenu() {
 }
 
 /** The confirm box for a real order. It asks the server to check the order first; nothing is sent until the red or green send button is pressed. */
+const TicketCheck = later(() => import('./BeforeTrade'), 'TicketCheck');
 function OrderDialog() {
   const id = useStore((s) => s.orderFor);
   const d = useStore((s) => s.drawings.find((x) => x.id === s.orderFor));
@@ -577,15 +590,18 @@ function OrderDialog() {
   const [size, setSize] = useState('');
   const [check, setCheck] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState(''); // why the last press of Send was turned down; stays until something on the ticket changes
   const myPlan = useStore((x) => x.plan);
   const [ticks, setTicks] = useState<string[]>([]);
+  const ref = useRef(''), sending = useRef(false), [lost, setLost] = useState(''); // the ticket's own number, and what is known while an order's answer is missing
+  const newRef = () => { ref.current = `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`; };
   // the ticket's own copy of the prices: started from the plan on the chart, or blank for a new order, then yours to type over
   const [f, setF] = useState<{ side: 'buy' | 'sell'; market: boolean; entry: string; stop: string; target: string } | null>(null);
   const [symbol, setTicketSymbol] = useState('');
   const m = useMoney(symbol), typed = useRef(false);
   const live = useStore((s) => s.prices[symbol]);
   useEffect(() => {
-    setCheck(null); setTicks([]); setSize(''); typed.current = false;
+    setCheck(null); setTicks([]); setSize(''); typed.current = false; setLost(''); newRef();
     if (!id) { setF(null); setTicketSymbol(''); return; }
     const p = d ? planOf(d) : null;
     setTicketSymbol(d ? d.symbol : here);
@@ -598,27 +614,46 @@ function OrderDialog() {
   useEffect(() => { if (id && f && !typed.current) setSize(suggest ? String(suggest) : ''); }, [id, fixedGap, m.rate !== undefined, balance !== undefined]); // a size you typed is never overwritten
   const ready = !!f && Number(f.stop) > 0 && Number(f.target) > 0 && (f.market || Number(f.entry) > 0);
   const order = id && f && symbol ? { symbol, side: f.side, volume: Number(size), entry: f.market ? live ?? 0 : Number(f.entry), stopLoss: Number(f.stop), takeProfit: Number(f.target), market: f.market } : null;
+  useEffect(() => { setRefused(''); }, [id, symbol, size, f]);
+  const latest = useRef(order); latest.current = order;
   useEffect(() => { // dry run: the server checks it against the live price and your limits, and sends nothing
-    if (!id || !order || !ready || !(order.volume > 0)) { setCheck(null); return; }
-    let on = true;
-    const t = setTimeout(() => { send<any>('POST', '/api/order', { order, send: false }).then((r) => { if (on) setCheck(r); }).catch((e) => { if (on) setCheck({ ok: false, error: String(e.message || e) }); }); }, 300);
+    if (!id || !order || !ready || lost || !(order.volume > 0)) { setCheck(null); return; }
+    let on = true, t = 0; setCheck(null); // the old figures never stand beside new prices
+    const ask = () => send<any>('POST', '/api/order', { order: latest.current, send: false }).then((r) => { if (on) setCheck(r); }).catch(() => { if (on) setCheck({ ok: false, error: 'The server is not answering, so this cannot be checked right now.' }); }).finally(() => { if (on) t = window.setTimeout(ask, 3000); }); // and is asked again while the ticket is open, because price moves
+    t = window.setTimeout(ask, 300);
     return () => { on = false; clearTimeout(t); };
-  }, [id, symbol, size, f]);
+  }, [id, symbol, size, f, lost === '']);
   useEffect(() => {
     if (!id) return;
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); set({ orderFor: null }); } };
     window.addEventListener('keydown', key, true); return () => window.removeEventListener('keydown', key, true);
   }, [id]);
+  const placed = (r: any) => { const st = r.sent.status; toast(`${(r.side || order?.side || '').toUpperCase()} ${r.volume ?? order?.volume} ${r.symbol || symbol}: ${st === 'filled' ? 'filled' : st === 'part-filled' ? 'only part of it was filled. Check the size in the trades panel' : 'accepted by the broker'}. It is in the trades panel under the charts.`); loadTrades(); set({ orderFor: null }); };
+  useEffect(() => { // the answer went missing: look on the account until it is clear what happened. Nothing can be sent again before then.
+    if (!lost) return;
+    let on = true, t = 0;
+    const look = () => send<any>('POST', '/api/order/result', { ref: ref.current }).then((r) => {
+      if (!on) return;
+      if (r.ok && r.sent) placed(r);
+      else if (r.unknown) { setLost(r.error); t = window.setTimeout(look, 4000); }
+      else { if (!r.unseen) newRef(); setLost(''); toast(r.error || 'The order did not go through.'); }
+    }).catch(() => { if (on) t = window.setTimeout(look, 4000); });
+    t = window.setTimeout(look, 1500);
+    return () => { on = false; clearTimeout(t); };
+  }, [lost !== '']);
   if (!id || !f || !order) return null;
   const close = () => set({ orderFor: null });
   const go = async () => {
-    setBusy(true);
-    const r = await send<any>('POST', '/api/order', { order, send: true, confirm: 'send this order' }).catch((e) => ({ ok: false, error: String(e.message || e) }));
-    setBusy(false);
-    if (r.ok && r.sent) { toast(`${order.side.toUpperCase()} ${order.volume} ${order.symbol}: ${r.sent.status === 'filled' ? 'filled' : 'accepted by the broker'}. It is in the trades panel under the charts.`); close(); }
-    else setCheck({ ok: false, error: r.error || 'The order was not sent.' });
+    if (sending.current) return; // two presses in the same instant are one
+    sending.current = true; setBusy(true); // the kind of order goes along too: if price has moved so that it would now be another kind, the server refuses
+    const r = await send<any>('POST', '/api/order', { order: { ...order, type: check.type }, send: true, confirm: 'send this order', ref: ref.current }).catch(() => ({ ok: false, unknown: true, error: 'No answer came back. Checking your account to see if the order went through…' }));
+    sending.current = false; setBusy(false);
+    if (r.ok && r.sent) placed(r);
+    else if (r.unknown) setLost(r.error);
+    else { newRef(); setRefused(r.error || 'The order was not sent.'); }
   };
   const acct = check?.accountKind ?? kindNow; // which account is shown from the start, not only once prices are typed
+  const cannot = lost ? 'Checking your account…' : busy ? 'Sending…' : !(Number(f.stop) > 0) ? 'Type a stop first' : !(Number(f.target) > 0) ? 'Type a target first' : !f.market && !(Number(f.entry) > 0) ? 'Type an entry first' : !(Number(size) > 0) ? 'Type a size first' : !check ? 'Checking…' : !check.ok ? 'Cannot be sent' : '';
   const planBlocks = !!check?.ok && !!check.planCheck?.on && ((check.planCheck.enforce && check.planCheck.breaches.length > 0) || myPlan.checklist.some((c) => !ticks.includes(c)));
   const buy = order.side === 'buy', n = (x: number) => x.toLocaleString('en-AU', { maximumFractionDigits: 2 });
   const kind = check?.ok ? (check.type === 'market' ? 'Market order: fills now at the live price' : check.type === 'limit' ? 'Limit order: waits for price to come to your entry' : 'Stop order: waits for price to break through your entry') : '';
@@ -634,13 +669,16 @@ function OrderDialog() {
         <label className="setting">Take profit<input type="number" inputMode="decimal" step="any" placeholder={buy ? 'above the entry' : 'below the entry'} value={f.target} onChange={(e) => setF({ ...f, target: e.target.value })} /></label>
         <label className="setting">Size (units)<input autoFocus={!matchMedia('(pointer: coarse)').matches /* on a phone the keyboard would cover the whole ticket */} type="number" inputMode="decimal" step="any" min="0" value={size} onChange={(e) => { typed.current = true; setSize(e.target.value); }} /></label>
         {suggest !== undefined && typed.current && String(suggest) !== size && <button type="button" className="linkish" onClick={() => { typed.current = false; setSize(String(suggest)); }}>Use {suggest}, which risks about {riskPct}% of the balance</button>}
-        <table className="bt-t"><tbody>
+        {check?.ok && <table className="bt-t"><tbody>
           {check?.ok && <tr><td>Entry</td><td>{f.market ? `about ${check.entry}` : check.entry}</td></tr>}
           {check?.ok && <tr><td>If the stop is hit</td><td>about -{n(check.risk)}{check.currency ? ` ${check.currency}` : ''} ({check.riskPctOfBalance?.toFixed(2)}% of balance)</td></tr>}
-          {check?.ok && <tr><td>If the target is hit</td><td>about +{n(check.reward)}{check.currency ? ` ${check.currency}` : ''}</td></tr>}
-        </tbody></table>
+          {check?.ok && <tr><td>If the target is hit</td><td>about +{n(check.reward)}{check.currency ? ` ${check.currency}` : ''}{check.risk > 0 ? ` (${(check.reward / check.risk).toFixed(1)} times the risk)` : ''}</td></tr>}
+        </tbody></table>}
         {kind && <div>{kind}.</div>}
-        {check && !check.ok && <div className="err">{check.error}</div>}
+        {ready && !lost && <Suspense fallback={null}><TicketCheck order={order} currency={check?.currency} /></Suspense>}
+        {lost && <div className="err">{lost}</div>}
+        {!lost && refused && <div className="err">Not sent: {refused}</div>}
+        {!lost && check && !check.ok && check.error !== refused && <div className="err">{check.error}</div>}
         {check?.ok && check.planCheck?.on && (<>
           <b>Your trading plan</b>
           <PlanLines check={check.planCheck} />
@@ -648,11 +686,11 @@ function OrderDialog() {
           {myPlan.checklist.map((c) => <label key={c} className="check"><input type="checkbox" checked={ticks.includes(c)} onChange={(e) => setTicks(e.target.checked ? [...ticks, c] : ticks.filter((x) => x !== c))} /> {c}</label>)}
         </>)}
         {!ready && <div className="note">Type a stop and a target. Boobook never sends an order without both.</div>}
-        {!check && ready && Number(size) > 0 && <div className="note">Checking with the server…</div>}
+        {!lost && !check && ready && Number(size) > 0 && <div className="note">Checking with the server…</div>}
         <div className="note">Money figures are in your account's own currency at the current exchange rate, and ignore spread, slippage and fees. {IS_DEMO ? 'This is a pretend account: nothing is sent anywhere.' : "The stop and target go to the broker with the order."}</div>
         <div className="dialog-buttons">
           <button type="button" onClick={close}>Cancel</button>
-          <button type="button" className={buy ? 'primary' : 'danger'} disabled={busy || !check?.ok || planBlocks} onClick={go} title={planBlocks ? 'Tick every line of your checklist first' : undefined}>{busy ? 'Sending…' : planBlocks ? (check?.planCheck?.enforce && check.planCheck.breaches.length ? 'Your plan blocks this' : 'Tick the checklist first') : `Send ${buy ? 'BUY' : 'SELL'} order`}</button>
+          <button type="button" className={buy ? 'primary' : 'danger'} disabled={!!cannot || planBlocks} onClick={go} title={planBlocks ? 'Tick every line of your checklist first' : undefined}>{cannot || (planBlocks ? (check?.planCheck?.enforce && check.planCheck.breaches.length ? 'Your plan blocks this' : 'Tick the checklist first') : `Send ${buy ? 'BUY' : 'SELL'} ${order.volume} ${symbol}`)}</button>
         </div>
       </div>
     </div>
@@ -720,10 +758,10 @@ function StatusBar({ onTrades, tradesOpen }: { onTrades?: () => void; tradesOpen
   const runs = useStore((s) => s.agent.runsToday);
   const maxRuns = useStore((s) => s.settings.ai.maxRunsPerDay);
   const tz = useStore((s) => s.settings.timezone);
-  const alerts = useStore((s) => s.alerts.length);
+  const alerts = useStore((s) => s.alerts.filter((a) => a.active).length);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => { const t = window.setInterval(() => setNow(new Date()), 1000); return () => window.clearInterval(t); }, []);
-  const pos = trades?.positions || [], mine = pos.filter((p) => p.label === 'Boobook').length;
+  const pos = (trades?.positions || []).filter((p) => p.kind === 'position'), mine = pos.filter((p) => p.label === 'Boobook').length;
   const clock = new Intl.DateTimeFormat('en-AU', { timeZone: tz, weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(now);
   const live = status.mode !== 'mock' && status.state === 'live';
   return (
@@ -742,6 +780,7 @@ function StatusBar({ onTrades, tradesOpen }: { onTrades?: () => void; tradesOpen
 const ico = (d: string) => (<svg className="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>);
 /** Small line icons, drawn here so nothing is loaded from anywhere else. */
 const ICONS: Record<string, React.ReactNode> = {
+  analytics: ico('M3 21h18M5 17l4-6 4 3 6-9M16 5h3v3'),
   dash: ico('M3 3h8v10H3zM13 3h8v6h-8zM13 11h8v10h-8zM3 15h8v6H3z'),
   ai: ico('M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2zM19 3v4M17 5h4'),
   markets: ico('M3 17l5-6 4 3 6-8M14 6h4v4M3 21h18'),

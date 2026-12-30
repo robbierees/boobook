@@ -96,11 +96,11 @@ describe('paper trades: the record', () => {
   it('gives the AI plain lines, leaves tiny groups out and marks small ones', () => {
     const lines = paperLessons(g);
     expect(lines.some((l) => l.startsWith('Grade A: 10 closed, 6 reached target and 4 hit the stop (60% of the decided ones won), average +0.8R'))).toBe(true);
-    expect(lines.every((l) => l.includes('[small sample: do not lean on it]'))).toBe(true);     // nothing here has 20 yet
+    expect(lines.every((l) => l.includes('[small sample: do not lean on it]'))).toBe(true);     // nothing here has 30 yet
     expect(lines.some((l) => l.startsWith('Grade B'))).toBe(false);                             // 6 is under the bar of 8
     expect(paperLessons(paperGroups([], {}))).toEqual([]);
-    const big = paperGroups(Array.from({ length: 25 }, (_, i) => mk(i, {})), {});
-    expect(paperLessons(big)[0]).toBe('Every set-up: 25 closed, 25 reached target and 0 hit the stop (100% of the decided ones won), average +2R');
+    const big = paperGroups(Array.from({ length: 35 }, (_, i) => mk(i, {})), {});
+    expect(paperLessons(big)[0]).toBe('Every set-up: 35 closed, 35 reached target and 0 hit the stop (100% of the decided ones won), average +2R');
   });
 });
 

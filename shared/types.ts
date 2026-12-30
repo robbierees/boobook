@@ -118,6 +118,9 @@ export interface Alert {
   tf?: Tf;
   value?: number;
   lastBar?: number;
+  /** when it was last switched back on */ armedAt?: number;
+  /** the price it went off at */ hitAt?: number;
+  /** which side of the price it was set on: for reading, not for checking */ dir?: 'up' | 'down';
   /** Share alerts only: the last daily close the server saw, so a cross is caught even across a restart. */
   seen?: number;
   drawingId?: string;
@@ -266,10 +269,12 @@ export interface BotPosition {
   id: string; kind: 'position' | 'order'; symbol: string; side: 'buy' | 'sell';
   volume: number; price: number; stopLoss?: number; takeProfit?: number; openedAt: number; orderType?: string; label?: string;
   /** the broker is moving the stop along behind the price */ trailing?: boolean;
+  /** the first stop Boobook saw on this trade: what was risked, whatever the stop has been moved to since */ firstStop?: number;
+  /** what 1.0 of price on one unit is worth in the account's currency */ rate?: number;
 }
 /** One executed deal (a fill). `closing` deals carry the entry price of the position they closed. */
 export interface BotDeal { id: string; positionId: string; symbol: string; side: 'buy' | 'sell'; volume: number; price: number; time: number; closing: boolean; entryPrice?: number; /** what the broker says was made or lost, in the account's currency, before swap and commission */ profit?: number; /** the broker's own exchange rate for this fill, market currency to account currency */ rate?: number }
-export interface BotTrades { positions: BotPosition[]; deals: BotDeal[]; at: number; balance?: number; /** the account's currency, such as AUD */ currency?: string; /** profit or loss of the open trades, when the broker reports it itself */ openProfit?: number; accountKind?: 'demo' | 'live' | 'pretend' }
+export interface BotTrades { positions: BotPosition[]; deals: BotDeal[]; at: number; balance?: number; /** the account's currency, such as AUD */ currency?: string; /** profit or loss of the open trades, when the broker reports it itself */ openProfit?: number; accountKind?: 'demo' | 'live' | 'pretend'; /** the broker keeps only one trade per market on this account */ netting?: boolean; /** where these trades live, so the journal never mixes two accounts up */ account?: string; /** the list of fills could not be read, or not all of it */ dealsMissing?: boolean }
 
 /** Depth of market: the broker's resting buy and sell quotes for one market. Sizes are in units. View only. */
 export interface DepthLevel { price: number; size: number }

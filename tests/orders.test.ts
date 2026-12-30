@@ -71,9 +71,9 @@ describe('pretend feed', () => {
   it('trades placed somewhere else can be closed or changed only with that switch on as well', async () => {
     const f = new MockFeed(); f.trading = true;
     await expect(f.closeOwn('p1')).rejects.toThrow(/placed outside Boobook/);
-    await expect(f.amendOwn('p1', 1, 2)).rejects.toThrow(/placed outside Boobook/);
+    await expect(f.amendOwn('p1', { stopLoss: 1, takeProfit: 2 })).rejects.toThrow(/placed outside Boobook/);
     f.manageOthers = true;
-    await f.amendOwn('p1', 8000, 9000);
+    await f.amendOwn('p1', { stopLoss: 8000, takeProfit: 9000 });
     expect((await f.trades()).positions.find((x) => x.id === 'p1')).toMatchObject({ stopLoss: 8000, takeProfit: 9000, label: 'pretend trade' });
     expect(await f.closeOwn('p1')).toEqual({ status: 'closing' });
     expect(await f.closeOwn('o1')).toEqual({ status: 'cancelled' });

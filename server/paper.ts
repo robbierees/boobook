@@ -51,9 +51,14 @@ export class PaperBook {
       if (there.length >= PAPER_RULES.perSection || (g.grade === 'B' && there.filter((t) => t.grade === 'B').length >= PAPER_RULES.perSectionB)) continue;
       const t = openPaper({ symbol: row.symbol, section, direction, grade: g.grade, met: g.met, of: g.of, missing: g.checks.filter((c) => !c.met).map((c) => c.id), m15, h1, at: now });
       if (!t || this.list.some((x) => x.id === t.id)) continue;
-      this.list.push(t); this.dirty = true;
+      this.list.push(t); this.dirty = true; void this.price(t.id, row.symbol);
     }
     this.flush();
+  }
+
+  /** The spread at the time, taken off the result later. With no live price the trade is kept without one. */
+  private async price(id: string, symbol: string) {
+    try { const q = await (this.app.feed.peek ? this.app.feed.peek(symbol) : this.app.feed.quote(symbol)), cost = q.ask - q.bid; if (cost >= 0 && Number.isFinite(cost)) { this.list = this.list.map((t) => (t.id === id ? { ...t, cost: +cost.toPrecision(6) } : t)); this.dirty = true; } } catch { /* shut or not quoted */ }
   }
 
   /** Markets the scan has stopped asking about still need their open paper trades scored: a few at a time, oldest check first. */

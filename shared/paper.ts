@@ -6,6 +6,7 @@
 //   entry  = the close of the last finished 15-minute candle when the set-up was graded
 //   stop   = 1.5 x the 1-hour ATR(14) away from entry
 //   target = 2 x that risk the other way
+//   the spread at the time is taken off every result, and a price that jumps past the stop is closed at the worse price it opened at
 //   a candle that touches both stop and target counts as the stop (the worse case)
 //   after 480 fifteen-minute candles (about five trading days) with neither touched it is closed at that candle's close
 import type { Candle } from './types';
@@ -23,10 +24,14 @@ export interface PaperTrade {
   entry: number; stop: number; target: number; risk: number;
   status: 'open' | 'win' | 'loss' | 'expired';
   closedAt?: number;
-  /** result in multiples of the risk: +2 at target, -1 at the stop, in between when it ran out of time */
+  /** the spread when it was written down, in price: taken off the result. Missing on trades from before 30/12/2026 */
+  cost?: number;
+  /** result in multiples of the risk, less the spread: about +2 at target, -1 at the stop, in between when it ran out of time */
   r?: number;
   /** the furthest it went against the entry before it closed, in multiples of the risk (0 = never went against) */
   worst?: number;
+  /** the furthest it went the right way before it closed */
+  best?: number;
   /** fifteen-minute candles it took */
   bars?: number;
   /** last time the candles were looked at */
@@ -54,16 +59,17 @@ export function openPaper(inp: { symbol: string; section: string; direction: 'lo
 export function settlePaper(t: PaperTrade, m15: Candle[], now: number): PaperTrade {
   if (t.status !== 'open') return t;
   const long = t.direction === 'long', after = m15.filter((c) => c.time >= t.from);
-  let worst = 0;
+  let worst = 0, best = 0; const net = (r: number) => round(r - (t.cost ?? 0) / t.risk, 2);
   for (let i = 0; i < after.length; i++) {
     const c = after[i], against = long ? (t.entry - c.low) / t.risk : (c.high - t.entry) / t.risk;
     const stopped = long ? c.low <= t.stop : c.high >= t.stop, reached = long ? c.high >= t.target : c.low <= t.target;
-    if (stopped) return { ...t, status: 'loss', r: -1, worst: 1, bars: i + 1, closedAt: c.time + 900, checkedAt: Math.floor(now) };   // the stop comes first when one candle touches both
-    worst = Math.max(worst, against);
-    if (reached) return { ...t, status: 'win', r: PAPER_RULES.targetR, worst: round(Math.max(0, worst), 2), bars: i + 1, closedAt: c.time + 900, checkedAt: Math.floor(now) };
+    const jumped = long ? Math.max(0, t.stop - c.open) : Math.max(0, c.open - t.stop);
+    if (stopped) return { ...t, status: 'loss', r: net(-1 - jumped / t.risk), worst: round(1 + jumped / t.risk, 2), best: round(best, 2), bars: i + 1, closedAt: c.time + 900, checkedAt: Math.floor(now) };   // the stop comes first when one candle touches both
+    worst = Math.max(worst, against); best = Math.max(best, long ? (c.high - t.entry) / t.risk : (t.entry - c.low) / t.risk);
+    if (reached) return { ...t, status: 'win', r: net(PAPER_RULES.targetR), worst: round(Math.max(0, worst), 2), best: round(Math.min(best, PAPER_RULES.targetR), 2), bars: i + 1, closedAt: c.time + 900, checkedAt: Math.floor(now) };
     if (i + 1 >= PAPER_RULES.expireBars) {
       const r = (long ? c.close - t.entry : t.entry - c.close) / t.risk;
-      return { ...t, status: 'expired', r: round(r, 2), worst: round(Math.max(0, worst), 2), bars: i + 1, closedAt: c.time + 900, checkedAt: Math.floor(now) };
+      return { ...t, status: 'expired', r: net(r), worst: round(Math.max(0, worst), 2), best: round(best, 2), bars: i + 1, closedAt: c.time + 900, checkedAt: Math.floor(now) };
     }
   }
   return { ...t, checkedAt: Math.floor(now) };
@@ -92,7 +98,7 @@ export function paperGroups(all: PaperTrade[], names: Record<string, string> = {
 /** Win rate needed to break even at the fixed target: 1 / (1 + targetR). */
 export const PAPER_BREAKEVEN = 1 / (1 + PAPER_RULES.targetR);
 /** Below this many closed set-ups a group says nothing reliable. */
-export const PAPER_SMALL = 20;
+export const PAPER_SMALL = 30;
 
 /** Plain lines for the AI. Groups with fewer than `min` closed set-ups are left out, and small ones are marked as such. */
 export function paperLessons(groups: PaperGroup[], min = 8): string[] {

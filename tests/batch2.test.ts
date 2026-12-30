@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { canBreakEven, checkAmend, halfSize, planOrder } from '../shared/orders';
 import { barEnd, bucketStart, closedOnly } from '../shared/timeframes';
-import { alertText, indChoices, indHit, moveHit, moveOver, type IndRule } from '../shared/alerts';
+import { alertText, indChoices, indHit, moveHit, moveIn, moveSince, type IndRule } from '../shared/alerts';
 import { cleanEntry, fillJournal, type JournalEntry } from '../shared/myjournal';
 import { spread } from '../web/src/draw';
 import { MockFeed } from '../server/feed/mock';
@@ -39,7 +39,7 @@ describe('trade buttons', () => {
     await expect(f.closeOwn('p1', 1)).rejects.toThrow(/BLOCKED/); f.trading = true;
     const at = async () => (await f.trades()).positions.find((x) => x.id === 'p1');
     const v = (await at())!.volume; await f.closeOwn('p1', v / 2); expect((await at())!.volume).toBe(v / 2);
-    await f.amendOwn('p1', 8000, undefined, true); expect(await at()).toMatchObject({ stopLoss: 8000, trailing: true });
+    await f.amendOwn('p1', { stopLoss: 8000, trailing: true }); expect(await at()).toMatchObject({ stopLoss: 8000, trailing: true });
     await f.closeOwn('p1'); expect(await at()).toBeUndefined();
   });
   it('labels are moved apart, keep their order and stay on the chart', () => {
@@ -97,8 +97,11 @@ describe('alerts on any indicator', () => {
     expect(indHit(rule({ part: 'signal', key: 'BOS' }), c, seg(last), none)).toBe(true); expect(indHit(rule({ part: 'signal', key: 'BOS' }), c, seg(last), seg(last - 60))).toBe(false); // the same one, stretched
   });
   it('per cent moves over a day or a stretch of time', () => {
-    const f = Array.from({ length: 20 }, (_, i) => ({ time: i * 300, close: i === 19 ? 102 : 100 }));
-    expect(moveOver(f, 60)).toMatchObject({ from: 100, to: 102, since: 7 * 300 }); expect(moveOver(f, 60)!.pct).toBeCloseTo(2); expect(moveOver(f, 240)).toBeNull(); expect(moveOver(f, 0)!.pct).toBeCloseTo(2);
+    const f = Array.from({ length: 70 }, (_, i) => ({ time: i * 60, open: 100, high: i === 69 ? 102 : 100, low: i === 5 ? 90 : 100, close: 100 }));
+    expect(moveIn(f, 15)[0]).toMatchObject({ from: 100, to: 102 }); expect(moveIn(f, 15)[0].pct).toBeCloseTo(2); // a spike between two looks counts, and only the last 15 minutes are looked at
+    expect(moveIn(f, 64)[0].from).toBe(90); expect(moveIn(f, 61)[0].from).toBe(100); expect(moveIn(f, 15, 69 * 60)).toEqual([]);
+    const gap = [{ time: 0, open: 90, high: 90, low: 90, close: 90 }, ...f.slice(0, 3).map((c) => ({ ...c, time: c.time + 200000 }))]; expect(moveIn(gap, 240)[0].pct).toBe(0); // the jump over a weekend is not a move in 4 hours
+    expect(moveSince(100, f.slice(-3)).map((m) => m.to)).toEqual([102, 100]);
     expect(moveHit({ pct: 1, mins: 0, dir: 'either' }, -1.2)).toBe(true); expect(moveHit({ pct: 1, mins: 0, dir: 'up' }, -1.2)).toBe(false); expect(moveHit({ pct: 2, mins: 0, dir: 'down' }, -1.2)).toBe(false);
     expect(alertText({ move: { pct: 1.5, mins: 60, dir: 'up' } })).toBe('moves up 1.5% in an hour'); expect(alertText({ tf: '1h', ind: rule({}) })).toBe('1h: closes above X: a');
   });
@@ -109,35 +112,35 @@ describe('the server checks them, and fires each once', () => {
   beforeAll(async () => {
     process.env.MYCHARTS_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mycharts-b2-'));
     app = new (await import('../server/app')).App(); Journal = (await import('../server/myjournal')).MyJournal;
-    watch = new (await import('../server/watch')).Watch(app, () => true, async (_: string, i: any) => { sent.push(String(i.body)); return { ok: true, status: 200 }; });
+    watch = new (await import('../server/watch')).Watch(app, async (_: string, i: any) => { sent.push(String(i.body)); return { ok: true, status: 200 }; });
     app.setState('settings', { ...app.settings, push: { ...app.settings.push, enabled: true } }); watch.ensureTopic();
   });
-  const bars = (closes: number[], step = 3600, end = Math.floor(Date.now() / 1000)): Candle[] => closes.map((close, i) => ({ time: end - (closes.length - i) * step, open: close, high: close + 1, low: close - 1, close, volume: 1 }));
+  const bars = (closes: number[], step = 3600, end = Math.floor(Date.now() / 1000) - 30): Candle[] => closes.map((close, i) => ({ time: end - (closes.length - i) * step, open: close, high: close + 1, low: close - 1, close, volume: 1 }));
   it('an average cross on a real indicator, with its own settings', async () => {
-    let c = bars(Array(60).fill(100)); app.closedCandles = async () => c;
+    let c = bars(Array(60).fill(100), 3600, Math.floor(Date.now() / 1000) - 3700); app.closedCandles = async () => c;
     app.setState('alerts', [{ id: 'i1', symbol: 'AUS200', kind: 'indicator', tf: '1h', active: true, ind: { plugin: 'sma', name: 'Simple average', params: {}, part: 'line', key: '', op: 'price_above' } }]);
     const { INDICATORS, loadAddons } = await import('../server/addons'); await loadAddons();
     const p = INDICATORS.get('sma')!, { defaultParams } = await import('../shared/indicators/api');
     const key = p.compute({ symbol: 'AUS200', tf: '1h', candles: c, params: defaultParams(p), other: () => [], session: { tz: 'UTC', open: '00:00', close: '01:00' } }).lines![0].name;
     app.setState('alerts', [{ ...app.alerts[0], ind: { ...app.alerts[0].ind, key } }]);
-    await watch.checkIndicatorAlerts(); expect(app.alerts[0].active).toBe(true); expect(sent).toHaveLength(0); // the first look only takes note
+    await watch.alerts.checkIndicators(); expect(app.alerts[0].active).toBe(true); expect(sent).toHaveLength(0); // the first look only takes note
     c = [...c.slice(1), { time: c[59].time + 3600, open: 100, high: 121, low: 100, close: 120, volume: 1 }];
-    await watch.checkIndicatorAlerts(); await new Promise((r) => setTimeout(r, 20));
+    await watch.alerts.checkIndicators(); await new Promise((r) => setTimeout(r, 20));
     expect(app.alerts[0].active).toBe(false); expect(sent).toHaveLength(1); expect(sent[0]).toContain('closes above Simple average');
-    await watch.checkIndicatorAlerts(); expect(sent).toHaveLength(1);
+    await watch.alerts.checkIndicators(); expect(sent).toHaveLength(1);
   });
   it('a move alert fires once a day, and stays quiet when a market is shut', async () => {
-    const day = bars([100, 103], 86400); app.candles = async () => day;
+    app.closedCandles = async () => bars([99, 100], 86400); const min = bars([102, 102], 60); app.candles = async () => min;
     app.setState('alerts', [{ id: 'm1', symbol: 'AUS200', kind: 'move', active: true, move: { pct: 2, mins: 0, dir: 'either' } }]);
-    await watch.checkMoveAlerts(); await new Promise((r) => setTimeout(r, 20));
-    expect(app.alerts[0].active).toBe(false); expect(sent).toHaveLength(2); expect(sent[1]).toContain('AUS200 is up 3.00%');
-    app.setState('alerts', [{ ...app.alerts[0], active: true }]); await watch.checkMoveAlerts(); expect(app.alerts[0].active).toBe(true); expect(sent).toHaveLength(2); // same day: quiet
-    app.candles = async () => bars([...Array(20).fill(100), 110], 300, Math.floor(Date.now() / 1000) - 7200);
+    await watch.alerts.checkMoves(); await new Promise((r) => setTimeout(r, 20));
+    expect(app.alerts[0].active).toBe(false); expect(sent).toHaveLength(2); expect(sent[1]).toContain('AUS200 rose 3.00%');
+    app.setState('alerts', [{ ...app.alerts[0], active: true }]); await watch.alerts.checkMoves(); expect(app.alerts[0].active).toBe(true); expect(sent).toHaveLength(2); // same day: quiet
+    app.candles = async () => bars([...Array(20).fill(100), 110], 60, Math.floor(Date.now() / 1000) - 7200);
     app.setState('alerts', [{ id: 'm2', symbol: 'AUS200', kind: 'move', active: true, move: { pct: 2, mins: 60, dir: 'either' } }]);
-    await watch.checkMoveAlerts(); expect(app.alerts[0].active).toBe(true); expect(sent).toHaveLength(2);
+    await watch.alerts.checkMoves(); expect(app.alerts[0].active).toBe(true); expect(sent).toHaveLength(2);
   });
   it('the journal on disk: fills once, keeps your words, and a deleted trade stays deleted', () => {
-    const j = new Journal(), now = Math.floor(Date.now() / 1000); expect(j.fill(T([P()], []))).toBe(1); expect(j.fill(T([P()], []))).toBe(0);
+    const j = new Journal(), now = Math.floor(Date.now() / 1000); expect(j.fill({ ...T([P({ openedAt: now })], []), at: now })).toBe(1); expect(j.fill({ ...T([P({ openedAt: now })], []), at: now })).toBe(0);
     const e = j.list().entries[0]; j.put({ ...e, note: 'why', auto: { ...e.auto, profit: 999999 } }); expect(j.list().entries[0]).toMatchObject({ note: 'why' }); expect(j.list().entries[0].auto.profit).toBeUndefined();
     j.fill(T([], [D({ time: now + 60 })])); expect(j.list().entries[0]).toMatchObject({ result: 'win', note: 'why', r: 2 });
     j.remove(e.id); expect(j.fill(T([], [D({ time: now + 60 })]))).toBe(0); expect(new Journal().fill(T([], [D({ time: now + 60 })]))).toBe(0);
@@ -146,7 +149,7 @@ describe('the server checks them, and fires each once', () => {
 
 const P = (o = {}): BotTrades['positions'][number] => ({ id: 'p1', kind: 'position', symbol: 'AUS200', side: 'buy', volume: 2, price: 100, stopLoss: 95, openedAt: 1000, ...o });
 const D = (o = {}): BotTrades['deals'][number] => ({ id: 'd1', positionId: 'p1', symbol: 'AUS200', side: 'sell', volume: 2, price: 110, time: 2000, closing: true, entryPrice: 100, profit: 20, ...o });
-const T = (positions: BotTrades['positions'], deals: BotTrades['deals']): BotTrades => ({ at: 0, positions, deals, currency: 'AUD', accountKind: 'demo' });
+const T = (positions: BotTrades['positions'], deals: BotTrades['deals']): BotTrades => ({ at: 1000, positions, deals, currency: 'AUD', accountKind: 'demo' });
 describe('the journal that fills itself in', () => {
   const step = (have: JournalEntry[], t: BotTrades, since = 500, skip?: Set<string>) => { const ch = fillJournal(have, t, since, skip); return [...ch, ...have.filter((e) => !ch.some((x) => x.id === e.id))]; };
   it('opens, part closes and finishes one entry, with the money and the size of risk', () => {

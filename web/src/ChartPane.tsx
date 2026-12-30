@@ -11,13 +11,14 @@ import { defaultParams } from '../../shared/indicators/api';
 import type { Analysis } from '../../shared/engine';
 import type { Outlook } from '../../shared/engine/outlook';
 import { fetchCandles, get, onMessage, send } from './api';
+import { about, postOrder } from './TradeActions';
 import { moneyNow, useMoney } from './money';
 import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
 import { PLUGINS } from './plugins';
 import { currenciesFor } from '../../shared/markets';
 import { POINTS_NEEDED, hitTest, paintDrawing, spread, type View } from './draw';
 import { registerChart } from './shots';
-import { addDrawing, getState, set, setWorkspace, snapshotDrawings, updateDrawing, useStore, askText, askConfirm, keepAiDrawing, lineValueAt, openMenu, removeDrawing, runAgent, setAlerts, setSettings, toast, type MenuItem } from './store';
+import { addDrawing, getState, set, setWorkspace, snapshotDrawings, updateDrawing, useStore, askText, askConfirm, keepAiDrawing, lineValueAt, openMenu, removeDrawing, runAgent, setAlerts, addPriceAlert, setSettings, toast, type MenuItem } from './store';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -111,6 +112,7 @@ export function ChartPane({ index }: { index: number }) {
   const heikin = style === 'heikin';
   const hkRef = useRef(heikin); hkRef.current = heikin;
   // Bars and the line are drawn by a second series on top, with the candles made invisible: the candles still set the price scale and place every drawing.
+  const [made, setMade] = useState(0); // goes up when the chart has been built, so the chart type and scale are put on it even when it is new
   const skinRef = useRef<ISeriesApi<'Bar'> | ISeriesApi<'Line'> | null>(null);
   const skinBar = (c: Candle) => (skinRef.current?.seriesType() === 'Line' ? { time: c.time as UTCTimestamp, value: c.close } : { ...c, time: c.time as UTCTimestamp });
   const showAll = (cs: Candle[]) => { seriesRef.current?.setData(shownData(cs)); skinRef.current?.setData(cs.map(skinBar) as never); };
@@ -123,8 +125,8 @@ export function ChartPane({ index }: { index: number }) {
     else if (style === 'line') skinRef.current = chart.addSeries(LineSeries, { color: c.up, lineWidth: 2, priceFormat: fmt });
     series.applyOptions({ upColor: own ? c.up : off, downColor: own ? c.down : off, wickUpColor: own ? c.up : off, wickDownColor: own ? c.down : off, lastValueVisible: own, priceLineVisible: own });
     showAll(candlesRef.current); dirty.current++;
-  }, [style, settings.colors, digits]);
-  useEffect(() => { chartRef.current?.priceScale('right').applyOptions({ mode: logScale ? 1 : 0 }); dirty.current++; }, [logScale]);
+  }, [style, settings.colors, digits, made]);
+  useEffect(() => { chartRef.current?.priceScale('right').applyOptions({ mode: logScale ? 1 : 0 }); dirty.current++; }, [logScale, made]);
   // picking a trade in the trades panel: go back to automatic price scaling so its stop and target come into view straight away
   useEffect(() => { try { seriesRef.current?.priceScale().applyOptions({ autoScale: true }); } catch { /* chart not built yet */ } }, [focusTrade]);
   const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, focusTrade });
@@ -198,7 +200,7 @@ export function ChartPane({ index }: { index: number }) {
       localization: { timeFormatter: (time: number) => formatTime(time, tz()) + ' Bris' },
     });
     const series = chart.addSeries(CandlestickSeries, { upColor: settings.colors.up, downColor: settings.colors.down, borderVisible: false, wickUpColor: settings.colors.up, wickDownColor: settings.colors.down });
-    chartRef.current = chart; seriesRef.current = series;
+    chartRef.current = chart; seriesRef.current = series; setMade((n) => n + 1);
     // When a trade is picked in the trades panel, stretch the price scale so its entry, stop and target are all on screen.
     series.applyOptions({ autoscaleInfoProvider: (orig: () => { priceRange: { minValue: number; maxValue: number } | null; margins?: unknown } | null) => {
       const base = orig(), L = live.current;
@@ -365,12 +367,11 @@ export function ChartPane({ index }: { index: number }) {
         td.held = false; try { el.releasePointerCapture(e.pointerId); } catch { /* fine */ }
         const done = () => { tradeDrag.current = null; dirty.current++; };
         if (td.price === td.orig) { done(); return; }
-        const stopLoss = td.which === 'stop' ? td.price : td.other, takeProfit = td.which === 'target' ? td.price : td.other;
         // the line stays where it was dropped while the confirm box is open; it snaps back if you cancel or the server refuses
-        void askConfirm(`Move the ${td.which} to ${td.price}?`, `${td.what}\nThe ${td.which} moves from ${td.orig} to ${td.price}. ${td.other === undefined ? 'There is no target.' : `The ${td.which === 'stop' ? 'target' : 'stop'} stays at ${td.other}.`}`, 'Send the change').then(async (yes) => {
+        void askConfirm(`Move the ${td.which} to ${td.price}?`, `${td.what}\nThe ${td.which} moves from ${td.orig} to ${td.price}. ${(() => { const t = live.current.botTrades?.positions.find((x) => x.id === td.id); return t ? `If it is hit: ${about(t, td.price).replace(', ', '') || 'the trade closes there'}.` : ''; })()}`, 'Send the change').then(async (yes) => {
           if (!yes) { done(); return; }
-          const r = await send<{ ok: boolean; error?: string }>('POST', '/api/order/amend', { id: td.id, stopLoss, takeProfit: takeProfit ?? null }).catch((err) => ({ ok: false, error: String(err.message || err) }));
-          toast(r.ok ? `${td.which === 'stop' ? 'Stop' : 'Target'} moved to ${td.price}` : `Not changed: ${r.error}`);
+          const r = await postOrder('/api/order/amend', { id: td.id, ...(td.which === 'stop' ? { stopLoss: td.price, seenStop: td.orig } : { takeProfit: td.price }) });
+          toast(r.ok ? `${td.which === 'stop' ? 'Stop' : 'Target'} moved to ${td.price}` : `${r.unknown ? 'Not sure' : 'Not changed'}: ${r.error}`);
           if (r.ok) setTimeout(done, 1500); else done(); // give the fresh trade list a moment to arrive so the line does not jump back first
         });
         return;
@@ -400,7 +401,7 @@ export function ChartPane({ index }: { index: number }) {
       }
       if (pt) {
         const price = Number(pt.price.toFixed(L.digits)), txt = price.toFixed(L.digits);
-        if (!L.replay?.active) items.push({ label: `Alert at ${txt}`, fn: () => { setAlerts([...getState().alerts, { id: `a-${Date.now().toString(36)}`, symbol: sym, kind: 'price', price, active: true }]); toast(`Alert set on ${sym} at ${txt}. You will hear a sound when price gets there.`); } });
+        if (!L.replay?.active) items.push({ label: `Alert at ${txt}`, fn: () => { addPriceAlert(sym, price); } });
         items.push(
           { label: `Horizontal line at ${txt}`, fn: () => { const id = newId(); addDrawing({ id, owner: 'user', symbol: sym, type: 'hline', points: [{ time: pt.time, price }], createdTf: L.panel.tf, createdAt: Math.floor(Date.now() / 1000) }); set({ selected: id }); } },
           { label: 'Text note here…', fn: () => { void askText('Text to show on the chart').then((t) => { if (t) addDrawing({ id: newId(), owner: 'user', symbol: sym, type: 'text', points: [{ time: pt.time, price }], text: t, createdTf: L.panel.tf, createdAt: Math.floor(Date.now() / 1000) }); }); } },
@@ -759,13 +760,14 @@ export function ChartPane({ index }: { index: number }) {
         const who = p.label === 'Boobook' ? 'MY' : 'OTHER'; // placed by hand from Boobook = yours; anything else was placed somewhere else (a bot, the broker's app)
         const what = p.kind === 'position' ? `${who} ${p.side === 'buy' ? 'LONG' : 'SHORT'}` : `${who} ${(p.orderType || 'order').toUpperCase()} ${p.side.toUpperCase()} (waiting)`;
         thick = picked;
-        const away = (to: number) => picked ? ` (${Math.abs(to - p.price).toFixed(L.digits)} away)` : '';
-        hl(p.price, p.openedAt, ENTRY, p.kind === 'position' ? [] : [2, 4], `${what} ${p.volume} @ ${p.price.toFixed(L.digits)}`);
+        const now = getState().prices[p.symbol] ?? candlesRef.current[candlesRef.current.length - 1]?.close; // how far price has to go from here, not from the entry
+        const away = (to: number) => picked && now !== undefined ? ` (${Math.abs(to - now).toFixed(L.digits)} away${about(p, to)})` : '';
+        hl(p.price, p.openedAt, ENTRY, p.kind === 'position' ? [] : [2, 4], picked ? `${what} ${p.volume} @ ${p.price.toFixed(L.digits)}` : p.kind === 'position' ? what : `${who} ${(p.orderType || 'order').toUpperCase()}`);
         const td = tradeDrag.current && tradeDrag.current.id === p.id ? tradeDrag.current : null; // a line being dragged shows where it would go
         const sl = td?.which === 'stop' ? td.price : p.stopLoss, tp = td?.which === 'target' ? td.price : p.takeProfit;
         const hint = who === 'MY' && L.settings.trading?.enabled ? ' ↕' : ''; // your own lines can be dragged
-        if (sl !== undefined) hl(sl, p.openedAt, SELL, td?.which === 'stop' ? [2, 3] : [6, 4], `${who} ${p.trailing ? 'trailing ' : ''}stop ${sl.toFixed(L.digits)}${td?.which === 'stop' ? ` (was ${td.orig.toFixed(L.digits)})` : away(sl) + hint}`);
-        if (tp !== undefined) hl(tp, p.openedAt, BUY, td?.which === 'target' ? [2, 3] : [6, 4], `${who} target ${tp.toFixed(L.digits)}${td?.which === 'target' ? ` (was ${td.orig.toFixed(L.digits)})` : away(tp) + hint}`);
+        if (sl !== undefined) hl(sl, p.openedAt, SELL, td?.which === 'stop' ? [2, 3] : [6, 4], !picked && !td ? `Stop${hint}` : `${who} ${p.trailing ? 'trailing ' : ''}stop ${sl.toFixed(L.digits)}${td?.which === 'stop' ? ` (was ${td.orig.toFixed(L.digits)})` : away(sl) + hint}`);
+        if (tp !== undefined) hl(tp, p.openedAt, BUY, td?.which === 'target' ? [2, 3] : [6, 4], !picked && !td ? `Target${hint}` : `${who} target ${tp.toFixed(L.digits)}${td?.which === 'target' ? ` (was ${td.orig.toFixed(L.digits)})` : away(tp) + hint}`);
         thick = false;
       }
       spread(tradeTags.map((t) => t.y), 18, v.h).forEach((y, i) => {
@@ -779,7 +781,7 @@ export function ChartPane({ index }: { index: number }) {
         const up = d.side === 'buy' ? 1 : -1; // buys point up from below the price, sells point down from above
         ctx.fillStyle = d.side === 'buy' ? BUY : SELL; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(x, y + up * 3); ctx.lineTo(x - 6, y + up * 14); ctx.lineTo(x + 6, y + up * 14); ctx.closePath(); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#ffffff'; ctx.fillText(d.closing ? 'exit' : 'entry', x - 12, y + up * 14 + (up > 0 ? 12 : -4));
+        if (d.positionId === L.focusTrade) ctx.fillStyle = '#ffffff', ctx.fillText(d.closing ? 'exit' : 'entry', x - 12, y + up * 14 + (up > 0 ? 12 : -4));
       }
     }
     // drawings
@@ -819,7 +821,7 @@ export function ChartPane({ index }: { index: number }) {
         {last && <span key={last.close} className={`mono px ${(dayChg ?? chg) >= 0 ? 'up' : 'down'}`}>{last.close.toFixed(digits)}</span>}
         {last && dayChg !== null && <span className={`mono chg ${dayChg >= 0 ? 'up' : 'down'}`} title="Change since yesterday's close">{dayChg >= 0 ? '▲' : '▼'} {Math.abs(dayChg).toFixed(2)}%</span>}
         {last && <span ref={ohlcRef} className="mono ohlc" title="Open, high, low and close of the candle under the crosshair, or the latest one" />}
-        {err && <span className="err"> {err}</span>}
+        {err ? <span className="err"> {err}</span> : !last && <span className="loading-note"> Loading candles…</span>}
         {guard && <span className={`guard${guard.mins <= 15 ? ' soon' : ''}`} title="A high-impact economic release for this market's currency. Prices can jump around it.">⚠ {guard.currency} {guard.title} {guard.mins > 0 ? `in ${guard.mins >= 60 ? `${Math.floor(guard.mins / 60)} h ${guard.mins % 60} min` : `${guard.mins} min`}` : guard.mins === 0 ? 'now' : `${-guard.mins} min ago`}</span>}
       </div>
       <div className="pane-chart" data-mark={replayActive ? panel.tf : `${panel.symbol} · ${panel.tf}`} ref={wrapRef} style={{ cursor: tool === 'cursor' ? undefined : 'crosshair' }}>

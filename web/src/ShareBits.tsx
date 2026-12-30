@@ -76,9 +76,9 @@ export function useShareCloses(list: string[]): Record<string, { price: number; 
 export function NoteTag({ symbol }: { symbol: string }) {
   const note = useNote(symbol);
   return (
-    <button className={`note-tag${note ? ' has' : ''}`} title={note ? `${note}\n\nClick to change or clear your note.` : `Add a note on ${symbol.replace(/^\$/, '')}. It shows here whenever you open this market, and your AI can read it.`}
+    <button className={`note-tag${note ? ' has' : ''}`} aria-label={note ? undefined : `Add a note on ${symbol.replace(/^\$/, '')}`} title={note ? `${note}\n\nClick to change or clear your note.` : `Add a note on ${symbol.replace(/^\$/, '')}. It shows here whenever you open this market, and your AI can read it.`}
       onClick={async (e) => { e.stopPropagation(); const t = await askText(`Your note on ${symbol.replace(/^\$/, '')} (leave blank to clear)`, note, 'Save'); if (t !== null) saveNote(symbol, t).catch((err) => toast(String(err.message))); }}>
-      {note ? `✎ ${note}` : '+ note'}
+      {note ? `✎ ${note}` : '✎'}
     </button>
   );
 }

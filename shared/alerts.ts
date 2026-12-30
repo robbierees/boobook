@@ -97,16 +97,24 @@ export function indHit(r: IndRule, candles: { time: number; close: number }[], n
   return mine(now).some((m) => !had.has(`${m.id}|${m.text}`) && m.time >= candles[Math.max(0, n - 30)].time); // an old signal that only reappears is not news
 }
 
-/** Per cent change over the window, or null when the candles do not cover it. `candles` are 5-minute ones, or daily ones when mins is 0. */
-export function moveOver(candles: { time: number; close: number }[], mins: number): { pct: number; from: number; to: number; since: number } | null {
-  const n = candles.length; if (n < 2) return null;
-  const last = candles[n - 1]; let ref = candles[n - 2];
-  if (mins > 0) {
-    const want = last.time - mins * 60; let i = n - 1; while (i > 0 && candles[i].time > want) i--;
-    if (candles[i].time > want) return null;
-    ref = candles[i];
+type Bar = { time: number; open: number; high: number; low: number; close: number };
+export interface Move { pct: number; from: number; to: number }
+const pct = (from: number, to: number): Move => ({ pct: from > 0 ? ((to - from) / from) * 100 : 0, from, to });
+/** The furthest the latest candles went above and below a starting price (yesterday's close). */
+export const moveSince = (ref: number, recent: Bar[]): Move[] => (recent.length ? [pct(ref, Math.max(...recent.map((c) => c.high))), pct(ref, Math.min(...recent.map((c) => c.low)))] : []);
+/**
+ * The biggest rise and fall that ended in the newest three one-minute candles and took `mins` minutes or less. A jump over a night or a weekend is
+ * not counted: only candles inside the window are looked at. `after`: ignore everything up to here (the alert already fired on it).
+ */
+export function moveIn(candles: Bar[], mins: number, after = -Infinity): Move[] {
+  let up: Move | null = null, down: Move | null = null;
+  for (let k = Math.max(0, candles.length - 3); k < candles.length; k++) {
+    const end = candles[k]; if (end.time <= after) continue;
+    let lo = end.open, hi = end.open; // inside one candle nobody knows which came first, its high or its low
+    for (let i = k - 1; i >= 0 && candles[i].time >= end.time - mins * 60 && candles[i].time > after; i--) { lo = Math.min(lo, candles[i].low); hi = Math.max(hi, candles[i].high); }
+    const u = pct(lo, end.high), d = pct(hi, end.low); if (!up || u.pct > up.pct) up = u; if (!down || d.pct < down.pct) down = d;
   }
-  return ref.close > 0 ? { pct: ((last.close - ref.close) / ref.close) * 100, from: ref.close, to: last.close, since: ref.time } : null;
+  return up && down ? [up, down] : [];
 }
 export const moveHit = (m: MoveRule, pct: number) => Math.abs(pct) >= m.pct && (m.dir === 'either' || (m.dir === 'up' ? pct > 0 : pct < 0));
 

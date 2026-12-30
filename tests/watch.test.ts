@@ -5,24 +5,25 @@ import path from 'node:path';
 
 // Phone notifications and the journal, with the outside notification service replaced by a recorder.
 let app: any, watch: any; const sent: { url: string; body: string; title: string }[] = [];
-let clients = false;
+
 
 beforeAll(async () => {
   process.env.MYCHARTS_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mycharts-watch-'));
   const { App } = await import('../server/app');
   const { Watch } = await import('../server/watch');
   app = new App();
-  watch = new Watch(app, () => clients, async (url: string, init: any) => { sent.push({ url, body: String(init.body), title: init.headers.Title }); return { ok: true, status: 200 }; });
+  watch = new Watch(app, async (url: string, init: any) => { sent.push({ url, body: String(init.body), title: init.headers.Title }); return { ok: true, status: 200 }; });
 });
 
 describe('phone notifications', () => {
-  it('sends nothing while switched off (the default)', async () => {
+  it('sends nothing to the phone while switched off (the default), and still marks the alert as reached', async () => {
     expect(app.settings.push.enabled).toBe(false);
     app.setState('alerts', [{ id: 'a1', symbol: 'AUS200', kind: 'price', price: 100, active: true }]);
     app.emit('bar', 'AUS200', '5m', { close: 99, time: 1 }); app.emit('bar', 'AUS200', '5m', { close: 101, time: 2 });
     expect(await watch.push('x', 'y')).toBe(false);
     expect(sent).toHaveLength(0);
-    expect(app.alerts[0].active).toBe(true);
+    expect(app.alerts[0]).toMatchObject({ active: false, hitAt: 100 });
+    app.setState('alerts', [{ id: 'a2', symbol: 'AUS200', kind: 'price', price: 100, active: true }]);
   });
   it('makes a private channel name when switched on, and sends an alert once when price crosses', async () => {
     app.setState('settings', { ...app.settings, push: { ...app.settings.push, enabled: true } });
@@ -34,10 +35,12 @@ describe('phone notifications', () => {
     expect(sent[0].url).toBe(`https://ntfy.sh/${app.settings.push.topic}`);
     expect(sent[0].body).toContain('AUS200 reached 100');
     expect(app.alerts[0].active).toBe(false); // no screen open, so the server switches the alert off
-    app.setState('alerts', [{ id: 'a1', symbol: 'AUS200', kind: 'price', price: 100, active: true }]);
+    app.setState('alerts', [{ id: 'a2', symbol: 'AUS200', kind: 'price', price: 100, active: true }]);
     app.emit('bar', 'AUS200', '5m', { close: 99, time: 5 }); app.emit('bar', 'AUS200', '5m', { close: 101, time: 6 });
     await new Promise((r) => setTimeout(r, 20));
     expect(sent).toHaveLength(1); // the same alert is never sent twice
+    app.setState('alerts', [{ id: 'a2', symbol: 'AUS200', kind: 'price', price: 100, active: true, armedAt: 7 }]);
+    app.emit('bar', 'AUS200', '5m', { close: 99, time: 7 }); await new Promise((r) => setTimeout(r, 20)); expect(sent).toHaveLength(2); // switched back on by its owner: it counts again
   });
   it('never sends balances, keys or account details', () => {
     for (const s of sent) expect(`${s.title} ${s.body}`).not.toMatch(/balance|token|password|account/i);
@@ -64,19 +67,19 @@ describe('alerts on shares', () => {
     app.shares.candles = async () => [{ time: 1, open: 1, high: 1, low: 1, close: 57, volume: 1 }, { time: 2, open: 1, high: 1, low: 1, close, volume: 1 }];
     app.setState('alerts', [{ id: 's1', symbol: '$BHP.AX', kind: 'price', price: 60, active: true, note: 'breakout' }]);
     const before = sent.length;
-    await watch.checkShareAlerts();
+    await watch.alerts.checkShares();
     expect(app.alerts[0]).toMatchObject({ active: true, seen: 58 }); expect(sent.length).toBe(before); // first look never fires
-    await watch.checkShareAlerts(); expect(sent.length).toBe(before); // same price: nothing
-    close = 61; await watch.checkShareAlerts(); await new Promise((r) => setTimeout(r, 20));
+    await watch.alerts.checkShares(); expect(sent.length).toBe(before); // same price: nothing
+    close = 61; await watch.alerts.checkShares(); await new Promise((r) => setTimeout(r, 20));
     expect(app.alerts[0].active).toBe(false); expect(app.alerts[0].triggeredAt).toBeGreaterThan(0);
     expect(sent.length).toBe(before + 1); expect(sent[sent.length - 1].body).toContain('BHP.AX reached 60'); expect(sent[sent.length - 1].body).toContain('breakout');
-    close = 59; await watch.checkShareAlerts(); expect(sent.length).toBe(before + 1); // a finished alert stays quiet
+    close = 59; await watch.alerts.checkShares(); expect(sent.length).toBe(before + 1); // a finished alert stays quiet
   });
   it('never asks the broker feed for a share', () => {
     app.setState('alerts', [{ id: 's2', symbol: '$AAPL', kind: 'price', price: 1, active: true }]);
     let asked = ''; const real = app.feed.subscribe.bind(app.feed);
     app.feed.subscribe = (s: string, tf: any) => { asked += s; return real(s, tf); };
-    watch.syncSubs();
+    watch.alerts.syncSubs();
     expect(asked).not.toContain('$');
     app.feed.subscribe = real;
   });

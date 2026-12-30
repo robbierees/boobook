@@ -1,7 +1,7 @@
 // Fake-price feed. Prices come from a fixed formula of time, so the same date always shows the
 // same candles (useful for replay and tests) and no network is used.
 import { EventEmitter } from 'node:events';
-import { OWN_LABEL, type OrderPlan, type VolumeRules, NOT_OURS } from '../../shared/orders';
+import { OWN_LABEL, type AmendChange, type OrderPlan, type VolumeRules, NOT_OURS } from '../../shared/orders';
 import type { BotTrades, Candle, FeedStatus, SymbolInfo, Tf, Depth } from '../../shared/types';
 import { TF_SECONDS, aggregate, bucketStart } from '../../shared/timeframes';
 import { marketOpenAt } from '../../shared/sessions';
@@ -185,11 +185,11 @@ export class MockFeed extends EventEmitter implements Feed {
     this.emit('trades-changed');
     return plan.type === 'market' ? { status: 'filled', positionId: id } : { status: 'accepted', orderId: id };
   }
-  async amendOwn(id: string, stopLoss: number, takeProfit: number | undefined, trailing?: boolean) {
+  async amendOwn(id: string, change: AmendChange) {
     if (!this.trading) throw new Error('BLOCKED: trading is switched off');
     const x = this.mine.find((p) => p.id === id);
-    const trail = trailing === undefined ? {} : { trailing };
-    if (x) Object.assign(x, { stopLoss, takeProfit }, trail); else { await this.other(id); this.moved.set(id, { ...(this.moved.get(id) || {}), stopLoss, takeProfit, ...trail }); }
+    const only = Object.fromEntries(Object.entries(change).filter(([, v]) => v !== undefined));
+    if (x) Object.assign(x, only); else { await this.other(id); this.moved.set(id, { ...(this.moved.get(id) || {}), ...only }); }
     this.emit('trades-changed');
     return { status: 'changed' };
   }

@@ -9,7 +9,7 @@
 import { EventEmitter } from 'node:events';
 import { conversionLegs, rateOf, type MoneyRate, type Pair } from '../../shared/money';
 import fs from 'node:fs';
-import { NOT_OURS, OWN_LABEL, isOwn, type OrderPlan, type VolumeRules } from '../../shared/orders';
+import { NOT_OURS, OWN_LABEL, OrderUnknown, isOwn, type AmendChange, type OrderPlan, type VolumeRules } from '../../shared/orders';
 import type { BotPosition, BotTrades, Candle, Depth, FeedStatus, SymbolInfo, Tf } from '../../shared/types';
 import { TF_SECONDS, barEnd } from '../../shared/timeframes';
 import { RateLimiter } from './allowlist';
@@ -27,6 +27,7 @@ export const GRANULARITY: Record<Tf, string> = { '1m': 'M1', '5m': 'M5', '15m': 
 const ALLOWED: RegExp[] = [
   /^\/v3\/accounts\/[0-9-]+$/, // account details: balance, open trades, waiting orders
   /^\/v3\/accounts\/[0-9-]+\/instruments$/, // the market list
+  /^\/v3\/accounts\/[0-9-]+\/trades$/, // finished trades, for the journal
   /^\/v3\/accounts\/[0-9-]+\/pricing$/, // current prices
   /^\/v3\/accounts\/[0-9-]+\/pricing\/stream$/, // live price stream
   /^\/v3\/accounts\/[0-9-]+\/instruments\/[A-Za-z0-9_]+\/candles$/, // candle history
@@ -381,7 +382,17 @@ export class OandaFeed extends EventEmitter implements Feed {
       const nearer = trail === undefined ? fixed : fixed === undefined ? trail : u < 0 ? Math.min(trail, fixed) : Math.max(trail, fixed); // whichever stop would be hit first
       positions.push({ id: `p${id}`, kind: 'position', symbol: String(t.instrument), side: u < 0 ? 'sell' : 'buy', volume: Math.abs(u), price: num(t.price), stopLoss: nearer, takeProfit: targets.get(id), openedAt: Math.floor(num(t.openTime)), label: t.clientExtensions?.tag, ...(trails.has(id) ? { trailing: true } : {}) });
     }
-    return { positions, deals: [], at: Math.floor(this.now() / 1000), balance: a.balance === undefined ? undefined : num(a.balance), currency: this.home || undefined, openProfit: a.unrealizedPL === undefined ? undefined : num(a.unrealizedPL), accountKind: this.creds?.env === 'live' ? 'live' : 'demo' };
+    // finished trades, and the closed part of open ones. OANDA gives one average price for everything that has been closed of a trade.
+    const deals: BotTrades['deals'] = []; let dealsMissing = false;
+    const fills = (t: any) => {
+      const u = num(t.initialUnits), size = Math.abs(u), out = Number((size - Math.abs(num(t.currentUnits))).toFixed(6)), id = `p${t.id}`, symbol = String(t.instrument);
+      if (!u || !t.instrument) return;
+      deals.push({ id: `i${t.id}`, positionId: id, symbol, side: u < 0 ? 'sell' : 'buy', volume: size, price: num(t.price), time: Math.floor(num(t.openTime)), closing: false });
+      if (out > 0 && num(t.averageClosePrice) > 0) deals.push({ id: `c${t.id}`, positionId: id, symbol, side: u < 0 ? 'buy' : 'sell', volume: out, price: num(t.averageClosePrice), time: Math.floor(num(t.closeTime) || this.now() / 1000), closing: true, entryPrice: num(t.price), profit: num(t.realizedPL) });
+    };
+    for (const t of a.trades || []) if (Math.abs(num(t.initialUnits)) > Math.abs(num(t.currentUnits))) fills(t);
+    try { await this.otherLimit.wait(); for (const t of (await (await this.request('rest', `${this.acct()}/trades`, { state: 'CLOSED', count: '50' })).json())?.trades || []) fills(t); } catch { dealsMissing = true; }
+    return { positions, deals, ...(dealsMissing ? { dealsMissing } : {}), at: Math.floor(this.now() / 1000), balance: a.balance === undefined ? undefined : num(a.balance), currency: this.home || undefined, openProfit: a.unrealizedPL === undefined ? undefined : num(a.unrealizedPL), accountKind: this.creds?.env === 'live' ? 'live' : 'demo' };
   }
   async volumeRules(symbol: string): Promise<VolumeRules> {
     const i = this.resolve(symbol);
@@ -396,18 +407,27 @@ export class OandaFeed extends EventEmitter implements Feed {
     const tag = { tag: OWN_LABEL, comment: 'Placed by hand from Boobook' };
     const units = (side === 'sell' ? -volume : volume).toFixed(Math.max(0, num(ins.tradeUnitsPrecision)));
     const order: Record<string, unknown> = {
-      type, instrument: ins.name, units, timeInForce: type === 'MARKET' ? 'FOK' : 'GTC', positionFill: 'DEFAULT',
+      type, instrument: ins.name, units, timeInForce: type === 'MARKET' ? 'FOK' : 'GTC', positionFill: 'OPEN_ONLY', // never eats into another trade you have in the same market
+      
       clientExtensions: tag, tradeClientExtensions: tag,
       stopLossOnFill: { price: this.px(ins, stopLoss), timeInForce: 'GTC' }, ...(takeProfit !== undefined ? { takeProfitOnFill: { price: this.px(ins, takeProfit), timeInForce: 'GTC' } } : {}),
     };
     if (type !== 'MARKET') order.price = this.px(ins, entry);
+    else order.priceBound = this.px(ins, entry + (side === 'buy' ? 1 : -1) * Math.max(Math.abs(entry - stopLoss) * 0.1, 2 * 10 ** -this.digits(ins))); // the worst fill allowed: at most a tenth more risk than was shown
     return { order };
   }
   private async send(method: 'POST' | 'PUT', path: string, body: unknown) {
     if (!this.trading) throw new BlockedRequestError(method, path);
     this.ready();
     await this.otherLimit.wait();
-    const r = await (await this.request('rest', path, {}, undefined, method, body)).json();
+    let r: any;
+    try { r = await (await this.request('rest', path, {}, undefined, method, body)).json(); }
+    catch (e) { // OANDA refusing is a clear no; a broken connection or a server fault is not
+      const m = String((e as Error).message);
+      if (e instanceof BlockedRequestError || /^LOGIN EXPIRED|too many requests|^OANDA answered 4/.test(m)) throw e;
+      this.emit('trades-changed');
+      throw new OrderUnknown('OANDA did not answer clearly, so this may or may not have gone through. Check your open trades before trying again.');
+    }
     this.emit('trades-changed');
     return r || {};
   }
@@ -430,21 +450,22 @@ export class OandaFeed extends EventEmitter implements Feed {
   }
 
   /**
-   * Both prices are always sent, so neither is dropped by accident. A trailing stop is OANDA's own TrailingStopLossDetails: a distance behind
+   * Only what changes is sent: OANDA leaves everything else as it is. A trailing stop is OANDA's own TrailingStopLossDetails: a distance behind
    * the price, kept next to the ordinary stop, which stays as the backstop. Sending null cancels it. A waiting order is replaced by the same order with the new stop and target.
    */
-  async amendOwn(id: string, stopLoss: number, takeProfit: number | undefined, trailing?: boolean): Promise<{ status: string }> {
+  async amendOwn(id: string, change: AmendChange): Promise<{ status: string }> {
     if (!this.trading) throw new BlockedRequestError('PUT', `${this.acct()}/${id.startsWith('o') ? 'orders' : 'trades'}/${id.slice(1)}`);
     const x = await this.own(id, 'changes'), ins = this.resolve(x.symbol), n = id.slice(1);
+    const trailing = change.trailing, stopLoss = change.stopLoss ?? (trailing !== undefined ? x.stopLoss : undefined); // switching trailing on or off keeps the stop where it is now
     if (x.kind === 'position') {
       const trail: Record<string, unknown> = {};
-      if (trailing ?? x.trailing) { const q = await this.quote(x.symbol); trail.trailingStopLoss = { distance: this.px(ins, Math.abs((x.side === 'buy' ? q.bid : q.ask) - stopLoss)), timeInForce: 'GTC' }; }
+      if (stopLoss !== undefined && (trailing ?? x.trailing)) { const q = await this.quote(x.symbol); trail.trailingStopLoss = { distance: this.px(ins, Math.abs((x.side === 'buy' ? q.bid : q.ask) - stopLoss)), timeInForce: 'GTC' }; }
       else if (trailing === false && x.trailing) trail.trailingStopLoss = null;
-      await this.send('PUT', `${this.acct()}/trades/${n}/orders`, { stopLoss: { price: this.px(ins, stopLoss), timeInForce: 'GTC' }, ...(takeProfit !== undefined ? { takeProfit: { price: this.px(ins, takeProfit), timeInForce: 'GTC' } } : {}), ...trail });
+      await this.send('PUT', `${this.acct()}/trades/${n}/orders`, { ...(stopLoss !== undefined ? { stopLoss: { price: this.px(ins, stopLoss), timeInForce: 'GTC' } } : {}), ...(change.takeProfit !== undefined ? { takeProfit: { price: this.px(ins, change.takeProfit), timeInForce: 'GTC' } } : {}), ...trail });
     }
     else {
       if (x.orderType !== 'limit' && x.orderType !== 'stop') throw new Error('This kind of waiting order cannot be changed from Boobook.');
-      await this.send('PUT', `${this.acct()}/orders/${n}`, this.orderBody(ins, x.orderType === 'limit' ? 'LIMIT' : 'STOP', x.side, x.volume, x.price, stopLoss, takeProfit));
+      await this.send('PUT', `${this.acct()}/orders/${n}`, this.orderBody(ins, x.orderType === 'limit' ? 'LIMIT' : 'STOP', x.side, x.volume, x.price, change.stopLoss ?? x.stopLoss!, change.takeProfit ?? x.takeProfit));
     }
     return { status: 'changed' };
   }

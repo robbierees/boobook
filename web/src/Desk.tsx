@@ -217,13 +217,15 @@ export function DeskView({ desk, charts }: { desk: Desk; charts: React.ReactNode
     ], `Market for ${nameOf(a.type)}`);
   };
 
+  const rename = async () => { const n = await askText('Rename this workspace', desk.name); if (n) edit(desk.id, (d) => { d.name = n.slice(0, 30); }); };
+  const remove = async () => { if (await askConfirm(`Delete the workspace “${desk.name}”?`, 'Only this layout is removed. Your charts, drawings, alerts and trades are not touched.', 'Delete it', true)) { showDesk(null); setWorkspace((w) => { w.desks = (w.desks || []).filter((d) => d.id !== desk.id); }); } };
+
   return (
     <div className="desk">
       <div className="desk-bar">
         <b className="desk-name">{desk.name}</b>
-        <button className="primary" onClick={() => setAdding(!adding)}>+ Add a widget</button>
+        <button className={adding ? 'on' : ''} aria-expanded={adding} onClick={() => setAdding(!adding)}>+ Add a widget</button>
         {!narrow && <button className={desk.locked ? 'on' : ''} aria-pressed={!!desk.locked} title={desk.locked ? 'Widgets are fixed in place. Press to move, resize or close them again.' : 'Fix every widget in place so nothing moves by accident'} onClick={() => edit(desk.id, (d) => { d.locked = !d.locked; })}>{desk.locked ? 'Locked' : 'Lock layout'}</button>}
-        <button onClick={async () => { const n = await askText('Rename this workspace', desk.name); if (n) edit(desk.id, (d) => { d.name = n.slice(0, 30); }); }}>Rename</button>
         <label className="desk-market" title="The kind of market this workspace is about. Lists on it, like the AI watcher's best set-ups, show that kind only. Any market shows everything.">Market
           <select value={deskMarket(desk) ?? ''} onChange={(e) => edit(desk.id, (d) => { d.section = e.target.value; })}>
             <option value="">Any market</option>{SECTIONS.map((x) => <option key={x} value={x}>{x}</option>)}
@@ -231,7 +233,7 @@ export function DeskView({ desk, charts }: { desk: Desk; charts: React.ReactNode
         </label>
         {canArrange && desk.addons.length > 0 && <span className="desk-hint">Drag a title bar to move. Drag a bottom-right corner to resize.</span>}
         <span className="spacer" />
-        <button className="danger" onClick={async () => { if (await askConfirm(`Delete the workspace “${desk.name}”?`, 'Only this layout is removed. Your charts, drawings, alerts and trades are not touched.', 'Delete it', true)) { showDesk(null); setWorkspace((w) => { w.desks = (w.desks || []).filter((d) => d.id !== desk.id); }); } }}>Delete workspace</button>
+        <button aria-haspopup="menu" aria-label="Rename or delete this workspace" title="Rename or delete this workspace" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right - 270, r.bottom + 4, [{ label: 'Rename this workspace', fn: () => void rename() }, { label: 'Delete this workspace', fn: () => void remove() }], desk.name); }}>⋯</button>
       </div>
       {adding && (
         <div className="addon-menu">
@@ -252,7 +254,7 @@ export function DeskView({ desk, charts }: { desk: Desk; charts: React.ReactNode
                 <span className="addon-tools">
                   {!big && <button aria-label={a.min ? 'Open this widget up' : 'Fold this widget to its title'} title={a.min ? 'Open up' : 'Fold to the title bar'} onClick={() => change(a.id, (x) => { if (x.min) { x.h = x.min; delete x.min; } else { x.min = x.h; x.h = 1; } }, true)}>{a.min ? '▢' : '▁'}</button>}
                   {!a.min && <button aria-label={big ? 'Leave full screen' : 'Show this widget full screen'} title={big ? 'Back to the board (Esc)' : 'Full screen'} onClick={() => setMax(big ? null : a.id)}>{big ? 'Back' : '⤢'}</button>}
-                  {!desk.locked && !big && <button className="danger" aria-label="Close this widget" title="Close this widget" onClick={() => edit(desk.id, (d) => { d.addons = settle(arrange(d.addons).filter((x) => x.id !== a.id)); })}>✕</button>}
+                  {!desk.locked && !big && <button className="wg-x" aria-label="Close this widget" title="Close this widget" onClick={() => edit(desk.id, (d) => { d.addons = settle(arrange(d.addons).filter((x) => x.id !== a.id)); })}>✕</button>}
                 </span>
               </div>
               {!a.min && <div className="addon-body">{widgetBody({ a, face, symbol, save }) ?? (face === 'small' && !narrow ? compactBody(a.type, chartSymbol, chartTf) : undefined) ?? body(a.type, charts)}</div>}

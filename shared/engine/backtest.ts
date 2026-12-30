@@ -88,7 +88,7 @@ function play(c: Candle[], at: number, long: boolean, entry: number, stop: numbe
   const done = (k: number, exit: number, how: BtTrade['how']): BtTrade => ({ entryTime: c[at].time, exitTime: c[k].time, long, entry, stop, target, exit, r: ((long ? exit - entry : entry - exit) - rule.cost) / risk, how });
   for (let k = at; k < c.length; k++) {
     const hitStop = long ? c[k].low <= stop : c[k].high >= stop;
-    if (hitStop) return done(k, stop, 'stop'); // stop first whenever both are possible
+    if (hitStop) return done(k, k > at ? (long ? Math.min(stop, c[k].open) : Math.max(stop, c[k].open)) : stop, 'stop'); // a price that opens beyond the stop is filled there, not at the stop Stop first whenever both are possible.
     if (k > at && (long ? c[k].high >= target : c[k].low <= target)) return done(k, target, 'target');
     if (k - at >= rule.maxBars) return done(k, c[k].close, 'time');
   }

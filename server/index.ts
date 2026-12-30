@@ -1,6 +1,7 @@
 // Web server. Listens on 127.0.0.1 ONLY and refuses requests that come from other websites.
 // On the home PC that is the whole story. For the ONLINE copy (MYCHARTS_PUBLIC_HOST etc. set), a separate
 // HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
+import { amendOf } from '../shared/orders';
 import { DrillTrack } from './drilltrack';
 import { finishedDays, followUp } from '../shared/drilltrack';
 import { isDrill, pickAnns } from '../shared/announcements';
@@ -13,6 +14,7 @@ import { growthStats, rCurve, worthNoting } from '../shared/growth';
 import { digestText, type DigestInput } from '../shared/digest';
 import type { HoldingRow, HoldingTotals } from '../shared/holdings';
 import { ShareDetailSource } from './sharedetails';
+import { Keepsake } from './keepsake';
 import { Outside } from './outside';
 import { runCheckup } from './checkup';
 import { BACKUP_PARTS, readBackup, settingsForBackup, settingsFromBackup, type Backup } from '../shared/backup';
@@ -27,6 +29,7 @@ import { Watch } from './watch';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
 import { GradeScan } from './gradescan';
+import { MarketBook } from './marketbook';
 import { PaperBook } from './paper';
 import { SECTIONS, sectionOf } from '../shared/markets';
 import { CONDITIONS, gradeBars } from '../shared/engine/grade';
@@ -39,7 +42,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import type { Candle, Tf } from '../shared/types';
 import { TFS } from '../shared/types';
 import { localDate } from '../shared/sessions';
-import { App, isTf } from './app';
+import { App, accountAnalytics, isTf } from './app';
 import { Agent } from './agent';
 import { economy } from './economy';
 import { MyJournal } from './myjournal';
@@ -65,7 +68,7 @@ app.on('bar', (symbol: string, tf: Tf, bar: Candle) => {
   const k = `${symbol}|${tf}`; const s = JSON.stringify({ t: 'bar', symbol, tf, bar });
   for (const c of clients) if (c.readyState === 1 && c.subs?.has(k)) c.send(s);
 });
-const watch = new Watch(app, () => clients.size > 0);
+const watch = new Watch(app);
 agent.journal = () => watch.journal();
 const myJournal = new MyJournal();
 /** The holdings table: each share's latest daily close, profit or loss and trend state. Prices come from the free share-price source. */
@@ -89,6 +92,10 @@ async function dividendView() {
 const bigScan = new BigScan();
 const shareDetails = new ShareDetailSource();
 const outside = new Outside();
+// once an hour, what cannot be fetched again later is written down: the week's calendar and the ASX headlines
+const kept = { calendar: new Keepsake('kept-calendar.jsonl', (e) => `${e.time}|${e.currency}|${e.title}`), asx: new Keepsake('kept-asx.jsonl', (a) => `${a.code}|${a.id}`) };
+const writeDown = async () => { try { kept.calendar.add((await app.news.load()).calendar); } catch { /* next hour */ } try { kept.asx.add((await outside.announcements()).rows); } catch { /* next hour */ } };
+setTimeout(writeDown, 120_000).unref(); setInterval(writeDown, 3_600_000).unref();
 const drillTrack = new DrillTrack();
 /** Shares that count as the user's: starred, held, or traded through the broker (starred or open now). Written Yahoo's way: BHP.AX, AAPL. */
 async function myShares(): Promise<string[]> {
@@ -221,7 +228,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (p === '/api/myjournal' && req.method === 'GET') { json(res, 200, myJournal.list()); return; }
-    if (p === '/api/myjournal' && req.method === 'POST') { try { const b = (await readBody(req)) as any; json(res, 200, { ok: true, entry: myJournal.put(b?.entry, b?.image), ...myJournal.list() }); } catch (e) { json(res, 200, { ok: false, error: (e as Error).message }); } return; }
+    if (p === '/api/myjournal' && req.method === 'POST') { try { const b = (await readBody(req)) as any; json(res, 200, { ok: true, entry: b?.id ? myJournal.change(b.id, b.change) : myJournal.put(b?.entry, b?.image), ...myJournal.list() }); } catch (e) { json(res, 200, { ok: false, error: (e as Error).message }); } return; }
     if (p === '/api/myjournal/delete' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, { ok: myJournal.remove(String(b?.id || '')), ...myJournal.list() }); return; }
     if (p === '/api/myjournal/shot') { const img = myJournal.shot(String(q.get('id') || '')); if (!img) { json(res, 404, { error: 'no picture' }); return; } res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=60', 'x-content-type-options': 'nosniff' }); res.end(img); return; }
     if (p === '/api/journal') { json(res, 200, watch.journal()); return; }
@@ -373,6 +380,13 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/scans/run' && req.method === 'POST') { const b = (await readBody(req)) as any; void scans.run(String(b?.id)).catch(() => undefined); json(res, 200, { started: true }); return; }
     if (p === '/api/screener') { try { json(res, 200, await app.screen(String(url.searchParams.get('universe') || 'favourites'), String(url.searchParams.get('tf') || 'D') as Tf, Number(url.searchParams.get('limit')) || 60, url.searchParams.get('fresh') === '1')); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/scan') { try { json(res, 200, await app.scan()); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/analytics') { try { json(res, 200, await app.analytics(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/analytics/profile') { try { json(res, 200, await app.marketProfile(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/analytics/markets') { try { json(res, 200, await marketBook.view(gradeScan.on)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/analytics/before') { try { json(res, 200, await app.before({ symbol: String(q.get('symbol')), side: q.get('side') === 'sell' ? 'sell' : 'buy', entry: Number(q.get('entry')), stop: Number(q.get('stop')), target: Number(q.get('target')), size: Number(q.get('size')) || undefined, hold: q.get('hold') === 'week' ? 'week' : 'day' })); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/analytics/row') { json(res, 200, { row: marketBook.row(String(q.get('symbol'))) ?? null }); return; }
+    if (p === '/api/analytics/alike') { try { json(res, 200, q.get('symbol') ? { partners: marketBook.partners(String(q.get('symbol'))) } : marketBook.matrix(String(q.get('symbols') || '').split(',').filter(Boolean))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/analytics/account') { try { json(res, 200, await accountAnalytics(app, myJournal.list().entries, paper.all())); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/timestats') { try { json(res, 200, { stats: await app.timeStats(String(q.get('symbol'))) }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/backtest') {
       const tf = q.get('tf');
@@ -410,6 +424,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (p === '/api/alerts' && req.method === 'POST') { const body = await readBody(req); json(res, 200, { alerts: app.changeAlerts(body.put, body.drop) }); return; }
     if (p.startsWith('/api/state/') && req.method === 'PUT') {
       const key = p.slice('/api/state/'.length);
       const body = await readBody(req);
@@ -439,11 +454,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/order' && req.method === 'POST') { // placed by hand only; `send: true` must be given to reach the broker
       const body = await readBody(req);
-      try { json(res, 200, await app.order(body.order || {}, body.send === true && body.confirm === 'send this order')); } catch (e) { json(res, 200, { ok: false, error: (e as Error).message }); }
+      try { json(res, 200, await app.order(body.order || {}, body.send === true && body.confirm === 'send this order', body.ref ? String(body.ref).slice(0, 60) : undefined)); } catch (e) { json(res, 200, { ok: false, error: (e as Error).message }); }
       return;
     }
-    if (p === '/api/order/amend' && req.method === 'POST') { const body = await readBody(req); json(res, 200, await app.amendOwn(String(body.id || ''), Number(body.stopLoss), body.takeProfit == null ? undefined : Number(body.takeProfit), typeof body.trailing === 'boolean' ? body.trailing : undefined)); return; }
-    if (p === '/api/order/close' && req.method === 'POST') { const body = await readBody(req); json(res, 200, await app.closeOwn(String(body.id || ''), body.half === true)); return; }
+    if (p === '/api/order/result' && req.method === 'POST') { const body = await readBody(req); json(res, 200, await app.orderResult(String(body.ref || ''))); return; }
+    if (p === '/api/order/amend' && req.method === 'POST') { const body = await readBody(req); json(res, 200, await app.amendOwn(String(body.id || ''), amendOf(body), body.seenStop == null ? undefined : Number(body.seenStop))); return; }
+    if (p === '/api/order/close' && req.method === 'POST') { const body = await readBody(req); json(res, 200, await (body.half === true && body.check === true ? app.halfOf(String(body.id || '')) : app.closeOwn(String(body.id || ''), body.half === true, body.seen == null ? undefined : Number(body.seen)))); return; }
     if (p === '/api/agent/run' && req.method === 'POST') {
       const body = await readBody(req);
       json(res, 200, await agent.start({ prompt: String(body.prompt || '').slice(0, 4000), analyse: !!body.analyse, allowMore: !!body.allowMore }));
@@ -539,8 +555,11 @@ app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k o
 
 // The watcher (off unless switched on in Settings): the AI looks over the favourites on a timer, and straight away when one of its own alerts triggers.
 const gradeScan = new GradeScan(app);
+const marketBook = new MarketBook(app); gradeScan.book = marketBook; agent.marketBook = marketBook;
 const paper = new PaperBook(app);
 gradeScan.paper = paper; agent.paperForAi = () => paper.forAi();
+// a finished trade gets its best and worst price once, a couple at a time
+setInterval(() => { void (async () => { for (const e of myJournal.toMeasure().slice(0, 2)) { try { myJournal.measured(e.id, await app.tradeExcursion(e)); } catch { /* the broker was busy: asked again next time */ } } })(); }, 3 * 60000);
 setInterval(() => { if (!app.workspace.replay?.active) void paper.sweep().catch((e) => log(`paper: ${(e as Error).message}`)); }, 10 * 60000);
 // with a daily loss limit in use, look at the account every five minutes so the day's starting point is set early in the day
 setInterval(() => { if (app.plan.on && app.plan.maxDailyLossPct > 0 && app.feed.status().state === 'live') app.planDay().catch(() => undefined); }, 5 * 60000).unref();

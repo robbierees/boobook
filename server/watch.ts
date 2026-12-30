@@ -3,17 +3,14 @@
 // OFF until the owner switches them on in Settings; when on, short alert texts are posted to the ntfy.sh service
 // under a private random topic name. Nothing else leaves this computer.
 import { randomBytes } from 'node:crypto';
-import { isShareSymbol, tickerOf } from '../shared/sharelists';
 import type { Alert, BotTrades, Candle, Tf } from '../shared/types';
 import type { App } from './app';
 import { load, log, save } from './store';
 import { atr } from '../shared/indicators/math';
 import { hourIn, trendOf } from '../shared/engine/scan';
 import { breakdown, type JournalEntry } from '../shared/journal';
-import { lineValueAt } from '../shared/lines';
 import { OWN_LABEL, isOwn } from '../shared/orders';
-import { alertText, indHit, indicatorHit, moveHit, moveOver } from '../shared/alerts';
-import { cleanParams } from '../shared/indicators/api';
+import { AlertWatch } from './alerts';
 import { INDICATORS, loadAddons } from './addons';
 import { currenciesFor } from '../shared/markets';
 import { formatTime, sessionFor } from '../shared/sessions';
@@ -43,9 +40,6 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export class Watch {
   private files = new Map<string, JournalFile>();
   private syncing = false;
-  private subs = new Set<string>();
-  private subFeed: unknown = null;
-  private last = new Map<string, number>();
   private pushed = new Set<string>(load<string[]>('pushed', []));
   private sentAt: number[] = [];
   private scanSeeded = false;
@@ -53,8 +47,10 @@ export class Watch {
   /** messages accepted by the notification service since this server started (for the log and the set-up check) */
   sentToday = 0;
 
-  constructor(private app: App, private hasClients: () => boolean, private post: (url: string, init: RequestInit) => Promise<{ ok: boolean; status: number }> = fetch) {
-    app.on('bar', (symbol: string, _tf: Tf, bar: { close: number; time: number }) => this.onPrice(symbol, bar.close));
+  /** every alert is checked in here; a message goes to the phone when that is switched on */
+  readonly alerts: AlertWatch;
+  constructor(private app: App, private post: (url: string, init: RequestInit) => Promise<{ ok: boolean; status: number }> = fetch) {
+    this.alerts = new AlertWatch(app, async () => { await loadAddons(); return INDICATORS; }, (title, body, key) => { if (app.settings.push.alerts) void this.push(title, body, key, true); });
     app.on('trades', () => { void this.tick(); });
     setInterval(() => { void this.tick(); }, 60000).unref();
     setTimeout(() => { void this.tick(); }, 8000).unref();
@@ -170,113 +166,19 @@ export class Watch {
     save('push-queue', this.waiting);
   }
 
-  private onPrice(symbol: string, price: number) {
-    const prev = this.last.get(symbol); this.last.set(symbol, price);
-    const p = this.app.settings.push;
-    const pushOn = p.enabled && p.alerts, watchOn = !!this.app.settings.ai.watch;
-    if (prev === undefined || (!pushOn && !watchOn)) return;
-    const now = Math.floor(Date.now() / 1000); let changed = false;
-    const next = this.app.alerts.map((a: Alert) => {
-      if (!a.active || a.symbol !== symbol) return a;
-      if (a.owner === 'ai' ? !watchOn && !pushOn : !pushOn) return a;
-      const d = a.kind === 'drawing' ? this.app.drawings.find((x) => x.id === a.drawingId) : null;
-      const level = a.kind === 'price' ? a.price ?? null : d ? lineValueAt(d, now) : null;
-      if (level === null || !((prev < level && price >= level) || (prev > level && price <= level) || price === level)) return a;
-      if (pushOn) void this.push(a.owner === 'ai' ? `${symbol}: AI alert` : `${symbol} alert`, `${symbol} ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${Number(level.toPrecision(7))}${a.note ? ` - ${a.note}` : ''}`, `alert:${a.id}`, true);
-      if (a.owner !== 'ai' && this.hasClients()) return a; // an open Boobook screen sounds the alert and switches it off itself
-      changed = true; return { ...a, active: false, triggeredAt: now };
-    });
-    if (changed) this.app.setState('alerts', next);
-  }
-
-  /** Keeps a price subscription for every market with a live alert, so alerts work with the screen closed. */
-  private syncSubs() {
-    const p = this.app.settings.push, feed = this.app.feed;
-    const pushOn = p.enabled && p.alerts, watchOn = !!this.app.settings.ai.watch;
-    const want = new Set(this.app.alerts.filter((a) => a.active && !isShareSymbol(a.symbol) && (pushOn || (watchOn && a.owner === 'ai'))).map((a) => a.symbol));
-    if (this.subFeed !== feed) { this.subs.clear(); this.subFeed = feed; this.last.clear(); }
-    for (const s of want) if (!this.subs.has(s)) { feed.subscribe(s, '5m'); this.subs.add(s); }
-    for (const s of [...this.subs]) if (!want.has(s)) { feed.unsubscribe(s, '5m'); this.subs.delete(s); }
-  }
-
-  /** Price and line alerts on shares: there are no live prices, so the latest daily close (up to half an hour old) is read here each minute. */
-  async checkShareAlerts() {
-    const todo = this.app.alerts.filter((a: Alert) => a.active && (a.kind === 'price' || a.kind === 'drawing') && isShareSymbol(a.symbol));
-    if (!todo.length) return;
-    const updates = new Map<string, Partial<Alert>>(), now = Math.floor(Date.now() / 1000), closes = new Map<string, number>();
-    for (const a of todo) {
-      try {
-        if (!closes.has(a.symbol)) { const c = await this.app.shares.candles(tickerOf(a.symbol), 'D'); if (c.length) closes.set(a.symbol, c[c.length - 1].close); }
-        const price = closes.get(a.symbol); if (price === undefined || price === a.seen) continue;
-        const d = a.kind === 'drawing' ? this.app.drawings.find((x) => x.id === a.drawingId) : null;
-        const level = a.kind === 'price' ? a.price ?? null : d ? lineValueAt(d, now) : null;
-        if (level !== null && a.seen !== undefined && ((a.seen < level && price >= level) || (a.seen > level && price <= level))) {
-          updates.set(a.id, { active: false, triggeredAt: now, seen: price });
-          void this.push(`${tickerOf(a.symbol)} alert`, `${tickerOf(a.symbol)} ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${Number(level.toPrecision(7))} (last price ${price.toFixed(2)})${a.note ? ` - ${a.note}` : ''}`, `alert:${a.id}`, true);
-        } else updates.set(a.id, { seen: price }); // the first look only notes where the price is
-      } catch (e) { log(`share alert ${a.symbol}: ${(e as Error).message}`); }
-    }
-    if (updates.size) this.app.setState('alerts', this.app.alerts.map((a: Alert) => (updates.has(a.id) ? { ...a, ...updates.get(a.id) } : a)));
-  }
-
-  /** Indicator alerts are checked here once a minute on closed candles, whether or not a Boobook screen is open. */
-  async checkIndicatorAlerts() {
-    const todo = this.app.alerts.filter((a: Alert) => a.active && a.kind === 'indicator' && (a.cond || a.ind) && a.tf);
-    if (!todo.length) return;
-    const updates = new Map<string, Partial<Alert>>();
-    for (const a of todo) {
-      try {
-        const c = await this.app.closedCandles(a.symbol, a.tf!, a.ind ? 600 : 200);
-        const bar = c[c.length - 1]; if (!bar || bar.time === a.lastBar) continue;
-        if (a.lastBar !== undefined && (a.ind ? await this.indicatorRule(a, c) : indicatorHit(a.cond!, c.map((x) => x.close), a.value))) {
-          const text = `${a.symbol} ${alertText(a)}`;
-          updates.set(a.id, { active: false, triggeredAt: Math.floor(Date.now() / 1000), lastBar: bar.time });
-          void this.push(`${a.symbol} alert`, text, `alert:${a.id}:${bar.time}`, true);
-        } else updates.set(a.id, { lastBar: bar.time }); // the first look only notes where we are, so an old cross never fires
-      } catch (e) { log(`indicator alert ${a.symbol}: ${(e as Error).message}`); }
-    }
-    if (updates.size) this.app.setState('alerts', this.app.alerts.map((a: Alert) => (updates.has(a.id) ? { ...a, ...updates.get(a.id) } : a)));
-  }
-
-  /** One rule on one of the indicator add-ons, worked out the way the chart does it but on finished candles only. */
-  private async indicatorRule(a: Alert, c: Candle[]): Promise<boolean> {
-    await loadAddons();
-    const p = INDICATORS.get(a.ind!.plugin); if (!p) return false;
-    const params = cleanParams(p, a.ind!.params), others = new Map<Tf, Candle[]>(), s = this.app.settings;
-    for (const t of p.needs?.(params, a.tf!) || []) others.set(t, await this.app.closedCandles(a.symbol, t, p.needsCount || (t === 'D' || t === 'W' ? 400 : 1500)));
-    const run = (candles: Candle[]) => p.compute({ symbol: a.symbol, tf: a.tf!, candles, params, other: (t) => others.get(t) || [], session: { tz: s.sessionTimezone, open: s.sessionOpen, close: s.sessionClose } });
-    return indHit(a.ind!, c, run(c), run(c.slice(0, -1)));
-  }
-
-  /** Per-cent-move alerts, once a minute. After one fires it stays quiet for that day (or that stretch of time), even if it is switched on again. */
-  async checkMoveAlerts() {
-    const todo = this.app.alerts.filter((a: Alert) => a.active && a.kind === 'move' && a.move && a.move.pct > 0);
-    if (!todo.length) return;
-    const updates = new Map<string, Partial<Alert>>(), got = new Map<string, Promise<Candle[]>>(), now = Math.floor(Date.now() / 1000);
-    for (const a of todo) {
-      try {
-        const m = a.move!, tf: Tf = m.mins ? '5m' : 'D', need = m.mins ? Math.ceil(m.mins / 5) + 3 : 3, key = `${a.symbol}|${tf}|${need}`;
-        if (!got.has(key)) got.set(key, this.app.candles(a.symbol, tf, now + 10 * 86400, need));
-        const c = await got.get(key)!, last = c[c.length - 1];
-        if (!last || (m.mins && now - last.time > 1200)) continue; // the market is shut
-        const v = moveOver(c, m.mins); if (!v || !moveHit(m, v.pct) || (a.lastBar !== undefined && (m.mins ? v.since < a.lastBar : last.time <= a.lastBar))) continue;
-        updates.set(a.id, { active: false, triggeredAt: now, lastBar: last.time });
-        void this.push(`${a.symbol} alert`, `${a.symbol} is ${v.pct >= 0 ? 'up' : 'down'} ${Math.abs(v.pct).toFixed(2)}% (${v.from} to ${v.to}). Your alert: ${alertText(a)}.`, `alert:${a.id}:${last.time}`, true);
-      } catch (e) { log(`move alert ${a.symbol}: ${(e as Error).message}`); }
-    }
-    if (updates.size) this.app.setState('alerts', this.app.alerts.map((a: Alert) => (updates.has(a.id) ? { ...a, ...updates.get(a.id) } : a)));
-  }
-
+  private ticking = false;
   private async tick() {
+    if (this.ticking) return; // the last round is still running
+    this.ticking = true;
+    try { await this.alerts.tick(); await this.round(); } finally { this.ticking = false; }
+  }
+  private async round() {
     try {
-      this.ensureTopic(); this.syncSubs();
+      this.ensureTopic();
       const trades = await this.app.trades();
       await this.syncJournal(trades);
       if (this.app.settings.journalAuto) this.onTrades?.(trades);
       await this.retryWaiting();
-      await this.checkIndicatorAlerts();
-      await this.checkMoveAlerts();
-      await this.checkShareAlerts();
       const p = this.app.settings.push;
       if (!p.enabled) return;
       const now = Date.now() / 1000, tz = this.app.settings.timezone;

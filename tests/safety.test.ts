@@ -1,3 +1,4 @@
+import { isUnknown } from '../shared/orders';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -79,6 +80,9 @@ describe('message block: this app can only look, never trade', () => {
 class FakeSocket {
   static all: FakeSocket[] = [];
   static tokenOk = true;
+  /** what the pretend broker answers an order with: a list of [delay in ms, message type, payload]; empty = silence */
+  static orderReplies: [number, number, any][] | null = null;
+  static restricted = false;
   readyState = 0; sent: any[] = []; sentAt: number[] = [];
   private h: Record<string, ((...a: any[]) => void)[]> = {};
   constructor(public url: string) { FakeSocket.all.push(this); setTimeout(() => { this.readyState = 1; this.fire('open'); }, 5); }
@@ -92,7 +96,7 @@ class FakeSocket {
     else if (m.payloadType === 2149) FakeSocket.tokenOk ? reply(2150, { ctidTraderAccount: [{ ctidTraderAccountId: 777, traderLogin: 12345 }] }) : reply(2142, { errorCode: 'CH_ACCESS_TOKEN_INVALID' });
     else if (m.payloadType === 2102) reply(2103, { ctidTraderAccountId: 777 });
     else if (m.payloadType === 2114) reply(2115, { symbol: [{ symbolId: 1, symbolName: 'AUS200', enabled: true }] });
-    else if (m.payloadType === 2116) reply(2117, { symbol: [{ symbolId: 1, digits: 1 }] });
+    else if (m.payloadType === 2116) reply(2117, { symbol: [{ symbolId: 1, digits: 1, ...(FakeSocket.restricted ? { tradingMode: 3 } : {}) }] });
     else if (m.payloadType === 2156) { reply(2157, { ctidTraderAccountId: 777 }); setTimeout(() => this.fire('message', JSON.stringify({ payloadType: 2155, payload: { ctidTraderAccountId: 777, symbolId: 1, newQuotes: [{ id: 1, size: 500, bid: 860000000 }, { id: 2, size: 300, bid: 860000000 }, { id: 3, size: 700, ask: 860100000 }, { id: 4, size: 100, bid: 859900000 }], deletedQuotes: [] } })), 4); setTimeout(() => this.fire('message', JSON.stringify({ payloadType: 2155, payload: { ctidTraderAccountId: 777, symbolId: 1, newQuotes: [], deletedQuotes: [4] } })), 6); }
     else if (m.payloadType === 2158) reply(2159, { ctidTraderAccountId: 777 });
     else if (m.payloadType === 2121) reply(2122, { ctidTraderAccountId: 777, trader: { ctidTraderAccountId: 777, balance: 1234567, moneyDigits: 2, depositAssetId: 1 } });
@@ -109,6 +113,7 @@ class FakeSocket {
       { dealId: 32, orderId: 2, positionId: 9, volume: 200, filledVolume: 0, symbolId: 1, executionTimestamp: 1700000300000, tradeSide: 1, dealStatus: 4 }, // rejected: skipped
     ] });
     else if (m.payloadType === 2137) reply(2138, { trendbar: [{ volume: 5, low: 860000000, deltaOpen: 100000, deltaClose: 200000, deltaHigh: 300000, utcTimestampInMinutes: 29000000 }] });
+    else if (m.payloadType >= 2106 && m.payloadType <= 2111 && FakeSocket.orderReplies) FakeSocket.orderReplies.forEach(([ms, type, payload], i) => setTimeout(() => this.fire('message', JSON.stringify({ ...(i ? {} : { clientMsgId: m.clientMsgId }), payloadType: type, payload: { ctidTraderAccountId: 777, ...payload } })), ms));
     else if (m.payloadType >= 2106 && m.payloadType <= 2111) reply(2126, { ctidTraderAccountId: 777, executionType: 3 }); // cTrader answers orders with an execution event
     else if (m.payloadType !== 51) reply(m.payloadType + 1, {});
   }
@@ -118,7 +123,7 @@ describe('cTrader connection behaviour (against a pretend server)', () => {
   let envFile: string;
   beforeEach(() => {
     vi.useFakeTimers();
-    FakeSocket.all = []; FakeSocket.tokenOk = true;
+    FakeSocket.all = []; FakeSocket.tokenOk = true; FakeSocket.orderReplies = null; FakeSocket.restricted = false;
     envFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mycharts-env-')), '.env');
     fs.writeFileSync(envFile, 'CTRADER_CLIENT_ID=test-id\nCTRADER_CLIENT_SECRET=test-secret\nCTRADER_ACCESS_TOKEN=test-token\nCTRADER_REFRESH_TOKEN=test-refresh\nCTRADER_ACCOUNT_ID=12345\nCTRADER_ENV=demo\n');
   });
@@ -171,17 +176,44 @@ describe('cTrader connection behaviour (against a pretend server)', () => {
     const feed = make(); await feed.start(); await vi.advanceTimersByTimeAsync(3000);
     const run = async (p: Promise<unknown>) => { const r = p.then((v) => v, (e) => e); await vi.advanceTimersByTimeAsync(4000); return r; };
     const orders = () => FakeSocket.all[0].sent.filter((m) => m.payloadType >= 2106 && m.payloadType <= 2111);
-    expect(await run(feed.closeOwn('p9', 1))).toBeInstanceOf(BlockedMessageError); expect(await run(feed.amendOwn('p9', 8601.5, 8700, true))).toBeInstanceOf(BlockedMessageError);
+    expect(await run(feed.closeOwn('p9', 1))).toBeInstanceOf(BlockedMessageError); expect(await run(feed.amendOwn('p9', { stopLoss: 8601.5, takeProfit: 8700, trailing: true }))).toBeInstanceOf(BlockedMessageError);
     expect(orders()).toHaveLength(0);
     feed.trading = true; feed.manageOthers = true;
     await run(feed.closeOwn('p9', 1)); await run(feed.closeOwn('p9', 50)); await run(feed.closeOwn('p9'));
-    await run(feed.amendOwn('p9', 8601.5, 8700)); await run(feed.amendOwn('p9', 8590, undefined, true)); await run(feed.amendOwn('p9', 8590, 8700, false));
+    await run(feed.amendOwn('p9', { stopLoss: 8601.5, takeProfit: 8700 })); await run(feed.amendOwn('p9', { stopLoss: 8590, trailing: true })); await run(feed.amendOwn('p9', { stopLoss: 8590, takeProfit: 8700, trailing: false }));
     const id = { ctidTraderAccountId: 777, positionId: 9 };
     expect(orders().map((m) => [m.payloadType, m.payload])).toEqual([
       [2111, { ...id, volume: 100 }], [2111, { ...id, volume: 200 }], [2111, { ...id, volume: 200 }], // sizes are in hundredths, and never more than the trade holds
-      [2110, { ...id, stopLoss: 8601.5, takeProfit: 8700 }], [2110, { ...id, stopLoss: 8590, trailingStopLoss: true }], [2110, { ...id, stopLoss: 8590, takeProfit: 8700, trailingStopLoss: false }],
+      [2110, { ...id, stopLoss: 8601.5, takeProfit: 8700 }], [2110, { ...id, stopLoss: 8590, takeProfit: 8700, trailingStopLoss: true }], [2110, { ...id, stopLoss: 8590, takeProfit: 8700, trailingStopLoss: false }],
     ]);
     feed.stop();
+  });
+
+  const plan = { ok: true as const, type: 'market' as const, symbol: 'AUS200', side: 'buy' as const, volume: 1, entry: 8600, stopLoss: 8590, takeProfit: 8620, risk: 1, reward: 2, digitsHint: 1 };
+  it('an order that is accepted and then refused is reported as refused, not as placed', async () => {
+    const feed = make(); await feed.start(); await vi.advanceTimersByTimeAsync(3000); feed.trading = true; feed.manageOthers = true;
+    const run = async (p: Promise<unknown>, ms = 4000) => { const r = p.then((v) => v, (e) => e); await vi.advanceTimersByTimeAsync(ms); return r as any; };
+    FakeSocket.orderReplies = [[2, 2126, { executionType: 2, order: { orderId: 70 } }], [40, 2126, { executionType: 7, order: { orderId: 70 }, errorCode: 'NOT_ENOUGH_MONEY' }]];
+    const no = await run(feed.placeOrder(plan)); expect(no).toBeInstanceOf(Error); expect(no.message).toMatch(/refused.*NOT_ENOUGH_MONEY/); expect(isUnknown(no)).toBe(false);
+    expect((await run(feed.closeOwn('p9'))).message).toMatch(/refused/);
+    FakeSocket.orderReplies = [[2, 2126, { executionType: 2, order: { orderId: 71 } }], [40, 2126, { executionType: 3, order: { orderId: 71 }, position: { positionId: 5 } }]];
+    expect(await run(feed.placeOrder(plan))).toMatchObject({ status: 'filled', positionId: 'p5' }); expect(await run(feed.closeOwn('p9'))).toEqual({ status: 'closed' });
+    FakeSocket.orderReplies = [[2, 2126, { executionType: 2, order: { orderId: 72 } }], [40, 2126, { executionType: 11, order: { orderId: 72 } }], [60, 2126, { executionType: 5, order: { orderId: 72 } }]];
+    expect(await run(feed.placeOrder(plan))).toMatchObject({ status: 'part-filled' });
+    FakeSocket.orderReplies = [[2, 2126, { executionType: 2, order: { orderId: 73 } }]]; // a waiting order is settled by being accepted
+    expect(await run(feed.placeOrder({ ...plan, type: 'limit' }))).toMatchObject({ status: 'accepted', orderId: 'o73' });
+    feed.stop();
+  });
+  it('silence, or a line that drops, is never called a failure: the order may be live', async () => {
+    const feed = make(); await feed.start(); await vi.advanceTimersByTimeAsync(3000); feed.trading = true; FakeSocket.orderReplies = [];
+    const wait = async (p: Promise<unknown>, ms: number) => { const r = p.then((v) => v, (e) => e); await vi.advanceTimersByTimeAsync(ms); return r as any; };
+    const quiet = await wait(feed.placeOrder(plan), 16000); expect(isUnknown(quiet)).toBe(true); expect(quiet.message).toMatch(/may or may not/);
+    const p = feed.placeOrder(plan).then((v) => v, (e) => e); await vi.advanceTimersByTimeAsync(500); FakeSocket.all[0].close(); await vi.advanceTimersByTimeAsync(10); expect(isUnknown(await p)).toBe(true);
+    feed.stop();
+  });
+  it('a market in close-only mode still lets a trade be managed, and takes no new one', async () => {
+    FakeSocket.restricted = true; const feed = make(); await feed.start(); await vi.advanceTimersByTimeAsync(3000);
+    const p = feed.volumeRules('AUS200'); await vi.advanceTimersByTimeAsync(1000); const rules = await p; expect(rules.digits).toBe(1); expect(rules.noNew).toMatch(/not taking new trades/); feed.stop();
   });
 
   it('reads depth of market, merging quotes at the same price and removing deleted ones', async () => {
