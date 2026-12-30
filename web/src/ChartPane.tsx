@@ -685,7 +685,7 @@ export function ChartPane({ index }: { index: number }) {
       }
     }
     // indicator line segments (automatic trend lines)
-    const tags: { x: number; y: number; w: number; text: string }[] = [];
+    const tagsWanted: { x: number; y: number; slope: number; text: string }[] = []; // written after the price labels, so neither sits on the other
     for (const g of cleanRef.current ? [] : segmentsRef.current) {
       const xa = v.x(g.from.time), ya = v.y(g.from.price), xb = v.x(g.to.time), yb = v.y(g.to.price);
       if (xa === null || ya === null || xb === null || yb === null || xb === xa) continue;
@@ -694,13 +694,7 @@ export function ChartPane({ index }: { index: number }) {
       if (g.dashed) { ctx.setLineDash([9, 6]); ctx.lineDashOffset = xa * Math.hypot(1, slope); } // carried on from piece to piece, so many short pieces still read as one dashed line
       ctx.beginPath(); ctx.moveTo(xa, ya); ctx.lineTo(xe, ye); ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0;
       ctx.fillStyle = g.color; if (!g.noDots) for (const [x, y] of [[xa, ya], [xb, yb]]) { ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill(); }
-      if (g.label) {
-        const w = ctx.measureText(g.label).width; let x = Math.max(4, Math.min(xb + 6, v.w - w - 6)); const y = yb + (slope < 0 ? 14 : -6);
-        if (tags.some((q) => q.text === g.label && Math.abs(q.y - y) < 1)) continue; // the same line from a second saved copy
-        // two lines at nearly the same price: put this tag to the left of the other one, never on top of it
-        for (let k = 0, hit; k < 8 && (hit = tags.find((q) => Math.abs(q.y - y) < 13 && x < q.x + q.w + 4 && x + w + 4 > q.x)); k++) x = hit.x - w - 8;
-        tags.push({ x, y, w, text: g.label }); ctx.fillStyle = '#ffffff'; ctx.fillText(g.label, x, y);
-      }
+      if (g.label && yb > -20 && yb < v.h + 20 && !tagsWanted.some((q) => q.text === g.label && Math.abs(q.y - yb) < 1)) tagsWanted.push({ x: xb, y: yb, slope, text: g.label }); // once, even when the same line is saved twice
     }
     // indicator marks (candlestick patterns, counts): an arrow on the candle, with its text when there is room
     if (!cleanRef.current && marksRef.current.length) {
@@ -746,7 +740,22 @@ export function ChartPane({ index }: { index: number }) {
     levelLabels.sort((a, b) => a.y - b.y);
     const placed: { y: number; x2: number; txt: string }[] = [];
     for (const l of levelLabels) { const last = placed[placed.length - 1]; if (last && l.y - last.y < 15 && Math.abs(l.x2 - last.x2) < 40) last.txt += ` · ${l.txt}`; else placed.push({ ...l }); }
-    for (const l of placed) { ctx.fillStyle = '#ffffff'; ctx.fillText(l.txt, Math.max(3, l.x2 - ctx.measureText(l.txt).width - 4), l.y - 3); }
+    // every label gets a dark plate, so candles and lines never run through the words
+    const plates: { x: number; y: number; w: number }[] = [];
+    const write = (text: string, x: number, y: number, w: number) => { plates.push({ x, y, w }); ctx.fillStyle = 'rgba(0,0,0,0.78)'; ctx.fillRect(x - 3, y - 11, w + 6, 14); ctx.fillStyle = '#ffffff'; ctx.fillText(text, x, y); };
+    for (const l of placed) {
+      if (l.y > v.h || l.y < 0) continue; // its line is off the chart: half a label helps nobody
+      const w = ctx.measureText(l.txt).width; write(l.txt, Math.max(3, l.x2 - w - 4), l.y < 14 ? l.y + 13 : l.y - 4, w);
+    }
+    for (const t of tagsWanted) {
+      const w = ctx.measureText(t.text).width, x0 = Math.max(4, Math.min(t.x + 6, v.w - w - 6)), away = t.slope < 0 ? [14, -6] : [-6, 14];
+      const free = (x: number, y: number) => y > 11 && y < v.h - 2 && !plates.some((q) => Math.abs(q.y - y) < 14 && x < q.x + q.w + 7 && x + w + 7 > q.x);
+      // beside the line's end if there is room, on its other side if not, then further back along the line
+      for (let x = x0, k = 0; k < 24 && x > 4; k++, x -= 12) {
+        const y = t.y + t.slope * (x - x0), at = away.find((d) => free(x, y + d));
+        if (at !== undefined) { write(t.text, x, y + at, w); break; }
+      }
+    }
     // measuring engine overlay
     const M = measuresRef.current;
     if (L.showMeasures && M && M.tf === L.panel.tf) {
