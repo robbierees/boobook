@@ -120,7 +120,7 @@ Boobook can read prices, candles, your balance and your open trades from an OAND
 4. In Boobook: **Settings**, the **OANDA** card. Paste the token and the account number, choose Practice or Live, and press **Save OANDA details**.
 5. Press **Connect to OANDA (real prices)**.
 
-Orders work the same way as with cTrader: off until you switch **Trading** on in Settings, and Boobook only changes or closes trades it placed itself (it tags them "Boobook"). The OANDA connection is built from OANDA's own documentation and tested against recorded sample answers, but **not yet proven on a real OANDA account**. Use a **practice account** first and check one small order end to end before trusting it. If your OANDA account is linked to MetaTrader 4, do not switch Trading on: OANDA says tags must not be used on MT4 accounts.
+Orders work the same way as with cTrader: off until you switch **Trading** on in Settings, and Boobook only changes or closes trades it placed itself (it tags them "Boobook") unless you also tick the box in Settings that lets you close or change trades placed elsewhere. The OANDA connection is built from OANDA's own documentation and tested against recorded sample answers, but **not yet proven on a real OANDA account**. Use a **practice account** first and check one small order end to end before trusting it. If your OANDA account is linked to MetaTrader 4, do not switch Trading on: OANDA says tags must not be used on MT4 accounts.
 
 OANDA uses its own market names, such as `EUR_USD` and `AU200_AUD`. Boobook's usual names (AUDUSD, AUS200, US500 and so on) still work where OANDA has the same market. Only one broker is connected at a time: switch between them in Settings, Price feed.
 

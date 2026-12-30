@@ -665,7 +665,7 @@ function StatusBar() {
     <div className="statusbar">
       <span className={`sb-item sb-feed ${live ? 'live' : status.mode === 'mock' ? 'mock' : 'bad'}`}><i />{status.mode === 'mock' ? 'Fake prices' : live ? `${FEED_NAME[status.mode] || 'cTrader'} live` : `${FEED_NAME[status.mode] || 'cTrader'} ${status.state}`}{trades?.accountKind && trades.accountKind !== 'pretend' ? ` · ${trades.accountKind}` : ''}</span>
       <span className="sb-item sb-sessions" title="Which of the world's main trading sessions are open right now">{SESSIONS.map(([name, z, a, b]) => (<span key={name} className={sessionOpen(z, a, b, now) ? 'open' : ''}><i />{name}</span>))}</span>
-      {IS_DEMO ? <span className="sb-item">Open trades <b className="mono">{mine}</b></span> : <span className="sb-item">Open trades <b className="mono">{pos.length - mine}</b> bot · <b className="mono">{mine}</b> mine</span>}
+      {IS_DEMO ? <span className="sb-item">Open trades <b className="mono">{mine}</b></span> : <span className="sb-item">Open trades <b className="mono">{pos.length - mine}</b> other · <b className="mono">{mine}</b> mine</span>}
       <span className="sb-item">Alerts <b className="mono">{alerts}</b></span>
       <span className="sb-item">AI runs <b className="mono">{runs}/{maxRuns}</b></span>
       <span className="spacer" />

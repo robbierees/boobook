@@ -128,6 +128,19 @@ describe('OANDA: orders, only with Trading switched on', () => {
     f2.stop();
   });
 
+  it('with the switch for trades placed elsewhere on, it can close one of those too', async () => {
+    const net = fakeOanda({ account: MINE_AND_THEIRS }); const feed = new OandaFeed(keysFile(), net.fetchImpl);
+    await feed.start(); feed.trading = true;
+    const sent = () => net.calls.filter((c) => c.method !== 'GET');
+    await expect(feed.closeOwn('p8')).rejects.toThrow(/placed outside Boobook/); expect(sent()).toHaveLength(0);
+    feed.manageOthers = true;
+    expect(await feed.closeOwn('p8')).toEqual({ status: 'closing' });
+    expect(sent()).toHaveLength(1); expect(sent()[0].path).toContain('/trades/8/close');
+    feed.trading = false;                                    // the main switch still rules
+    await expect(feed.closeOwn('o22')).rejects.toThrow(/Blocked/); expect(sent()).toHaveLength(1);
+    feed.stop();
+  });
+
   it('marks which trades are Boobook\'s own, and only changes or closes those', async () => {
     const net = fakeOanda({ account: MINE_AND_THEIRS }); const feed = new OandaFeed(keysFile(), net.fetchImpl);
     await feed.start(); feed.trading = true;
@@ -136,9 +149,10 @@ describe('OANDA: orders, only with Trading switched on', () => {
     expect(t.positions[0]).toMatchObject({ stopLoss: 8650, takeProfit: 8500 });
     const sent = () => net.calls.filter((c) => c.method !== 'GET').length;
     for (const id of ['p8', 'o22']) {
-      await expect(feed.closeOwn(id)).rejects.toThrow(/only closes trades it placed itself/);
-      await expect(feed.amendOwn(id, 1.1, 1.2)).rejects.toThrow(/only changes trades it placed itself/);
+      await expect(feed.closeOwn(id)).rejects.toThrow(/placed outside Boobook/);
+      await expect(feed.amendOwn(id, 1.1, 1.2)).rejects.toThrow(/placed outside Boobook/);
     }
+    expect(sent()).toBe(0);   // nothing reached the broker
     await expect(feed.closeOwn('p999')).rejects.toThrow(/no longer open/);
     expect(sent()).toBe(0);
 

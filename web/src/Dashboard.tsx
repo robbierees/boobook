@@ -96,7 +96,7 @@ export function OpenTrades({ go = justOpen }: { go?: Go }) {
   return (<>
     {!pos.length && <div className="note">No open trades or waiting orders.</div>}
     {pos.map((p) => {
-      const px = prices[p.symbol], d = digitsOf(p.symbol), dir = p.side === 'buy' ? 1 : -1, who = p.label === 'Boobook' ? 'MY' : 'BOT';
+      const px = prices[p.symbol], d = digitsOf(p.symbol), dir = p.side === 'buy' ? 1 : -1, who = p.label === 'Boobook' ? 'MY' : 'OTHER';
       const move = px !== undefined && p.kind === 'position' ? (px - p.price) * dir : null, risk = p.stopLoss !== undefined ? Math.abs(p.price - p.stopLoss) : 0;
       const span = p.stopLoss !== undefined && p.takeProfit !== undefined ? p.takeProfit - p.stopLoss : 0;
       const at = (v: number) => `${Math.max(0, Math.min(1, (v - p.stopLoss!) / span)) * 100}%`;

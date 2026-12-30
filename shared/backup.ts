@@ -25,7 +25,7 @@ export function readBackup(raw: unknown): Backup {
 export function settingsForBackup(s: any): any {
   const c = structuredClone(s); delete c.tokenFile;
   if (c.push) c.push = { ...c.push, topic: '', backupUrl: '' };
-  if (c.trading) c.trading = { ...c.trading, enabled: false };
+  if (c.trading) c.trading = { ...c.trading, enabled: false, ...(c.trading.others !== undefined ? { others: false } : {}) };
   return c;
 }
 /** Settings from a backup laid over the ones here: this computer keeps its own price feed, phone channel and order switch. */

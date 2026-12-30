@@ -5,7 +5,14 @@ export const OWN_LABEL = 'Boobook';
 export const isOwn = (label: unknown): boolean => label === OWN_LABEL || label === 'ChartView';
 
 export interface OrderRequest { symbol: string; side: 'buy' | 'sell'; volume: number; entry: number; stopLoss: number; takeProfit: number }
-export interface TradingCfg { enabled: boolean; maxRiskPct: number; maxOpen: number }
+/**
+ * May this trade be closed, cancelled or have its stop and target changed from Boobook? Its own trades always (while trading
+ * is on). Trades placed somewhere else (a bot, or the broker's own app) only when `others` is switched on in Settings.
+ */
+export const canManage = (label: unknown, cfg: { others?: boolean } | undefined): boolean => isOwn(label) || !!cfg?.others;
+export const NOT_OURS = 'This trade was placed outside Boobook. To close or change it here, switch on "Let me close or change trades placed outside Boobook" in Settings, Trading.';
+
+export interface TradingCfg { enabled: boolean; maxRiskPct: number; maxOpen: number; /** also manage trades placed outside Boobook */ others?: boolean }
 export interface VolumeRules { min?: number; max?: number; step?: number; digits: number }
 export interface OrderPlan {
   ok: true; type: 'market' | 'limit' | 'stop'; symbol: string; side: 'buy' | 'sell'; volume: number;

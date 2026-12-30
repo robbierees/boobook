@@ -11,7 +11,7 @@ import { defaultParams } from '../../shared/indicators/api';
 import type { Analysis } from '../../shared/engine';
 import type { Outlook } from '../../shared/engine/outlook';
 import { fetchCandles, get, onMessage, send } from './api';
-import { OWN_LABEL, isOwn } from '../../shared/orders';
+import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
 import { PLUGINS } from './plugins';
 import { currenciesFor } from '../../shared/markets';
 import { POINTS_NEEDED, hitTest, paintDrawing, type View } from './draw';
@@ -240,7 +240,7 @@ export function ChartPane({ index }: { index: number }) {
       if (!L.settings.trading?.enabled || !L.showBot || !L.botTrades || L.replay?.active || L.tool !== 'cursor' || !inPane(x, y)) return null;
       let best: { id: string; which: 'stop' | 'target'; price: number; other: number; what: string } | null = null, gap = 7 * reach;
       for (const p of L.botTrades.positions) {
-        if (!isOwn(p.label) || p.symbol !== L.panel.symbol || p.stopLoss === undefined || p.takeProfit === undefined) continue;
+        if (!canManage(p.label, L.settings.trading) || p.symbol !== L.panel.symbol || p.stopLoss === undefined || p.takeProfit === undefined) continue;
         const what = `${p.side.toUpperCase()} ${p.volume} ${p.symbol} at ${p.price}`;
         for (const [which, price, other] of [['stop', p.stopLoss, p.takeProfit], ['target', p.takeProfit, p.stopLoss]] as const) {
           const ly = series.priceToCoordinate(price); if (ly === null) continue;
@@ -705,7 +705,7 @@ export function ChartPane({ index }: { index: number }) {
       };
       for (const p of L.botTrades.positions) {
         if (p.symbol !== L.panel.symbol) continue;
-        const who = p.label === 'Boobook' ? 'MY' : 'BOT'; // trades placed by hand from Boobook are yours, not the bot's
+        const who = p.label === 'Boobook' ? 'MY' : 'OTHER'; // placed by hand from Boobook = yours; anything else was placed somewhere else (a bot, the broker's app)
         const what = p.kind === 'position' ? `${who} ${p.side === 'buy' ? 'LONG' : 'SHORT'}` : `${who} ${(p.orderType || 'order').toUpperCase()} ${p.side.toUpperCase()} (waiting)`;
         hl(p.price, p.openedAt, ENTRY, p.kind === 'position' ? [] : [2, 4], `${what} ${p.volume} @ ${p.price.toFixed(L.digits)}`);
         const td = tradeDrag.current && tradeDrag.current.id === p.id ? tradeDrag.current : null; // a line being dragged shows where it would go

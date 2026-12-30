@@ -8,7 +8,7 @@
 // The access token is read from the private keys file each time it connects. It is never logged or sent to the browser.
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
-import { OWN_LABEL, isOwn, type OrderPlan, type VolumeRules } from '../../shared/orders';
+import { NOT_OURS, OWN_LABEL, isOwn, type OrderPlan, type VolumeRules } from '../../shared/orders';
 import type { BotPosition, BotTrades, Candle, Depth, FeedStatus, SymbolInfo, Tf } from '../../shared/types';
 import { TF_SECONDS } from '../../shared/timeframes';
 import { RateLimiter } from './allowlist';
@@ -75,6 +75,7 @@ const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n
 export class OandaFeed extends EventEmitter implements Feed {
   mode = 'oanda' as const;
   trading = false;
+  manageOthers = false;
   private state: FeedStatus['state'] = 'stopped';
   private detail = '';
   private creds: OandaCreds | null = null;
@@ -396,7 +397,7 @@ export class OandaFeed extends EventEmitter implements Feed {
   private async own(id: string, verb: string) {
     const x = (await this.trades()).positions.find((p) => p.id === id);
     if (!x) throw new Error('That trade is no longer open.');
-    if (!isOwn(x.label)) throw new Error(`Boobook only ${verb} trades it placed itself. This one was placed somewhere else.`);
+    if (!isOwn(x.label) && !this.manageOthers) throw new Error(NOT_OURS);
     if (!/^[op]\d+$/.test(id)) throw new Error('Bad trade id');
     return x;
   }

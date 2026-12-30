@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { OWN_LABEL, isOwn } from '../../shared/orders';
+import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
 import type { BotPosition } from '../../shared/types';
 import { formatTime } from '../../shared/sessions';
 import { send } from './api';
@@ -15,6 +15,7 @@ export function OrdersPanel() {
   const prices = useStore((s) => s.prices);
   const symbols = useStore((s) => s.symbols);
   const tradingOn = useStore((s) => s.settings.trading?.enabled);
+  const tradingCfg = useStore((s) => s.settings.trading);
   const tz = useStore((s) => s.settings.timezone);
   const [tab, setTab] = useState<Tab>('open');
   const [edit, setEdit] = useState<{ id: string; sl: string; tp: string } | null>(null);
@@ -41,7 +42,7 @@ export function OrdersPanel() {
   };
 
   return (
-    <div className="orders" title="Results are in price points. New trades are placed from a Buy or Sell plan drawn on a chart. Only your own Boobook trades can be changed here, and only while trading is switched on in Settings.">
+    <div className="orders" title="Results are in price points. New trades are placed from a Buy or Sell plan drawn on a chart. Trades can be changed here only while trading is switched on in Settings. Trades placed outside Boobook need the second switch there as well.">
       <div className="subtabs">
         <button className={tab === 'open' ? 'on' : ''} onClick={() => setTab('open')}>Open trades ({open.length})</button>
         <button className={tab === 'waiting' ? 'on' : ''} onClick={() => setTab('waiting')}>Waiting orders ({waiting.length})</button>
@@ -55,12 +56,12 @@ export function OrdersPanel() {
             <thead><tr><th>Whose</th><th>Market</th><th>Side</th><th>Size</th><th>{tab === 'open' ? 'Entry' : 'Order price'}</th><th>Stop</th><th>Target</th><th>Now</th><th>{tab === 'open' ? 'Move' : 'Away'}</th><th>Opened</th><th /></tr></thead>
             <tbody>
               {rows.map((p) => {
-                const mine = isOwn(p.label), px = prices[p.symbol], n = d(p.symbol), dir = p.side === 'buy' ? 1 : -1;
+                const mine = isOwn(p.label), can = canManage(p.label, tradingCfg), px = prices[p.symbol], n = d(p.symbol), dir = p.side === 'buy' ? 1 : -1;
                 const move = px === undefined ? null : tab === 'open' ? (px - p.price) * dir : Math.abs(px - p.price);
                 const risk = p.stopLoss !== undefined ? Math.abs(p.price - p.stopLoss) : 0;
                 return [
                   <tr key={p.id}>
-                    <td><span className={`who ${mine ? 'my' : ''}`}>{mine ? 'MY' : 'BOT'}</span></td>
+                    <td><span className={`who ${mine ? 'my' : ''}`}>{mine ? 'MY' : 'OTHER'}</span></td>
                     <td><button className="linkish" title={`Open ${p.symbol} on the charts`} onClick={() => setSymbol(p.symbol)}>{p.symbol}</button></td>
                     <td><span className={`dirpill ${p.side}`}>{tab === 'open' ? (p.side === 'buy' ? 'LONG' : 'SHORT') : `${p.orderType || 'order'} ${p.side}`}</span></td>
                     <td className="mono">{p.volume}</td>
@@ -70,10 +71,10 @@ export function OrdersPanel() {
                     <td className="mono">{px !== undefined ? px.toFixed(n) : '…'}</td>
                     <td className={`mono ${tab === 'open' && move !== null ? (move >= 0 ? 'pos' : 'neg') : ''}`}>{move === null ? '…' : tab === 'open' ? `${move >= 0 ? '+' : ''}${move.toFixed(n)}${risk > 0 ? ` (${move / risk >= 0 ? '+' : ''}${(move / risk).toFixed(1)}R)` : ''}` : move.toFixed(n)}</td>
                     <td className="mono">{formatTime(p.openedAt, tz)}</td>
-                    <td>{mine && tradingOn ? (<span className="row">
+                    <td>{can && tradingOn ? (<span className="row">
                       <button onClick={() => { setErr(''); setEdit(edit?.id === p.id ? null : { id: p.id, sl: String(p.stopLoss ?? ''), tp: String(p.takeProfit ?? '') }); }}>{edit?.id === p.id ? 'Leave as is' : 'Move stop / target'}</button>
                       <button className="danger" onClick={() => close(p)}>{tab === 'open' ? 'Close' : 'Cancel'}</button>
-                    </span>) : mine ? 'Trading is switched off' : 'Managed by the bot'}</td>
+                    </span>) : can ? 'Trading is switched off' : <span title="Placed outside Boobook. Settings, Trading has a switch to let you close or change these here.">Placed elsewhere</span>}</td>
                   </tr>,
                   edit?.id === p.id && (
                     <tr key={`${p.id}-edit`}><td colSpan={11}><span className="row">

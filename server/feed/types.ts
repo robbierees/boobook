@@ -21,6 +21,8 @@ export interface Feed extends EventEmitter {
   depth(symbol: string): Promise<Depth>;
   /** Set by the app from Settings. While false, every order message is refused before it reaches the broker. */
   trading: boolean;
+  /** While true (and trading is true), trades placed outside Boobook may also be closed or changed. Off unless the owner switched it on. */
+  manageOthers: boolean;
   /** The broker's overnight charge for holding a trade, where the broker publishes it. Read-only. */
   swap?(symbol: string): Promise<import('../../shared/positioning').SwapInfo | null>;
   /** Current sell (bid) and buy (ask) price. */

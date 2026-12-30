@@ -354,7 +354,7 @@ export function ScanPanel() {
 
 // ---------------- Desk: depth of market, key levels, position size ----------------
 import { TFS, type Depth, type Tf } from '../../shared/types';
-import { OWN_LABEL, isOwn } from '../../shared/orders';
+import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
 import { COND_LABEL, COND_VALUE, condText, type IndicatorCond } from '../../shared/alerts';
 import type { KeyLevels } from '../../server/app';
 export function DeskPanel() {
@@ -435,11 +435,12 @@ export function DeskPanel() {
   );
 }
 
-/** Trades the owner placed by hand from Boobook, with a close or cancel button each. Bot trades are never listed here. */
+/** Trades the owner placed by hand from Boobook, with a close or cancel button each. Trades placed elsewhere are listed too when that switch is on in Settings. */
 function OwnTrades() {
   const trades = useStore((s) => s.botTrades);
   const on = useStore((s) => s.settings.trading?.enabled);
-  const mine = (trades?.positions || []).filter((p) => isOwn(p.label));
+  const cfg = useStore((s) => s.settings.trading);
+  const mine = (trades?.positions || []).filter((p) => canManage(p.label, cfg));   // with the switch on, trades placed elsewhere are listed too
   const [edit, setEdit] = useState<{ id: string; sl: string; tp: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -477,7 +478,7 @@ function OwnTrades() {
             </>
           )}
         </div>); })}
-      <div className="note">Only trades placed from Boobook appear here. The bot's trades cannot be closed from this app.</div>
+      <div className="note">Trades placed from Boobook appear here. Trades placed somewhere else appear too once you switch that on in Settings, Trading.</div>
     </div>
   );
 }
@@ -831,7 +832,7 @@ const LABELS: Record<string, string> = {
   showSession: 'Show session open/close lines', staleSeconds: 'FEED DOWN warning after (seconds without a price)', alertSound: 'Alert sound', alertVolume: 'Alert volume (0 to 1)',
   'colors.up': 'Up candle', 'colors.down': 'Down candle', 'colors.user': 'My drawings', 'colors.ai': 'AI drawings', 'colors.session': 'Session lines', 'colors.bg': 'Background', 'colors.grid': 'Grid line colour', showGrid: 'Show grid lines',
   'theme.primary': 'Main colour (selected buttons, chips, glow)', 'theme.highlight': 'Highlight colour (markers, active tab)', 'theme.up': 'Up / profit colour', 'theme.down': 'Down / loss colour', 'theme.tint': 'Background glow', 'theme.accent': 'Main action buttons',
-  'trading.enabled': 'Let me place trades from a buy/sell plan', 'trading.maxRiskPct': 'Most I can risk on one trade (% of balance)', 'trading.maxOpen': 'Most Boobook trades open at once',
+  'trading.enabled': 'Let me place trades from a buy/sell plan', 'trading.maxRiskPct': 'Most I can risk on one trade (% of balance)', 'trading.maxOpen': 'Most Boobook trades open at once', 'trading.others': 'Let me close or change trades placed outside Boobook (a bot, or the broker\'s own app)',
   'push.digest': 'Weekly digest every Saturday (your markets, holdings, scans, next week’s news)', 'push.digestTime': 'Weekly digest time (24-hour, like 08:00)',
   'push.backupUrl': 'Backup channel: a Discord or Slack webhook address (optional)',
   'push.enabled': 'Send notifications to my phone', 'push.alerts': 'My price and line alerts', 'push.news': 'High-impact news 15 minutes before', 'push.scanEvents': 'New events on my favourites (can be busy)',
@@ -846,7 +847,7 @@ const GROUPS: [string, string[]][] = [
   ['ASX cash session', ['showSession', 'sessionTimezone', 'sessionOpen', 'sessionClose']],
   ['Colours', ['colors.up', 'colors.down', 'colors.user', 'colors.ai', 'colors.session', 'colors.bg', 'showGrid', 'colors.grid']],
   ['Theme', ['theme.primary', 'theme.highlight', 'theme.up', 'theme.down', 'theme.tint', 'theme.accent']],
-  ['Trading', ['trading.enabled', 'trading.maxRiskPct', 'trading.maxOpen']],
+  ['Trading', ['trading.enabled', 'trading.maxRiskPct', 'trading.maxOpen', 'trading.others']],
   ['Phone notifications', ['push.enabled', 'push.alerts', 'push.news', 'push.scanEvents', 'push.digest', 'push.digestTime', 'push.backupUrl']],
   ['AI agent', ['ai.model', 'ai.provider', 'ai.otherUrl', 'ai.otherModel', 'ai.maxDrawingsPerChart', 'ai.maxRunsPerDay', 'ai.webAccess', 'ai.watch', 'ai.watchEveryMinutes', 'ai.watchMaxPerDay', 'ai.watchInstant', 'ai.watchInstantPerDay', 'ai.brief', 'ai.briefTime', 'ai.weekReview', 'ai.dailyRun', 'ai.dailyRunTime', 'ai.dailyRunSymbol']],
   ['Set-up checklist', ['grade.sendFrom', 'grade.allMarkets', 'grade.trendHigh', 'grade.trendMid', 'grade.structure', 'grade.value', 'grade.reference', 'grade.confluence', 'grade.trigger', 'grade.session', 'grade.reward']],
@@ -894,7 +895,7 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
               <div className="note">Pick a ready-made theme, then fine-tune any colour above. This colours the app itself; candle colours are under Colours. Text always stays white so it is easy to read.</div>
             </>)}
             {title === 'Phone notifications' && <PushHelp />}
-            {title === 'Trading' && <div className="note">Off by default. When on, the Buy and Sell plan tools get a “Place this trade” button, and you can move the stop and target of your own trades under Analysis, Depth. Every order shows a confirm box first, goes to the same cTrader account the bot uses, and is refused if it breaks the limits above. At most 20 orders a day. The bot's trades cannot be touched from here, and the AI can never place, change or close a trade.</div>}
+            {title === 'Trading' && <div className="note">Off by default. When on, the Buy and Sell plan tools get a “Place this trade” button, and you can move the stop and target of your own trades under Analysis, Depth. Every order shows a confirm box first, goes to the same cTrader account the bot uses, and is refused if it breaks the limits above. At most 20 orders a day. Trades placed somewhere else (a bot, or the broker's own app) cannot be touched from here unless you also tick the last box: then you can close them or move their stop and target, each with a confirm box. The AI can never place, change or close a trade.</div>}
           </div>
         ))}
         {location.protocol === 'https:'

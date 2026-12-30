@@ -32,6 +32,7 @@ interface Market { name: string; base: string; digits: number; step: number; min
 export class CryptoFeed extends EventEmitter implements Feed {
   mode = 'crypto' as const;
   trading = false;
+  manageOthers = false;
   viewOnly = true;
   private state: FeedStatus['state'] = 'stopped';
   private detail = '';

@@ -64,9 +64,29 @@ describe('pretend feed', () => {
     f.trading = true;
     const r = await f.placeOrder(p);
     expect((await f.trades()).positions.some((x) => x.id === r.positionId && x.label === 'Boobook')).toBe(true);
-    await expect(f.closeOwn('p1')).rejects.toThrow(/only closes trades it placed/);
+    await expect(f.closeOwn('p1')).rejects.toThrow(/placed outside Boobook/);
     await f.closeOwn(r.positionId!);
     expect((await f.trades()).positions.some((x) => x.id === r.positionId)).toBe(false);
+  });
+  it('trades placed somewhere else can be closed or changed only with that switch on as well', async () => {
+    const f = new MockFeed(); f.trading = true;
+    await expect(f.closeOwn('p1')).rejects.toThrow(/placed outside Boobook/);
+    await expect(f.amendOwn('p1', 1, 2)).rejects.toThrow(/placed outside Boobook/);
+    f.manageOthers = true;
+    await f.amendOwn('p1', 8000, 9000);
+    expect((await f.trades()).positions.find((x) => x.id === 'p1')).toMatchObject({ stopLoss: 8000, takeProfit: 9000, label: 'pretend trade' });
+    expect(await f.closeOwn('p1')).toEqual({ status: 'closing' });
+    expect(await f.closeOwn('o1')).toEqual({ status: 'cancelled' });
+    expect((await f.trades()).positions.filter((x) => x.id === 'p1' || x.id === 'o1')).toHaveLength(0);
+    await expect(f.closeOwn('p1')).rejects.toThrow(/placed outside Boobook/);     // already gone
+    f.trading = false;
+    await expect(f.closeOwn('o1')).rejects.toThrow(/BLOCKED/);                     // the main switch still rules
+  });
+  it('canManage: own trades always, others only with the switch', async () => {
+    const { canManage } = await import('../shared/orders');
+    expect(canManage('Boobook', { others: false })).toBe(true); expect(canManage('ChartView', undefined)).toBe(true);
+    expect(canManage('some-bot', { others: false })).toBe(false); expect(canManage(undefined, {})).toBe(false);
+    expect(canManage('some-bot', { others: true })).toBe(true); expect(canManage(undefined, { others: true })).toBe(true);
   });
 });
 

@@ -1,7 +1,7 @@
 // Fake-price feed. Prices come from a fixed formula of time, so the same date always shows the
 // same candles (useful for replay and tests) and no network is used.
 import { EventEmitter } from 'node:events';
-import { OWN_LABEL, type OrderPlan, type VolumeRules } from '../../shared/orders';
+import { OWN_LABEL, type OrderPlan, type VolumeRules, NOT_OURS } from '../../shared/orders';
 import type { BotTrades, Candle, FeedStatus, SymbolInfo, Tf, Depth } from '../../shared/types';
 import { TF_SECONDS, aggregate, bucketStart } from '../../shared/timeframes';
 import { marketOpenAt } from '../../shared/sessions';
@@ -144,10 +144,10 @@ export class MockFeed extends EventEmitter implements Feed {
     const limit = r(mockPrice(u, now) * 0.992, u.digits);
     return {
       balance: 10000, accountKind: 'pretend', at: now,
-      positions: [...this.mine,
+      positions: [...this.mine, ...([
         { id: 'p1', kind: 'position', symbol: 'AUS200', side: 'buy', volume: 2, price: entry, stopLoss: r(entry * 0.994, a.digits), takeProfit: r(entry * 1.012, a.digits), openedAt: day - 3600, label: 'pretend trade' },
         { id: 'o1', kind: 'order', symbol: 'US500', side: 'buy', volume: 1, price: limit, stopLoss: r(limit * 0.995, u.digits), takeProfit: r(limit * 1.01, u.digits), openedAt: now - 7200, orderType: 'limit', label: 'pretend order' },
-      ],
+      ] as BotTrades['positions']).filter((x) => !this.gone.has(x.id)).map((x) => ({ ...x, ...(this.moved.get(x.id) || {}) }))],
       deals: [
         { id: 'd1', positionId: 'p0', symbol: 'AUS200', side: 'sell', volume: 2, price: closedIn, time: day - 86400 * 2, closing: false },
         { id: 'd2', positionId: 'p0', symbol: 'AUS200', side: 'buy', volume: 2, price: closedOut, time: day - 86400, closing: true, entryPrice: closedIn },
@@ -158,8 +158,12 @@ export class MockFeed extends EventEmitter implements Feed {
 
   // ---------- pretend orders, so the order screens can be tried on fake prices ----------
   trading = false;
+  manageOthers = false;
   private mine: BotTrades['positions'] = [];
   private mineSeq = 100;
+  /** Pretend trades placed "somewhere else" that were closed or changed from here while manageOthers was on. */
+  private gone = new Set<string>(); private moved = new Map<string, { stopLoss: number; takeProfit: number }>();
+  private async other(id: string) { const x = this.manageOthers ? (await this.trades()).positions.find((p) => p.id === id && p.label !== OWN_LABEL) : undefined; if (!x) throw new Error(NOT_OURS); return x; }
   /** Pretend overnight charges, steady for each market. */
   async swap(symbol: string) { const s = this.sym(symbol), k = (s.seed % 7) + 1; return { long: -(k * 0.9), short: k * 0.35 - 1, unit: 'pips' as const, tripleDay: 'Wednesday', everyHours: 24, weekends: false }; }
   async quote(symbol: string) { const d = await this.depth(symbol); return { bid: d.bid!, ask: d.ask! }; }
@@ -173,14 +177,16 @@ export class MockFeed extends EventEmitter implements Feed {
   }
   async amendOwn(id: string, stopLoss: number, takeProfit: number) {
     if (!this.trading) throw new Error('BLOCKED: trading is switched off');
-    const x = this.mine.find((p) => p.id === id); if (!x) throw new Error('Boobook only changes trades it placed itself.');
-    x.stopLoss = stopLoss; x.takeProfit = takeProfit; this.emit('trades-changed');
+    const x = this.mine.find((p) => p.id === id);
+    if (x) { x.stopLoss = stopLoss; x.takeProfit = takeProfit; } else { await this.other(id); this.moved.set(id, { stopLoss, takeProfit }); }
+    this.emit('trades-changed');
     return { status: 'changed' };
   }
   async closeOwn(id: string) {
     if (!this.trading) throw new Error('BLOCKED: trading is switched off');
-    const x = this.mine.find((p) => p.id === id); if (!x) throw new Error('Boobook only closes trades it placed itself.');
-    this.mine = this.mine.filter((p) => p !== x); this.emit('trades-changed');
+    const x = this.mine.find((p) => p.id === id) ?? await this.other(id);
+    if (this.mine.includes(x)) this.mine = this.mine.filter((p) => p !== x); else this.gone.add(id);
+    this.emit('trades-changed');
     return { status: x.kind === 'order' ? 'cancelled' : 'closing' };
   }
 

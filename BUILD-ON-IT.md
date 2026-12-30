@@ -250,7 +250,7 @@ Boobook does not ship connections to paid or private data services. If you subsc
 These protect your money and your keys. Change them only if you fully understand what they guard:
 
 1. **The AI has no order tool.** It can read, draw, alert and report. Do not give it one.
-2. **Orders are off by default** and every order asks for confirmation. Boobook only changes or closes trades it placed itself.
+2. **Orders are off by default** and every order asks for confirmation. Boobook only changes or closes trades it placed itself, unless the owner also ticks "Let me close or change trades placed outside Boobook" in Settings, Trading (`trading.others`, off by default; the check is `canManage` in `shared/orders.ts`).
 3. **`server/feed/allowlist.ts`** is the full list of messages that may be sent to the broker. Order messages are allowed only while trading is switched on. `tests/safety.test.ts` proves it: keep that test passing.
 4. **Keys stay on the server.** They are never sent to the browser, never logged, never put in git. `data/` is ignored by git on purpose.
 5. **The server listens on this computer only** (`127.0.0.1`). On a rented server it sits behind a sign-in. Do not open it to the internet without that.

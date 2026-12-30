@@ -9,7 +9,7 @@
 import { swapFromCtrader, type SwapInfo } from '../../shared/positioning';
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
-import { OWN_LABEL, isOwn, type OrderPlan, type VolumeRules } from '../../shared/orders';
+import { NOT_OURS, OWN_LABEL, isOwn, type OrderPlan, type VolumeRules } from '../../shared/orders';
 import type { BotDeal, BotPosition, BotTrades, Candle, FeedStatus, SymbolInfo, Tf, Depth } from '../../shared/types';
 import { TF_SECONDS } from '../../shared/timeframes';
 import { marketOpenAt, sessionOpenSince, type TradingHours } from '../../shared/sessions';
@@ -349,6 +349,7 @@ export class CTraderFeed extends EventEmitter implements Feed {
   /** READ ONLY: the bot's open positions, waiting orders and the last week's fills. Field names from the official message reference. */
   // ---------- orders placed by hand from the chart (only while the owner has trading switched on) ----------
   trading = false;
+  manageOthers = false;
   private rulesCache = new Map<number, VolumeRules>();
 
   async quote(symbol: string): Promise<{ bid: number; ask: number }> {
@@ -412,7 +413,7 @@ export class CTraderFeed extends EventEmitter implements Feed {
     const t = await this.trades();
     const x = t.positions.find((p) => p.id === id);
     if (!x) throw new Error('That trade is no longer open.');
-    if (!isOwn(x.label)) throw new Error('Boobook only changes trades it placed itself. This one belongs to the bot.');
+    if (!isOwn(x.label) && !this.manageOthers) throw new Error(NOT_OURS);
     const n = Number(id.slice(1)); if (!Number.isFinite(n)) throw new Error('Bad trade id');
     if (x.kind === 'position') await this.request(2110, { ctidTraderAccountId: this.accountId, positionId: n, stopLoss, takeProfit }, 15000);
     else {
@@ -427,7 +428,7 @@ export class CTraderFeed extends EventEmitter implements Feed {
     const t = await this.trades();
     const x = t.positions.find((p) => p.id === id);
     if (!x) throw new Error('That trade is no longer open.');
-    if (!isOwn(x.label)) throw new Error('Boobook only closes trades it placed itself. This one belongs to the bot.');
+    if (!isOwn(x.label) && !this.manageOthers) throw new Error(NOT_OURS);
     const n = Number(id.slice(1)); if (!Number.isFinite(n)) throw new Error('Bad trade id');
     if (x.kind === 'order') await this.request(2108, { ctidTraderAccountId: this.accountId, orderId: n }, 15000);
     else await this.request(2111, { ctidTraderAccountId: this.accountId, positionId: n, volume: Math.round(x.volume * 100) }, 15000);

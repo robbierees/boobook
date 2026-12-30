@@ -17,7 +17,7 @@ import path from 'node:path';
 import type { PlaybookEntry, Alert, BotTrades, Candle, Drawing, FeedStatus, Settings, Tf, Workspace } from '../shared/types';
 import { DEFAULT_SETTINGS, DEFAULT_WORKSPACE, TFS } from '../shared/types';
 import { cleanPlan, checkPlan, localClock, losingRun, type TradingPlan, type PlanCheck, type PlanDay } from '../shared/plan';
-import { OWN_LABEL, isOwn, checkAmend, planOrder, type OrderCheck, type OrderRequest } from '../shared/orders';
+import { NOT_OURS, OWN_LABEL, canManage, isOwn, checkAmend, planOrder, type OrderCheck, type OrderRequest } from '../shared/orders';
 import { TF_SECONDS, closedOnly } from '../shared/timeframes';
 import { marketOpenAt } from '../shared/sessions';
 import { analyse, type Analysis } from '../shared/engine';
@@ -181,13 +181,13 @@ export class App extends EventEmitter {
   }
   /** Moves the stop and target of a trade Boobook placed. Checked against the live price and the risk limit first. */
   async amendOwn(id: string, stopLoss: number, takeProfit: number): Promise<{ ok: boolean; error?: string; status?: string }> {
-    const cfg = this.settings.trading; this.feed.trading = !!cfg.enabled;
+    const cfg = this.settings.trading; this.feed.trading = !!cfg.enabled; this.feed.manageOthers = !!cfg.enabled && !!cfg.others;
     if (!cfg.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
     try {
       this.tradesCache = null;
       const trades = await this.trades(), x = trades.positions.find((p) => p.id === String(id));
       if (!x) return { ok: false, error: 'That trade is no longer open.' };
-      if (!isOwn(x.label)) return { ok: false, error: 'Boobook only changes trades it placed itself. This one belongs to the bot.' };
+      if (!canManage(x.label, cfg)) return { ok: false, error: NOT_OURS };
       const [quote, rules] = [await this.feed.quote(x.symbol), await this.feed.volumeRules(x.symbol)];
       const c = checkAmend(x, Number(stopLoss), Number(takeProfit), quote, { cfg, digits: rules.digits, balance: trades.balance });
       if (!c.ok) return c;
@@ -199,9 +199,9 @@ export class App extends EventEmitter {
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   }
   async closeOwn(id: string): Promise<{ ok: boolean; error?: string; status?: string }> {
-    this.feed.trading = !!this.settings.trading.enabled;
+    this.feed.trading = !!this.settings.trading.enabled; this.feed.manageOthers = !!this.settings.trading.enabled && !!this.settings.trading.others;
     if (!this.settings.trading.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
-    try { this.tradesCache = null; const r = await this.feed.closeOwn(String(id)); log(`order: close ${id} -> ${r.status}`); this.tradesCache = null; this.emit('trades'); return { ok: true, ...r }; }
+    try { this.tradesCache = null; const r = await this.feed.closeOwn(String(id)); appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), close: String(id), status: r.status }); log(`order: close ${id} -> ${r.status}`); this.tradesCache = null; this.emit('trades'); return { ok: true, ...r }; }
     catch (e) { return { ok: false, error: (e as Error).message }; }
   }
 
