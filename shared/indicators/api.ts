@@ -79,3 +79,15 @@ export function defaultParams(p: IndicatorPlugin): Record<string, number | strin
   for (const d of p.params) o[d.key] = d.default;
   return o;
 }
+
+/** Settings from anywhere (a saved alert, the AI) made safe: only this indicator's own settings, each kept inside its limits. */
+export function cleanParams(p: IndicatorPlugin, asked: Record<string, unknown> | undefined): Record<string, number | string | boolean> {
+  const o = defaultParams(p);
+  for (const d of p.params) {
+    const v = asked?.[d.key]; if (v == null || d.type === 'color') continue;
+    if (d.type === 'number') { const n = Number(v); if (Number.isFinite(n)) o[d.key] = Math.max(d.min ?? -1e9, Math.min(d.max ?? 1e9, n)); }
+    else if (d.type === 'boolean') o[d.key] = v === true || v === 'true';
+    else if (d.options?.includes(String(v))) o[d.key] = String(v);
+  }
+  return o;
+}

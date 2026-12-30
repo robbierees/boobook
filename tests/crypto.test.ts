@@ -60,7 +60,7 @@ describe('free crypto prices', () => {
     const c = net.calls.at(-1)!;
     expect(c.path).toBe('/api/v3/klines');
     expect(Object.fromEntries(c.q)).toEqual({ symbol: 'BTCUSDT', interval: '15m', limit: '1000', endTime: '1700001799999' });
-    expect(CRYPTO_INTERVAL).toEqual({ '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', D: '1d', W: '1w' });
+    expect(CRYPTO_INTERVAL).toEqual({ '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '2h': '2h', M: '1M', '4h': '4h', D: '1d', W: '1w' });
     await expect(feed.history('AUS200', '15m', 1700001800, 10)).rejects.toThrow(/not a crypto market/);
     feed.stop();
   });

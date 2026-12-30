@@ -139,6 +139,13 @@ For people who trade trends on daily and weekly charts (the Australian chartist 
 
 These sit beside the ones already there: Supertrend, Donchian channel, Chandelier exit, Parabolic SAR, Ichimoku, ADX, Aroon and the moving averages. They show what the rules say. They are not advice, and trend-following rules lose money in sideways markets.
 
+## 3b-2. Charts, alerts, trades and the journal in short
+
+- **Charts:** ten timeframes from 1 minute to monthly. The **View** menu switches between candles, bars, line, Heikin Ashi and a log price scale.
+- **Alerts tab:** a price, a line you drew, a per cent move, or almost any of the indicators (price against its line or level, a value, two lines crossing, a new signal or zone). Indicator alerts use finished candles and are checked by the server once a minute.
+- **Trades panel (Trading switched on):** **+ New order** opens a ticket where you type the prices or fill at the market. Each open trade has Break-even, Close half, Trail stop, Change and Close, and each asks you to confirm. Trailing is done by the broker (cTrader and OANDA). These buttons were tested on the pretend account and against stand-in brokers, not on a real account, so **try each one on a demo account first**.
+- **Journal (Tools):** your trades are written in when they open and finished off when they close. You add the why. Switch it off at the top of the journal.
+
 ## 3c. The screener
 
 **Tools**, then **Screener: find set-ups**. Pick a list of markets (your favourites, one section such as Forex or Indices, or every market), a timeframe, and one or more plain rules: above the 200 average, new 20 or 100-candle high or low, strong trend, averages crossing, Supertrend flipping, band breakout just started, RSI oversold or overbought, a big candle, or a market gone quiet (a squeeze). There are ready-made combinations such as "Up-trends breaking out" and "Dips in an up-trend". The table shows every market that matches; click a row to open its chart, click a heading to sort.

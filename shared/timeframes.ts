@@ -4,10 +4,13 @@ export const TF_SECONDS: Record<Tf, number> = {
   '1m': 60,
   '5m': 300,
   '15m': 900,
+  '30m': 1800,
   '1h': 3600,
+  '2h': 7200,
   '4h': 14400,
   D: 86400,
   W: 604800,
+  M: 31 * 86400, // the longest a month can be. For when a month's candle really ends, use barEnd().
 };
 
 /**
@@ -19,9 +22,29 @@ export const DAY_ANCHOR = 22 * 3600;
 // 1970-01-04 was a Sunday. Weeks start Sunday 22:00 UTC.
 const WEEK_ANCHOR = 3 * 86400 + DAY_ANCHOR;
 
+/** US daylight saving: second Sunday of March to first Sunday of November, both at 2am New York time. */
+function usSummer(time: number): boolean {
+  const y = new Date(time * 1000).getUTCFullYear();
+  const sunday = (month: number, nth: number) => { const first = new Date(Date.UTC(y, month, 1)).getUTCDay(); return Date.UTC(y, month, 1 + ((7 - first) % 7) + (nth - 1) * 7) / 1000; };
+  return time >= sunday(2, 2) + 7 * 3600 && time < sunday(10, 1) + 6 * 3600;
+}
+/** Seconds from the start of a trading day (5pm New York) to midnight UTC: 2 hours in the US winter, 3 in its summer. */
+const rollShift = (time: number) => (usSummer(time) ? 3 : 2) * 3600;
+const monthStart = (y: number, m: number) => { const t = Date.UTC(y, m, 1) / 1000; return t - rollShift(t - 7200); };
+
+/** When a candle that starts at `time` is finished. Months differ in length, so they are worked out from the calendar; never early. */
+export function barEnd(time: number, tf: Tf): number {
+  if (tf !== 'M') return time + TF_SECONDS[tf];
+  const d = new Date((time + 43200) * 1000), y = d.getUTCFullYear(), m = d.getUTCMonth(); // a month's candle can start a few hours before midnight UTC on the 1st
+  const off = Math.min(0, Math.max(-7200, time - Date.UTC(y, m, 1) / 1000));
+  return Date.UTC(y, m + 1, 1) / 1000 + off;
+}
+
 export function bucketStart(time: number, tf: Tf): number {
   const s = TF_SECONDS[tf];
-  if (tf === '1m' || tf === '5m' || tf === '15m' || tf === '1h') return Math.floor(time / s) * s;
+  if (tf === '2h') { const a = -rollShift(time); return Math.floor((time - a) / s) * s + a; } // lined up with the trading day, as the broker's 4-hour candles are
+  if (tf === 'M') { const d = new Date((time + rollShift(time)) * 1000); return monthStart(d.getUTCFullYear(), d.getUTCMonth()); }
+  if (tf === '1m' || tf === '5m' || tf === '15m' || tf === '30m' || tf === '1h') return Math.floor(time / s) * s;
   const anchor = tf === 'W' ? WEEK_ANCHOR : DAY_ANCHOR;
   return Math.floor((time - anchor) / s) * s + anchor;
 }
@@ -80,9 +103,8 @@ export function mergeCandles(existing: Candle[], incoming: Candle[]): Candle[] {
 
 /** Only candles that have fully finished at `now` (Unix seconds). */
 export function closedOnly(candles: Candle[], tf: Tf, now: number): Candle[] {
-  const s = TF_SECONDS[tf];
   let n = candles.length;
-  while (n > 0 && candles[n - 1].time + s > now) n--;
+  while (n > 0 && barEnd(candles[n - 1].time, tf) > now) n--;
   return n === candles.length ? candles : candles.slice(0, n);
 }
 

@@ -1,7 +1,7 @@
 // The screener: plain yes/no rules checked on every market, so set-ups can be found without opening each chart.
 // Every rule reads FINISHED candles only (the candle still forming is left out), so a result never flickers.
 import type { Candle, Tf } from './types';
-import { TF_SECONDS } from './timeframes';
+import { barEnd } from './timeframes';
 import { atr, rsi, sma } from './indicators/math';
 import { bandBreakout, trendScore } from './indicators/trend';
 import { supertrend } from './indicators/plugins/supertrend';
@@ -63,7 +63,7 @@ const crossed = (a: number[], b: number[], i: number, within: number, up: boolea
 
 /** Checks every rule on one market. `now` (Unix seconds) decides whether the last candle is still forming. Null = too few candles. */
 export function screenOne(symbol: string, section: string, candles: Candle[], tf: Tf, now: number): ScreenRow | null {
-  const c = candles.length && candles[candles.length - 1].time + TF_SECONDS[tf] > now ? candles.slice(0, -1) : candles;
+  const c = candles.length && barEnd(candles[candles.length - 1].time, tf) > now ? candles.slice(0, -1) : candles;
   if (c.length < 30) return null;
   const i = c.length - 1, cl = c.map((x) => x.close), last = cl[i];
   const a = atr(c, 14), r = rsi(cl, 14), m20 = sma(cl, 20), m50 = sma(cl, 50), m200 = sma(cl, 200);

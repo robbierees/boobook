@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useMemo } from 'react';
 import { noteFor, saveNote } from './notes';
 import { NoteTag, ShareTag } from './ShareBits';
 import { isShareSymbol, shareName, tickerOf } from '../../shared/sharelists';
-import { CandlestickSeries, LineSeries, createChart, type IChartApi, type ISeriesApi, type Logical, type UTCTimestamp } from 'lightweight-charts';
+import { BarSeries, CandlestickSeries, LineSeries, createChart, type IChartApi, type ISeriesApi, type Logical, type UTCTimestamp } from 'lightweight-charts';
 import type { Candle, Drawing, Point, Tf } from '../../shared/types';
 import { TF_SECONDS, mergeCandles, heikinAshi } from '../../shared/timeframes';
 import { formatTime, localDate, sessionsBetween } from '../../shared/sessions';
@@ -15,7 +15,7 @@ import { moneyNow, useMoney } from './money';
 import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
 import { PLUGINS } from './plugins';
 import { currenciesFor } from '../../shared/markets';
-import { POINTS_NEEDED, hitTest, paintDrawing, type View } from './draw';
+import { POINTS_NEEDED, hitTest, paintDrawing, spread, type View } from './draw';
 import { registerChart } from './shots';
 import { addDrawing, getState, set, setWorkspace, snapshotDrawings, updateDrawing, useStore, askText, askConfirm, keepAiDrawing, lineValueAt, openMenu, removeDrawing, runAgent, setAlerts, setSettings, toast, type MenuItem } from './store';
 
@@ -28,7 +28,7 @@ export function visibleDrawings(all: Drawing[], symbol: string, tf: Tf, showAi: 
 // The higher-timeframe candles an indicator asks for are the same for every chart of one market, so the charts share
 // one load for a minute. Four charts then ask the broker once, not four times, and the lines appear sooner.
 const shared = new Map<string, { at: number; p: Promise<Candle[]> }>();
-function sharedCandles(symbol: string, tf: Tf, count: number, asof?: number): Promise<Candle[]> {
+export function sharedCandles(symbol: string, tf: Tf, count: number, asof?: number): Promise<Candle[]> {
   const key = `${symbol}|${tf}|${count}|${asof ?? ''}`, hit = shared.get(key);
   if (hit && Date.now() - hit.at < 60000) return hit.p;
   if (shared.size > 60) shared.clear();
@@ -70,7 +70,17 @@ export function ChartPane({ index }: { index: number }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
+  const ohlcRef = useRef<HTMLSpanElement>(null);
+  const underRef = useRef<number | null>(null); // the candle time under the crosshair
   const hoverBox = useStore((s) => s.workspace.hoverBox !== false);
+  /** The pinned read-out in the chart's header. Written straight to the page, so moving the mouse does not redraw the whole pane. */
+  function writeOhlc() {
+    const el = ohlcRef.current, c = candlesRef.current; if (!el || !c.length) return;
+    let i = c.length - 1;
+    if (underRef.current !== null) { let lo = 0, hi = c.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m].time <= underRef.current) lo = m; else hi = m - 1; } i = lo; }
+    const k = c[i], n = (x: number) => x.toFixed(live.current.digits);
+    el.innerHTML = `<i>O</i>${n(k.open)}<i>H</i>${n(k.high)}<i>L</i>${n(k.low)}<i>C</i>${n(k.close)}`; // numbers only
+  }
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const candlesRef = useRef<Candle[]>([]);
@@ -92,14 +102,29 @@ export function ChartPane({ index }: { index: number }) {
   const draft = useRef<{ type: Drawing['type']; points: Point[]; hover: Point | null } | null>(null);
   const drag = useRef<{ id: string; point: number | null; start: Point; orig: Point[] } | null>(null);
   /** A stop or target line of one of the owner's own trades being dragged. Nothing is sent until the confirm box is accepted. */
-  const tradeDrag = useRef<{ id: string; which: 'stop' | 'target'; price: number; orig: number; other: number; what: string; held: boolean } | null>(null);
+  const tradeDrag = useRef<{ id: string; which: 'stop' | 'target'; price: number; orig: number; other: number | undefined; what: string; held: boolean } | null>(null);
   const riskMoneyNow = () => { const z = getState(), b = z.botTrades?.balance; return b !== undefined ? (b * z.riskPct) / 100 : undefined; };
   useMoney(useStore((z) => z.drawings.some((d) => (d.type === 'long' || d.type === 'short') && d.symbol === panel.symbol)) ? panel.symbol : ''); // only while a buy or sell plan is on this chart
   useStore((z) => z.riskPct); // repaint trade plans when the risk setting changes
-  const heikin = useStore((z) => !!z.workspace.heikin);
+  const style = useStore((z) => z.workspace.chartStyle ?? (z.workspace.heikin ? 'heikin' : 'candles'));
+  const logScale = useStore((z) => !!z.workspace.logScale);
+  const heikin = style === 'heikin';
   const hkRef = useRef(heikin); hkRef.current = heikin;
+  // Bars and the line are drawn by a second series on top, with the candles made invisible: the candles still set the price scale and place every drawing.
+  const skinRef = useRef<ISeriesApi<'Bar'> | ISeriesApi<'Line'> | null>(null);
+  const skinBar = (c: Candle) => (skinRef.current?.seriesType() === 'Line' ? { time: c.time as UTCTimestamp, value: c.close } : { ...c, time: c.time as UTCTimestamp });
+  const showAll = (cs: Candle[]) => { seriesRef.current?.setData(shownData(cs)); skinRef.current?.setData(cs.map(skinBar) as never); };
   const shownData = (cs: Candle[]) => (hkRef.current ? heikinAshi(cs) : cs).map((c) => ({ ...c, time: c.time as UTCTimestamp }));
-  useEffect(() => { seriesRef.current?.setData(shownData(candlesRef.current)); }, [heikin]);
+  useEffect(() => {
+    const chart = chartRef.current, series = seriesRef.current; if (!chart || !series) return;
+    if (skinRef.current) { chart.removeSeries(skinRef.current); skinRef.current = null; }
+    const c = live.current.settings.colors, own = style === 'candles' || style === 'heikin', off = 'rgba(0,0,0,0)', fmt = { type: 'price' as const, precision: live.current.digits, minMove: 1 / 10 ** live.current.digits };
+    if (style === 'bars') skinRef.current = chart.addSeries(BarSeries, { upColor: c.up, downColor: c.down, thinBars: false, priceFormat: fmt });
+    else if (style === 'line') skinRef.current = chart.addSeries(LineSeries, { color: c.up, lineWidth: 2, priceFormat: fmt });
+    series.applyOptions({ upColor: own ? c.up : off, downColor: own ? c.down : off, wickUpColor: own ? c.up : off, wickDownColor: own ? c.down : off, lastValueVisible: own, priceLineVisible: own });
+    showAll(candlesRef.current); dirty.current++;
+  }, [style, settings.colors, digits]);
+  useEffect(() => { chartRef.current?.priceScale('right').applyOptions({ mode: logScale ? 1 : 0 }); dirty.current++; }, [logScale]);
   // picking a trade in the trades panel: go back to automatic price scaling so its stop and target come into view straight away
   useEffect(() => { try { seriesRef.current?.priceScale().applyOptions({ autoScale: true }); } catch { /* chart not built yet */ } }, [focusTrade]);
   const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, focusTrade });
@@ -187,6 +212,8 @@ export function ChartPane({ index }: { index: number }) {
     // inside a workspace on a touch screen the chart is one box in a long page: an up or down swipe must scroll the page, not get stuck on the chart
     if (el.closest('.addon') && matchMedia('(pointer: coarse)').matches) chart.applyOptions({ handleScroll: { vertTouchDrag: false } });
     chart.subscribeCrosshairMove((p) => {
+      const under = p.point && p.time !== undefined ? p.time as number : null;
+      if (under !== underRef.current) { underRef.current = under; writeOhlc(); }
       // the price box beside the mouse: the candle under it, in plain numbers
       const tip = tipRef.current;
       if (tip && (p.sourceEvent || !p.point)) { // a price tick redraws the crosshair with no mouse event: leave the box as it is
@@ -211,16 +238,19 @@ export function ChartPane({ index }: { index: number }) {
       } else if (getState().crosshair?.from === index) set({ crosshair: null });
     });
     chart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
-      if (!r || r.from > 30 || loadingMore.current || exhausted.current || !candlesRef.current.length) return;
+      if (!r || r.from > 30 || loadingMore.current || exhausted.current || !candlesRef.current.length || loadedKey.current !== viewKey.current) return; // the last test: the candles in memory are still the old market's or timeframe's
       const { panel: p, replay: rp } = live.current;
-      const key = viewKey.current;
+      const key = viewKey.current, before = candlesRef.current[0].time;
       loadingMore.current = true;
-      fetchCandles(p.symbol, p.tf, { to: candlesRef.current[0].time, count: 500, asof: rp?.active ? rp.cursor : undefined })
+      fetchCandles(p.symbol, p.tf, { to: before, count: 500, asof: rp?.active ? rp.cursor : undefined })
         .then((older) => {
-          if (viewKey.current !== key) return;
+          if (viewKey.current !== key || candlesRef.current[0]?.time !== before) return; // it no longer joins on to what is showing
           if (!older.length || older[0].time >= candlesRef.current[0].time) { exhausted.current = true; return; }
+          const had = candlesRef.current.length, was = chart.timeScale().getVisibleLogicalRange();
           candlesRef.current = mergeCandles(older, candlesRef.current);
-          series.setData(shownData(candlesRef.current));
+          showAll(candlesRef.current);
+          const added = candlesRef.current.length - had;
+          if (was) chart.timeScale().setVisibleLogicalRange({ from: was.from + added, to: was.to + added }); // the same candles stay in view
           setVer((v) => v + 1);
         })
         .catch(() => undefined)
@@ -251,11 +281,12 @@ export function ChartPane({ index }: { index: number }) {
     const ownLineAt = (x: number, y: number, reach = 1) => {
       const L = live.current;
       if (!L.settings.trading?.enabled || !L.showBot || !L.botTrades || L.replay?.active || L.tool !== 'cursor' || !inPane(x, y)) return null;
-      let best: { id: string; which: 'stop' | 'target'; price: number; other: number; what: string } | null = null, gap = 7 * reach;
+      let best: { id: string; which: 'stop' | 'target'; price: number; other: number | undefined; what: string } | null = null, gap = 7 * reach;
       for (const p of L.botTrades.positions) {
-        if (!canManage(p.label, L.settings.trading) || p.symbol !== L.panel.symbol || p.stopLoss === undefined || p.takeProfit === undefined) continue;
+        if (!canManage(p.label, L.settings.trading) || p.symbol !== L.panel.symbol || p.stopLoss === undefined) continue; // with no stop, a change would be refused: set one from the trades panel first
         const what = `${p.side.toUpperCase()} ${p.volume} ${p.symbol} at ${p.price}`;
         for (const [which, price, other] of [['stop', p.stopLoss, p.takeProfit], ['target', p.takeProfit, p.stopLoss]] as const) {
+          if (price === undefined) continue;
           const ly = series.priceToCoordinate(price); if (ly === null) continue;
           const g = Math.abs(ly - y); if (g < gap) { gap = g; best = { id: p.id, which, price, other, what }; }
         }
@@ -336,9 +367,9 @@ export function ChartPane({ index }: { index: number }) {
         if (td.price === td.orig) { done(); return; }
         const stopLoss = td.which === 'stop' ? td.price : td.other, takeProfit = td.which === 'target' ? td.price : td.other;
         // the line stays where it was dropped while the confirm box is open; it snaps back if you cancel or the server refuses
-        void askConfirm(`Move the ${td.which} to ${td.price}?`, `${td.what}\nThe ${td.which} moves from ${td.orig} to ${td.price}. The ${td.which === 'stop' ? 'target' : 'stop'} stays at ${td.other}.`, 'Send the change').then(async (yes) => {
+        void askConfirm(`Move the ${td.which} to ${td.price}?`, `${td.what}\nThe ${td.which} moves from ${td.orig} to ${td.price}. ${td.other === undefined ? 'There is no target.' : `The ${td.which === 'stop' ? 'target' : 'stop'} stays at ${td.other}.`}`, 'Send the change').then(async (yes) => {
           if (!yes) { done(); return; }
-          const r = await send<{ ok: boolean; error?: string }>('POST', '/api/order/amend', { id: td.id, stopLoss, takeProfit }).catch((err) => ({ ok: false, error: String(err.message || err) }));
+          const r = await send<{ ok: boolean; error?: string }>('POST', '/api/order/amend', { id: td.id, stopLoss, takeProfit: takeProfit ?? null }).catch((err) => ({ ok: false, error: String(err.message || err) }));
           toast(r.ok ? `${td.which === 'stop' ? 'Stop' : 'Target'} moved to ${td.price}` : `Not changed: ${r.error}`);
           if (r.ok) setTimeout(done, 1500); else done(); // give the fresh trade list a moment to arrive so the line does not jump back first
         });
@@ -411,7 +442,7 @@ export function ChartPane({ index }: { index: number }) {
       cancelAnimationFrame(raf);
       el.removeEventListener('pointerdown', down, true); el.removeEventListener('pointermove', move, true); el.removeEventListener('pointerup', up, true); el.removeEventListener('pointercancel', up, true);
       el.removeEventListener('touchstart', touch, true); el.removeEventListener('touchmove', touch, true);
-      unregisterShot(); chart.remove(); chartRef.current = null; seriesRef.current = null; indSeries.current.clear(); subSig.current = '';
+      unregisterShot(); chart.remove(); chartRef.current = null; seriesRef.current = null; skinRef.current = null; indSeries.current.clear(); subSig.current = '';
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -420,7 +451,7 @@ export function ChartPane({ index }: { index: number }) {
   useEffect(() => {
     const c = settings.colors;
     chartRef.current?.applyOptions({ layout: { background: { color: c.bg } }, grid: { vertLines: { color: c.grid, visible: live.current.settings.showGrid }, horzLines: { color: c.grid, visible: live.current.settings.showGrid } } });
-    seriesRef.current?.applyOptions({ upColor: c.up, downColor: c.down, wickUpColor: c.up, wickDownColor: c.down, priceFormat: { type: 'price', precision: digits, minMove: 1 / 10 ** digits } });
+    seriesRef.current?.applyOptions({ priceFormat: { type: 'price', precision: digits, minMove: 1 / 10 ** digits } });
   }, [settings.colors, digits]);
 
   // ---- load candles (new symbol / timeframe / replay moment / reconnect refill)
@@ -435,7 +466,7 @@ export function ChartPane({ index }: { index: number }) {
       // left sitting on the new chart at the wrong prices while the new ones are worked out
       levelsRef.current = []; boxesRef.current = []; segmentsRef.current = []; marksRef.current = [];
       for (const sr of indSeries.current.values()) sr.setData([]);
-      series.setData([]); // and the old market's candles, so the new name never sits above the old market's prices
+      showAll([]); // and the old market's candles, so the new name never sits above the old market's prices
       dirty.current++;
     }
     let cancelled = false;
@@ -450,7 +481,7 @@ export function ChartPane({ index }: { index: number }) {
         const keepOlder = !fresh && candlesRef.current.length ? candlesRef.current.filter((c) => data.length && c.time < data[0].time) : [];
         const merged = replayActive ? mergeCandles(keepOlder, data) : fresh ? data : mergeCandles(candlesRef.current, data); // refill after a gap keeps what we had and adds what was missed
         candlesRef.current = merged;
-        series.setData(shownData(merged));
+        showAll(merged);
         setLast(merged[merged.length - 1] || null);
         if (fresh) {
           const toEnd = () => { if (viewKey.current === key && chartRef.current === chart) chart.timeScale().setVisibleLogicalRange({ from: candlesRef.current.length - 140, to: candlesRef.current.length + 6 }); };
@@ -460,7 +491,7 @@ export function ChartPane({ index }: { index: number }) {
         otherRef.current.clear();
         setVer((v) => v + 1);
       })
-      .catch((e) => { if (!cancelled) { setErr(String(e.message || e)); if (loadedKey.current !== key) { loadedKey.current = key; candlesRef.current = []; series.setData([]); setLast(null); } } });
+      .catch((e) => { if (!cancelled) { setErr(String(e.message || e)); if (loadedKey.current !== key) { loadedKey.current = key; candlesRef.current = []; showAll([]); setLast(null); } } });
     return () => { cancelled = true; };
   }, [panel.symbol, panel.tf, replayActive, cursor, feedEpoch]);
 
@@ -472,6 +503,7 @@ export function ChartPane({ index }: { index: number }) {
     const isNew = bar.time !== c[c.length - 1].time; // a candle we did not have yet: today's candle arriving, or a new one starting
     if (isNew) c.push(bar); else c[c.length - 1] = bar;
     if (hkRef.current) { const h = heikinAshi(c); series.update({ ...h[h.length - 1], time: bar.time as UTCTimestamp }); } else series.update({ ...bar, time: bar.time as UTCTimestamp });
+    skinRef.current?.update(skinBar(bar) as never);
     setLast(bar);
     dirty.current++;
     if (isNew) { if (verTimer.current) { window.clearTimeout(verTimer.current); verTimer.current = 0; } setVer((v) => v + 1); } // indicators catch up at once, not after the usual pause
@@ -713,10 +745,9 @@ export function ChartPane({ index }: { index: number }) {
         const x1 = Math.max(0, v.x(from) ?? 0); if (x1 > v.w) return;
         ctx.strokeStyle = color; ctx.lineWidth = thick ? 3 : 1.5; ctx.setLineDash(dash);
         ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(v.w, y); ctx.stroke(); ctx.setLineDash([]);
-        const tw = ctx.measureText(text).width;
-        ctx.fillStyle = 'rgba(10,10,10,0.85)'; ctx.fillRect(v.w - tw - 10, y - 18, tw + 8, 17);
-        ctx.fillStyle = '#ffffff'; ctx.fillText(text, v.w - tw - 6, y - 4);
+        if (y > -4 && y < v.h + 18) tradeTags.push({ text, y });
       };
+      const tradeTags: { text: string; y: number }[] = []; // painted after all the lines, moved apart where they would cover each other
       for (const p of L.botTrades.positions) {
         if (p.symbol !== L.panel.symbol) continue;
         const picked = p.id === L.focusTrade;
@@ -733,10 +764,15 @@ export function ChartPane({ index }: { index: number }) {
         const td = tradeDrag.current && tradeDrag.current.id === p.id ? tradeDrag.current : null; // a line being dragged shows where it would go
         const sl = td?.which === 'stop' ? td.price : p.stopLoss, tp = td?.which === 'target' ? td.price : p.takeProfit;
         const hint = who === 'MY' && L.settings.trading?.enabled ? ' ↕' : ''; // your own lines can be dragged
-        if (sl !== undefined) hl(sl, p.openedAt, SELL, td?.which === 'stop' ? [2, 3] : [6, 4], `${who} stop ${sl.toFixed(L.digits)}${td?.which === 'stop' ? ` (was ${td.orig.toFixed(L.digits)})` : away(sl) + hint}`);
+        if (sl !== undefined) hl(sl, p.openedAt, SELL, td?.which === 'stop' ? [2, 3] : [6, 4], `${who} ${p.trailing ? 'trailing ' : ''}stop ${sl.toFixed(L.digits)}${td?.which === 'stop' ? ` (was ${td.orig.toFixed(L.digits)})` : away(sl) + hint}`);
         if (tp !== undefined) hl(tp, p.openedAt, BUY, td?.which === 'target' ? [2, 3] : [6, 4], `${who} target ${tp.toFixed(L.digits)}${td?.which === 'target' ? ` (was ${td.orig.toFixed(L.digits)})` : away(tp) + hint}`);
         thick = false;
       }
+      spread(tradeTags.map((t) => t.y), 18, v.h).forEach((y, i) => {
+        const text = tradeTags[i].text, tw = ctx.measureText(text).width;
+        ctx.fillStyle = 'rgba(10,10,10,0.85)'; ctx.fillRect(v.w - tw - 10, y - 18, tw + 8, 17);
+        ctx.fillStyle = '#ffffff'; ctx.fillText(text, v.w - tw - 6, y - 4);
+      });
       for (const d of L.botTrades.deals) {
         if (d.symbol !== L.panel.symbol) continue;
         const x = v.x(d.time), y = v.y(d.price); if (x === null || y === null || x < 0 || x > v.w) continue;
@@ -759,6 +795,7 @@ export function ChartPane({ index }: { index: number }) {
     ctx.restore();
   }
 
+  useEffect(() => { writeOhlc(); }, [last, digits]); // eslint-disable-line react-hooks/exhaustive-deps
   const chg = last ? last.close - last.open : 0;
   const prevClose = useStore((z) => z.prevClose[panel.symbol]);
   const dayChg = last && prevClose && !replayActive ? ((last.close - prevClose) / prevClose) * 100 : null;
@@ -781,7 +818,7 @@ export function ChartPane({ index }: { index: number }) {
         {!replayActive && <NoteTag symbol={panel.symbol} />}
         {last && <span key={last.close} className={`mono px ${(dayChg ?? chg) >= 0 ? 'up' : 'down'}`}>{last.close.toFixed(digits)}</span>}
         {last && dayChg !== null && <span className={`mono chg ${dayChg >= 0 ? 'up' : 'down'}`} title="Change since yesterday's close">{dayChg >= 0 ? '▲' : '▼'} {Math.abs(dayChg).toFixed(2)}%</span>}
-        {last && <span className="mono ohlc"><i>O</i>{last.open.toFixed(digits)} <i>H</i>{last.high.toFixed(digits)} <i>L</i>{last.low.toFixed(digits)}</span>}
+        {last && <span ref={ohlcRef} className="mono ohlc" title="Open, high, low and close of the candle under the crosshair, or the latest one" />}
         {err && <span className="err"> {err}</span>}
         {guard && <span className={`guard${guard.mins <= 15 ? ' soon' : ''}`} title="A high-impact economic release for this market's currency. Prices can jump around it.">⚠ {guard.currency} {guard.title} {guard.mins > 0 ? `in ${guard.mins >= 60 ? `${Math.floor(guard.mins / 60)} h ${guard.mins % 60} min` : `${guard.mins} min`}` : guard.mins === 0 ? 'now' : `${-guard.mins} min ago`}</span>}
       </div>

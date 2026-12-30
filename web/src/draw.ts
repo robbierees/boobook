@@ -59,6 +59,15 @@ export function segments(d: Drawing, v: View): Seg[] {
   }
 }
 
+/** Moves labels apart so none covers another: each keeps its order and as much of its own height as it can. */
+export function spread(ys: number[], gap: number, max = Infinity): number[] {
+  const order = ys.map((_, i) => i).sort((a, b) => ys[a] - ys[b]), out = [...ys];
+  for (let k = 1; k < order.length; k++) out[order[k]] = Math.max(out[order[k]], out[order[k - 1]] + gap);
+  let top = max;
+  for (let k = order.length - 1; k >= 0; k--) { if (out[order[k]] > top) out[order[k]] = top; top = out[order[k]] - gap; }
+  return out;
+}
+
 /** The numbers of a trade plan drawing. `rr` is reward divided by risk. */
 export function planOf(d: Drawing): { entry: number; stop: number; target: number; risk: number; reward: number; rr: number; valid: boolean } | null {
   if ((d.type !== 'long' && d.type !== 'short') || d.points.length < 3) return null;
@@ -114,8 +123,9 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
       ctx.fillStyle = RED; ctx.fillRect(e.x1, Math.min(e.y1, st.y1), w, Math.abs(st.y1 - e.y1)); ctx.globalAlpha = 1;
       ctx.lineWidth = selected ? 2.5 : 1.5;
       for (const [g, c] of [[tg, GREEN], [st, RED], [e, '#ffffff']] as const) { ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); ctx.stroke(); }
-      const tag = (text: string, y: number, above: boolean) => {
-        const tw = ctx.measureText(text).width, x = Math.max(4, Math.min(e.x1 + 4, v.w - tw - 8)), ty = above ? y - 6 : y + 16;
+      const tags: { text: string; y: number }[] = [], tag = (text: string, y: number, above: boolean) => { tags.push({ text, y: above ? y - 6 : y + 16 }); };
+      const paintTag = (text: string, ty: number) => {
+        const tw = ctx.measureText(text).width, x = Math.max(4, Math.min(e.x1 + 4, v.w - tw - 8));
         ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(x - 3, ty - 13, tw + 6, 17); ctx.fillStyle = '#ffffff'; ctx.fillText(text, x, ty);
       };
       const up = d.type === 'long', size = sizeFor(riskMoney, plan.risk, money.rate, money.step);
@@ -123,6 +133,7 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
       tag(`Target ${n(plan.target)}   ${plan.reward >= 0 ? '+' : ''}${n(plan.reward)}   ${plan.rr.toFixed(2)}R`, tg.y1, up);
       tag(`Stop ${n(plan.stop)}   -${n(Math.abs(plan.risk))}${size ? `   risk ${big(size * plan.risk * money.rate!)}${money.to ? ` ${money.to}` : ''}` : ''}`, st.y1, !up);
       tag(`${up ? 'BUY' : 'SELL'} ${n(plan.entry)}${size ? `   size ${big(size)}` : ''}${plan.valid ? '' : '   (stop or target is on the wrong side)'}`, e.y1, !up);
+      spread(tags.map((t) => t.y), 18).forEach((y, i) => paintTag(tags[i].text, y));
       if (selected) for (const pt of d.points) { const x = v.x(pt.time), y = v.y(pt.price); if (x !== null && y !== null) { ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#000000'; ctx.lineWidth = 1; ctx.stroke(); } }
     }
     ctx.restore(); return;

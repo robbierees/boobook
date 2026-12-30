@@ -1,5 +1,5 @@
 import type { Candle, Tf } from '../types';
-import { TF_SECONDS } from '../timeframes';
+import { barEnd } from '../timeframes';
 
 /** Exponential moving average. Output has the same length as input; first period-1 values are NaN. */
 export function ema(values: number[], period: number): number[] {
@@ -65,11 +65,10 @@ export function mapToChart(
   chart: Candle[], chartTf: Tf, src: Candle[], srcTf: Tf, srcValues: number[],
 ): { time: number; value: number }[] {
   const out: { time: number; value: number }[] = [];
-  const cs = TF_SECONDS[chartTf], ss = TF_SECONDS[srcTf];
   let j = -1;
   for (let i = 0; i < chart.length; i++) {
-    const end = chart[i].time + cs;
-    while (j + 1 < src.length && src[j + 1].time + ss <= end) j++;
+    const end = barEnd(chart[i].time, chartTf);
+    while (j + 1 < src.length && barEnd(src[j + 1].time, srcTf) <= end) j++;
     let v = j >= 0 ? srcValues[j] : NaN;
     if (i === chart.length - 1 && src.length && src[src.length - 1].time < end) {
       const lv = srcValues[src.length - 1];

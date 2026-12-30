@@ -114,7 +114,7 @@ export function setWorkspace(fn: (w: Workspace) => void) {
 export function setSymbol(symbol: string, panel = state.active) {
   setWorkspace((w) => {
     if (w.linkSymbol) for (const p of w.panels) p.symbol = symbol; else w.panels[panel].symbol = symbol;
-    if (isShareSymbol(symbol)) for (const p of w.panels) if (p.symbol === symbol && p.tf !== 'D' && p.tf !== 'W') p.tf = 'D'; // share charts only have daily and weekly candles
+    if (isShareSymbol(symbol)) for (const p of w.panels) if (p.symbol === symbol && p.tf !== 'D' && p.tf !== 'W' && p.tf !== 'M') p.tf = 'D'; // share charts only have daily, weekly and monthly candles
   });
 }
 /** Show one trade on the charts: open its market, make sure trade lines are on, and highlight its entry, stop and target. Picking it again un-highlights it. */
@@ -231,7 +231,7 @@ export function beep() {
 
 export { lineValueAt } from '../../shared/lines';
 import { lineValueAt } from '../../shared/lines';
-import { condText } from '../../shared/alerts';
+import { alertText } from '../../shared/alerts';
 
 function checkAlerts(symbol: string, prev: number | undefined, price: number, time: number) {
   if (prev === undefined || state.workspace.replay?.active) return;
@@ -240,7 +240,7 @@ function checkAlerts(symbol: string, prev: number | undefined, price: number, ti
     if (!a.active || a.symbol !== symbol) return a;
     let level: number | null = null;
     if (a.kind === 'price') level = a.price ?? null;
-    else { const d = state.drawings.find((x) => x.id === a.drawingId); level = d ? lineValueAt(d, time) : null; }
+    else if (a.kind === 'drawing') { const d = state.drawings.find((x) => x.id === a.drawingId); level = d ? lineValueAt(d, time) : null; }
     if (level === null) return a;
     if ((prev < level && price >= level) || (prev > level && price <= level) || price === level) {
       changed = true;
@@ -309,7 +309,7 @@ export async function boot() {
       else {
         if (m.key === 'alerts') for (const a of m.value as Alert[]) { // an indicator alert the server just fired: sound it here too
           const old = state.alerts.find((x) => x.id === a.id);
-          if (a.kind === 'indicator' && a.triggeredAt && old?.active && !a.active) { beep(); toast(`ALERT ${a.symbol} ${a.tf}: ${condText(a.cond!, a.value)}`); }
+          if ((a.kind === 'indicator' || a.kind === 'move') && a.triggeredAt && old?.active && !a.active) { beep(); toast(`ALERT ${a.symbol} ${alertText(a)}`); }
         }
         set({ [m.key]: m.value } as any);
       }

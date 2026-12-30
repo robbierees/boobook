@@ -80,10 +80,10 @@ export function ShortcutsModal({ onClose, tools }: { onClose: () => void; tools:
 const STEPS: [string, string][] = [
   ['Welcome to Boobook', 'A two-minute look at where things are. You can open this again any time from Tools, Quick tour.'],
   ['Find a market', 'Type in the search box at the top left, or press /. A company name or $ and a ticker ($BHP.AX, $AAPL) opens a share. The star keeps a market in your list.'],
-  ['Charts and timeframes', 'Pick a timeframe along the top (or keys 1 to 7) and choose 1, 2 or 4 charts. Drag a chart header to swap charts; double-click it to make one full size.'],
-  ['Draw and plan', 'The drawing tools (down the left, or along the bottom on a phone) draw lines, boxes and fibs. Buy and Sell plan a trade: click the entry, then drag the stop and target. Right-click the chart, or press and hold on a phone, for alerts and notes.'],
+  ['Charts and timeframes', 'Pick a timeframe along the top, from 1 minute to monthly, and choose 1, 2 or 4 charts. View switches between candles, bars, a line and a log price scale. Drag a chart header to swap charts; double-click it to make one full size.'],
+  ['Draw and plan', 'The drawing tools (down the left, or along the bottom on a phone) draw lines, boxes and fibs. Buy and Sell plan a trade: click the entry, then drag the stop and target. Right-click the chart, or press and hold on a phone, for alerts and notes. The Alerts tab also sets alerts on a per cent move or on any indicator.'],
   ['The side panel', 'Panel (on the right, or the Panel button on a phone) holds the AI, your market lists, the scan of your favourites, news and alerts. Ask the AI in plain words, or press Analyse.'],
-  ['Tools', 'Tools holds the screener, holdings, position size, compare, account growth, journal, back-tester and the set-up check with backup.'],
+  ['Tools', 'Tools holds the screener, holdings, position size, compare, account growth, journal (it writes your trades in by itself), back-tester and the set-up check with backup.'],
   ['Make it yours', 'Settings changes colours, the timezone, phone notifications and what the AI may do. Workspaces along the top save whole screen layouts. That is the tour.'],
 ];
 export function TourModal({ onClose }: { onClose: () => void }) {

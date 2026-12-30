@@ -18,8 +18,8 @@ import path from 'node:path';
 import type { PlaybookEntry, Alert, BotTrades, Candle, Drawing, FeedStatus, Settings, Tf, Workspace } from '../shared/types';
 import { DEFAULT_SETTINGS, DEFAULT_WORKSPACE, TFS } from '../shared/types';
 import { cleanPlan, checkPlan, localClock, losingRun, type TradingPlan, type PlanCheck, type PlanDay } from '../shared/plan';
-import { NOT_OURS, OWN_LABEL, canManage, isOwn, checkAmend, planOrder, type OrderCheck, type OrderRequest } from '../shared/orders';
-import { TF_SECONDS, closedOnly } from '../shared/timeframes';
+import { halfSize, NOT_OURS, OWN_LABEL, canManage, isOwn, checkAmend, planOrder, type OrderCheck, type OrderRequest } from '../shared/orders';
+import { TF_SECONDS, aggregate, barEnd, closedOnly } from '../shared/timeframes';
 import { marketOpenAt } from '../shared/sessions';
 import { analyse, type Analysis } from '../shared/engine';
 import { baselineFor, scoreCall, winRate, type Outcome } from '../shared/scoring';
@@ -184,7 +184,7 @@ export class App extends EventEmitter {
     if (this.feed.viewOnly) return { ok: false, error: 'This broker connection is view-only for now, so orders cannot be sent from Boobook.' };
     if (this.workspace.replay?.active) return { ok: false, error: 'Orders cannot be placed during replay.' };
     if (this.ordersToday() >= 20) return { ok: false, error: 'Twenty orders have already been sent from Boobook today. That is the daily limit.' };
-    const clean: OrderRequest = { symbol: String(req.symbol), side: req.side, volume: Number(req.volume), entry: Number(req.entry), stopLoss: Number(req.stopLoss), takeProfit: Number(req.takeProfit) };
+    const clean: OrderRequest = { symbol: String(req.symbol), side: req.side, volume: Number(req.volume), entry: Number(req.entry), stopLoss: Number(req.stopLoss), takeProfit: Number(req.takeProfit), ...(req.market === true ? { market: true } : {}) };
     this.tradesCache = null;
     const [quote, rules, trades] = [await this.feed.quote(clean.symbol), await this.feed.volumeRules(clean.symbol), await this.trades()];
     const plan = planOrder(clean, quote, { cfg, rules, balance: trades.balance, rate: (await this.feed.moneyRate(clean.symbol).catch(() => null))?.rate, openCount: trades.positions.filter((p) => isOwn(p.label)).length });
@@ -206,7 +206,7 @@ export class App extends EventEmitter {
     }
   }
   /** Moves the stop and target of a trade Boobook placed. Checked against the live price and the risk limit first. */
-  async amendOwn(id: string, stopLoss: number, takeProfit: number): Promise<{ ok: boolean; error?: string; status?: string }> {
+  async amendOwn(id: string, stopLoss: number, takeProfit: number | undefined, trailing?: boolean): Promise<{ ok: boolean; error?: string; status?: string }> {
     const cfg = this.settings.trading; this.feed.trading = !!cfg.enabled; this.feed.manageOthers = !!cfg.enabled && !!cfg.others;
     if (!cfg.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
     try {
@@ -214,20 +214,32 @@ export class App extends EventEmitter {
       const trades = await this.trades(), x = trades.positions.find((p) => p.id === String(id));
       if (!x) return { ok: false, error: 'That trade is no longer open.' };
       if (!canManage(x.label, cfg)) return { ok: false, error: NOT_OURS };
+      if (trailing && x.kind !== 'position') return { ok: false, error: 'A trailing stop can only be set on an open trade.' };
       const [quote, rules] = [await this.feed.quote(x.symbol), await this.feed.volumeRules(x.symbol)];
-      const c = checkAmend(x, Number(stopLoss), Number(takeProfit), quote, { cfg, digits: rules.digits, balance: trades.balance, rate: (await this.feed.moneyRate(x.symbol).catch(() => null))?.rate });
+      const c = checkAmend(x, Number(stopLoss), takeProfit, quote, { cfg, digits: rules.digits, balance: trades.balance, rate: (await this.feed.moneyRate(x.symbol).catch(() => null))?.rate });
       if (!c.ok) return c;
-      const r = await this.feed.amendOwn(x.id, c.stopLoss, c.takeProfit);
-      appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), amend: x.id, symbol: x.symbol, stopLoss: c.stopLoss, takeProfit: c.takeProfit });
+      const r = await this.feed.amendOwn(x.id, c.stopLoss, c.takeProfit, trailing);
+      appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), amend: x.id, symbol: x.symbol, stopLoss: c.stopLoss, takeProfit: c.takeProfit, ...(trailing === undefined ? {} : { trailing }) });
       log(`order: amend ${x.id} -> ${r.status}`);
       this.tradesCache = null; this.emit('trades');
       return { ok: true, ...r };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   }
-  async closeOwn(id: string): Promise<{ ok: boolean; error?: string; status?: string }> {
+  /** Closes or cancels. With `half`, only half of an open trade is closed, in the broker's own size steps. */
+  async closeOwn(id: string, half = false): Promise<{ ok: boolean; error?: string; status?: string; closed?: number }> {
     this.feed.trading = !!this.settings.trading.enabled; this.feed.manageOthers = !!this.settings.trading.enabled && !!this.settings.trading.others;
     if (!this.settings.trading.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
-    try { this.tradesCache = null; const r = await this.feed.closeOwn(String(id)); appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), close: String(id), status: r.status }); log(`order: close ${id} -> ${r.status}`); this.tradesCache = null; this.emit('trades'); return { ok: true, ...r }; }
+    try {
+      this.tradesCache = null; let part: number | undefined;
+      if (half) {
+        const x = (await this.trades()).positions.find((p) => p.id === String(id));
+        if (!x || x.kind !== 'position') return { ok: false, error: 'That trade is no longer open.' };
+        if (!canManage(x.label, this.settings.trading)) return { ok: false, error: NOT_OURS };
+        part = halfSize(x.volume, await this.feed.volumeRules(x.symbol));
+        if (part === undefined) return { ok: false, error: `This trade is too small to split: ${x.volume} is the size, and the broker has a smallest size for ${x.symbol}.` };
+      }
+      const r = await this.feed.closeOwn(String(id), part); appendLine('orders.jsonl', { time: Math.floor(Date.now() / 1000), close: String(id), ...(part !== undefined ? { part } : {}), status: r.status }); log(`order: close ${id} -> ${r.status}`); this.tradesCache = null; this.emit('trades'); return { ok: true, ...r, ...(part !== undefined ? { closed: part } : {}) };
+    }
     catch (e) { return { ok: false, error: (e as Error).message }; }
   }
 
@@ -270,6 +282,7 @@ export class App extends EventEmitter {
   /** `waitLive`: for the chart on screen. If today's candle has not arrived yet, give it up to a second so it is there from the start. */
   /** A share chart ("$BHP.AX"): daily or weekly candles from the free share-price source, never the broker. */
   private async shareCandles(symbol: string, tf: Tf, to: number, count: number): Promise<Candle[]> {
+    if (tf === 'M') return aggregate(await this.shares.candles(tickerOf(symbol), 'D'), 'M').filter((c) => c.time < to).slice(-count);
     if (tf !== 'D' && tf !== 'W') throw new Error(SHARE_TF_NOTE);
     return (await this.shares.candles(tickerOf(symbol), tf)).filter((c) => c.time < to).slice(-count);
   }
@@ -299,11 +312,16 @@ export class App extends EventEmitter {
    * Nothing after the cursor can leak in.
    */
   async candlesAsOf(symbol: string, tf: Tf, cursor: number, count: number, urgent = false): Promise<Candle[]> {
-    const dur = TF_SECONDS[tf];
-    if (isShareSymbol(symbol)) return (await this.shareCandles(symbol, tf, cursor, count + 1)).filter((c) => c.time + dur <= cursor).slice(-count); // finished candles only: there is nothing smaller to rebuild the forming one from
+    const dur = TF_SECONDS[tf], ended = (c: Candle) => barEnd(c.time, tf) <= cursor;
+    if (isShareSymbol(symbol)) return (await this.shareCandles(symbol, tf, cursor, count + 1)).filter(ended).slice(-count); // finished candles only: there is nothing smaller to rebuild the forming one from
     const raw = await this.candles(symbol, tf, cursor, count + 1, false, urgent);
-    const closed = raw.filter((c) => c.time + dur <= cursor);
-    const forming = raw.find((c) => c.time < cursor && c.time + dur > cursor);
+    const closed = raw.filter(ended);
+    const forming = raw.find((c) => c.time < cursor && !ended(c));
+    if (forming && tf === 'M') { // a month of 5-minute candles is far too many: use its days, the last one itself rebuilt the same way
+      const days = (await this.candlesAsOf(symbol, 'D', cursor, 26, urgent)).filter((c) => c.time >= forming.time);
+      if (days.length) closed.push({ ...aggregate(days, 'M').slice(-1)[0], time: forming.time, open: days[0].open, high: Math.max(...days.map((c) => c.high)), low: Math.min(...days.map((c) => c.low)), volume: days.reduce((a, c) => a + c.volume, 0) });
+      return closed.slice(-count);
+    }
     if (forming && tf !== '5m') {
       const five = (await this.candles(symbol, '5m', cursor, Math.ceil(dur / 300) + 2, false, urgent)).filter((c) => c.time >= forming.time && c.time + 300 <= cursor);
       if (five.length) {

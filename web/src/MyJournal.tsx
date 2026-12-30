@@ -5,7 +5,7 @@ import type { JournalBucket, JournalEntry, JournalResult, JournalSide, JournalSt
 import { formatTime } from '../../shared/sessions';
 import { get, send } from './api';
 import { snapChart } from './shots';
-import { askConfirm, setSymbol, useStore } from './store';
+import { askConfirm, setSettings, setSymbol, useStore } from './store';
 import { MicButton } from './voice';
 
 interface Data { entries: JournalEntry[]; stats: JournalStats; ok?: boolean; error?: string }
@@ -22,6 +22,8 @@ export function MyJournalModal({ onClose }: { onClose: () => void }) {
   const [msg, setMsg] = useState('');
   const [big, setBig] = useState<JournalEntry | null>(null);
   const [filter, setFilter] = useState('');
+  const auto = useStore((s) => s.settings.journalAuto);
+  const [edit, setEdit] = useState<{ id: string; setup: string; note: string } | null>(null);
   // the picture is taken when the window opens, before the form covers the chart in the user's mind: it is the chart they were looking at
   const image = useMemo(() => snapChart(active, `${panel.symbol} · ${panel.tf} · ${formatTime(Date.now() / 1000, tz)}`), []);
   useEffect(() => { get<Data>('/api/myjournal').then(setD).catch((e) => setMsg(String(e.message))); }, []);
@@ -36,6 +38,7 @@ export function MyJournalModal({ onClose }: { onClose: () => void }) {
   };
   const setResult = async (e: JournalEntry, result: JournalResult) => { const r = await send<Data>('POST', '/api/myjournal', { entry: { ...e, image: undefined, result } }); if (r.ok) setD(r); };
   const setR = async (e: JournalEntry, v: string) => { const r = await send<Data>('POST', '/api/myjournal', { entry: { ...e, image: undefined, r: v === '' ? null : Number(v) } }); if (r.ok) setD(r); };
+  const saveEdit = async (e: JournalEntry) => { if (!edit) return; const r = await send<Data>('POST', '/api/myjournal', { entry: { ...e, image: undefined, setup: edit.setup, note: edit.note } }); if (r.ok) { setD(r); setEdit(null); } else setMsg(r.error || 'Could not save'); };
   const remove = async (e: JournalEntry) => { if (!(await askConfirm(`Delete the ${e.symbol} entry from ${formatTime(e.time, tz)}? This cannot be undone.`))) return; setD(await send<Data>('POST', '/api/myjournal/delete', { id: e.id })); };
   const row = (b: JournalBucket) => <tr key={b.name}><td>{b.name}</td><td>{b.trades}{b.trades < 30 ? ' *' : ''}</td><td>{b.winPct === null ? 'n/a' : `${b.winPct}%`}</td><td>{b.avgR === null ? 'n/a' : `${b.avgR > 0 ? '+' : ''}${b.avgR}R`}</td><td>{b.totalR === null ? 'n/a' : `${b.totalR > 0 ? '+' : ''}${b.totalR}R`}</td></tr>;
   const shown = (d?.entries || []).filter((e) => !filter || e.setup.toLowerCase() === filter || e.symbol === filter);
@@ -44,6 +47,7 @@ export function MyJournalModal({ onClose }: { onClose: () => void }) {
     <div className="modal-back" onClick={onClose}>
       <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
         <div className="row"><h2>My trade journal</h2><button onClick={onClose}>Close</button></div>
+        <label className="check"><input type="checkbox" checked={auto} onChange={(e) => setSettings((s) => { s.journalAuto = e.target.checked; })} /> Fill in my trades by itself: every trade on the account is written down when it opens and finished off when it closes. You add the why.</label>
         <div className="card jr-new">
           <b>New entry: {panel.symbol} · {panel.tf}</b>
           <div className="jr-form">
@@ -68,20 +72,24 @@ export function MyJournalModal({ onClose }: { onClose: () => void }) {
           <div className="note">* fewer than 30 trades: too few to trust. R is the result as a multiple of what you risked. Ideas and open trades are not counted.</div>
         </>)}
 
-        {d && d.entries.length > 0 && <div className="scr-row"><button onClick={() => downloadCsv('trade-journal', ['Date', 'Market', 'Timeframe', 'Side', 'Result', 'R', 'Set-up', 'Note'], d.entries.map((e) => [new Date(e.time * 1000).toISOString().slice(0, 10), e.symbol, e.tf, e.side, e.result, e.r, e.setup, e.note]))}>Save the journal as a spreadsheet</button></div>}
+        {d && d.entries.length > 0 && <div className="scr-row"><button onClick={() => downloadCsv('trade-journal', ['Date', 'Market', 'Timeframe', 'Side', 'Result', 'R', 'Set-up', 'Note', 'Size', 'Entry', 'Exit', 'Profit', 'Currency'], d.entries.map((e) => [new Date(e.time * 1000).toISOString().slice(0, 10), e.symbol, e.tf, e.side, e.result, e.r, e.setup, e.note, e.auto?.size ?? '', e.auto?.entry ?? '', e.auto?.exit ?? '', e.auto?.profit ?? '', e.auto?.currency ?? '']))}>Save the journal as a spreadsheet</button></div>}
         {d && d.entries.length > 0 && <div className="scr-row"><span>Show</span><button className={!filter ? 'on' : ''} onClick={() => setFilter('')}>Everything ({d.entries.length})</button>{tags.slice(0, 10).map((t) => <button key={t} className={filter === t.toLowerCase() ? 'on' : ''} onClick={() => setFilter(t.toLowerCase())}>{t}</button>)}</div>}
         {d && !d.entries.length && <div className="note">Nothing written yet. Fill in the form above after a trade, or when you see an idea you did not take: those teach just as much.</div>}
         <div className="jr-list">{shown.map((e) => (
           <div key={e.id} className="card jr-entry">
             {pic(e) ? <img src={pic(e)} alt={`${e.symbol} chart`} loading="lazy" title="Click to see it full size" onClick={() => setBig(e)} /> : <div className="jr-nopic">No picture</div>}
             <div>
-              <div className="scr-row"><b style={{ cursor: 'pointer' }} title="Open this market on the chart" onClick={() => { setSymbol(e.symbol); onClose(); }}>{e.symbol} · {e.tf}</b><span className="mono">{formatTime(e.time, tz)}</span>{e.side !== 'none' && <span className={`rot ${e.side === 'long' ? 'rot-leading' : 'rot-lagging'}`}>{e.side}</span>}{e.setup && <span className="rot">{e.setup}</span>}</div>
+              <div className="scr-row"><b style={{ cursor: 'pointer' }} title="Open this market on the chart" onClick={() => { setSymbol(e.symbol); onClose(); }}>{e.symbol}{e.tf ? ` · ${e.tf}` : ''}</b><span className="mono">{formatTime(e.time, tz)}</span>{e.side !== 'none' && <span className={`rot ${e.side === 'long' ? 'rot-leading' : 'rot-lagging'}`}>{e.side}</span>}{e.setup && <span className="rot">{e.setup}</span>}</div>
               <div className="scr-row">
                 <select value={e.result} aria-label="Result" onChange={(ev) => setResult(e, ev.target.value as JournalResult)}>{RESULTS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
                 <label>R <input type="number" step="0.1" defaultValue={e.r ?? ''} style={{ width: 70 }} onBlur={(ev) => { if (ev.target.value !== String(e.r ?? '')) setR(e, ev.target.value); }} /></label>
+                <button onClick={() => setEdit(edit?.id === e.id ? null : { id: e.id, setup: e.setup, note: e.note })}>{edit?.id === e.id ? 'Leave as is' : e.note || e.setup ? 'Edit' : 'Write it up'}</button>
                 <button onClick={() => remove(e)}>Delete</button>
               </div>
-              {e.note && <div className="jr-text">{e.note}</div>}
+              {e.auto && <div className="mono">{e.auto.size} units, in at {e.auto.entry}{e.auto.exit !== undefined ? `, out at ${e.auto.exit}` : ''}{e.auto.stop !== undefined ? `, stop ${e.auto.stop}` : ', stop not seen'}{e.auto.profit !== undefined ? <> · <b className={e.auto.profit >= 0 ? 'pos' : 'neg'}>{e.auto.profit >= 0 ? '+' : ''}{e.auto.profit.toFixed(2)} {e.auto.currency || ''}</b> before fees{e.auto.done ? '' : ' so far'}</> : ''}</div>}
+              {e.auto?.gone && e.result === 'open' && <div>This trade has closed, but your broker did not say at what price. Pick the result above.</div>}
+              {edit?.id === e.id && <div className="jr-note"><input list="jr-tags" value={edit.setup} maxLength={60} placeholder="Set-up, e.g. trend line retest" onChange={(ev) => setEdit({ ...edit, setup: ev.target.value })} /><textarea value={edit.note} maxLength={2000} placeholder="Why did you take it? What would you do differently?" onChange={(ev) => setEdit({ ...edit, note: ev.target.value })} /><button className="on" onClick={() => saveEdit(e)}>Save</button></div>}
+              {e.note && edit?.id !== e.id && <div className="jr-text">{e.note}</div>}
             </div>
           </div>))}</div>
         {big && <div className="jr-big" onClick={() => setBig(null)}><img src={pic(big)} alt={`${big.symbol} chart, full size`} /></div>}

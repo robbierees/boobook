@@ -107,6 +107,10 @@ const scans = new Scans(async (u, tf) => {
   return bigScan.result(u, tf);
 }, (title, body, key) => { void watch.push(title, body, key, false); });
 agent.myJournal = () => myJournal.list();
+watch.onTrades = (t) => { if (myJournal.fill(t)) log('journal: filled in from the account'); };
+// and shortly after any trade opens, changes or closes, so a trade that only lasts seconds is still seen with its stop
+let journalSoon: NodeJS.Timeout | null = null;
+app.on('trades', () => { if (!app.settings.journalAuto || journalSoon) return; journalSoon = setTimeout(() => { journalSoon = null; app.trades().then((t) => watch.onTrades?.(t)).catch(() => undefined); }, 1000); });
 app.on('state', (key: string) => { if (key === 'settings') watch.ensureTopic(); });
 app.on('status', (status) => broadcast({ t: 'status', status }));
 app.on('state', (key: string, value: unknown, from?: unknown) => broadcast({ t: 'state', key, value: key === 'settings' ? publicSettings() : value }, from));
@@ -438,8 +442,8 @@ const server = http.createServer(async (req, res) => {
       try { json(res, 200, await app.order(body.order || {}, body.send === true && body.confirm === 'send this order')); } catch (e) { json(res, 200, { ok: false, error: (e as Error).message }); }
       return;
     }
-    if (p === '/api/order/amend' && req.method === 'POST') { const body = await readBody(req); json(res, 200, await app.amendOwn(String(body.id || ''), Number(body.stopLoss), Number(body.takeProfit))); return; }
-    if (p === '/api/order/close' && req.method === 'POST') { const body = await readBody(req); json(res, 200, await app.closeOwn(String(body.id || ''))); return; }
+    if (p === '/api/order/amend' && req.method === 'POST') { const body = await readBody(req); json(res, 200, await app.amendOwn(String(body.id || ''), Number(body.stopLoss), body.takeProfit == null ? undefined : Number(body.takeProfit), typeof body.trailing === 'boolean' ? body.trailing : undefined)); return; }
+    if (p === '/api/order/close' && req.method === 'POST') { const body = await readBody(req); json(res, 200, await app.closeOwn(String(body.id || ''), body.half === true)); return; }
     if (p === '/api/agent/run' && req.method === 'POST') {
       const body = await readBody(req);
       json(res, 200, await agent.start({ prompt: String(body.prompt || '').slice(0, 4000), analyse: !!body.analyse, allowMore: !!body.allowMore }));

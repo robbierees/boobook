@@ -141,6 +141,25 @@ describe('OANDA: orders, only with Trading switched on', () => {
     feed.stop();
   });
 
+  it('closes part of a trade, and switches a trailing stop on and off, in OANDA\'s own field names', async () => {
+    const net = fakeOanda({ account: MINE_AND_THEIRS }); const feed = new OandaFeed(keysFile(), net.fetchImpl);
+    await feed.start(); feed.trading = true;
+    const p = (await feed.trades()).positions.find((x) => x.id === 'p7')!;
+    await feed.closeOwn('p7', 400);
+    expect(net.calls.at(-1)!.body).toEqual({ units: '400' });
+    await feed.closeOwn('p7', p.volume * 10); expect(net.calls.at(-1)!.body).toEqual({ units: 'ALL' }); // never more than the trade holds
+    await feed.amendOwn('p7', 1.125, undefined, true);
+    const b = net.calls.at(-1)!.body;
+    expect(b.stopLoss).toEqual({ price: '1.12500', timeInForce: 'GTC' }); expect(b.takeProfit).toBeUndefined(); expect(b.trailingStopLoss).toMatchObject({ timeInForce: 'GTC' }); expect(Number(b.trailingStopLoss.distance)).toBeGreaterThan(0);
+    await feed.amendOwn('p7', 1.125, 1.16, false); expect(net.calls.at(-1)!.body).not.toHaveProperty('trailingStopLoss'); // it was not trailing: nothing to switch off
+    const net2 = fakeOanda({ account: { ...MINE_AND_THEIRS, orders: [{ id: '30', type: 'TRAILING_STOP_LOSS', tradeID: '7', trailingStopValue: '1.12700', distance: '0.003' }] } }), feed2 = new OandaFeed(keysFile(), net2.fetchImpl);
+    await feed2.start(); feed2.trading = true;
+    expect((await feed2.trades()).positions.find((x) => x.id === 'p7')).toMatchObject({ stopLoss: 1.127, trailing: true }); // where OANDA has moved it to
+    await feed2.amendOwn('p7', 1.127, 1.16, false); expect(net2.calls.at(-1)!.body).toMatchObject({ trailingStopLoss: null, stopLoss: { price: '1.12700' } });
+    feed2.stop();
+    feed.stop();
+  });
+
   it('marks which trades are Boobook\'s own, and only changes or closes those', async () => {
     const net = fakeOanda({ account: MINE_AND_THEIRS }); const feed = new OandaFeed(keysFile(), net.fetchImpl);
     await feed.start(); feed.trading = true;
@@ -204,7 +223,7 @@ describe('OANDA: markets and candles', () => {
     expect(Object.fromEntries(c.q)).toEqual({ price: 'M', granularity: 'M15', count: '300' }); // "up to now": no end time, because OANDA refuses one in the future
     await feed.history('EUR_USD', 'W', 1600000000, 999999);
     expect(Object.fromEntries(calls.at(-1)!.q)).toEqual({ price: 'M', granularity: 'W', count: '5000', to: '1600000000' }); // capped at OANDA's maximum
-    expect(Object.values(GRANULARITY)).toEqual(['M1', 'M5', 'M15', 'H1', 'H4', 'D', 'W']);
+    expect(Object.values(GRANULARITY)).toEqual(['M1', 'M5', 'M15', 'M30', 'H1', 'H2', 'H4', 'D', 'W', 'M']);
     feed.stop();
   });
   it("finds OANDA's market for Boobook's usual names", async () => {

@@ -109,6 +109,7 @@ class FakeSocket {
       { dealId: 32, orderId: 2, positionId: 9, volume: 200, filledVolume: 0, symbolId: 1, executionTimestamp: 1700000300000, tradeSide: 1, dealStatus: 4 }, // rejected: skipped
     ] });
     else if (m.payloadType === 2137) reply(2138, { trendbar: [{ volume: 5, low: 860000000, deltaOpen: 100000, deltaClose: 200000, deltaHigh: 300000, utcTimestampInMinutes: 29000000 }] });
+    else if (m.payloadType >= 2106 && m.payloadType <= 2111) reply(2126, { ctidTraderAccountId: 777, executionType: 3 }); // cTrader answers orders with an execution event
     else if (m.payloadType !== 51) reply(m.payloadType + 1, {});
   }
 }
@@ -166,6 +167,23 @@ describe('cTrader connection behaviour (against a pretend server)', () => {
     expect(FakeSocket.all[0].sent.length).toBe(n);
     feed.stop();
   });
+  it('part closes, stop moves and trailing stops use the same two order messages, and nothing goes out while trading is off', async () => {
+    const feed = make(); await feed.start(); await vi.advanceTimersByTimeAsync(3000);
+    const run = async (p: Promise<unknown>) => { const r = p.then((v) => v, (e) => e); await vi.advanceTimersByTimeAsync(4000); return r; };
+    const orders = () => FakeSocket.all[0].sent.filter((m) => m.payloadType >= 2106 && m.payloadType <= 2111);
+    expect(await run(feed.closeOwn('p9', 1))).toBeInstanceOf(BlockedMessageError); expect(await run(feed.amendOwn('p9', 8601.5, 8700, true))).toBeInstanceOf(BlockedMessageError);
+    expect(orders()).toHaveLength(0);
+    feed.trading = true; feed.manageOthers = true;
+    await run(feed.closeOwn('p9', 1)); await run(feed.closeOwn('p9', 50)); await run(feed.closeOwn('p9'));
+    await run(feed.amendOwn('p9', 8601.5, 8700)); await run(feed.amendOwn('p9', 8590, undefined, true)); await run(feed.amendOwn('p9', 8590, 8700, false));
+    const id = { ctidTraderAccountId: 777, positionId: 9 };
+    expect(orders().map((m) => [m.payloadType, m.payload])).toEqual([
+      [2111, { ...id, volume: 100 }], [2111, { ...id, volume: 200 }], [2111, { ...id, volume: 200 }], // sizes are in hundredths, and never more than the trade holds
+      [2110, { ...id, stopLoss: 8601.5, takeProfit: 8700 }], [2110, { ...id, stopLoss: 8590, trailingStopLoss: true }], [2110, { ...id, stopLoss: 8590, takeProfit: 8700, trailingStopLoss: false }],
+    ]);
+    feed.stop();
+  });
+
   it('reads depth of market, merging quotes at the same price and removing deleted ones', async () => {
     FakeSocket.all = []; FakeSocket.tokenOk = true;
     const feed = make();

@@ -2,12 +2,10 @@ import { useState } from 'react';
 import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
 import type { BotPosition } from '../../shared/types';
 import { formatTime } from '../../shared/sessions';
-import { send } from './api';
-import { askConfirm, setSymbol, showTrade, toast, useStore } from './store';
+import { TradeActions, postOrder as post, targetOf } from './TradeActions';
+import { askConfirm, set, setSymbol, showTrade, toast, useStore } from './store';
 
 type Tab = 'open' | 'waiting' | 'closed';
-type Reply = { ok: boolean; error?: string };
-const post = (url: string, body: unknown) => send<Reply>('POST', url, body).catch((e) => ({ ok: false, error: String(e.message || e) }) as Reply);
 
 /** The orders blotter: open trades, waiting orders and closed trades in one table. Your own Boobook trades can be changed or closed here when trading is switched on; the bot's are look-only. */
 export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
@@ -31,8 +29,8 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
 
   const amend = async (p: BotPosition) => {
     if (!edit) return; setErr('');
-    if (!(await askConfirm('Change the stop and target?', `${what(p)}\nNew stop ${edit.sl} · new target ${edit.tp}`, 'Send the change'))) return;
-    setBusy(true); const r = await post('/api/order/amend', { id: p.id, stopLoss: Number(edit.sl), takeProfit: Number(edit.tp) }); setBusy(false);
+    if (!(await askConfirm('Change the stop and target?', `${what(p)}\nNew stop ${edit.sl} · new target ${edit.tp || 'none'}`, 'Send the change'))) return;
+    setBusy(true); const r = await post('/api/order/amend', { id: p.id, stopLoss: Number(edit.sl), takeProfit: targetOf(edit.tp) }); setBusy(false);
     if (r.ok) { toast('Stop and target changed'); setEdit(null); } else setErr(r.error || 'Not changed.');
   };
   const close = async (p: BotPosition) => {
@@ -48,6 +46,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
         <button className={tab === 'open' ? 'on' : ''} onClick={() => setTab('open')}>Open trades ({open.length})</button>
         <button className={tab === 'waiting' ? 'on' : ''} onClick={() => setTab('waiting')}>Waiting orders ({waiting.length})</button>
         <button className={tab === 'closed' ? 'on' : ''} onClick={() => setTab('closed')}>Closed ({closed.length})</button>
+        {tradingOn && <button className="orders-new" title="Open an order ticket for the market on your chart: type the prices, or fill now at the market. Nothing is sent until you press the send button there." onClick={() => set({ orderFor: 'new' })}>+ New order</button>}
         <span className="spacer" />
         <span className="mono">{trades?.accountKind ? `${trades.accountKind} account` : ''}</span>
         {onHide && <button className="orders-hide" title="Hide this panel. Bring it back with Open trades on the bar at the bottom." onClick={onHide}>▾ Hide</button>}
@@ -66,15 +65,16 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
                     <td><span className={`who ${mine ? 'my' : ''}`}>{mine ? 'MY' : 'OTHER'}</span></td>
                     <td><button className="linkish" title={`Show this on the charts: entry, stop and target`} onClick={() => showTrade(p)}>{p.symbol}</button></td>
                     <td><span className={`dirpill ${p.side}`}>{tab === 'open' ? (p.side === 'buy' ? 'LONG' : 'SHORT') : `${p.orderType || 'order'} ${p.side}`}</span></td>
-                    <td className="mono">{p.volume}</td>
-                    <td className="mono">{p.price.toFixed(n)}</td>
-                    <td className="mono">{p.stopLoss !== undefined ? p.stopLoss.toFixed(n) : 'none'}</td>
-                    <td className="mono">{p.takeProfit !== undefined ? p.takeProfit.toFixed(n) : 'none'}</td>
-                    <td className="mono">{px !== undefined ? px.toFixed(n) : '…'}</td>
-                    <td className={`mono ${tab === 'open' && move !== null ? (move >= 0 ? 'pos' : 'neg') : ''}`}>{move === null ? '…' : tab === 'open' ? `${move >= 0 ? '+' : ''}${move.toFixed(n)}${risk > 0 ? ` (${move / risk >= 0 ? '+' : ''}${(move / risk).toFixed(1)}R)` : ''}` : move.toFixed(n)}</td>
+                    <td className="mono" data-l="Size">{p.volume}</td>
+                    <td className="mono" data-l={tab === 'open' ? 'Entry' : 'Order price'}>{p.price.toFixed(n)}</td>
+                    <td className="mono" data-l="Stop">{p.stopLoss !== undefined ? p.stopLoss.toFixed(n) : 'none'}{p.trailing ? ' ⇢' : ''}</td>
+                    <td className="mono" data-l="Target">{p.takeProfit !== undefined ? p.takeProfit.toFixed(n) : 'none'}</td>
+                    <td className="mono" data-l="Now">{px !== undefined ? px.toFixed(n) : '…'}</td>
+                    <td data-l={tab === 'open' ? 'Move' : 'Away'} className={`mono ${tab === 'open' && move !== null ? (move >= 0 ? 'pos' : 'neg') : ''}`}>{move === null ? '…' : tab === 'open' ? `${move >= 0 ? '+' : ''}${move.toFixed(n)}${risk > 0 ? ` (${move / risk >= 0 ? '+' : ''}${(move / risk).toFixed(1)}R)` : ''}` : move.toFixed(n)}</td>
                     <td className="mono">{formatTime(p.openedAt, tz)}</td>
-                    <td>{can && tradingOn ? (<span className="row">
-                      <button onClick={() => { setErr(''); setEdit(edit?.id === p.id ? null : { id: p.id, sl: String(p.stopLoss ?? ''), tp: String(p.takeProfit ?? '') }); }}>{edit?.id === p.id ? 'Leave as is' : 'Move stop / target'}</button>
+                    <td>{can && tradingOn ? (<span className="row trade-acts">
+                      <TradeActions p={p} />
+                      <button title="Type a new stop and target" onClick={() => { setErr(''); setEdit(edit?.id === p.id ? null : { id: p.id, sl: String(p.stopLoss ?? ''), tp: String(p.takeProfit ?? '') }); }}>{edit?.id === p.id ? 'Leave as is' : 'Change'}</button>
                       <button className="danger" onClick={() => close(p)}>{tab === 'open' ? 'Close' : 'Cancel'}</button>
                     </span>) : can ? 'Trading is switched off' : <span title="Placed outside Boobook. Settings, Trading has a switch to let you close or change these here.">Placed elsewhere</span>}</td>
                   </tr>,
@@ -99,10 +99,10 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
                   <td className="mono">{formatTime(x.time, tz)}</td>
                   <td><button className="linkish" onClick={() => setSymbol(x.symbol)}>{x.symbol}</button></td>
                   <td><span className={`dirpill ${dir === 1 ? 'buy' : 'sell'}`}>{dir === 1 ? 'LONG' : 'SHORT'}</span></td>
-                  <td className="mono">{x.volume}</td>
-                  <td className="mono">{x.entryPrice !== undefined ? x.entryPrice.toFixed(n) : '…'}</td>
-                  <td className="mono">{x.price.toFixed(n)}</td>
-                  <td className={`mono ${res === null ? '' : res >= 0 ? 'pos' : 'neg'}`}>{res === null ? '…' : `${res >= 0 ? '+' : ''}${res.toFixed(n)} ${res >= 0 ? 'won' : 'lost'}`}</td>
+                  <td className="mono" data-l="Size">{x.volume}</td>
+                  <td className="mono" data-l="Entry">{x.entryPrice !== undefined ? x.entryPrice.toFixed(n) : '…'}</td>
+                  <td className="mono" data-l="Exit">{x.price.toFixed(n)}</td>
+                  <td data-l="Result" className={`mono ${res === null ? '' : res >= 0 ? 'pos' : 'neg'}`}>{res === null ? '…' : `${res >= 0 ? '+' : ''}${res.toFixed(n)} ${res >= 0 ? 'won' : 'lost'}`}</td>
                 </tr>); })}
             </tbody>
           </table>

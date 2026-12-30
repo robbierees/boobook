@@ -1,7 +1,8 @@
 // Your own trade journal on disk: the entries in one file, each chart picture as its own JPEG beside it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { JOURNAL_MAX, cleanEntry, journalStats, type JournalEntry } from '../shared/myjournal';
+import { JOURNAL_MAX, cleanEntry, fillJournal, journalStats, type JournalEntry } from '../shared/myjournal';
+import type { BotTrades } from '../shared/types';
 import { DATA, load, save } from './store';
 
 const DIR = path.join(DATA, 'journal-shots');
@@ -10,10 +11,19 @@ const JPEG = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/;
 
 export class MyJournal {
   private entries: JournalEntry[] = load<JournalEntry[]>('myjournal', []);
+  private auto = load<{ since: number; skip: string[] }>('myjournal-auto', { since: 0, skip: [] });
+  /** Adds and finishes entries from the account's own trades. Runs once a minute; writes only when something changed. */
+  fill(t: BotTrades): number {
+    if (!this.auto.since) { this.auto.since = Math.floor(Date.now() / 1000); save('myjournal-auto', this.auto); }
+    const changed = fillJournal(this.entries, t, this.auto.since, new Set(this.auto.skip));
+    for (const e of changed) this.put(e, undefined, true);
+    return changed.length;
+  }
   list() { return { entries: this.entries, stats: journalStats(this.entries) }; }
   /** Adds an entry or replaces the one with the same id. A picture, if sent, must be a JPEG no bigger than about 1.5 MB. */
-  put(raw: unknown, image?: unknown) {
+  put(raw: unknown, image?: unknown, fromAccount = false) {
     const e = cleanEntry(raw, Date.now() / 1000), had = this.entries.find((x) => x.id === e.id);
+    if (had?.auto && !fromAccount) e.auto = had.auto; // the account's figures are never changed from the screen
     if (typeof image === 'string' && image) {
       const m = JPEG.exec(image);
       if (!m || m[1].length > 2_000_000) throw new Error('The chart picture is not a JPEG or is too big');
@@ -31,6 +41,7 @@ export class MyJournal {
   }
   remove(id: string) {
     if (!this.entries.some((x) => x.id === id)) return false;
+    if (this.entries.some((x) => x.id === id && x.auto)) { this.auto.skip = [...this.auto.skip, id].slice(-300); save('myjournal-auto', this.auto); }
     this.entries = this.entries.filter((x) => x.id !== id);
     this.dropShot(id);
     save('myjournal', this.entries);

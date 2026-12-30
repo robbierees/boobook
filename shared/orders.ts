@@ -4,7 +4,7 @@ export const OWN_LABEL = 'Boobook';
 /** Trades placed before the app was renamed carry the old name. They are still ours. */
 export const isOwn = (label: unknown): boolean => label === OWN_LABEL || label === 'ChartView';
 
-export interface OrderRequest { symbol: string; side: 'buy' | 'sell'; volume: number; entry: number; stopLoss: number; takeProfit: number }
+export interface OrderRequest { symbol: string; side: 'buy' | 'sell'; volume: number; entry: number; stopLoss: number; takeProfit: number; /** fill now at the live price, whatever `entry` says */ market?: boolean }
 /**
  * May this trade be closed, cancelled or have its stop and target changed from Boobook? Its own trades always (while trading
  * is on). Trades placed somewhere else (a bot, or the broker's own app) only when `others` is switched on in Settings.
@@ -28,7 +28,7 @@ export const NO_RATE = "The exchange rate between this market's currency and you
 
 export function planOrder(req: OrderRequest, quote: { bid: number; ask: number }, o: { cfg: TradingCfg; rules: VolumeRules; balance?: number; openCount: number; /** what 1.0 of price on one unit is worth in the account's currency; leave out when unknown and the order is refused */ rate?: number }): OrderCheck {
   if (!o.cfg.enabled) return bad('Trading from the chart is switched off. Turn it on in Settings first.');
-  const nums = [req.volume, req.entry, req.stopLoss, req.takeProfit, quote.bid, quote.ask];
+  const nums = [req.volume, req.market ? 1 : req.entry, req.stopLoss, req.takeProfit, quote.bid, quote.ask];
   if (!nums.every((n) => typeof n === 'number' && Number.isFinite(n) && n > 0)) return bad('The order has a missing or impossible number.');
   if (req.side !== 'buy' && req.side !== 'sell') return bad('The order must be a buy or a sell.');
   if (quote.ask < quote.bid) return bad('The live price looks wrong right now. Try again in a moment.');
@@ -37,7 +37,7 @@ export function planOrder(req: OrderRequest, quote: { bid: number; ask: number }
   const ref = buy ? quote.ask : quote.bid, tick = 10 ** -o.rules.digits;
   const near = Math.max((quote.ask - quote.bid) * 1.5, tick * 2);
   let type: OrderPlan['type'], entry = r(req.entry);
-  if (Math.abs(entry - ref) <= near) { type = 'market'; entry = r(ref); }
+  if (req.market === true || Math.abs(entry - ref) <= near) { type = 'market'; entry = r(ref); }
   else if (buy) type = entry < ref ? 'limit' : 'stop';
   else type = entry > ref ? 'limit' : 'stop';
   const sl = r(req.stopLoss), tp = r(req.takeProfit);
@@ -58,12 +58,13 @@ export function planOrder(req: OrderRequest, quote: { bid: number; ask: number }
 }
 
 /** Checks a new stop and target for a trade that is already placed. `ref` is the live price for an open position, or the order's own price while it is still waiting. */
-export function checkAmend(t: { side: 'buy' | 'sell'; volume: number; price: number; kind: 'position' | 'order'; stopLoss?: number }, stopLoss: number, takeProfit: number, quote: { bid: number; ask: number }, o: { cfg: TradingCfg; digits: number; rate?: number; balance?: number }): { ok: true; stopLoss: number; takeProfit: number; risk: number } | { ok: false; error: string } {
+export function checkAmend(t: { side: 'buy' | 'sell'; volume: number; price: number; kind: 'position' | 'order'; stopLoss?: number; takeProfit?: number }, stopLoss: number, /** leave out only for a trade that has no target */ takeProfit: number | undefined, quote: { bid: number; ask: number }, o: { cfg: TradingCfg; digits: number; rate?: number; balance?: number }): { ok: true; stopLoss: number; takeProfit?: number; risk: number } | { ok: false; error: string } {
   if (!o.cfg.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
-  if (![stopLoss, takeProfit, quote.bid, quote.ask].every((n) => typeof n === 'number' && Number.isFinite(n) && n > 0)) return { ok: false, error: 'Type both a stop and a target price.' };
-  const r = (x: number) => Number(x.toFixed(o.digits)), sl = r(stopLoss), tp = r(takeProfit), buy = t.side === 'buy';
+  const noTarget = takeProfit === undefined && t.takeProfit === undefined;
+  if (![stopLoss, noTarget ? 1 : takeProfit, quote.bid, quote.ask].every((n) => typeof n === 'number' && Number.isFinite(n) && n > 0)) return { ok: false, error: 'Type both a stop and a target price.' };
+  const r = (x: number) => Number(x.toFixed(o.digits)), sl = r(stopLoss), tp = noTarget ? undefined : r(takeProfit!), buy = t.side === 'buy';
   const ref = t.kind === 'order' ? t.price : buy ? quote.bid : quote.ask; // a buy is closed at the bid, a sell at the ask
-  if (buy ? !(sl < ref && tp > ref) : !(sl > ref && tp < ref)) return { ok: false, error: `${buy ? 'For a buy the stop must be below and the target above' : 'For a sell the stop must be above and the target below'} ${t.kind === 'order' ? "the order's entry price" : 'the current price'} (${r(ref)}).` };
+  if (buy ? !(sl < ref && (tp === undefined || tp > ref)) : !(sl > ref && (tp === undefined || tp < ref))) return { ok: false, error: `${buy ? 'For a buy the stop must be below and the target above' : 'For a sell the stop must be above and the target below'} ${t.kind === 'order' ? "the order's entry price" : 'the current price'} (${r(ref)}).` };
   const away = Math.max(0, (t.price - sl) * (buy ? 1 : -1)); // a stop past the entry locks in profit: no risk
   const risk = away * t.volume * (o.rate ?? 1);
   // Moving a stop closer (or leaving it) only ever lowers the risk, so that is never refused.
@@ -75,4 +76,16 @@ export function checkAmend(t: { side: 'buy' | 'sell'; volume: number; price: num
     if (pct > o.cfg.maxRiskPct + 1e-9) return { ok: false, error: `That stop would risk about ${pct.toFixed(2)}% of the balance. Your limit in Settings is ${o.cfg.maxRiskPct}%.` };
   }
   return { ok: true, stopLoss: sl, takeProfit: tp, risk };
+}
+
+/** Half of a trade's size in the broker's steps, rounded down. Undefined when either half would be smaller than the broker allows. */
+export function halfSize(volume: number, rules: Pick<VolumeRules, 'min' | 'step'>): number | undefined {
+  const step = rules.step && rules.step > 0 ? rules.step : 0.01, min = Math.max(rules.min ?? 0, step);
+  const half = Number((Math.floor(volume / 2 / step + 1e-9) * step).toFixed(8));
+  return half >= min - 1e-9 && volume - half >= min - 1e-9 ? half : undefined;
+}
+/** Moving the stop to the entry price: possible only once price is past the entry, and pointless if the stop is already there or better. */
+export function canBreakEven(t: { side: 'buy' | 'sell'; kind: 'position' | 'order'; price: number; stopLoss?: number }, price: number | undefined): boolean {
+  const dir = t.side === 'buy' ? 1 : -1;
+  return t.kind === 'position' && price !== undefined && (price - t.price) * dir > 0 && (t.stopLoss === undefined || (t.price - t.stopLoss) * dir > 0);
 }

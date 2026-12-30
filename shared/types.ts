@@ -1,7 +1,9 @@
 // Shared types used by the server, the browser app and the tests.
 
-export type Tf = '1m' | '5m' | '15m' | '1h' | '4h' | 'D' | 'W';
-export const TFS: Tf[] = ['1m', '5m', '15m', '1h', '4h', 'D', 'W'];
+export type Tf = '1m' | '5m' | '15m' | '30m' | '1h' | '2h' | '4h' | 'D' | 'W' | 'M';
+export const TFS: Tf[] = ['1m', '5m', '15m', '30m', '1h', '2h', '4h', 'D', 'W', 'M'];
+/** How the candles are drawn. Only the look changes: every price, indicator and measurement still uses the real candles. */
+export type ChartStyle = 'candles' | 'heikin' | 'bars' | 'line';
 
 /** One candle. `time` is the bar's start, in Unix seconds (UTC). `volume` is tick volume. */
 export interface Candle {
@@ -88,7 +90,10 @@ export interface Workspace {
   panels: PanelState[]; // always 4 entries; the first `layout` are shown
   linkSymbol: boolean;
   /** Show smoothed Heikin Ashi candles instead of the real ones (display only). */
-  heikin?: boolean;
+  heikin?: boolean; // from before chartStyle existed; still read
+  chartStyle?: ChartStyle;
+  /** price scale where equal distances are equal per cent moves */
+  logScale?: boolean;
   /** The small price box that follows the mouse over a chart (on unless switched off). */
   hoverBox?: boolean;
   linkCrosshair: boolean;
@@ -103,10 +108,13 @@ export interface Workspace {
 export interface Alert {
   id: string;
   symbol: string;
-  kind: 'price' | 'drawing' | 'indicator';
+  kind: 'price' | 'drawing' | 'indicator' | 'move';
   price?: number;
   /** Indicator alerts: the rule, its timeframe, an optional number, and the last candle already checked. */
   cond?: import('./alerts').IndicatorCond;
+  /** An alert on any indicator from the list (instead of `cond`), and a per-cent-move alert. */
+  ind?: import('./alerts').IndRule;
+  move?: import('./alerts').MoveRule;
   tf?: Tf;
   value?: number;
   lastBar?: number;
@@ -145,6 +153,7 @@ export interface Settings {
   sessionOpen: string; // HH:MM in sessionTimezone
   sessionClose: string;
   showSession: boolean;
+  /** fill the trade journal in from the account's own trades */ journalAuto: boolean;
   staleSeconds: number; // FEED DOWN after this many seconds without a price while market is open
   colors: { up: string; down: string; user: string; ai: string; session: string; bg: string; grid: string };
   showGrid: boolean;
@@ -213,6 +222,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sessionOpen: '10:00',
   sessionClose: '16:00',
   showSession: false,
+  journalAuto: true,
   staleSeconds: 30,
   colors: { up: '#2962ff', down: '#ffffff', user: '#ffd54a', ai: '#4fc3f7', session: '#b388ff', bg: '#000000', grid: '#1f1f1f' },
   showGrid: false,
@@ -255,6 +265,7 @@ export const DEFAULT_WORKSPACE: Workspace = {
 export interface BotPosition {
   id: string; kind: 'position' | 'order'; symbol: string; side: 'buy' | 'sell';
   volume: number; price: number; stopLoss?: number; takeProfit?: number; openedAt: number; orderType?: string; label?: string;
+  /** the broker is moving the stop along behind the price */ trailing?: boolean;
 }
 /** One executed deal (a fill). `closing` deals carry the entry price of the position they closed. */
 export interface BotDeal { id: string; positionId: string; symbol: string; side: 'buy' | 'sell'; volume: number; price: number; time: number; closing: boolean; entryPrice?: number; /** what the broker says was made or lost, in the account's currency, before swap and commission */ profit?: number; /** the broker's own exchange rate for this fill, market currency to account currency */ rate?: number }

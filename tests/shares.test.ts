@@ -66,7 +66,7 @@ it('a share opens as a chart on daily and weekly candles, and never touches the 
     const d = await app.candles('$XLK', 'D', Math.floor(Date.now() / 1000) + 86400, 100), w = await app.candles('$XLK', 'W', Math.floor(Date.now() / 1000) + 86400, 500);
     expect(d).toHaveLength(100); expect(d[99].close).toBeGreaterThan(d[0].close); expect(w.length).toBeGreaterThan(50); expect(w.length).toBeLessThan(70);
     const older = await app.candles('$XLK', 'D', d[0].time, 50); expect(older).toHaveLength(50); expect(older[49].time).toBeLessThan(d[0].time);
-    await expect(app.candles('$XLK', '1h', 0, 10)).rejects.toThrow(/only the D and W/);
+    await expect(app.candles('$XLK', '1h', 0, 10)).rejects.toThrow(/only the D, W and M/);
     const cut = d[60].time + 3600, asOf = await app.candlesAsOf('$XLK', 'D', cut, 20);
     expect(asOf).toHaveLength(20); expect(asOf[19].time + 86400).toBeLessThanOrEqual(cut); // replay: nothing after the cursor
     expect(isShareSymbol('$BHP.AX')).toBe(true); expect(isShareSymbol('BHP.AX')).toBe(false); expect(isShareSymbol('$../x')).toBe(false);

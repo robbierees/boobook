@@ -21,7 +21,7 @@ export interface SavedScan {
   lastRun?: number; lastDay?: string; lastHits?: string[]; lastNew?: string[]; lastNote?: string;
 }
 export const SCANS_MAX = 12;
-const TFS = ['15m', '1h', '4h', 'D', 'W'];
+const TFS = ['15m', '30m', '1h', '2h', '4h', 'D', 'W', 'M'];
 /** Checks a scan sent from the screen. Throws a plain-English reason if it cannot be used. */
 export function cleanScan(raw: unknown, id: string): SavedScan {
   const r = (raw || {}) as any;

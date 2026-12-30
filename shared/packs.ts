@@ -2,7 +2,7 @@
 // A pack is settings only, never code: a workspace layout, a set of indicators, a colour theme, a share list,
 // a screener set-up or playbook notes. Everything in a pack is checked against fixed lists here before it is
 // shown or installed, so a pack from a stranger can not run anything on your computer.
-import type { AddOnType, Theme, Tf } from './types';
+import { TFS as ALL_TFS, type AddOnType, type Theme, type Tf } from './types';
 import { SCREEN_RULES } from './screener';
 import { cleanTicker } from './sharelists';
 
@@ -24,7 +24,7 @@ export interface PackParts {
 }
 export interface Pack { boobook_pack: 1; id: string; name: string; about: string; author: string; parts: PackParts; /** set by the app, never read from a file */ from?: 'built-in' | 'community' | 'file' }
 
-const HEX = /^#[0-9a-f]{6}$/i, WIDTHS = [3, 4, 6, 8, 12], TFS: Tf[] = ['1m', '5m', '15m', '1h', '4h', 'D', 'W'] as Tf[];
+const HEX = /^#[0-9a-f]{6}$/i, WIDTHS = [3, 4, 6, 8, 12], TFS: Tf[] = ALL_TFS;
 const text = (v: unknown, max: number): string => String(typeof v === 'string' || typeof v === 'number' ? v : '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f<>]/g, '').trim().slice(0, max);
 const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
 

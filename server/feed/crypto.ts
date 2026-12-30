@@ -14,7 +14,7 @@ import type { Feed } from './types';
 export const CRYPTO_REST = 'https://data-api.binance.vision';
 export const CRYPTO_STREAM = 'wss://data-stream.binance.vision:443/ws';
 /** Binance's name for each Boobook timeframe (the `interval` values in its docs). */
-export const CRYPTO_INTERVAL: Record<Tf, string> = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', D: '1d', W: '1w' };
+export const CRYPTO_INTERVAL: Record<Tf, string> = { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '2h': '2h', '4h': '4h', D: '1d', W: '1w', M: '1M' };
 /** Shown first, and used when a chart is on a market crypto does not have. */
 export const CRYPTO_STARTERS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT'];
 
@@ -186,6 +186,6 @@ export class CryptoFeed extends EventEmitter implements Feed {
   async trades(): Promise<BotTrades> { return { positions: [], deals: [], at: Math.floor(this.now() / 1000) }; }
   async volumeRules(symbol: string): Promise<VolumeRules> { await this.loaded(); const m = this.market(symbol); return { min: m.min || undefined, step: m.step, digits: m.digits }; }
   async placeOrder(_plan: OrderPlan): Promise<{ status: string }> { throw new Error(NO_ACCOUNT); }
-  async closeOwn(_id: string): Promise<{ status: string }> { throw new Error(NO_ACCOUNT); }
-  async amendOwn(_id: string, _stopLoss: number, _takeProfit: number): Promise<{ status: string }> { throw new Error(NO_ACCOUNT); }
+  async closeOwn(_id: string, _volume?: number): Promise<{ status: string }> { throw new Error(NO_ACCOUNT); }
+  async amendOwn(_id: string, _stopLoss: number, _takeProfit: number | undefined, _trailing?: boolean): Promise<{ status: string }> { throw new Error(NO_ACCOUNT); }
 }

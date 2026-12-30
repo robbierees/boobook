@@ -11,7 +11,7 @@ import { conversionLegs, rateOf, type MoneyRate, type Pair } from '../../shared/
 import fs from 'node:fs';
 import { NOT_OURS, OWN_LABEL, isOwn, type OrderPlan, type VolumeRules } from '../../shared/orders';
 import type { BotPosition, BotTrades, Candle, Depth, FeedStatus, SymbolInfo, Tf } from '../../shared/types';
-import { TF_SECONDS } from '../../shared/timeframes';
+import { TF_SECONDS, barEnd } from '../../shared/timeframes';
 import { RateLimiter } from './allowlist';
 import type { Feed } from './types';
 
@@ -21,7 +21,7 @@ export const OANDA_HOSTS = {
 } as const;
 
 /** OANDA's name for each Boobook timeframe (CandlestickGranularity in their docs). */
-export const GRANULARITY: Record<Tf, string> = { '1m': 'M1', '5m': 'M5', '15m': 'M15', '1h': 'H1', '4h': 'H4', D: 'D', W: 'W' };
+export const GRANULARITY: Record<Tf, string> = { '1m': 'M1', '5m': 'M5', '15m': 'M15', '30m': 'M30', '1h': 'H1', '2h': 'H2', '4h': 'H4', D: 'D', W: 'W', M: 'M' };
 
 /** The ONLY requests this feed may send while Trading is off. All are GET (reading). */
 const ALLOWED: RegExp[] = [
@@ -317,7 +317,7 @@ export class OandaFeed extends EventEmitter implements Feed {
       if (!told.has(symbol)) { told.add(symbol); this.emit('tick', symbol, price); }
       const c = this.cur.get(key);
       if (!c) continue;
-      if (at >= c.time + TF_SECONDS[tf]) { void this.refresh(key); continue; } // a new candle has begun: ask OANDA where it starts
+      if (at >= barEnd(c.time, tf)) { void this.refresh(key); continue; } // a new candle has begun: ask OANDA where it starts
       const next: Candle = { ...c, high: Math.max(c.high, price), low: Math.min(c.low, price), close: price, volume: c.volume + 1 };
       this.cur.set(key, next);
       this.emit('bar', symbol, tf, next);
@@ -363,10 +363,11 @@ export class OandaFeed extends EventEmitter implements Feed {
     await this.otherLimit.wait();
     const a = (await (await this.request('rest', this.acct())).json())?.account || {};
     if (a.currency) this.home = String(a.currency); // the account's home currency
-    const stops = new Map<string, number>(), targets = new Map<string, number>();
+    const stops = new Map<string, number>(), trails = new Map<string, number>(), targets = new Map<string, number>();
     const positions: BotPosition[] = [];
     for (const o of a.orders || []) {
       if (o.type === 'STOP_LOSS' && o.tradeID) stops.set(String(o.tradeID), num(o.price));
+      else if (o.type === 'TRAILING_STOP_LOSS' && o.tradeID) trails.set(String(o.tradeID), num(o.trailingStopValue)); // where OANDA has moved it to so far
       else if (o.type === 'TAKE_PROFIT' && o.tradeID) targets.set(String(o.tradeID), num(o.price));
       else if ((o.type === 'LIMIT' || o.type === 'STOP' || o.type === 'MARKET_IF_TOUCHED') && o.instrument) {
         const u = num(o.units);
@@ -376,8 +377,9 @@ export class OandaFeed extends EventEmitter implements Feed {
     for (const t of a.trades || []) {
       const u = num(t.currentUnits);
       if (!u || !t.instrument) continue;
-      const id = String(t.id);
-      positions.push({ id: `p${id}`, kind: 'position', symbol: String(t.instrument), side: u < 0 ? 'sell' : 'buy', volume: Math.abs(u), price: num(t.price), stopLoss: stops.get(id), takeProfit: targets.get(id), openedAt: Math.floor(num(t.openTime)), label: t.clientExtensions?.tag });
+      const id = String(t.id), trail = trails.get(id) || undefined, fixed = stops.get(id);
+      const nearer = trail === undefined ? fixed : fixed === undefined ? trail : u < 0 ? Math.min(trail, fixed) : Math.max(trail, fixed); // whichever stop would be hit first
+      positions.push({ id: `p${id}`, kind: 'position', symbol: String(t.instrument), side: u < 0 ? 'sell' : 'buy', volume: Math.abs(u), price: num(t.price), stopLoss: nearer, takeProfit: targets.get(id), openedAt: Math.floor(num(t.openTime)), label: t.clientExtensions?.tag, ...(trails.has(id) ? { trailing: true } : {}) });
     }
     return { positions, deals: [], at: Math.floor(this.now() / 1000), balance: a.balance === undefined ? undefined : num(a.balance), currency: this.home || undefined, openProfit: a.unrealizedPL === undefined ? undefined : num(a.unrealizedPL), accountKind: this.creds?.env === 'live' ? 'live' : 'demo' };
   }
@@ -390,13 +392,13 @@ export class OandaFeed extends EventEmitter implements Feed {
   // Fields from OANDA's order and trade endpoint pages: MarketOrderRequest, LimitOrderRequest, StopOrderRequest,
   // StopLossDetails, TakeProfitDetails and ClientExtensions. The tag "Boobook" is how its own trades are recognised.
   private px(ins: Instrument, v: number) { return v.toFixed(this.digits(ins)); }
-  private orderBody(ins: Instrument, type: 'MARKET' | 'LIMIT' | 'STOP', side: 'buy' | 'sell', volume: number, entry: number, stopLoss: number, takeProfit: number) {
+  private orderBody(ins: Instrument, type: 'MARKET' | 'LIMIT' | 'STOP', side: 'buy' | 'sell', volume: number, entry: number, stopLoss: number, takeProfit: number | undefined) {
     const tag = { tag: OWN_LABEL, comment: 'Placed by hand from Boobook' };
     const units = (side === 'sell' ? -volume : volume).toFixed(Math.max(0, num(ins.tradeUnitsPrecision)));
     const order: Record<string, unknown> = {
       type, instrument: ins.name, units, timeInForce: type === 'MARKET' ? 'FOK' : 'GTC', positionFill: 'DEFAULT',
       clientExtensions: tag, tradeClientExtensions: tag,
-      stopLossOnFill: { price: this.px(ins, stopLoss), timeInForce: 'GTC' }, takeProfitOnFill: { price: this.px(ins, takeProfit), timeInForce: 'GTC' },
+      stopLossOnFill: { price: this.px(ins, stopLoss), timeInForce: 'GTC' }, ...(takeProfit !== undefined ? { takeProfitOnFill: { price: this.px(ins, takeProfit), timeInForce: 'GTC' } } : {}),
     };
     if (type !== 'MARKET') order.price = this.px(ins, entry);
     return { order };
@@ -427,11 +429,19 @@ export class OandaFeed extends EventEmitter implements Feed {
     return { status: r.orderFillTransaction ? 'filled' : 'accepted', positionId: tradeId != null ? `p${tradeId}` : undefined, orderId: orderId != null ? `o${orderId}` : undefined };
   }
 
-  /** Both prices are always sent, so neither is dropped by accident. A waiting order is replaced by the same order with the new stop and target. */
-  async amendOwn(id: string, stopLoss: number, takeProfit: number): Promise<{ status: string }> {
+  /**
+   * Both prices are always sent, so neither is dropped by accident. A trailing stop is OANDA's own TrailingStopLossDetails: a distance behind
+   * the price, kept next to the ordinary stop, which stays as the backstop. Sending null cancels it. A waiting order is replaced by the same order with the new stop and target.
+   */
+  async amendOwn(id: string, stopLoss: number, takeProfit: number | undefined, trailing?: boolean): Promise<{ status: string }> {
     if (!this.trading) throw new BlockedRequestError('PUT', `${this.acct()}/${id.startsWith('o') ? 'orders' : 'trades'}/${id.slice(1)}`);
     const x = await this.own(id, 'changes'), ins = this.resolve(x.symbol), n = id.slice(1);
-    if (x.kind === 'position') await this.send('PUT', `${this.acct()}/trades/${n}/orders`, { stopLoss: { price: this.px(ins, stopLoss), timeInForce: 'GTC' }, takeProfit: { price: this.px(ins, takeProfit), timeInForce: 'GTC' } });
+    if (x.kind === 'position') {
+      const trail: Record<string, unknown> = {};
+      if (trailing ?? x.trailing) { const q = await this.quote(x.symbol); trail.trailingStopLoss = { distance: this.px(ins, Math.abs((x.side === 'buy' ? q.bid : q.ask) - stopLoss)), timeInForce: 'GTC' }; }
+      else if (trailing === false && x.trailing) trail.trailingStopLoss = null;
+      await this.send('PUT', `${this.acct()}/trades/${n}/orders`, { stopLoss: { price: this.px(ins, stopLoss), timeInForce: 'GTC' }, ...(takeProfit !== undefined ? { takeProfit: { price: this.px(ins, takeProfit), timeInForce: 'GTC' } } : {}), ...trail });
+    }
     else {
       if (x.orderType !== 'limit' && x.orderType !== 'stop') throw new Error('This kind of waiting order cannot be changed from Boobook.');
       await this.send('PUT', `${this.acct()}/orders/${n}`, this.orderBody(ins, x.orderType === 'limit' ? 'LIMIT' : 'STOP', x.side, x.volume, x.price, stopLoss, takeProfit));
@@ -439,11 +449,11 @@ export class OandaFeed extends EventEmitter implements Feed {
     return { status: 'changed' };
   }
 
-  async closeOwn(id: string): Promise<{ status: string }> {
+  async closeOwn(id: string, volume?: number): Promise<{ status: string }> {
     if (!this.trading) throw new BlockedRequestError('PUT', `${this.acct()}/${id.startsWith('o') ? 'orders' : 'trades'}/${id.slice(1)}`);
     const x = await this.own(id, 'closes'), n = id.slice(1);
     if (x.kind === 'order') await this.send('PUT', `${this.acct()}/orders/${n}/cancel`, undefined);
-    else await this.send('PUT', `${this.acct()}/trades/${n}/close`, { units: 'ALL' });
+    else await this.send('PUT', `${this.acct()}/trades/${n}/close`, { units: volume !== undefined && volume < x.volume ? volume.toFixed(Math.max(0, num(this.resolve(x.symbol).tradeUnitsPrecision))) : 'ALL' });
     return { status: x.kind === 'order' ? 'cancelled' : 'closing' };
   }
 }

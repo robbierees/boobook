@@ -43,4 +43,4 @@ export function findShares(text: string, max = 8): [ticker: string, name: string
   if (text.trim().startsWith('$') && typed && !out.has(typed)) out.set(typed, '');
   return [...out.entries()];
 }
-export const SHARE_TF_NOTE = 'Share charts use free daily prices, so only the D and W timeframes work.';
+export const SHARE_TF_NOTE = 'Share charts use free daily prices, so only the D, W and M timeframes work.';

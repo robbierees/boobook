@@ -7,7 +7,8 @@ import { INDICATORS, catalogue, loadAddons } from './addons';
 import { CONDITIONS, gradeBars, gradeRank } from '../shared/engine/grade';
 import { gradeMarket, rankFavourites } from './grade';
 import { readableOutput, searchCatalogue } from '../shared/catalogue';
-import { defaultParams } from '../shared/indicators/api';
+import { cleanParams, defaultParams } from '../shared/indicators/api';
+import { alertText } from '../shared/alerts';
 import type { ShareDetails } from '../shared/sharedetails';
 import { isBigList, narrow } from '../shared/scans';
 import { isShareSymbol, shareSymbol, tickerOf } from '../shared/sharelists';
@@ -634,7 +635,7 @@ export class Agent {
       }
       case 'list_alerts': return {
         yours: app.alerts.filter((x) => x.owner === 'ai').map((x) => ({ id: x.id, symbol: x.symbol, price: x.price, note: x.note, state: x.active ? 'waiting' : 'triggered' })),
-        users_read_only: app.alerts.filter((x) => x.owner !== 'ai' && x.active).map((x) => ({ symbol: x.symbol, kind: x.kind, price: x.price, note: x.note })),
+        users_read_only: app.alerts.filter((x) => x.owner !== 'ai' && x.active).map((x) => ({ symbol: x.symbol, kind: x.kind, price: x.price, rule: x.kind === 'indicator' || x.kind === 'move' ? alertText(x) : undefined, note: x.note })),
       };
       case 'set_alert': {
         if (replay) throw new Error('Alerts cannot be set during replay');
@@ -751,13 +752,7 @@ export class Agent {
         const p = INDICATORS.get(String(args.plugin));
         if (!p) throw new Error('Unknown indicator. list_library gives the ids.');
         if (!isTf(args.timeframe)) throw new Error('timeframe must be one of ' + TFS.join(', '));
-        const tf: Tf = args.timeframe, params = defaultParams(p), asked = args.settings && typeof args.settings === 'object' ? args.settings : {};
-        for (const d of p.params) { // only this indicator's own settings, each kept inside its limits
-          const v = asked[d.key]; if (v == null || d.type === 'color') continue;
-          if (d.type === 'number') { const n = Number(v); if (Number.isFinite(n)) params[d.key] = Math.max(d.min ?? -1e9, Math.min(d.max ?? 1e9, n)); }
-          else if (d.type === 'boolean') params[d.key] = v === true || v === 'true';
-          else if (d.options?.includes(String(v))) params[d.key] = String(v);
-        }
+        const tf: Tf = args.timeframe, params = cleanParams(p, args.settings && typeof args.settings === 'object' ? args.settings : {});
         const candles = await app.closedCandles(run.symbol, tf, 1500, run.cursor);
         if (candles.length < 30) return { note: 'Not enough history on this timeframe.' };
         const others = new Map<Tf, Candle[]>();

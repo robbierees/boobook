@@ -106,7 +106,7 @@ export class MockFeed extends EventEmitter implements Feed {
     const s = this.sym(symbol);
     const now = this.now();
     const end = Math.min(to, now + 1);
-    count = Math.min(count, tf === 'W' ? 220 : 1500);
+    count = Math.min(count, tf === 'W' ? 220 : tf === 'M' ? 60 : 1500);
     if (tf === '1m') { // one-minute candles come straight from the pretend price path, so they add up to the 5-minute ones
       const out: Candle[] = [];
       for (let t = Math.floor((end - 1) / 60) * 60; out.length < count && t > end - 20 * 86400; t -= 60) {
@@ -152,6 +152,7 @@ export class MockFeed extends EventEmitter implements Feed {
         { id: 'd1', positionId: 'p0', symbol: 'AUS200', side: 'sell', volume: 2, price: closedIn, time: day - 86400 * 2, closing: false },
         { id: 'd2', positionId: 'p0', symbol: 'AUS200', side: 'buy', volume: 2, price: closedOut, time: day - 86400, closing: true, entryPrice: closedIn },
         { id: 'd3', positionId: 'p1', symbol: 'AUS200', side: 'buy', volume: 2, price: entry, time: day - 3600, closing: false },
+        ...this.done,
       ],
     };
   }
@@ -160,9 +161,11 @@ export class MockFeed extends EventEmitter implements Feed {
   trading = false;
   manageOthers = false;
   private mine: BotTrades['positions'] = [];
-  private mineSeq = 100;
+  private mineSeq = Math.floor(Date.now() / 1000); // never the same number twice, even after a restart
+  /** closing fills of trades closed from here, so the closed list and the journal see them finish */
+  private done: BotTrades['deals'] = [];
   /** Pretend trades placed "somewhere else" that were closed or changed from here while manageOthers was on. */
-  private gone = new Set<string>(); private moved = new Map<string, { stopLoss: number; takeProfit: number }>();
+  private gone = new Set<string>(); private moved = new Map<string, { stopLoss?: number; takeProfit?: number; trailing?: boolean; volume?: number }>();
   private async other(id: string) { const x = this.manageOthers ? (await this.trades()).positions.find((p) => p.id === id && p.label !== OWN_LABEL) : undefined; if (!x) throw new Error(NOT_OURS); return x; }
   /** Pretend overnight charges, steady for each market. */
   async swap(symbol: string) { const s = this.sym(symbol), k = (s.seed % 7) + 1; return { long: -(k * 0.9), short: k * 0.35 - 1, unit: 'pips' as const, tripleDay: 'Wednesday', everyHours: 24, weekends: false }; }
@@ -182,17 +185,25 @@ export class MockFeed extends EventEmitter implements Feed {
     this.emit('trades-changed');
     return plan.type === 'market' ? { status: 'filled', positionId: id } : { status: 'accepted', orderId: id };
   }
-  async amendOwn(id: string, stopLoss: number, takeProfit: number) {
+  async amendOwn(id: string, stopLoss: number, takeProfit: number | undefined, trailing?: boolean) {
     if (!this.trading) throw new Error('BLOCKED: trading is switched off');
     const x = this.mine.find((p) => p.id === id);
-    if (x) { x.stopLoss = stopLoss; x.takeProfit = takeProfit; } else { await this.other(id); this.moved.set(id, { stopLoss, takeProfit }); }
+    const trail = trailing === undefined ? {} : { trailing };
+    if (x) Object.assign(x, { stopLoss, takeProfit }, trail); else { await this.other(id); this.moved.set(id, { ...(this.moved.get(id) || {}), stopLoss, takeProfit, ...trail }); }
     this.emit('trades-changed');
     return { status: 'changed' };
   }
-  async closeOwn(id: string) {
+  async closeOwn(id: string, volume?: number) {
     if (!this.trading) throw new Error('BLOCKED: trading is switched off');
     const x = this.mine.find((p) => p.id === id) ?? await this.other(id);
-    if (this.mine.includes(x)) this.mine = this.mine.filter((p) => p !== x); else this.gone.add(id);
+    if (x.kind === 'position') { // sold back at the bid, bought back at the ask
+      const q = await this.quote(x.symbol), size = volume !== undefined && volume < x.volume ? volume : x.volume, out = x.side === 'buy' ? q.bid : q.ask;
+      this.done.push({ id: `c${++this.mineSeq}`, positionId: x.id, symbol: x.symbol, side: x.side === 'buy' ? 'sell' : 'buy', volume: size, price: out, time: Math.floor(this.now()), closing: true, entryPrice: x.price });
+    }
+    if (volume !== undefined && x.kind === 'position' && volume < x.volume) { // only part of it
+      const left = Number((x.volume - volume).toFixed(8));
+      if (this.mine.includes(x)) x.volume = left; else this.moved.set(id, { ...(this.moved.get(id) || {}), volume: left });
+    } else if (this.mine.includes(x)) this.mine = this.mine.filter((p) => p !== x); else this.gone.add(id);
     this.emit('trades-changed');
     return { status: x.kind === 'order' ? 'cancelled' : 'closing' };
   }
@@ -223,7 +234,7 @@ export class MockFeed extends EventEmitter implements Feed {
     for (const k of this.subs.keys()) {
       const [symbol, tf] = k.split('|') as [string, Tf];
       try {
-        const bars = await this.history(symbol, tf, now + TF_SECONDS[tf], 1);
+        const bars = await this.history(symbol, tf, now + TF_SECONDS[tf], tf === '2h' || tf === 'M' ? 2 : 1);
         if (bars.length) this.emit('bar', symbol, tf, bars[bars.length - 1]);
         if (!seen.has(symbol) && bars.length) { seen.add(symbol); this.emit('tick', symbol, bars[bars.length - 1].close); }
       } catch { /* unknown symbol: ignore */ }

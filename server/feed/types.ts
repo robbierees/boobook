@@ -33,8 +33,9 @@ export interface Feed extends EventEmitter {
   volumeRules(symbol: string): Promise<VolumeRules>;
   /** Sends one checked order. Resolves with what the broker answered. */
   placeOrder(plan: OrderPlan): Promise<{ status: string; positionId?: string; orderId?: string }>;
-  /** Closes a position or cancels a waiting order, only if Boobook placed it (label check). */
-  closeOwn(id: string): Promise<{ status: string }>;
+  /** Closes a position (or just `volume` units of it) or cancels a waiting order, only if Boobook placed it (label check). */
+  closeOwn(id: string, volume?: number): Promise<{ status: string }>;
   /** Changes the stop and target of a trade, only if Boobook placed it (label check). */
-  amendOwn(id: string, stopLoss: number, takeProfit: number): Promise<{ status: string }>;
+  /** `takeProfit` is left out for a trade with no target. `trailing`: true or false switches the broker's trailing stop; left out, it stays as it is. */
+  amendOwn(id: string, stopLoss: number, takeProfit: number | undefined, trailing?: boolean): Promise<{ status: string }>;
 }

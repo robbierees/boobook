@@ -10,8 +10,10 @@ import { Dashboard } from './Dashboard';
 import { applyTheme } from './theme';
 import { WatcherPanel } from './Watcher';
 import { DeskView, TEMPLATES, newDesk, showDesk } from './Desk';
-import type { Drawing, DrawingType, Tf } from '../../shared/types';
-import { TFS } from '../../shared/types';
+import type { Drawing, DrawingType } from '../../shared/types';
+import { TFS, type ChartStyle, type Tf } from '../../shared/types';
+/** The keys keep the timeframes they have always had; the newer ones are a click away. */
+const KEY_TFS: Tf[] = ['1m', '5m', '15m', '1h', '4h', 'D', 'W'];
 import { formatTime, zonedToUnix } from '../../shared/sessions';
 import { ChartPane } from './ChartPane';
 import { PlanLines, PlanModal } from './Plan';
@@ -254,6 +256,8 @@ export function App() {
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   };
   // The open-trades panel under the charts on the Charts page. Remembered; starts open on a big screen.
+  /** on a phone the trades panel is a sheet over the chart, opened from the bottom bar and never left open by itself */
+  const [tradesSheet, setTradesSheet] = useState(false);
   const [tradesDock, setTradesDock] = useState(() => { const v = localStorage.getItem('boobook-trades-dock'); return v ? v === '1' : window.innerWidth > 1100; });
   useEffect(() => { try { localStorage.setItem('boobook-trades-dock', tradesDock ? '1' : '0'); } catch { /* private browsing */ } }, [tradesDock]);
   const [sideOpen, setSideOpen] = useState(() => localStorage.getItem('cv.sideOpen') !== '0' && window.innerWidth > 1100);
@@ -283,7 +287,7 @@ export function App() {
         const k = e.key.toLowerCase();
         const t = TOOLS.find((x) => x.key === k);
         if (t) set({ tool: t.id as DrawingType | 'cursor' });
-        else if (k >= '1' && k <= '7') setTf(TFS[Number(k) - 1]);
+        else if (k >= '1' && k <= '7') setTf(KEY_TFS[Number(k) - 1]);
         else if (k === '/') { e.preventDefault(); document.getElementById('symbol-search')?.focus(); }
         else if (e.key === '?') setModal('keys');
       }
@@ -313,16 +317,17 @@ export function App() {
           <button className={`only-phone${sideOpen ? ' on' : ''}`} title="AI, news, alerts and analysis" aria-label="Panel" onClick={() => { if (!sideOpen && tab === 'markets') setTab('ai'); setSideOpen(!sideOpen); }}>☰</button>
         </div>
         <div className="tb-strip">
-        <span className="group seg" title="Timeframe (keys 1 to 7)">{TFS.map((tf) => (<button key={tf} className={panel.tf === tf ? 'on' : ''} onClick={() => setTf(tf)}>{tf}</button>))}</span>
+        <span className="group seg" title="Timeframe. Keys 1 to 7: 1m, 5m, 15m, 1h, 4h, D, W">{TFS.map((tf) => (<button key={tf} className={panel.tf === tf ? 'on' : ''} onClick={() => setTf(tf)}>{tf}</button>))}</span>
         {ws.layout > 1 && <button className="only-phone" title="A phone shows one chart at a time. Tap to move to the next one." onClick={() => set({ active: (active + 1) % ws.layout, maxPane: null })}>Chart {active + 1}/{ws.layout} ▸</button>}
         <span className="group seg not-phone" title="How many charts to show">
-          {([1, 2, 4] as const).map((n) => (<button key={n} className={ws.layout === n ? 'on' : ''} aria-label={`${n} chart${n > 1 ? 's' : ''}`} onClick={() => { set({ maxPane: null }); setWorkspace((w) => { w.layout = n; }); }}>{n}▦</button>))}
+          {([1, 2, 4] as const).map((n) => (<button key={n} className={ws.layout === n ? 'on' : ''} aria-label={`${n} chart${n > 1 ? 's' : ''}`} onClick={() => setLayout(n)}>{n}▦</button>))}
         </span>
         <i className="tb-sep not-phone" aria-hidden="true" />
         <button onClick={() => setModal('indicators')} title="Add, remove or change indicators">Indicators</button>
         <button className={clean ? 'on' : ''} title="Hide everything on the charts except the candles and your own drawings. Press again to bring it all back. Nothing is deleted." onClick={() => set({ clean: !clean })}>{clean ? 'Clean: on' : 'Clean'}</button>
         <Menu label="View" title="What shows on the charts">{(close) => (<>
-          {toggle(!!ws.heikin, 'Heikin Ashi candles', 'Smoothed candles that make trends easier to see. The numbers at the top of each chart stay the real prices.', () => setWorkspace((w) => { w.heikin = !w.heikin; }))}
+          <div className="menu-seg" role="group" aria-label="Chart type">{([['candles', 'Candles', 'Ordinary candles'], ['bars', 'Bars', 'Open, high, low and close as thin bars'], ['line', 'Line', 'One line through the closing prices'], ['heikin', 'Heikin Ashi', 'Smoothed candles that make trends easier to see. The numbers at the top of each chart stay the real prices.']] as [ChartStyle, string, string][]).map(([k, name, tip]) => { const now = ws.chartStyle ?? (ws.heikin ? 'heikin' : 'candles'); return <button key={k} role="menuitemradio" aria-checked={now === k} className={now === k ? 'on' : ''} title={tip} onClick={() => setWorkspace((w) => { w.chartStyle = k; w.heikin = k === 'heikin'; })}>{name}</button>; })}</div>
+          {toggle(!!ws.logScale, 'Log price scale', 'Equal distances up the chart are equal per cent moves. Useful on monthly charts and anything that has risen a long way.', () => setWorkspace((w) => { w.logScale = !w.logScale; }))}
           {toggle(ws.linkSymbol, 'All charts show the same market', 'When on, changing the market changes every chart', () => setWorkspace((w) => { w.linkSymbol = !w.linkSymbol; if (w.linkSymbol) for (const p of w.panels) p.symbol = w.panels[active].symbol; }))}
           {toggle(ws.linkCrosshair, 'Crosshair moves on all charts', 'The crosshair moves on all charts together', () => setWorkspace((w) => { w.linkCrosshair = !w.linkCrosshair; }))}
           {toggle(ws.hoverBox !== false, 'Price box at the mouse', 'A small box beside the mouse with the candle under it: time, open, high, low, close and change', () => setWorkspace((w) => { w.hoverBox = w.hoverBox === false; }))}
@@ -372,7 +377,7 @@ export function App() {
         <span className={`feed ${status.mode} ${status.state}`} title={status.detail}><i />{status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${FEED_NAME[status.mode] || 'cTrader'}: ${status.state}`}</span>
         <i className="tb-sep not-phone" aria-hidden="true" />
         <button onClick={() => setModal('settings')} title="Settings" aria-label="Settings"><span className="tb-wide">Settings</span><span className="tb-narrow" aria-hidden="true">⚙</span></button>
-        <button className={`not-phone${sideOpen ? ' on' : ''}`} title={sideOpen ? 'Hide the side panel to give the charts more room' : 'Show the side panel: AI, scan, news, alerts and analysis'} aria-label={sideOpen ? 'Hide the side panel' : 'Show the side panel'} onClick={() => setSideOpen(!sideOpen)}><span className="tb-wide">{sideOpen ? 'Panel ▸' : '◂ Panel'}</span><span className="tb-narrow" aria-hidden="true">{sideOpen ? '▸' : '◂'}</span></button>
+        <button className={`not-phone${sideOpen ? ' on' : ''}`} title={sideOpen ? 'Hide the side panel to give the charts more room' : 'Show the side panel: AI, scan, news, alerts and analysis'} aria-label={sideOpen ? 'Hide the side panel' : 'Show the side panel'} onClick={() => setSideOpen(!sideOpen)}><span className="tb-wide">{sideOpen ? 'Panel ▸' : '◂ Panel'}</span><span className="tb-narrow" aria-hidden="true">Panel</span></button>
         </div>
       </div>
       <div className="wsbar" role="tablist" aria-label="Workspaces">
@@ -403,7 +408,7 @@ export function App() {
             <SelectedBar />
             <ChartGrid />
           </div>
-          {tradesDock && <div className="trades-dock" style={{ height: dockH }}><div className="dock-grip" role="separator" aria-orientation="horizontal" title="Drag up or down to make the trades panel taller or shorter. Double-click to put it back." onPointerDown={dragDock} onDoubleClick={() => setDockH(DOCK_H)} /><OrdersPanel onHide={() => setTradesDock(false)} /></div>}
+          {(tradesDock || tradesSheet) && <div className={`trades-dock${tradesSheet ? ' sheet' : ''}`} style={{ height: dockH }} onClick={(e) => { if (tradesSheet && (e.target as HTMLElement).closest('tr.pick') && !(e.target as HTMLElement).closest('button')) setTradesSheet(false); }}><div className="dock-grip" role="separator" aria-orientation="horizontal" title="Drag up or down to make the trades panel taller or shorter. Double-click to put it back." onPointerDown={dragDock} onDoubleClick={() => setDockH(DOCK_H)} /><OrdersPanel onHide={() => (tradesSheet ? setTradesSheet(false) : setTradesDock(false))} /></div>}
         </div>)}
         {sideOpen && !desk && (
           <div className="side" style={{ width: sideW }}>
@@ -466,7 +471,7 @@ export function App() {
       {modal === 'journal' && <JournalModal onClose={() => setModal(null)} />}
       {modal === 'record' && <TrackRecordModal onClose={() => setModal(null)} />}
       </Suspense>
-      <StatusBar onTrades={desk ? undefined : () => setTradesDock((v) => !v)} tradesOpen={!desk && tradesDock} />
+      <StatusBar onTrades={desk ? undefined : () => (window.innerWidth <= 700 ? setTradesSheet((v) => !v) : setTradesDock((v) => !v))} tradesOpen={!desk && (window.innerWidth <= 700 ? tradesSheet : tradesDock)} />
       <OrderDialog />
       <ContextMenu />
       <Dialog />
@@ -565,6 +570,8 @@ function ContextMenu() {
 function OrderDialog() {
   const id = useStore((s) => s.orderFor);
   const d = useStore((s) => s.drawings.find((x) => x.id === s.orderFor));
+  const here = useStore((s) => s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol || '');
+  const kindNow = useStore((s) => s.botTrades?.accountKind);
   const riskPct = useStore((s) => s.riskPct);
   const balance = useStore((s) => s.botTrades?.balance);
   const [size, setSize] = useState('');
@@ -572,50 +579,63 @@ function OrderDialog() {
   const [busy, setBusy] = useState(false);
   const myPlan = useStore((x) => x.plan);
   const [ticks, setTicks] = useState<string[]>([]);
-  const p = d ? planOf(d) : null;
-  const m = useMoney(d?.symbol || ''), sized = useRef<string | null>(null);
-  useEffect(() => { // start from the size the risk setting suggests, rounded down to one decimal
-    if (!id || !p) { sized.current = null; return; }
-    if (sized.current !== id) { setCheck(null); setTicks([]); setSize(''); sized.current = null; }
-    if (sized.current === null && m.rate !== undefined) { // once per ticket: a size the owner typed is never overwritten
-      const s = sizeFor(balance !== undefined ? (balance * riskPct) / 100 : undefined, p.risk, m.rate, m.step);
-      setSize((old) => old || (s ? String(s) : '')); sized.current = id;
-    }
-  }, [id, m.rate !== undefined]);
-  const order = d && p ? { symbol: d.symbol, side: d.type === 'long' ? 'buy' : 'sell', volume: Number(size), entry: p.entry, stopLoss: p.stop, takeProfit: p.target } : null;
+  // the ticket's own copy of the prices: started from the plan on the chart, or blank for a new order, then yours to type over
+  const [f, setF] = useState<{ side: 'buy' | 'sell'; market: boolean; entry: string; stop: string; target: string } | null>(null);
+  const [symbol, setTicketSymbol] = useState('');
+  const m = useMoney(symbol), typed = useRef(false);
+  const live = useStore((s) => s.prices[symbol]);
+  useEffect(() => {
+    setCheck(null); setTicks([]); setSize(''); typed.current = false;
+    if (!id) { setF(null); setTicketSymbol(''); return; }
+    const p = d ? planOf(d) : null;
+    setTicketSymbol(d ? d.symbol : here);
+    setF(d && p ? { side: d.type === 'long' ? 'buy' : 'sell', market: false, entry: String(p.entry), stop: String(p.stop), target: String(p.target) } : { side: 'buy', market: true, entry: '', stop: '', target: '' });
+  }, [id]);
+  const at = f ? (f.market ? live : Number(f.entry)) : undefined, gap = f && at && Number(f.stop) > 0 ? Math.abs(at - Number(f.stop)) : 0;
+  const room = f?.market ? 0.95 : 1; // a market order fills wherever price is when it lands, so leave a little room under the limit
+  const suggest = sizeFor(balance !== undefined ? (balance * riskPct * room) / 100 : undefined, gap, m.rate, m.step);
+  const fixedGap = f && !f.market ? gap : Number(gap.toPrecision(2)); // at the market the price moves all the time: do not change the size on every tick
+  useEffect(() => { if (id && f && !typed.current) setSize(suggest ? String(suggest) : ''); }, [id, fixedGap, m.rate !== undefined, balance !== undefined]); // a size you typed is never overwritten
+  const ready = !!f && Number(f.stop) > 0 && Number(f.target) > 0 && (f.market || Number(f.entry) > 0);
+  const order = id && f && symbol ? { symbol, side: f.side, volume: Number(size), entry: f.market ? live ?? 0 : Number(f.entry), stopLoss: Number(f.stop), takeProfit: Number(f.target), market: f.market } : null;
   useEffect(() => { // dry run: the server checks it against the live price and your limits, and sends nothing
-    if (!id || !order || !(order.volume > 0)) { setCheck(null); return; }
-    let live = true;
-    const t = setTimeout(() => { send<any>('POST', '/api/order', { order, send: false }).then((r) => { if (live) setCheck(r); }).catch((e) => { if (live) setCheck({ ok: false, error: String(e.message || e) }); }); }, 300);
-    return () => { live = false; clearTimeout(t); };
-  }, [id, size, p?.entry, p?.stop, p?.target]);
+    if (!id || !order || !ready || !(order.volume > 0)) { setCheck(null); return; }
+    let on = true;
+    const t = setTimeout(() => { send<any>('POST', '/api/order', { order, send: false }).then((r) => { if (on) setCheck(r); }).catch((e) => { if (on) setCheck({ ok: false, error: String(e.message || e) }); }); }, 300);
+    return () => { on = false; clearTimeout(t); };
+  }, [id, symbol, size, f]);
   useEffect(() => {
     if (!id) return;
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); set({ orderFor: null }); } };
     window.addEventListener('keydown', key, true); return () => window.removeEventListener('keydown', key, true);
   }, [id]);
-  if (!id || !d || !p || !order) return null;
+  if (!id || !f || !order) return null;
   const close = () => set({ orderFor: null });
   const go = async () => {
     setBusy(true);
     const r = await send<any>('POST', '/api/order', { order, send: true, confirm: 'send this order' }).catch((e) => ({ ok: false, error: String(e.message || e) }));
     setBusy(false);
-    if (r.ok && r.sent) { toast(`${order.side.toUpperCase()} ${order.volume} ${order.symbol}: ${r.sent.status === 'filled' ? 'filled' : 'accepted by the broker'}. See it under Analysis, Depth.`); close(); }
+    if (r.ok && r.sent) { toast(`${order.side.toUpperCase()} ${order.volume} ${order.symbol}: ${r.sent.status === 'filled' ? 'filled' : 'accepted by the broker'}. It is in the trades panel under the charts.`); close(); }
     else setCheck({ ok: false, error: r.error || 'The order was not sent.' });
   };
+  const acct = check?.accountKind ?? kindNow; // which account is shown from the start, not only once prices are typed
   const planBlocks = !!check?.ok && !!check.planCheck?.on && ((check.planCheck.enforce && check.planCheck.breaches.length > 0) || myPlan.checklist.some((c) => !ticks.includes(c)));
   const buy = order.side === 'buy', n = (x: number) => x.toLocaleString('en-AU', { maximumFractionDigits: 2 });
   const kind = check?.ok ? (check.type === 'market' ? 'Market order: fills now at the live price' : check.type === 'limit' ? 'Limit order: waits for price to come to your entry' : 'Stop order: waits for price to break through your entry') : '';
   return (
     <div className="modal-back dialog-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <div className="modal dialog" role="dialog" aria-modal="true" aria-label="Place this trade">
-        <h2>{buy ? 'BUY' : 'SELL'} {d.symbol}</h2>
-        <div className="order-acct">{check?.accountKind === 'live' ? 'REAL MONEY ACCOUNT' : check?.accountKind === 'demo' ? 'Demo account (not real money)' : check?.accountKind === 'pretend' ? 'Pretend account (fake prices, nothing is sent anywhere)' : 'Checking the account…'}</div>
-        <label className="setting">Size (units)<input autoFocus={!matchMedia('(pointer: coarse)').matches /* on a phone the keyboard would cover the whole ticket */} type="number" inputMode="decimal" step="any" min="0" value={size} onChange={(e) => setSize(e.target.value)} /></label>
+        <h2>{buy ? 'BUY' : 'SELL'} {symbol} <span className="mono">{live ?? ''}</span></h2>
+        <div className="order-acct">{acct === 'live' ? 'REAL MONEY ACCOUNT' : acct === 'demo' ? 'Demo account (not real money)' : acct === 'pretend' ? 'Pretend account (fake prices, nothing is sent anywhere)' : 'Checking the account…'}</div>
+        {!d && <div className="scr-row"><button type="button" className={buy ? 'on' : ''} onClick={() => setF({ ...f, side: 'buy' })}>Buy</button><button type="button" className={!buy ? 'on' : ''} onClick={() => setF({ ...f, side: 'sell' })}>Sell</button></div>}
+        <div className="scr-row"><button type="button" className={f.market ? 'on' : ''} title="Fill now at whatever the live price is" onClick={() => setF({ ...f, market: true })}>Now, at the market</button><button type="button" className={!f.market ? 'on' : ''} title="Wait until price reaches the entry you type" onClick={() => setF({ ...f, market: false, entry: f.entry || (live !== undefined ? String(live) : '') })}>At my price</button></div>
+        {!f.market && <label className="setting">Entry<input type="number" inputMode="decimal" step="any" value={f.entry} onChange={(e) => setF({ ...f, entry: e.target.value })} /></label>}
+        <label className="setting">Stop loss<input type="number" inputMode="decimal" step="any" placeholder={buy ? 'below the entry' : 'above the entry'} value={f.stop} onChange={(e) => setF({ ...f, stop: e.target.value })} /></label>
+        <label className="setting">Take profit<input type="number" inputMode="decimal" step="any" placeholder={buy ? 'above the entry' : 'below the entry'} value={f.target} onChange={(e) => setF({ ...f, target: e.target.value })} /></label>
+        <label className="setting">Size (units)<input autoFocus={!matchMedia('(pointer: coarse)').matches /* on a phone the keyboard would cover the whole ticket */} type="number" inputMode="decimal" step="any" min="0" value={size} onChange={(e) => { typed.current = true; setSize(e.target.value); }} /></label>
+        {suggest !== undefined && typed.current && String(suggest) !== size && <button type="button" className="linkish" onClick={() => { typed.current = false; setSize(String(suggest)); }}>Use {suggest}, which risks about {riskPct}% of the balance</button>}
         <table className="bt-t"><tbody>
-          <tr><td>Entry</td><td>{check?.ok ? check.entry : p.entry}</td></tr>
-          <tr><td>Stop loss</td><td>{p.stop}</td></tr>
-          <tr><td>Take profit</td><td>{p.target}</td></tr>
+          {check?.ok && <tr><td>Entry</td><td>{f.market ? `about ${check.entry}` : check.entry}</td></tr>}
           {check?.ok && <tr><td>If the stop is hit</td><td>about -{n(check.risk)}{check.currency ? ` ${check.currency}` : ''} ({check.riskPctOfBalance?.toFixed(2)}% of balance)</td></tr>}
           {check?.ok && <tr><td>If the target is hit</td><td>about +{n(check.reward)}{check.currency ? ` ${check.currency}` : ''}</td></tr>}
         </tbody></table>
@@ -627,7 +647,8 @@ function OrderDialog() {
           {check.planCheck.breaches.length > 0 && <div className="err">{check.planCheck.enforce ? 'Your plan refuses this trade. Change the trade, or change the plan under Tools, Trading plan.' : 'This trade breaks your plan. You can still send it, but you wrote those rules for a reason.'}</div>}
           {myPlan.checklist.map((c) => <label key={c} className="check"><input type="checkbox" checked={ticks.includes(c)} onChange={(e) => setTicks(e.target.checked ? [...ticks, c] : ticks.filter((x) => x !== c))} /> {c}</label>)}
         </>)}
-        {!check && Number(size) > 0 && <div className="note">Checking with the server…</div>}
+        {!ready && <div className="note">Type a stop and a target. Boobook never sends an order without both.</div>}
+        {!check && ready && Number(size) > 0 && <div className="note">Checking with the server…</div>}
         <div className="note">Money figures are in your account's own currency at the current exchange rate, and ignore spread, slippage and fees. {IS_DEMO ? 'This is a pretend account: nothing is sent anywhere.' : "The stop and target go to the broker with the order."}</div>
         <div className="dialog-buttons">
           <button type="button" onClick={close}>Cancel</button>
@@ -672,6 +693,17 @@ export function sessionOpen(tz: string, from: number, to: number, now: Date): bo
   return day !== 'Sat' && day !== 'Sun' && hour >= from && hour < to;
 }
 
+/** Changes how many charts show. The chart you were working on always stays on screen; going back to more charts puts it back in its place. */
+let movedFrom: number | null = null;
+function setLayout(n: 1 | 2 | 4) {
+  const { active, workspace } = getState(), swap = (a: number, b: number) => setWorkspace((w) => { const t = w.panels[a]; w.panels[a] = w.panels[b]; w.panels[b] = t; });
+  let at = Math.min(active, workspace.layout - 1);
+  if (movedFrom !== null && movedFrom < n) { swap(0, movedFrom); if (at === 0) at = movedFrom; else if (at === movedFrom) at = 0; movedFrom = null; }
+  if (at >= n) { if (movedFrom !== null) swap(0, movedFrom); swap(0, at); movedFrom = at; at = 0; }
+  set({ maxPane: null, active: at });
+  setWorkspace((w) => { w.layout = n; });
+}
+
 /** The strip along the bottom: connection, which trading sessions are open, open trades, AI runs and the clock. */
 /** Height of the trades panel under the charts: its usual size, and the limits when it is dragged (the charts always keep some room). */
 const DOCK_H = 220;
@@ -679,8 +711,8 @@ const clampDock = (h: number) => Math.round(Math.max(110, Math.min(h, Math.max(1
 /** The "Open trades" count on the bottom bar. On the Charts page it is a button that shows or hides the trades panel under the charts. */
 function TradesItem({ onTrades, tradesOpen, children }: { onTrades?: () => void; tradesOpen?: boolean; children: React.ReactNode }) {
   return onTrades
-    ? <button className={`sb-item sb-btn ${tradesOpen ? 'on' : ''}`} title={tradesOpen ? 'Hide the open trades panel' : 'Show the open trades panel under the charts'} aria-pressed={!!tradesOpen} onClick={onTrades}>{children} <span aria-hidden>{tradesOpen ? '▾' : '▴'}</span></button>
-    : <span className="sb-item">{children}</span>;
+    ? <button className={`sb-item sb-keep sb-btn ${tradesOpen ? 'on' : ''}`} title={tradesOpen ? 'Hide the open trades panel' : 'Show the open trades panel under the charts'} aria-pressed={!!tradesOpen} onClick={onTrades}>{children} <span aria-hidden>{tradesOpen ? '▾' : '▴'}</span></button>
+    : <span className="sb-item sb-keep">{children}</span>;
 }
 function StatusBar({ onTrades, tradesOpen }: { onTrades?: () => void; tradesOpen?: boolean }) {
   const status = useStore((s) => s.status);
@@ -699,7 +731,7 @@ function StatusBar({ onTrades, tradesOpen }: { onTrades?: () => void; tradesOpen
       <span className={`sb-item sb-feed ${live ? 'live' : status.mode === 'mock' ? 'mock' : 'bad'}`}><i />{status.mode === 'mock' ? 'Fake prices' : live ? `${FEED_NAME[status.mode] || 'cTrader'} live` : `${FEED_NAME[status.mode] || 'cTrader'} ${status.state}`}{trades?.accountKind && trades.accountKind !== 'pretend' ? ` · ${trades.accountKind}` : ''}</span>
       <span className="sb-item sb-sessions" title="Which of the world's main trading sessions are open right now">{SESSIONS.map(([name, z, a, b]) => (<span key={name} className={sessionOpen(z, a, b, now) ? 'open' : ''}><i />{name}</span>))}</span>
       {IS_DEMO ? <TradesItem onTrades={onTrades} tradesOpen={tradesOpen}>Open trades <b className="mono">{mine}</b></TradesItem> : <TradesItem onTrades={onTrades} tradesOpen={tradesOpen}>Open trades <b className="mono">{pos.length - mine}</b> other · <b className="mono">{mine}</b> mine</TradesItem>}
-      <span className="sb-item">Alerts <b className="mono">{alerts}</b></span>
+      <span className="sb-item sb-keep">Alerts <b className="mono">{alerts}</b></span>
       <span className="sb-item">AI runs <b className="mono">{runs}/{maxRuns}</b></span>
       <span className="spacer" />
       <span className="sb-item mono sb-clock">{clock}</span>

@@ -42,7 +42,7 @@ export function MarketsRail({ onClose }: { onClose: () => void }) {
       <div key={name} className={`rail-row${name === current ? ' on' : ''}`} title={`Open ${name.replace(/^\$/, '')}. Right-click for more.`} onClick={() => setSymbol(name)} onContextMenu={(e) => marketMenu(e, name)}>
         <b>{name.replace(/^\$/, '')}</b>
         <span className="mono">{k.price}</span>
-        <span className={`mono ${k.pct === null ? '' : k.pct >= 0 ? 'up' : 'down'}`}>{k.pct === null ? '' : `${k.pct >= 0 ? '+' : ''}${k.pct.toFixed(2)}%`}</span>
+        <span className={`mono ${k.pct === null ? '' : `chg-pill ${k.pct >= 0 ? 'up' : 'down'}`}`}>{k.pct === null ? '' : `${k.pct >= 0 ? '▲' : '▼'} ${Math.abs(k.pct).toFixed(2)}%`}</span>
         <button className="rail-x" aria-label={`Remove ${name} from this list`} title="Remove from this list" onClick={(e) => { e.stopPropagation(); star(name); }}>✕</button>
       </div>
     );

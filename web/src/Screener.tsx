@@ -13,7 +13,7 @@ import { bigMoney } from '../../shared/sharedetails';
 import { marketMenu, setSymbol, setTf, useStore } from './store';
 import { isShareList, shareMenu, shareSymbol } from '../../shared/sharelists';
 
-const TFS: Tf[] = ['15m', '1h', '4h', 'D', 'W'];
+const TFS: Tf[] = ['15m', '30m', '1h', '2h', '4h', 'D', 'W'];
 const PRESETS: [string, string[], string, Tf?][] = [
   ['Trend scan: buy signal', ['high-20', 'strong-run', 'above-200'], 'The trend-follower\'s weekly rule: a weekly close at a new 20-week high after a run of 30% or more, in a market above its 200 average. Sets the timeframe to weekly.', 'W'],
   ['Trend scan: close to a signal', ['near-high', 'strong-run', 'above-200'], 'The same strong run, and within 5% under the high. Sets the timeframe to weekly.', 'W'],

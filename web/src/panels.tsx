@@ -1,3 +1,5 @@
+import { IndicatorAlert, MoveAlert } from './AlertForms';
+import { TradeActions, targetOf } from './TradeActions';
 import { Connections } from './Connections';
 import { isShareSymbol } from '../../shared/sharelists';
 import { deleteList, newList, renameList, switchList } from '../../shared/watchlists';
@@ -114,8 +116,8 @@ export function WatchlistPanel() {
               <div key={name} className={`row${name === current ? ' on' : ''}`} onClick={() => setSymbol(name)} onContextMenu={(e) => marketMenu(e, name)}>
                 <b>{name}</b>
                 <span className="mono">{prices[name] !== undefined ? prices[name].toFixed(symbols.find((x) => x.name === name)?.digits ?? (isShareSymbol(name) ? 2 : 1)) : closes[name] ? closes[name].price.toFixed(2) : ''}</span>
-                {closes[name] && !(prices[name] !== undefined && prevClose[name]) && (() => { const pc = ((closes[name].price - closes[name].prev) / closes[name].prev) * 100; return <span className="mono" style={{ color: pc >= 0 ? '#4ade80' : '#ff7b7b' }} title="The last daily close against the one before">{pc >= 0 ? '▲' : '▼'} {Math.abs(pc).toFixed(2)}%</span>; })()}
-                {prices[name] !== undefined && prevClose[name] ? (() => { const ch = prices[name] - prevClose[name], pc = (ch / prevClose[name]) * 100; return <span className="mono" style={{ color: ch >= 0 ? '#4ade80' : '#ff7b7b' }} title="Change since the previous day's close">{ch >= 0 ? '▲' : '▼'} {Math.abs(ch).toFixed(symbols.find((x) => x.name === name)?.digits ?? 1)} ({pc >= 0 ? '+' : ''}{pc.toFixed(2)}%)</span>; })() : null}
+                {closes[name] && !(prices[name] !== undefined && prevClose[name]) && (() => { const pc = ((closes[name].price - closes[name].prev) / closes[name].prev) * 100; return <span className={`mono chg-pill ${pc >= 0 ? 'up' : 'down'}`} title="The last daily close against the one before">{pc >= 0 ? '▲' : '▼'} {Math.abs(pc).toFixed(2)}%</span>; })()}
+                {prices[name] !== undefined && prevClose[name] ? (() => { const ch = prices[name] - prevClose[name], pc = (ch / prevClose[name]) * 100; return <span className={`mono chg-pill ${ch >= 0 ? 'up' : 'down'}`} title="Change since the previous day's close">{ch >= 0 ? '▲' : '▼'} {Math.abs(ch).toFixed(symbols.find((x) => x.name === name)?.digits ?? 1)} ({pc >= 0 ? '+' : ''}{pc.toFixed(2)}%)</span>; })() : null}
                 {!symbols.some((x) => x.name === name) && (isShareSymbol(name) ? <span title="A share on free daily prices, not your broker">share</span> : <span className="err">not on this feed</span>)}
                 <span className="spacer" />
                 <button title="Remove from favourites" onClick={(e) => { e.stopPropagation(); setSettings((x) => { x.watchlist = x.watchlist.filter((y) => y !== name); }); }}>Remove</button>
@@ -183,11 +185,7 @@ export function AlertsPanel() {
   const tz = useStore((s) => s.settings.timezone);
   const [level, setLevel] = useState('');
   const tfNow = useStore((s) => s.workspace.panels[s.active].tf);
-  const [cond, setCond] = useState<IndicatorCond>('ema_cross_up');
-  const [condTf, setCondTf] = useState<Tf | ''>('');
-  const [condVal, setCondVal] = useState('');
-  const needsVal = COND_VALUE[cond] !== undefined;
-  const share = isShareSymbol(symbol), alertTf: Tf = share ? (condTf === 'W' || (!condTf && tfNow === 'W') ? 'W' : 'D') : condTf || tfNow;
+  const share = isShareSymbol(symbol);
   return (
     <div className="list">
       {share && <div className="note">{symbol.slice(1)} is a share on free daily prices. Its alerts are checked by the app's server against the latest daily close, so they work with this screen closed and go to your phone when phone notifications are on. A price alert can be up to half an hour behind the market.</div>}
@@ -199,24 +197,13 @@ export function AlertsPanel() {
           setAlerts([...alerts, { id: `a-${Date.now().toString(36)}`, symbol, kind: 'price', price: p, active: true }]); setLevel('');
         }}>Add price alert</button>
       </div>
-      <div className="card">
-        <b>Indicator alert on {symbol}</b>
-        <label className="setting">When<select value={cond} onChange={(e) => { setCond(e.target.value as IndicatorCond); setCondVal(''); }}>{(Object.keys(COND_LABEL) as IndicatorCond[]).map((k) => <option key={k} value={k}>{COND_LABEL[k]}{COND_VALUE[k] !== undefined ? ' …' : ''}</option>)}</select></label>
-        {needsVal && <label className="setting">{cond.startsWith('rsi') ? 'RSI level' : 'EMA length'}<input type="number" placeholder={String(COND_VALUE[cond])} value={condVal} onChange={(e) => setCondVal(e.target.value)} /></label>}
-        <label className="setting">On timeframe<select value={alertTf} onChange={(e) => setCondTf(e.target.value as Tf)}>{(share ? (['D', 'W'] as Tf[]) : TFS).map((t) => <option key={t} value={t}>{t}</option>)}</select></label>
-        <button onClick={() => {
-          const v = condVal ? Number(condVal) : COND_VALUE[cond];
-          if (needsVal && !Number.isFinite(v)) { toast('Type a number first'); return; }
-          setAlerts([...alerts, { id: `a-${Date.now().toString(36)}`, symbol, kind: 'indicator', cond, tf: alertTf, value: needsVal ? v : undefined, active: true }]);
-          toast('Indicator alert added. It is checked each time a candle closes.');
-        }}>Add indicator alert</button>
-        <div className="note">Checked on finished candles only, once a minute, by the app's server, so it works with this screen closed.</div>
-      </div>
+      <MoveAlert symbol={symbol} share={share} />
+      <IndicatorAlert symbol={symbol} share={share} tfNow={tfNow} />
       <div className="note">Now: {price ?? '…'}. For a line alert, click one of your lines on the chart and press “Alert on touch”. Price and line alerts sound while this app is open; with phone notifications on they also reach your phone.</div>
       {alerts.map((a) => (
-        <div key={a.id} className="row">
+        <div key={a.id} className="row alert-row">
           {a.owner === 'ai' && <span className="who my" title="Set by the AI watcher">AI</span>}<b>{a.symbol}</b>
-          <span>{a.kind === 'price' ? `price ${a.price}${a.owner === 'ai' && a.note ? `: ${a.note}` : ''}` : a.kind === 'indicator' && a.cond ? `${a.tf}: ${condText(a.cond, a.value)}` : `line: ${a.note || ''}`}</span>
+          <span className="alert-what">{a.kind === 'price' ? `price ${a.price}${a.owner === 'ai' && a.note ? `: ${a.note}` : ''}` : a.kind === 'indicator' || a.kind === 'move' ? alertText(a) : `line: ${a.note || ''}`}</span>
           <span>{a.active ? 'waiting' : a.triggeredAt ? `hit ${formatTime(a.triggeredAt, tz)}` : 'off'}</span>
           {!a.active && <button onClick={() => setAlerts(alerts.map((x) => (x.id === a.id ? { ...x, active: true, triggeredAt: undefined } : x)))}>Re-arm</button>}
           <button onClick={() => setAlerts(alerts.filter((x) => x.id !== a.id))}>Delete</button>
@@ -357,7 +344,7 @@ export function ScanPanel() {
 // ---------------- Desk: depth of market, key levels, position size ----------------
 import { TFS, type Depth, type Tf } from '../../shared/types';
 import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
-import { COND_LABEL, COND_VALUE, condText, type IndicatorCond } from '../../shared/alerts';
+import { alertText } from '../../shared/alerts';
 import type { KeyLevels } from '../../server/app';
 export function DeskPanel() {
   const symbol = useStore((s) => s.workspace.panels[s.active].symbol);
@@ -449,9 +436,9 @@ function OwnTrades() {
   if (!on && !mine.length) return null;
   const amend = async (id: string, what: string) => {
     if (!edit) return; setErr('');
-    if (!(await askConfirm('Change the stop and target?', `${what}\nNew stop ${edit.sl} · new target ${edit.tp}`, 'Send the change'))) return;
+    if (!(await askConfirm('Change the stop and target?', `${what}\nNew stop ${edit.sl} · new target ${edit.tp || 'none'}`, 'Send the change'))) return;
     setBusy(true);
-    const r = await send<{ ok: boolean; error?: string }>('POST', '/api/order/amend', { id, stopLoss: Number(edit.sl), takeProfit: Number(edit.tp) }).catch((e) => ({ ok: false, error: String(e.message || e) }));
+    const r = await send<{ ok: boolean; error?: string }>('POST', '/api/order/amend', { id, stopLoss: Number(edit.sl), takeProfit: targetOf(edit.tp) }).catch((e) => ({ ok: false, error: String(e.message || e) }));
     setBusy(false);
     if (r.ok) { toast('Stop and target changed'); setEdit(null); } else setErr(r.error || 'Not changed.');
   };
@@ -463,11 +450,12 @@ function OwnTrades() {
   return (
     <div className="card">
       <b>Your trades from Boobook</b> <span className="mono">{trades?.accountKind ? `(${trades.accountKind} account)` : ''}</span>
-      {!mine.length && <div className="note">None open. Draw a Buy or Sell plan on a chart, select it, and press “Place this trade”.</div>}
+      {!mine.length && <div className="note">None open. Press “+ New order” in the trades panel, or draw a Buy or Sell plan on a chart, select it, and press “Place this trade”.</div>}
       {mine.map((p) => { const what = `${p.side.toUpperCase()} ${p.volume} ${p.symbol} at ${p.price}`; return (
         <div key={p.id} className="own-trade">
-          <div className="row"><span className="mono">{p.kind === 'order' ? `Waiting ${p.orderType}: ` : ''}{what}{p.stopLoss ? ` · stop ${p.stopLoss}` : ''}{p.takeProfit ? ` · target ${p.takeProfit}` : ''}</span></div>
+          <div className="row"><span className="mono">{p.kind === 'order' ? `Waiting ${p.orderType}: ` : ''}{what}{p.stopLoss ? ` · stop ${p.stopLoss}${p.trailing ? ' (trailing)' : ''}` : ''}{p.takeProfit ? ` · target ${p.takeProfit}` : ''}</span></div>
           <div className="row">
+            <TradeActions p={p} />
             <button onClick={() => setEdit(edit?.id === p.id ? null : { id: p.id, sl: String(p.stopLoss ?? ''), tp: String(p.takeProfit ?? '') })}>{edit?.id === p.id ? 'Leave as is' : 'Move stop / target'}</button>
             <button className="danger" onClick={() => close(p.id, what, p.kind)}>{p.kind === 'order' ? 'Cancel' : 'Close'}</button>
           </div>
@@ -624,6 +612,7 @@ export function ScorecardPanel() {
 }
 
 // ---------------- Indicators + templates ----------------
+const POPULAR = ['trendlines', 'ema', 'vwap', 'rsi', 'macd', 'bollinger', 'atr', 'supertrend', 'volume-profile', 'prev-levels', 'smc'];
 export function IndicatorsModal({ onClose }: { onClose: () => void }) {
   const ws = useStore((s) => s.workspace);
   const templates = useStore((s) => s.templates);
@@ -634,6 +623,12 @@ export function IndicatorsModal({ onClose }: { onClose: () => void }) {
   const add = (plugin: string, params: Record<string, unknown>, tag = plugin) => { const id = `${tag}-${Date.now().toString(36)}`; setWorkspace((w) => { w.indicators.push({ id, plugin, params: params as IndicatorInstance['params'], visible: true }); }); setOpenId(id); };
   const remove = (id: string) => setWorkspace((w) => { w.indicators = w.indicators.filter((x) => x.id !== id); });
   const lib = Object.values(PLUGINS).filter((p) => !find.trim() || `${p.name} ${IND_INFO[p.id]?.[1] || p.about || ''}`.toLowerCase().includes(find.trim().toLowerCase()));
+  const searching = !!find.trim();
+  const item = (p: (typeof lib)[number]) => (
+    <button key={p.id} className="ind-item" onClick={() => add(p.id, defaultParams(p))} title={`Add ${p.name} to your charts`}>
+      <span><b>{p.name}</b>{count(p.id) > 0 && <i className="ind-count">{count(p.id)} added</i>}<br /><span>{IND_INFO[p.id]?.[1] || p.about || ''}</span></span>
+      <span className="ind-plus">+</span>
+    </button>);
   const count = (id: string) => ws.indicators.filter((i) => i.plugin === id).length;
   const shown = ws.indicators.filter((i) => i.visible).length;
   return (
@@ -644,15 +639,11 @@ export function IndicatorsModal({ onClose }: { onClose: () => void }) {
           <div className="ind-lib">
             <div className="ind-h">Add an indicator</div>
             <input className="ind-find" placeholder="Search indicators" value={find} onChange={(e) => setFind(e.target.value)} />
-            {IND_GROUPS.map((g) => { const items = lib.filter((p) => (IND_INFO[p.id]?.[0] || p.group || 'Other') === g); if (!items.length) return null; return (
-              <div key={g} className="ind-group">
-                <span className="lab">{g}</span>
-                {items.map((p) => (
-                  <button key={p.id} className="ind-item" onClick={() => add(p.id, defaultParams(p))} title={`Add ${p.name} to your charts`}>
-                    <span><b>{p.name}</b>{count(p.id) > 0 && <i className="ind-count">{count(p.id)} added</i>}<br /><span>{IND_INFO[p.id]?.[1] || p.about || ''}</span></span>
-                    <span className="ind-plus">+</span>
-                  </button>))}
-              </div>); })}
+            {!searching && <div className="ind-group"><span className="lab">Popular</span>{POPULAR.flatMap((id) => PLUGINS[id] ? [item(PLUGINS[id])] : [])}</div>}
+            {!searching && <div className="ind-h" style={{ marginTop: 12 }}>Everything, by type</div>}
+            {IND_GROUPS.map((g) => { const items = lib.filter((p) => (IND_INFO[p.id]?.[0] || p.group || 'Other') === g); if (!items.length) return null; return searching
+              ? <div key={g} className="ind-group"><span className="lab">{g}</span>{items.map(item)}</div>
+              : <details key={g} className="ind-fold"><summary>{g} <span className="mono">{items.length}</span></summary><div className="ind-group">{items.map(item)}</div></details>; })}
             {!lib.length && <div className="note">Nothing matches that search.</div>}
             <div className="ind-group">
               <span className="lab">Shortcuts</span>
@@ -831,7 +822,7 @@ function PushHelp() {
 // ---------------- Settings ----------------
 const LABELS: Record<string, string> = {
   defaultSymbol: 'Default symbol', timezone: 'Show times in (timezone)', sessionTimezone: 'Cash session timezone', sessionOpen: 'Cash session opens (exchange time)', sessionClose: 'Cash session closes (exchange time)',
-  showSession: 'Show session open/close lines', staleSeconds: 'FEED DOWN warning after (seconds without a price)', alertSound: 'Alert sound', alertVolume: 'Alert volume (0 to 1)',
+  showSession: 'Show session open/close lines', journalAuto: 'Fill my trade journal in from the trades on my account', staleSeconds: 'FEED DOWN warning after (seconds without a price)', alertSound: 'Alert sound', alertVolume: 'Alert volume (0 to 1)',
   'colors.up': 'Up candle', 'colors.down': 'Down candle', 'colors.user': 'My drawings', 'colors.ai': 'AI drawings', 'colors.session': 'Session lines', 'colors.bg': 'Background', 'colors.grid': 'Grid line colour', showGrid: 'Show grid lines',
   'theme.primary': 'Main colour (selected buttons, chips, glow)', 'theme.highlight': 'Highlight colour (markers, active tab)', 'theme.up': 'Up / profit colour', 'theme.down': 'Down / loss colour', 'theme.tint': 'Background glow', 'theme.accent': 'Main action buttons',
   'trading.enabled': 'Let me place trades from a buy/sell plan', 'trading.maxRiskPct': 'Most I can risk on one trade (% of balance)', 'trading.maxOpen': 'Most Boobook trades open at once', 'trading.others': 'Let me close or change trades placed outside Boobook (a bot, or the broker\'s own app)',
@@ -845,7 +836,7 @@ const LABELS: Record<string, string> = {
   'scoring.horizonBars': 'Scorecard: candles that count after a call', 'scoring.targetR': 'Scorecard: win needs this many × risk', 'scoring.baselineSamples': 'Scorecard: random levels per call',
 };
 const GROUPS: [string, string[]][] = [
-  ['General', ['defaultSymbol', 'timezone', 'economyCountries', 'shareTickers', 'libraryRepo', 'staleSeconds', 'alertSound', 'alertVolume']],
+  ['General', ['defaultSymbol', 'timezone', 'journalAuto', 'economyCountries', 'shareTickers', 'libraryRepo', 'staleSeconds', 'alertSound', 'alertVolume']],
   ['ASX cash session', ['showSession', 'sessionTimezone', 'sessionOpen', 'sessionClose']],
   ['Colours', ['colors.up', 'colors.down', 'colors.user', 'colors.ai', 'colors.session', 'colors.bg', 'showGrid', 'colors.grid']],
   ['Theme', ['theme.primary', 'theme.highlight', 'theme.up', 'theme.down', 'theme.tint', 'theme.accent']],
@@ -857,6 +848,9 @@ const GROUPS: [string, string[]][] = [
   ['Scorecard rules', ['scoring.horizonBars', 'scoring.targetR', 'scoring.baselineSamples']],
 ];
 
+const secId = (t: string) => `set-${t.toLowerCase().replace(/[^a-z]+/g, '-')}`;
+/** Every timezone the browser knows, Australian ones first. The one in use is always in the list. */
+const zones = (now: string) => { const all = [...new Set([now, ...((Intl as any).supportedValuesOf?.('timeZone') as string[] || []), 'UTC'])].filter(Boolean); return [...all.filter((z) => z.startsWith('Australia/')), ...all.filter((z) => !z.startsWith('Australia/')).sort()]; };
 export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed: (mode: 'mock' | 'ctrader' | 'oanda' | 'crypto', confirm?: string) => void }) {
   const s = useStore((x) => x.settings);
   const status = useStore((x) => x.status);
@@ -864,10 +858,13 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
   const write = (path: string, v: unknown) => setSettings((x: PublicSettings) => { const ks = path.split('.'); let o: any = x; for (const k of ks.slice(0, -1)) o = o[k]; o[ks[ks.length - 1]] = v; });
   return (
     <div className="modal-back" onMouseDown={onClose}>
-      <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="modal set-modal" onMouseDown={(e) => e.stopPropagation()}>
         <h2>Settings <button onClick={onClose}>Close</button></h2>
-        <Connections />
-        <div className="card">
+        <div className="set-cols">
+        <nav className="set-nav" aria-label="Settings sections">{['Connections', 'Price feed', ...GROUPS.map(([t]) => t)].map((t) => <button key={t} onClick={() => document.getElementById(secId(t))?.scrollIntoView({ block: 'start' })}>{t}</button>)}</nav>
+        <div>
+        <div id={secId('Connections')}><Connections /></div>
+        <div className="card" id={secId('Price feed')}>
           <b>Price feed: {status.mode === 'mock' ? 'FAKE PRICES (safe practice mode)' : `${status.mode === 'oanda' ? 'OANDA' : status.mode === 'crypto' ? 'Free crypto prices' : 'cTrader'} (${status.state})`}</b>
           <div className="note">Real prices come from one broker at a time. cTrader only reads prices and trades unless you switch Trading on below, and it never renews a login token. OANDA is the same: it only reads unless Trading is switched on.</div>
           {status.mode !== 'mock' && status.state !== 'live' && status.detail && <div className="note"><b>{status.detail}</b></div>}
@@ -879,7 +876,7 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
           </div>
         </div>
         {GROUPS.map(([title, keys]) => (
-          <div key={title} className="card">
+          <div key={title} id={secId(title)} className="card">
             <b>{title}</b>
             {keys.map((k) => {
               const v = read(k);
@@ -888,6 +885,7 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
                   {typeof v === 'boolean' ? <input type="checkbox" checked={v} onChange={(e) => write(k, e.target.checked)} />
                     : typeof v === 'number' ? <input type="number" step="any" value={v} onChange={(e) => write(k, Number(e.target.value))} />
                     : k.startsWith('colors.') || k.startsWith('theme.') ? <input type="color" value={v} onChange={(e) => write(k, e.target.value)} />
+                    : k === 'timezone' || k === 'sessionTimezone' ? <select value={v} onChange={(e) => write(k, e.target.value)}>{zones(v).map((z) => <option key={z} value={z}>{z.replaceAll('_', ' ')}</option>)}</select>
                     : <input value={v ?? ''} onChange={(e) => write(k, e.target.value)} />}
                 </label>
               );
@@ -905,6 +903,7 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
             <form method="post" action="/auth/logout"><button type="submit">Sign out on this device</button></form></>
           : <div className="note">Everything saves automatically on this PC (folder: my-charts\data), with backup copies in data\backups.</div>}
         <div className="note">Charts are drawn with TradingView Lightweight Charts™. Copyright (c) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" style={{ color: '#ffffff' }}>https://www.tradingview.com/</a></div>
+        </div></div>
       </div>
     </div>
   );
