@@ -1,6 +1,7 @@
 // Web server. Listens on 127.0.0.1 ONLY and refuses requests that come from other websites.
 // On the home PC that is the whole story. For the ONLINE copy (MYCHARTS_PUBLIC_HOST etc. set), a separate
 // HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
+import { TradeHistory } from './history';
 import { KIND_IDS } from '../shared/playout';
 import { amendOf } from '../shared/orders';
 import { isNoticeId } from './notices';
@@ -64,6 +65,7 @@ const OK_ORIGINS = PUBLIC ? new Set([`https://${PUBLIC.host}`]) : new Set([`http
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon', '.png': 'image/png', '.woff2': 'font/woff2' };
 
 const app = new App();
+const history = new TradeHistory(app);
 const clients = new Set<WebSocket & { subs?: Set<string>; cid?: string }>();
 const broadcast = (msg: unknown, except?: unknown) => { const s = JSON.stringify(msg); for (const c of clients) if (c !== except && c.readyState === 1) c.send(s); };
 const agent = new Agent(app, PORT, (ev) => broadcast({ t: 'agent', ev }));
@@ -429,6 +431,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (p === '/api/scorecard') { json(res, 200, await app.scorecard()); return; }
+    if (p === '/api/history') { try { json(res, 200, await history.list(Number(q.get('days')) || 30)); } catch (e) { json(res, 200, { trades: [], loading: 0, error: (e as Error).message }); } return; }
     if (p === '/api/trades') {
       try { json(res, 200, await app.trades()); } catch (e) { json(res, 200, { error: (e as Error).message }); }
       return;

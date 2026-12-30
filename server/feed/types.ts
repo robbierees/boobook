@@ -17,6 +17,10 @@ export interface Feed extends EventEmitter {
   unsubscribe(symbol: string, tf: Tf): void;
   /** The bot's open positions, waiting orders and recent fills. Read-only. */
   trades(): Promise<BotTrades>;
+  /** Every fill from `from` up to `to` (Unix seconds), where the connection can look that far back. `more` = the list was cut short. Read-only. */
+  fills?(from: number, to: number): Promise<{ fills: import('../../shared/history').Fill[]; more: boolean }>;
+  /** A short code for the account in use, so two accounts' histories are never mixed. Undefined while not connected. */
+  accountKey?(): string | undefined;
   /** The broker's depth of market for one market (best prices first). Read-only market data. */
   depth(symbol: string): Promise<Depth>;
   /** Set by the app from Settings. While false, every order message is refused before it reaches the broker. */

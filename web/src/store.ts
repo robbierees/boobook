@@ -1,4 +1,5 @@
 // One shared state object for the whole screen, saved to the local server as it changes.
+import type { PastTrade } from '../../shared/history';
 import { onPhone } from './phone';
 import { openNotice, planMarket } from './plans';
 import { IS_DEMO } from './backend';
@@ -31,6 +32,7 @@ export interface State {
   active: number; // active chart panel
   tool: Tool;
   selected: string | null; // selected drawing id
+  pastTrade: PastTrade | null; // the finished trade picked in the history: its entry and exit are drawn on the chart
   focusTrade: string | null; // the trade or waiting order picked in the trades panel: its entry, stop and target are highlighted on the charts
   crosshair: { time: number; price: number; from: number } | null;
   showMeasures: boolean;
@@ -61,7 +63,7 @@ export interface State {
   aiNotes: string[]; // previous day's close for each favourite
 }
 
-let state = { dayRange: {}, notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, focusTrade: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
+let state = { dayRange: {}, notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, focusTrade: null, pastTrade: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
 const subs = new Set<() => void>();
 export const getState = () => state;
 export function set(patch: Partial<State>) { state = { ...state, ...patch }; for (const s of subs) s(); }
@@ -168,9 +170,18 @@ export function setSymbol(symbol: string, panel = state.active) {
 /** Show one trade on the charts: open its market, make sure trade lines are on, and highlight its entry, stop and target. Picking it again un-highlights it. */
 export function showTrade(p: { id: string; symbol: string }) {
   if (state.focusTrade === p.id) { set({ focusTrade: null }); return; }
+  set({ pastTrade: null });
   setSymbol(p.symbol);
   if (!state.workspace.showBotTrades) setWorkspace((w) => { w.showBotTrades = true; });
   set({ focusTrade: p.id, clean: false });
+}
+/** Shows a finished trade on the chart in use: entry, exit and what it made. It opens on the fastest of 15m, 1h, 4h and D that reaches back to it, unless the chart is already on one that fast. */
+export function showPast(t: PastTrade) {
+  if (state.pastTrade?.id === t.id) { set({ pastTrade: null }); return; }
+  const age = Date.now() / 1000 - (t.opened ?? t.closed), reach = (tf: Tf) => TF_SECONDS[tf] * 480, tf = state.workspace.panels[state.active].tf;
+  setSymbol(t.symbol);
+  const best = (['15m', '1h', '4h', 'D'] as Tf[]).find((x) => reach(x) >= age) ?? 'D'; if (reach(tf) < age || TF_SECONDS[tf] > TF_SECONDS[best]) setTf(best);
+  set({ pastTrade: t, focusTrade: null, clean: false }); window.dispatchEvent(new Event('boobook-charts'));
 }
 export function setTf(tf: Tf, panel = state.active) { setWorkspace((w) => { w.panels[panel].tf = tf; }); }
 export function setSettings(fn: (s: PublicSettings) => void) {

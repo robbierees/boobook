@@ -145,11 +145,14 @@ describe('AI agent chart tools', () => {
   });
 
   it('reads the analytics with the number of days behind each figure, and never in replay', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 11, 16, 12, 0) }); // a Wednesday midday: in the first hour of a day, and at weekends, the figures are rightly left out
+    try {
     agent.run = fakeRun();
     const a = await agent.callTool('get_analytics', {});
     expect(a.range.similar_past_days).toBeGreaterThan(29); expect(a.range.went_on_to_new_high.n).toBe(a.range.similar_past_days); expect(a.levels.length).toBe(4); expect(a.levels[0].once_touched_closed_beyond.n).toBeGreaterThan(0);
     agent.run = fakeRun({ mode: 'replay', cursor: Math.floor(Date.now() / 1000) - 86400 });
     expect(Object.keys(await agent.callTool('get_analytics', {}))).toEqual(['note']);
+    } finally { vi.useRealTimers(); }
   }, 60000);
 
   it('puts past losses in front of the AI when it grades a set-up, and never in replay', async () => {

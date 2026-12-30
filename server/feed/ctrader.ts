@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // cTrader live feed over the official JSON WebSocket (port 5036). VIEW ONLY.
 // - Every outgoing message goes through guardOutgoing() (see allowlist.ts). There is no order code.
 // - Uses its own connection, separate from the bot's.
@@ -11,6 +12,7 @@ import { EventEmitter } from 'node:events';
 import { conversionLegs, currencyName, rateOf, type MoneyRate, type Pair } from '../../shared/money';
 import WebSocket from 'ws';
 import { NOT_OURS, OWN_LABEL, OrderUnknown, isOwn, type AmendChange, type OrderPlan, type VolumeRules } from '../../shared/orders';
+import type { Fill } from '../../shared/history';
 import type { BotDeal, BotPosition, BotTrades, Candle, FeedStatus, SymbolInfo, Tf, Depth } from '../../shared/types';
 import { TF_SECONDS, aggregate, bucketStart, mergeCandles } from '../../shared/timeframes';
 import { marketOpenAt, sessionOpenSince, type TradingHours } from '../../shared/sessions';
@@ -558,6 +560,21 @@ export class CTraderFeed extends EventEmitter implements Feed {
       netting = t?.accountType === 1 || t?.accountType === 'NETTED'; // one trade per market
     } catch { /* balance is a nice-to-have; positions still show */ }
     return { positions, deals, at: Math.floor(Date.now() / 1000), balance, currency: this.assetName(this.depositAsset), accountKind: this.envKind, ...(netting ? { netting } : {}), ...(dealsMissing ? { dealsMissing } : {}) };
+  }
+
+  accountKey() { return this.accountId ? createHash('sha256').update(String(this.accountId)).digest('hex').slice(0, 12) : undefined; }
+
+  /** Every fill in a stretch of time, with the costs the broker reports (help.ctrader.com/open-api, ProtoOADeal and ProtoOAClosePositionDetail). */
+  async fills(from: number, to: number): Promise<{ fills: Fill[]; more: boolean }> {
+    if (this.state !== 'live') throw new Error('not connected');
+    const r = await this.request(2133, { ctidTraderAccountId: this.accountId, fromTimestamp: from * 1000, toTimestamp: to * 1000 - 1, maxRows: 500 }), out: Fill[] = [];
+    for (const d of (r.deal || []) as any[]) {
+      if (![2, 3, 'FILLED', 'PARTIALLY_FILLED'].includes(d.dealStatus) || !(Number(d.executionPrice) > 0)) continue;
+      const c = d.closePositionDetail, money = (v: unknown) => Number(v || 0) / 10 ** (Number(c?.moneyDigits) || 2);
+      out.push({ id: `d${d.dealId}`, pos: `p${d.positionId}`, symbol: this.symbolsById.get(Number(d.symbolId)) ?? `Market ${d.symbolId}`, side: d.tradeSide === 2 || d.tradeSide === 'SELL' ? 'sell' : 'buy', volume: Number(d.filledVolume || 0) / 100, price: Number(d.executionPrice), time: Math.floor(Number(d.executionTimestamp || 0) / 1000), closing: !!c,
+        ...(c ? { entry: Number(c.entryPrice), gross: money(c.grossProfit), swap: money(c.swap), commission: money(c.commission), ...(c.pnlConversionFee ? { fee: money(c.pnlConversionFee) } : {}), balance: money(c.balance) } : { own: isOwn(d.label) }) });
+    }
+    return { fills: out, more: !!r.hasMore };
   }
 
   private async liveSubscribe(symbol: string, tf: Tf) {

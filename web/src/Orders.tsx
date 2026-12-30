@@ -2,8 +2,9 @@ import { MarketIcon } from './MarketIcon';
 import { useState } from 'react';
 import { canManage, isOwn } from '../../shared/orders';
 import { formatTime } from '../../shared/sessions';
+import { TradeHistory } from './History';
 import { EditStops, TradeActions, cash, worth } from './TradeActions';
-import { marketMenu, openSettings, set, setSymbol, showTrade, useStore } from './store';
+import { marketMenu, openSettings, set, showTrade, useStore } from './store';
 
 type Tab = 'open' | 'waiting' | 'closed';
 
@@ -22,14 +23,13 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
   const d = (sym: string) => symbols.find((x) => x.name === sym)?.digits ?? 2;
   const all = trades?.positions || [];
   const open = all.filter((p) => p.kind === 'position'), waiting = all.filter((p) => p.kind === 'order');
-  const closed = (trades?.deals || []).filter((x) => x.closing).sort((a, b) => b.time - a.time).slice(0, 60);
   const rows = tab === 'open' ? open : waiting;
   return (
     <div className={`orders${onHide && tab !== 'closed' && !open.length && !waiting.length ? ' empty' : ''}`} title="Results are in price points, and in money where the exchange rate is known. New trades are placed from a Buy or Sell plan drawn on a chart. Trades can be changed here only while trading is switched on in Settings. Trades placed outside Boobook need the second switch there as well.">
       <div className="subtabs">
         <button className={tab === 'open' ? 'on' : ''} onClick={() => setTab('open')}>Open trades ({open.length})</button>
         <button className={tab === 'waiting' ? 'on' : ''} onClick={() => setTab('waiting')}>Waiting orders ({waiting.length})</button>
-        <button className={tab === 'closed' ? 'on' : ''} onClick={() => setTab('closed')}>Closed ({closed.length})</button>
+        <button className={tab === 'closed' ? 'on' : ''} onClick={() => setTab('closed')}>History</button>
         {tradingOn && <button className="orders-new" title="Open an order ticket for the market on your chart: type the prices, or fill now at the market. Nothing is sent until you press the send button there." onClick={() => set({ orderFor: 'new' })}>+ New order</button>}
         {!tradingOn && trades?.accountKind && <button className="linkish trade-off" title="Trading from Boobook is switched off, so trades can only be looked at" onClick={() => openSettings('Trading')}>Trading is off. Turn it on in Settings</button>}
         <span className="spacer" />
@@ -69,23 +69,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
             </tbody>
           </table>
         ) : <div className="note">{tab === 'open' ? 'No open trades.' : 'No waiting orders.'}</div>)}
-        {tab === 'closed' && (closed.length ? (
-          <table>
-            <thead><tr><th>Closed</th><th>Market</th><th>Was</th><th>Size</th><th>Entry</th><th>Exit</th><th>Result</th></tr></thead>
-            <tbody>
-              {closed.map((x) => { const n = d(x.symbol), dir = x.side === 'sell' ? 1 : -1; /* a closing sell ended a buy */ const res = x.entryPrice !== undefined ? (x.price - x.entryPrice) * dir : null; return (
-                <tr key={x.id}>
-                  <td className="mono">{formatTime(x.time, tz)}</td>
-                  <td><button className="linkish" onClick={() => setSymbol(x.symbol)}><MarketIcon name={x.symbol} />{x.symbol}</button></td>
-                  <td><span className={`dirpill ${dir === 1 ? 'buy' : 'sell'}`}>{dir === 1 ? 'LONG' : 'SHORT'}</span></td>
-                  <td className="mono" data-l="Size">{x.volume}</td>
-                  <td className="mono" data-l="Entry">{x.entryPrice !== undefined ? x.entryPrice.toFixed(n) : '…'}</td>
-                  <td className="mono" data-l="Exit">{x.price.toFixed(n)}</td>
-                  <td data-l="Result" className={`mono ${res === null ? '' : res >= 0 ? 'pos' : 'neg'}`}>{res === null ? '…' : `${res >= 0 ? '+' : ''}${res.toFixed(n)} ${res >= 0 ? 'won' : 'lost'}`}</td>
-                </tr>); })}
-            </tbody>
-          </table>
-        ) : <div className="note">No closed trades in the broker's recent history.</div>)}
+        {tab === 'closed' && <TradeHistory />}
       </div>
     </div>
   );

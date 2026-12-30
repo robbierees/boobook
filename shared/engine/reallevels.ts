@@ -29,7 +29,7 @@ export function realLevels(h4: Candle[], h1: Candle[], max = 8): RealLevel[] {
 }
 
 /** The size of an ordinary candle over the whole stretch given. Steadier than the last 14, so a line does not hop about when the market has a quiet or a wild week. */
-function usual(c: Candle[]): number {
+export function usual(c: Candle[]): number {
   const r = c.map((x) => x.high - x.low).sort((x, y) => x - y); return r[r.length >> 1] || 0;
 }
 

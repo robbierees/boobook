@@ -38,7 +38,7 @@ export interface LevelOut {
 export interface BoxOut { top: number; bottom: number; from: number; to?: number; label: string; color: string; midline?: boolean; border?: boolean; dashed?: boolean; faded?: boolean }
 
 /** A straight line between two chart points; `extend` carries it on to the right edge. */
-export interface SegmentOut { from: { time: number; price: number }; to: { time: number; price: number }; extend?: boolean; color: string; label: string; /** leave out the dots at the two ends (for a line built from many short pieces) */ noDots?: boolean; /** a line only two swings have made so far */ dashed?: boolean }
+export interface SegmentOut { from: { time: number; price: number }; to: { time: number; price: number }; extend?: boolean; color: string; label: string; /** leave out the dots at the two ends (for a line built from many short pieces) */ noDots?: boolean; /** a line only two swings have made so far */ dashed?: boolean; /** thickness, 2 unless said */ width?: number }
 
 /** A small mark on one candle (a candlestick pattern, a count): an arrow with a short text, above or below the candle. */
 export interface MarkOut { time: number; price: number; text: string; color: string; above: boolean }

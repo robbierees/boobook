@@ -1394,3 +1394,13 @@ input, select, textarea { border-radius: 6px; }
   .trades-dock.sheet .dock-grip { display: none; }
 }
 @media (max-height: 500px) and (max-width: 950px) and (orientation: landscape) { .app { --nav: 38px; } .ph-nochart .tb-main { width: 100%; } .ph-nav button { display: flex; align-items: center; justify-content: center; } .ph-count { position: static; } .ph-all section { grid-template-columns: repeat(3, 1fr); } }
+
+/* trade history */
+.hist-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0 4px; }
+.hist-sum { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0; }
+.hist-sum > div { display: flex; flex-direction: column; gap: 1px; min-width: 128px; padding: 7px 12px; background: var(--s2); border: 1px solid var(--edge); border-radius: 8px; }
+.hist-sum span, .hist-sum em { color: #ffffff; font-size: 13px; font-style: normal; } .hist-sum b { font-size: 19px; font-variant-numeric: tabular-nums; color: #ffffff; }
+.hist td.pos, .hist-sum b.pos { color: #3ee08f; } .hist td.neg, .hist-sum b.neg { color: #ff6b81; }
+.hist-more { margin: 10px 0; }
+@media (min-width: 701px) { .hist-sum > div { flex-direction: row; align-items: baseline; gap: 8px; min-width: 0; padding: 4px 11px; } .hist-sum b { font-size: 16px; } }
+@media (max-width: 700px) { .hist-sum { display: grid; grid-template-columns: 1fr 1fr; } .hist-sum > div { min-width: 0; } .hist-bar .seg { flex: 1 0 100%; } .hist-bar .seg button { flex: 1; } }

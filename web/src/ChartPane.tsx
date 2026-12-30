@@ -1,4 +1,3 @@
-import { onPhone } from './phone';
 import { MarketIcon } from './MarketIcon';
 import { movePart, PARTS, type Side } from '../../shared/tradeplan';
 import { flipPlan, openTicket, placePlan, planAlertsOn, togglePlanAlerts } from './plans';
@@ -50,6 +49,7 @@ export function ChartPane({ index }: { index: number }) {
   const allIndicators = useStore((s) => s.workspace.indicators);
   const cleanMode = useStore((s) => s.clean);
   const focusTrade = useStore((s) => s.focusTrade);
+  const pastTrade = useStore((s) => s.pastTrade);
   const indicators = useMemo(() => (cleanMode ? [] : allIndicators), [cleanMode, allIndicators]);
   const clean = useStore((s) => s.clean);
   const maxPane = useStore((s) => s.maxPane);
@@ -140,8 +140,8 @@ export function ChartPane({ index }: { index: number }) {
   }, []);
   // picking a trade in the trades panel: go back to automatic price scaling so its stop and target come into view straight away
   useEffect(() => { try { seriesRef.current?.priceScale().applyOptions({ autoScale: true }); } catch { /* chart not built yet */ } }, [focusTrade]);
-  const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade });
-  live.current = { panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade };
+  const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade, pastTrade });
+  live.current = { panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade, pastTrade };
   const [ver, setVer] = useState(0);
   const [err, setErr] = useState('');
   const [last, setLast] = useState<Candle | null>(null);
@@ -530,6 +530,18 @@ export function ChartPane({ index }: { index: number }) {
     return () => { cancelled = true; };
   }, [panel.symbol, panel.tf, replayActive, cursor, feedEpoch]);
 
+  const pastSeen = useRef('');
+  useEffect(() => { // a finished trade picked in the history: bring it into the middle of the chart once its candles are there
+    if (!pastTrade) { pastSeen.current = ''; return; }
+    if (!active || pastTrade.symbol !== panel.symbol || pastSeen.current === pastTrade.id || loadedKey.current !== viewKey.current || !candlesRef.current.length) return;
+    const t = window.setTimeout(() => {
+      const c = candlesRef.current, chart = chartRef.current; if (!chart || !c.length) return;
+      const at = (time: number) => { let i = c.findIndex((x) => x.time > time); if (i < 0) i = c.length; return Math.max(0, i - 1); }, a = at(pastTrade.opened ?? pastTrade.closed), b = at(pastTrade.closed), room = Math.max(35, b - a);
+      pastSeen.current = pastTrade.id; chart.priceScale('right').applyOptions({ autoScale: true }); chart.timeScale().setVisibleLogicalRange({ from: a - room, to: b + room });
+    }, 600); // after a newly opened market has settled at its latest candle
+    return () => clearTimeout(t);
+  }, [pastTrade, active, panel.symbol, panel.tf, ver]);
+
   // ---- live candle
   useEffect(() => onMessage((m) => {
     if (m.t !== 'bar' || m.symbol !== panel.symbol || m.tf !== panel.tf || live.current.replay?.active) return;
@@ -686,16 +698,18 @@ export function ChartPane({ index }: { index: number }) {
       }
     }
     // indicator line segments (automatic trend lines)
+    let run: { x: number; y: number; slope: number } | null = null, ended: number | null = null; // where the line being drawn first comes into view: its name goes there
     const tagsWanted: { x: number; y: number; slope: number; text: string }[] = []; // written after the price labels, so neither sits on the other
     for (const g of cleanRef.current ? [] : segmentsRef.current) {
       const xa = v.x(g.from.time), ya = v.y(g.from.price), xb = v.x(g.to.time), yb = v.y(g.to.price);
       if (xa === null || ya === null || xb === null || yb === null || xb === xa) continue;
       const slope = (yb - ya) / (xb - xa), xe = g.extend ? v.w : xb, ye = ya + slope * (xe - xa);
-      ctx.strokeStyle = g.color; ctx.lineWidth = 2;
+      if (ended !== xa) run = null; ended = xb; if (!run && xe > 4) { const x = Math.max(4, xa); run = { x, y: ya + slope * (x - xa), slope }; }
+      ctx.strokeStyle = g.color; ctx.lineWidth = g.width ?? 2;
       if (g.dashed) { ctx.setLineDash([9, 6]); ctx.lineDashOffset = xa * Math.hypot(1, slope); } // carried on from piece to piece, so many short pieces still read as one dashed line
       ctx.beginPath(); ctx.moveTo(xa, ya); ctx.lineTo(xe, ye); ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0;
       ctx.fillStyle = g.color; if (!g.noDots) for (const [x, y] of [[xa, ya], [xb, yb]]) { ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill(); }
-      if (g.label && yb > -20 && yb < v.h + 20 && !tagsWanted.some((q) => q.text === g.label && Math.abs(q.y - yb) < 1)) tagsWanted.push({ x: xb, y: yb, slope, text: g.label }); // once, even when the same line is saved twice
+      if (g.label && run && !tagsWanted.some((q) => q.text === g.label && Math.abs(q.y - run!.y) < 1)) tagsWanted.push({ ...run, text: g.label }); // once, even when the same line is saved twice
     }
     // indicator marks (candlestick patterns, counts): an arrow on the candle, with its text when there is room
     if (!cleanRef.current && marksRef.current.length) {
@@ -727,7 +741,7 @@ export function ChartPane({ index }: { index: number }) {
       if (x2 - x1 > ctx.measureText(b.label).width + 10) { ctx.fillStyle = '#ffffff'; ctx.fillText(b.label, x1 + 4, h >= 14 ? y1 + 12 : y1 - 3); } // label sits at the start of the box, clear of the price labels on the right
     }
     // indicator levels (previous day/week, first hour, gap)
-    const levelLabels: { y: number; x1: number; x2: number; txt: string }[] = [], small = onPhone();
+    const levelLabels: { y: number; x1: number; x2: number; txt: string }[] = [];
     for (const lv of levelsRef.current) {
       const y = v.y(lv.price); if (y === null) continue;
       const x1 = Math.max(0, v.x(lv.from) ?? 0), x2 = Math.min(v.w, lv.to !== undefined ? v.x(lv.to) ?? v.w : v.w);
@@ -737,22 +751,22 @@ export function ChartPane({ index }: { index: number }) {
       const current = lv.to === undefined || lv.to > c[c.length - 1].time; // only the newest of each level gets a text label, older ones stay as plain lines
       if (current && lv.label) levelLabels.push({ y, x1, x2: Math.min(x2, v.w), txt: `${lv.label} ${lv.price.toFixed(L.digits)}` });
     }
-    // labels: right-aligned so they never run under the price scale (on a phone at the left, where they do not cover the newest candles), and ones that sit on top of each other share a line
+    // labels: at the left end of their line, clear of the newest candles and of the stop and target labels, and ones that sit on top of each other share a line
     levelLabels.sort((a, b) => a.y - b.y);
     const placed: { y: number; x1: number; x2: number; txt: string }[] = [];
-    for (const l of levelLabels) { const last = placed[placed.length - 1]; if (last && l.y - last.y < 15 && Math.abs(l.x2 - last.x2) < 40) last.txt += ` · ${l.txt}`; else placed.push({ ...l }); }
+    for (const l of levelLabels) { const last = placed[placed.length - 1]; if (last && l.y - last.y < 15 && Math.abs(l.x1 - last.x1) < 40) last.txt += ` · ${l.txt}`; else placed.push({ ...l }); }
     // every label gets a dark plate, so candles and lines never run through the words
     const plates: { x: number; y: number; w: number }[] = [];
     const write = (text: string, x: number, y: number, w: number) => { plates.push({ x, y, w }); ctx.fillStyle = 'rgba(0,0,0,0.78)'; ctx.fillRect(x - 3, y - 11, w + 6, 14); ctx.fillStyle = '#ffffff'; ctx.fillText(text, x, y); };
     for (const l of placed) {
       if (l.y > v.h || l.y < 0) continue; // its line is off the chart: half a label helps nobody
-      const w = ctx.measureText(l.txt).width; write(l.txt, small ? Math.max(3, Math.min(l.x1 + 4, v.w - w - 4)) : Math.max(3, l.x2 - w - 4), l.y < 14 ? l.y + 13 : l.y - 4, w);
+      const w = ctx.measureText(l.txt).width; write(l.txt, Math.max(3, Math.min(l.x1 + 4, v.w - w - 4)), l.y < 14 ? l.y + 13 : l.y - 4, w);
     }
     for (const t of tagsWanted) {
-      const w = ctx.measureText(t.text).width, x0 = Math.max(4, Math.min(t.x + 6, v.w - w - 6)), away = t.slope < 0 ? [14, -6] : [-6, 14];
+      const w = ctx.measureText(t.text).width, x0 = Math.max(4, t.x), away = t.slope < 0 ? [14, -6] : [-6, 14];
       const free = (x: number, y: number) => y > 11 && y < v.h - 2 && !plates.some((q) => Math.abs(q.y - y) < 14 && x < q.x + q.w + 7 && x + w + 7 > q.x);
-      // beside the line's end if there is room, on its other side if not, then further back along the line
-      for (let x = x0, k = 0; k < 24 && x > 4; k++, x -= 12) {
+      // beside the line where it comes into view if there is room, on its other side if not, then further along it
+      for (let x = x0, k = 0; k < 60 && x < v.w - w - 6; k++, x += 12) {
         const y = t.y + t.slope * (x - x0), at = away.find((d) => free(x, y + d));
         if (at !== undefined) { write(t.text, x, y + at, w); break; }
       }
@@ -828,13 +842,26 @@ export function ChartPane({ index }: { index: number }) {
         ctx.fillStyle = '#ffffff'; ctx.fillText(text, v.w - tw - 6, y - 4);
       });
       for (const d of L.botTrades.deals) {
-        if (d.symbol !== L.panel.symbol) continue;
+        if (d.symbol !== L.panel.symbol || d.positionId === L.pastTrade?.id) continue;
         const x = v.x(d.time), y = v.y(d.price); if (x === null || y === null || x < 0 || x > v.w) continue;
         const up = d.side === 'buy' ? 1 : -1; // buys point up from below the price, sells point down from above
         ctx.fillStyle = d.side === 'buy' ? BUY : SELL; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(x, y + up * 3); ctx.lineTo(x - 6, y + up * 14); ctx.lineTo(x + 6, y + up * 14); ctx.closePath(); ctx.fill(); ctx.stroke();
         if (d.positionId === L.focusTrade) ctx.fillStyle = '#ffffff', ctx.fillText(d.closing ? 'exit' : 'entry', x - 12, y + up * 14 + (up > 0 ? 12 : -4));
       }
+    }
+    // a finished trade picked in the history: entry, exit, the move between them and what it made
+    const past = L.pastTrade;
+    if (past && past.symbol === L.panel.symbol && !L.replay?.active && candlesRef.current.length) {
+      const c = candlesRef.current, on = (time: number) => { let i = c.length - 1; while (i > 0 && c[i].time > time) i--; return v.x(c[i].time); }; // the candle it happened in, whatever the timeframe
+      const buy = past.side === 'long', made = past.net ?? (past.exit - past.entry) * (buy ? 1 : -1), good = made >= 0, tint = good ? '#4ade80' : '#ff7b7b', xo = past.opened && past.opened >= c[0].time ? on(past.opened) : null, xc = past.closed >= c[0].time ? on(past.closed) : null, ye = v.y(past.entry), yx = v.y(past.exit);
+      const arrow = (x: number, y: number, up: number, words: string) => {
+        ctx.fillStyle = up > 0 ? '#4ade80' : '#ff7b7b'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y + up * 3); ctx.lineTo(x - 7, y + up * 16); ctx.lineTo(x + 7, y + up * 16); ctx.closePath(); ctx.fill(); ctx.stroke();
+        const w = ctx.measureText(words).width, tx = Math.max(4, Math.min(x - w / 2, v.w - w - 6)), ty = y + (up > 0 ? 31 : -21); ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(tx - 3, ty - 12, w + 6, 16); ctx.fillStyle = '#ffffff'; ctx.fillText(words, tx, ty);
+      };
+      if (xo !== null && xc !== null && ye !== null && yx !== null) { ctx.strokeStyle = tint; ctx.lineWidth = 2.5; ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.moveTo(xo, ye); ctx.lineTo(xc, yx); ctx.stroke(); ctx.setLineDash([]); }
+      if (xo !== null && ye !== null) arrow(xo, ye, buy ? 1 : -1, `${buy ? 'Bought' : 'Sold'} ${past.entry.toFixed(L.digits)}`);
+      if (xc !== null && yx !== null) arrow(xc, yx, buy ? -1 : 1, `Closed ${past.exit.toFixed(L.digits)}${past.pct !== undefined ? `  ${past.pct > 0 ? '+' : ''}${past.pct.toFixed(2)}%` : ''}`);
     }
     // drawings
     for (const d of visibleDrawings(L.drawings, L.panel.symbol, L.panel.tf, L.showAi, !!L.replay?.active)) {

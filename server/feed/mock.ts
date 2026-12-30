@@ -1,5 +1,6 @@
 // Fake-price feed. Prices come from a fixed formula of time, so the same date always shows the
 // same candles (useful for replay and tests) and no network is used.
+import { fromDeals, type Fill } from '../../shared/history';
 import { EventEmitter } from 'node:events';
 import { OWN_LABEL, type AmendChange, type OrderPlan, type VolumeRules, NOT_OURS } from '../../shared/orders';
 import type { BotTrades, Candle, FeedStatus, SymbolInfo, Tf, Depth } from '../../shared/types';
@@ -155,6 +156,18 @@ export class MockFeed extends EventEmitter implements Feed {
         ...this.done,
       ],
     };
+  }
+
+  accountKey() { return 'pretend'; }
+  /** Pretend finished trades, about one a trading day, the same ones every time. */
+  async fills(from: number, to: number) {
+    const fills: Fill[] = []; let balance = 10000;
+    for (let d = 20454; d * 86400 < to; d++) { // from 1 January 2026, so the balance adds up
+      const s = this.sym(['AUS200', 'US500', 'JPN225', 'HK50'][d % 4]), t0 = d * 86400 + 7200, t1 = t0 + 3600 * (3 + (d % 7)), long = d % 3 !== 0, size = 1 + (d % 3); if (!marketOpenAt(t0) || !marketOpenAt(t1)) continue;
+      const a = mockPrice(s, t0), b = mockPrice(s, t1), gross = Math.round((b - a) * (long ? 1 : -1) * size * 100) / 100, commission = -1.5 * size; balance = Math.round((balance + gross + commission) * 100) / 100; const base = { pos: `h${d}`, symbol: s.name, volume: size };
+      fills.push({ id: `h${d}a`, ...base, side: long ? 'buy' : 'sell', price: a, time: t0, closing: false, own: d % 2 === 0 }, { id: `h${d}b`, ...base, side: long ? 'sell' : 'buy', price: b, time: t1, closing: true, entry: a, gross, commission, balance });
+    }
+    return { fills: [...fills, ...fromDeals(this.done).map((f) => ({ ...f, own: true }))].filter((f) => f.time >= from && f.time < to && f.time <= this.now()), more: false };
   }
 
   // ---------- pretend orders, so the order screens can be tried on fake prices ----------
