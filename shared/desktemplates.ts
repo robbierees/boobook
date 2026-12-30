@@ -26,7 +26,7 @@ export const MARKET_TEMPLATES: MarketTemplate[] = [
   { id: 'm-crypto', name: 'Crypto', about: 'Charts, biggest crypto movers, volatility, range used, key levels and headlines', section: 'Crypto', prefer: ['BTCUSD'],
     boxes: [['charts', 0, 0, 8, 7], ['movers', 8, 0, 4, 5, { list: 'Crypto' }], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['levels', 0, 7, 4, 5], ['headlines', 4, 7, 4, 5]] },
   { id: 'm-asx', name: 'ASX shares and miners', about: 'Charts, ASX announcements with drill results, your results tracker and share movers', prefer: ['AUS200'],
-    boxes: [['charts', 0, 0, 7, 7], ['anns', 7, 0, 5, 7], ['tracker', 0, 7, 8, 5], ['movers', 8, 7, 4, 5, { list: 'Shares and other' }]] },
+    boxes: [['charts', 0, 0, 7, 7], ['anns', 7, 0, 5, 7], ['tracker', 0, 7, 8, 5], ['movers', 8, 7, 4, 5, { list: 'ex:AU' }]] },
 ];
 
 /**

@@ -2,7 +2,7 @@
 // Whole-market lists: every ASX share and every US share, scanned in the background.
 import type { Tf } from './types';
 import { SCREEN_RULES, type ScreenRow } from './screener';
-import { SECTIONS } from './markets';
+import { SECTIONS, isExchangeList } from './markets';
 import { isShareList } from './sharelists';
 
 export const BIG_LISTS: { id: string; name: string; about: string }[] = [
@@ -10,7 +10,7 @@ export const BIG_LISTS: { id: string; name: string; about: string }[] = [
   { id: 'shares-us-all', name: 'Every US share', about: 'Every company on the US share markets that trades enough to matter.' },
 ];
 export const isBigList = (u: string): boolean => BIG_LISTS.some((l) => l.id === u);
-export const knownUniverse = (u: string): boolean => u === 'favourites' || u === 'all' || (SECTIONS as readonly string[]).includes(u) || isShareList(u) || isBigList(u);
+export const knownUniverse = (u: string): boolean => u === 'favourites' || u === 'all' || (SECTIONS as readonly string[]).includes(u) || isShareList(u) || isBigList(u) || isExchangeList(u);
 
 export interface SavedScan {
   id: string; name: string; universe: string; tf: Tf; rules: string[]; match: 'all' | 'any';

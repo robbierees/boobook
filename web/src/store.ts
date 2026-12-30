@@ -27,6 +27,7 @@ export interface State {
   active: number; // active chart panel
   tool: Tool;
   selected: string | null; // selected drawing id
+  focusTrade: string | null; // the trade or waiting order picked in the trades panel: its entry, stop and target are highlighted on the charts
   crosshair: { time: number; price: number; from: number } | null;
   showMeasures: boolean;
   showOutlook: boolean;
@@ -52,7 +53,7 @@ export interface State {
   aiNotes: string[]; // previous day's close for each favourite
 }
 
-let state = { ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
+let state = { ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, focusTrade: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
 const subs = new Set<() => void>();
 export const getState = () => state;
 export function set(patch: Partial<State>) { state = { ...state, ...patch }; for (const s of subs) s(); }
@@ -115,6 +116,13 @@ export function setSymbol(symbol: string, panel = state.active) {
     if (w.linkSymbol) for (const p of w.panels) p.symbol = symbol; else w.panels[panel].symbol = symbol;
     if (isShareSymbol(symbol)) for (const p of w.panels) if (p.symbol === symbol && p.tf !== 'D' && p.tf !== 'W') p.tf = 'D'; // share charts only have daily and weekly candles
   });
+}
+/** Show one trade on the charts: open its market, make sure trade lines are on, and highlight its entry, stop and target. Picking it again un-highlights it. */
+export function showTrade(p: { id: string; symbol: string }) {
+  if (state.focusTrade === p.id) { set({ focusTrade: null }); return; }
+  setSymbol(p.symbol);
+  if (!state.workspace.showBotTrades) setWorkspace((w) => { w.showBotTrades = true; });
+  set({ focusTrade: p.id, clean: false });
 }
 export function setTf(tf: Tf, panel = state.active) { setWorkspace((w) => { w.panels[panel].tf = tf; }); }
 export function setSettings(fn: (s: PublicSettings) => void) {

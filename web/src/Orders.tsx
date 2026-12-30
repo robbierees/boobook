@@ -3,7 +3,7 @@ import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
 import type { BotPosition } from '../../shared/types';
 import { formatTime } from '../../shared/sessions';
 import { send } from './api';
-import { askConfirm, setSymbol, toast, useStore } from './store';
+import { askConfirm, setSymbol, showTrade, toast, useStore } from './store';
 
 type Tab = 'open' | 'waiting' | 'closed';
 type Reply = { ok: boolean; error?: string };
@@ -17,6 +17,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
   const tradingOn = useStore((s) => s.settings.trading?.enabled);
   const tradingCfg = useStore((s) => s.settings.trading);
   const tz = useStore((s) => s.settings.timezone);
+  const focus = useStore((s) => s.focusTrade);
   const [tab, setTab] = useState<Tab>('open');
   const [edit, setEdit] = useState<{ id: string; sl: string; tp: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -61,9 +62,9 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
                 const move = px === undefined ? null : tab === 'open' ? (px - p.price) * dir : Math.abs(px - p.price);
                 const risk = p.stopLoss !== undefined ? Math.abs(p.price - p.stopLoss) : 0;
                 return [
-                  <tr key={p.id}>
+                  <tr key={p.id} className={`pick ${focus === p.id ? 'picked' : ''}`} aria-selected={focus === p.id} title="Click to show this on the charts: entry, stop and target. Click again to stop highlighting it." onClick={(e) => { if (!(e.target as HTMLElement).closest('button, input')) showTrade(p); }}>
                     <td><span className={`who ${mine ? 'my' : ''}`}>{mine ? 'MY' : 'OTHER'}</span></td>
-                    <td><button className="linkish" title={`Open ${p.symbol} on the charts`} onClick={() => setSymbol(p.symbol)}>{p.symbol}</button></td>
+                    <td><button className="linkish" title={`Show this on the charts: entry, stop and target`} onClick={() => showTrade(p)}>{p.symbol}</button></td>
                     <td><span className={`dirpill ${p.side}`}>{tab === 'open' ? (p.side === 'buy' ? 'LONG' : 'SHORT') : `${p.orderType || 'order'} ${p.side}`}</span></td>
                     <td className="mono">{p.volume}</td>
                     <td className="mono">{p.price.toFixed(n)}</td>

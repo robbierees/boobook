@@ -1067,3 +1067,6 @@ a.wg-headline { text-decoration: underline; text-underline-offset: 3px; }
 .sb-btn:hover, .sb-btn.on { background: #16223d; }
 .sb-btn:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
 @media (max-width: 700px) { .trades-dock { display: none; } }
+.orders tr.pick { cursor: pointer; }
+.orders tr.pick:hover td { background: #101a30; }
+.orders tr.picked td { background: #16223d; box-shadow: inset 0 1px 0 var(--blue), inset 0 -1px 0 var(--blue); }

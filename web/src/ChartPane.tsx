@@ -42,6 +42,7 @@ export function ChartPane({ index }: { index: number }) {
   const replay = useStore((s) => s.workspace.replay);
   const allIndicators = useStore((s) => s.workspace.indicators);
   const cleanMode = useStore((s) => s.clean);
+  const focusTrade = useStore((s) => s.focusTrade);
   const indicators = useMemo(() => (cleanMode ? [] : allIndicators), [cleanMode, allIndicators]);
   const clean = useStore((s) => s.clean);
   const maxPane = useStore((s) => s.maxPane);
@@ -97,8 +98,10 @@ export function ChartPane({ index }: { index: number }) {
   const hkRef = useRef(heikin); hkRef.current = heikin;
   const shownData = (cs: Candle[]) => (hkRef.current ? heikinAshi(cs) : cs).map((c) => ({ ...c, time: c.time as UTCTimestamp }));
   useEffect(() => { seriesRef.current?.setData(shownData(candlesRef.current)); }, [heikin]);
-  const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox });
-  live.current = { panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox };
+  // picking a trade in the trades panel: go back to automatic price scaling so its stop and target come into view straight away
+  useEffect(() => { try { seriesRef.current?.priceScale().applyOptions({ autoScale: true }); } catch { /* chart not built yet */ } }, [focusTrade]);
+  const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, focusTrade });
+  live.current = { panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, focusTrade };
   const [ver, setVer] = useState(0);
   const [err, setErr] = useState('');
   const [last, setLast] = useState<Candle | null>(null);
@@ -169,6 +172,14 @@ export function ChartPane({ index }: { index: number }) {
     });
     const series = chart.addSeries(CandlestickSeries, { upColor: settings.colors.up, downColor: settings.colors.down, borderVisible: false, wickUpColor: settings.colors.up, wickDownColor: settings.colors.down });
     chartRef.current = chart; seriesRef.current = series;
+    // When a trade is picked in the trades panel, stretch the price scale so its entry, stop and target are all on screen.
+    series.applyOptions({ autoscaleInfoProvider: (orig: () => { priceRange: { minValue: number; maxValue: number } | null; margins?: unknown } | null) => {
+      const base = orig(), L = live.current;
+      const t = L.focusTrade && L.showBot && !L.replay?.active ? L.botTrades?.positions.find((x) => x.id === L.focusTrade && x.symbol === L.panel.symbol) : undefined;
+      if (!base || !base.priceRange || !t) return base;
+      const lv = [t.price, t.stopLoss, t.takeProfit].filter((n): n is number => typeof n === 'number' && Number.isFinite(n));
+      return { ...base, priceRange: { minValue: Math.min(base.priceRange.minValue, ...lv), maxValue: Math.max(base.priceRange.maxValue, ...lv) } };
+    } } as never);
     const unregisterShot = registerChart(index, chart, () => canvasRef.current);
 
     // inside a workspace on a touch screen the chart is one box in a long page: an up or down swipe must scroll the page, not get stuck on the chart
@@ -694,10 +705,11 @@ export function ChartPane({ index }: { index: number }) {
     // the bot's trades (view only): entry, stop and target of open positions and waiting orders, plus recent fills
     if (L.showBot && L.botTrades && !L.replay?.active) {
       const BUY = '#4ade80', SELL = '#ff7b7b', ENTRY = '#ffffff';
+      let thick = false;
       const hl = (price: number, from: number, color: string, dash: number[], text: string) => {
         const y = v.y(price); if (y === null) return;
         const x1 = Math.max(0, v.x(from) ?? 0); if (x1 > v.w) return;
-        ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.setLineDash(dash);
+        ctx.strokeStyle = color; ctx.lineWidth = thick ? 3 : 1.5; ctx.setLineDash(dash);
         ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(v.w, y); ctx.stroke(); ctx.setLineDash([]);
         const tw = ctx.measureText(text).width;
         ctx.fillStyle = 'rgba(10,10,10,0.85)'; ctx.fillRect(v.w - tw - 10, y - 18, tw + 8, 17);
@@ -705,14 +717,23 @@ export function ChartPane({ index }: { index: number }) {
       };
       for (const p of L.botTrades.positions) {
         if (p.symbol !== L.panel.symbol) continue;
+        const picked = p.id === L.focusTrade;
+        if (picked) {   // the trade picked in the trades panel: shade the risk and the reward, and say how far each is
+          const ye = v.y(p.price), x1 = Math.max(0, v.x(p.openedAt) ?? 0);
+          const band = (to: number | undefined, fill: string) => { const y = to === undefined ? null : v.y(to); if (ye === null || y === null || x1 > v.w) return; ctx.fillStyle = fill; ctx.fillRect(x1, Math.min(ye, y), v.w - x1, Math.abs(y - ye)); };
+          band(p.stopLoss, 'rgba(255,123,123,0.16)'); band(p.takeProfit, 'rgba(74,222,128,0.16)');
+        }
         const who = p.label === 'Boobook' ? 'MY' : 'OTHER'; // placed by hand from Boobook = yours; anything else was placed somewhere else (a bot, the broker's app)
         const what = p.kind === 'position' ? `${who} ${p.side === 'buy' ? 'LONG' : 'SHORT'}` : `${who} ${(p.orderType || 'order').toUpperCase()} ${p.side.toUpperCase()} (waiting)`;
+        thick = picked;
+        const away = (to: number) => picked ? ` (${Math.abs(to - p.price).toFixed(L.digits)} away)` : '';
         hl(p.price, p.openedAt, ENTRY, p.kind === 'position' ? [] : [2, 4], `${what} ${p.volume} @ ${p.price.toFixed(L.digits)}`);
         const td = tradeDrag.current && tradeDrag.current.id === p.id ? tradeDrag.current : null; // a line being dragged shows where it would go
         const sl = td?.which === 'stop' ? td.price : p.stopLoss, tp = td?.which === 'target' ? td.price : p.takeProfit;
         const hint = who === 'MY' && L.settings.trading?.enabled ? ' ↕' : ''; // your own lines can be dragged
-        if (sl !== undefined) hl(sl, p.openedAt, SELL, td?.which === 'stop' ? [2, 3] : [6, 4], `${who} stop ${sl.toFixed(L.digits)}${td?.which === 'stop' ? ` (was ${td.orig.toFixed(L.digits)})` : hint}`);
-        if (tp !== undefined) hl(tp, p.openedAt, BUY, td?.which === 'target' ? [2, 3] : [6, 4], `${who} target ${tp.toFixed(L.digits)}${td?.which === 'target' ? ` (was ${td.orig.toFixed(L.digits)})` : hint}`);
+        if (sl !== undefined) hl(sl, p.openedAt, SELL, td?.which === 'stop' ? [2, 3] : [6, 4], `${who} stop ${sl.toFixed(L.digits)}${td?.which === 'stop' ? ` (was ${td.orig.toFixed(L.digits)})` : away(sl) + hint}`);
+        if (tp !== undefined) hl(tp, p.openedAt, BUY, td?.which === 'target' ? [2, 3] : [6, 4], `${who} target ${tp.toFixed(L.digits)}${td?.which === 'target' ? ` (was ${td.orig.toFixed(L.digits)})` : away(tp) + hint}`);
+        thick = false;
       }
       for (const d of L.botTrades.deals) {
         if (d.symbol !== L.panel.symbol) continue;

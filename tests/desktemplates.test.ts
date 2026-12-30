@@ -1,3 +1,4 @@
+import { knownUniverse } from '../shared/scans';
 import { describe, expect, it } from 'vitest';
 import { MARKET_TEMPLATES, deskMarket, openOn } from '../shared/desktemplates';
 import { ADDON_TYPES } from '../shared/packs';
@@ -22,8 +23,8 @@ describe('market templates', () => {
       const cells = boxes.reduce((n, b) => n + b.w * b.h, 0); expect(cells).toBe(COLS * ROWS);   // with no holes
     });
   }
-  it('starts the movers lists on a section that exists', () => {
-    for (const t of MARKET_TEMPLATES) for (const b of t.boxes) if (b[0] === 'movers') expect(SECTIONS).toContain(b[5]!.list);
+  it('starts the movers lists on a list the server knows', () => {
+    for (const t of MARKET_TEMPLATES) for (const b of t.boxes) if (b[0] === 'movers') expect(knownUniverse(b[5]!.list)).toBe(true);
   });
 
   // Names as a real broker lists them (Pepperstone on cTrader, 30/12/2026), in the broker's own order.

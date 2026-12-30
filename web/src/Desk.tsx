@@ -1,3 +1,4 @@
+import { exchangeOf, isExchangeList } from '../../shared/markets';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AddOn, AddOnType, ChartSet, Desk, Workspace } from '../../shared/types';
 import { ScreenerPanel } from './Screener';
@@ -67,13 +68,18 @@ const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(
 const make = (type: AddOnType, w?: number, h?: number): AddOn => { const d = ADDONS.find((a) => a.type === type)!; return { id: uid(), type, w: w ?? d.w, h: h ?? d.h }; };
 
 /** Ready-made starting points. Everything can be changed afterwards. */
+export /** A template that asks for one exchange's shares at the broker (ex:AU) falls back to the built-in ASX list when this broker has none. */
+function fitList(opt: Record<string, string>): Record<string, string> {
+  if (opt.list && isExchangeList(opt.list) && !getState().symbols.some((s) => exchangeOf(s.name) === opt.list.slice(3))) opt.list = opt.list === 'ex:AU' ? 'shares-asx' : 'Shares and other';
+  return opt;
+}
 export const TEMPLATES: { id: string; name: string; about: string; build: () => AddOn[]; market?: boolean; /** the kind of market it is about */ section?: string; /** the market its charts should open on, if any */ open?: () => string | null }[] = [
   { id: 'trading', name: 'Trading desk', about: 'Charts, depth, open trades and the orders table', build: () => [make('charts', 8, 3), make('depth', 4, 2), make('trades', 4, 2), make('orders', 8, 1)] },
   { id: 'news', name: 'News desk', about: 'Charts, news coming up, headlines and the heat map', build: () => [make('charts', 8, 3), make('calendar', 4, 2), make('headlines', 4, 2), make('heat', 8, 1)] },
   { id: 'overview', name: 'Market overview', about: 'Account, heat map, scan, open trades and the AI', build: () => [make('account', 12, 1), make('heat', 8, 2), make('ai', 4, 3), make('scan', 4, 1), make('trades', 4, 1)] },
   { id: 'blank', name: 'Blank', about: 'Start empty and add what you want', build: () => [] },
   // One for each kind of market. The layouts are plain data in shared/desktemplates.ts.
-  ...MARKET_TEMPLATES.map((t) => ({ id: t.id, name: t.name, about: t.about, market: true, section: t.section ?? (t.id === 'm-asx' ? 'Shares and other' : undefined), open: () => openOn(t, getState().settings.watchlist, getState().symbols), build: (): AddOn[] => t.boxes.map(([type, x, y, w, h, opt]) => ({ id: uid(), type, x, y, w, h, ...(opt ? { opt: { ...opt } } : {}) })) })),
+  ...MARKET_TEMPLATES.map((t) => ({ id: t.id, name: t.name, about: t.about, market: true, section: t.section ?? (t.id === 'm-asx' ? 'Shares and other' : undefined), open: () => openOn(t, getState().settings.watchlist, getState().symbols), build: (): AddOn[] => t.boxes.map(([type, x, y, w, h, opt]) => ({ id: uid(), type, x, y, w, h, ...(opt ? { opt: fitList({ ...opt }) } : {}) })) })),
 ];
 
 const chartsOf = (w: Workspace): ChartSet => ({ layout: w.layout, panels: structuredClone(w.panels), split: w.split });

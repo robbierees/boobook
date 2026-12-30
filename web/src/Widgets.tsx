@@ -3,7 +3,8 @@ import { deskMarket } from '../../shared/desktemplates';
 import { useEffect, useMemo, useState } from 'react';
 import type { AddOn, AddOnType, Candle, Tf } from '../../shared/types';
 import { formatTime } from '../../shared/sessions';
-import { SECTIONS } from '../../shared/markets';
+import { SECTIONS, exchangeList, exchangeListName, exchangesIn } from '../../shared/markets';
+import { SHARE_LISTS } from '../../shared/sharelists';
 import { positionSize } from '../../shared/sizing';
 import type { PlanCheck, PlanDay } from '../../shared/plan';
 import type { JournalStats } from '../../shared/myjournal';
@@ -274,8 +275,10 @@ function MiniChartWidget({ a, face, symbol, save }: WidgetProps) {
 // ---- Biggest movers ----
 function MoversWidget({ a, face, save }: WidgetProps) {
   const universe = a.opt?.list || 'favourites';
+  const symbols = useStore((s) => s.symbols);
+  const exchanges = useMemo(() => exchangesIn(symbols.map((s) => s.name)), [symbols]);
   const { d, failed } = usePoll<ScreenResult & { error?: string }>(`/api/screener?universe=${encodeURIComponent(universe)}&tf=D&limit=60`, 300);
-  const pick = <label className="wg-pick">From <select value={universe} onChange={(e) => save((x) => { x.opt = { ...x.opt, list: e.target.value }; })}><option value="favourites">My favourites</option>{SECTIONS.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>;
+  const pick = <label className="wg-pick">From <select value={universe} onChange={(e) => save((x) => { x.opt = { ...x.opt, list: e.target.value }; })}><option value="favourites">My favourites</option>{SECTIONS.map((s) => <option key={s} value={s}>{s}</option>)}{exchanges.map((e) => <option key={e} value={exchangeList(e)}>{exchangeListName(exchangeList(e))}</option>)}{SHARE_LISTS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>;
   if (d?.error) return <div className="wg">{pick}<div className="wg-note">{d.error}</div></div>;
   if (!d?.rows) return <div className="wg">{pick}<Wait failed={failed} what="the movers" /></div>;
   const n = face === 'small' ? 2 : face === 'large' ? 8 : 4, sorted = [...d.rows].sort((x, y) => y.changePct - x.changePct);
@@ -284,7 +287,7 @@ function MoversWidget({ a, face, save }: WidgetProps) {
   return (
     <div className="wg">
       {face !== 'small' && pick}
-      {!up.length && !down.length && <div className="wg-note">Nothing has moved in this list.</div>}
+      {!up.length && !down.length && <div className="wg-note">{d.scanned ? 'Nothing has moved in this list.' : 'There are no markets in this list. Pick another one above.'}</div>}
       {up.map(row)}{up.length > 0 && down.length > 0 && <hr className="wg-hr" />}{down.map(row)}
       {face !== 'small' && <div className="wg-foot">Last finished daily candle against the one before, over {d.scanned} markets.</div>}
     </div>

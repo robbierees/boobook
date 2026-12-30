@@ -28,7 +28,7 @@ import { CTraderFeed } from './feed/ctrader';
 import { OandaFeed } from './feed/oanda';
 import { CryptoFeed, CRYPTO_STARTERS } from './feed/crypto';
 import { SCREEN_CANDLES, screenOne, type ScreenResult, type ScreenRow } from '../shared/screener';
-import { SECTIONS, sectionOf } from '../shared/markets';
+import { SECTIONS, sectionOf, exchangeOf, isExchangeList } from '../shared/markets';
 import { MAJORS, STRENGTH_WINDOWS, breadth, currencyStrength, majorPair, rotation, seasons, type Major, type MoodData, type SeasonData, type StrengthData } from '../shared/insights';
 import type { Feed } from './feed/types';
 import { ROOT, appendLine, load, log, readLines, save } from './store';
@@ -353,7 +353,7 @@ export class App extends EventEmitter {
    *  At most `limit` markets a scan, because a broker only hands out a couple of candle requests a second. Kept for 2 minutes. */
   screen(universe: string, tf: Tf, limit = 60, fresh = false): Promise<ScreenResult> {
     if (!TFS.includes(tf)) return Promise.reject(new Error('Unknown timeframe'));
-    const uni = universe === 'all' || (SECTIONS as readonly string[]).includes(universe) || isShareList(universe) ? universe : 'favourites';
+    const uni = universe === 'all' || (SECTIONS as readonly string[]).includes(universe) || isShareList(universe) || isExchangeList(universe) ? universe : 'favourites';
     if (isShareList(uni) && tf !== 'D' && tf !== 'W') return Promise.reject(new Error('Share lists only have daily and weekly candles. Pick D or W.'));
     const max = Math.max(5, Math.min(150, Math.round(limit) || 60));
     const key = `${this.settings.feedMode}|${uni}|${tf}|${max}|${uni === 'favourites' ? this.settings.watchlist.join(',') : uni === MY_SHARES ? this.settings.shareTickers : ''}`;
@@ -371,13 +371,14 @@ export class App extends EventEmitter {
     if (isShareList(universe)) return shareTickers(universe, this.settings.shareTickers).map(([t, n]) => ({ name: t, section: n || 'Shares' }));
     const all = await this.feed.symbols(), fav = new Set(this.settings.watchlist);
     const withSection = all.map((s) => ({ name: s.name, section: sectionOf(s.name, s.description) as string }));
+    if (isExchangeList(universe)) { const ex = universe.slice(3); return withSection.filter((s) => exchangeOf(s.name) === ex).sort((a, b) => Number(fav.has(b.name)) - Number(fav.has(a.name))); }   // one exchange's shares, e.g. ex:AU
     return universe === 'favourites' ? this.settings.watchlist.map((n) => withSection.find((s) => s.name === n)).filter((s): s is { name: string; section: string } => !!s)
       : withSection.filter((s) => universe === 'all' || s.section === universe).sort((a, b) => Number(fav.has(b.name)) - Number(fav.has(a.name))); // favourites first, then the broker's own order
   }
 
   /** Market mood and rotation for a list of markets, from their finished daily candles. Kept 30 minutes. */
   mood(universe = 'favourites', limit = 60): Promise<MoodData> {
-    if (universe !== 'favourites' && universe !== 'all' && !(SECTIONS as readonly string[]).includes(universe) && !isShareList(universe)) return Promise.reject(new Error(`Unknown list "${universe}"`));
+    if (universe !== 'favourites' && universe !== 'all' && !(SECTIONS as readonly string[]).includes(universe) && !isShareList(universe) && !isExchangeList(universe)) return Promise.reject(new Error(`Unknown list "${universe}"`));
     const max = Math.max(5, Math.min(150, Math.floor(limit) || 60)), shares = isShareList(universe);
     return this.kept(`mood|${universe}|${max}|${universe === MY_SHARES ? this.settings.shareTickers : ''}`, 1800, async () => {
       const pool = await this.marketList(universe), list = pool.slice(0, max), sets: { symbol: string; candles: Candle[] }[] = [], problems: string[] = [];

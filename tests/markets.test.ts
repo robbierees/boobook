@@ -18,3 +18,23 @@ describe('favourites sections', () => {
     expect(sectionOf('XAUUSD', 'Gold vs US Dollar')).toBe('Metals');
   });
 });
+
+import { exchangeOf, exchangeList, exchangeListName, exchangesIn, isExchangeList } from '../shared/markets';
+import { knownUniverse } from '../shared/scans';
+import { MARKET_TEMPLATES } from '../shared/desktemplates';
+describe('broker shares by exchange', () => {
+  it('reads the exchange after the dot, with or without a contract number', () => {
+    expect(exchangeOf('TWE.AU')).toBe('AU'); expect(exchangeOf('AAPL.US-24')).toBe('US'); expect(exchangeOf('0700.HK')).toBe('HK'); expect(exchangeOf('bhp.au')).toBe('AU');
+    expect(exchangeOf('AUS200')).toBeNull(); expect(exchangeOf('EURUSD')).toBeNull(); expect(exchangeOf('')).toBeNull();
+  });
+  it('names a list per exchange and counts which ones a broker has', () => {
+    expect(exchangeList('au')).toBe('ex:AU'); expect(isExchangeList('ex:AU')).toBe(true); expect(isExchangeList('ex:')).toBe(false); expect(isExchangeList('Shares and other')).toBe(false);
+    expect(exchangeListName('ex:AU')).toBe('Australian shares at your broker'); expect(exchangeListName('ex:ZZ')).toBe('ZZ shares at your broker');
+    expect(exchangesIn(['1347.HK', '0700.HK', 'TWE.AU', 'AUS200', 'AAPL.US', 'BHP.AU', 'CBA.AU'])).toEqual(['AU', 'HK', 'US']);
+    expect(knownUniverse('ex:AU')).toBe(true);
+  });
+  it('the ASX workspace template asks for Australian shares, not every share', () => {
+    const movers = MARKET_TEMPLATES.find((t) => t.id === 'm-asx')!.boxes.find((b) => b[0] === 'movers')!;
+    expect(movers[5]).toEqual({ list: 'ex:AU' });
+  });
+});
