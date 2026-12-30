@@ -1,3 +1,4 @@
+import { onPhone } from './phone';
 import { MarketIcon } from './MarketIcon';
 import { movePart, PARTS, type Side } from '../../shared/tradeplan';
 import { flipPlan, openTicket, placePlan, planAlertsOn, togglePlanAlerts } from './plans';
@@ -726,7 +727,7 @@ export function ChartPane({ index }: { index: number }) {
       if (x2 - x1 > ctx.measureText(b.label).width + 10) { ctx.fillStyle = '#ffffff'; ctx.fillText(b.label, x1 + 4, h >= 14 ? y1 + 12 : y1 - 3); } // label sits at the start of the box, clear of the price labels on the right
     }
     // indicator levels (previous day/week, first hour, gap)
-    const levelLabels: { y: number; x2: number; txt: string }[] = [];
+    const levelLabels: { y: number; x1: number; x2: number; txt: string }[] = [], small = onPhone();
     for (const lv of levelsRef.current) {
       const y = v.y(lv.price); if (y === null) continue;
       const x1 = Math.max(0, v.x(lv.from) ?? 0), x2 = Math.min(v.w, lv.to !== undefined ? v.x(lv.to) ?? v.w : v.w);
@@ -734,18 +735,18 @@ export function ChartPane({ index }: { index: number }) {
       ctx.strokeStyle = lv.color; ctx.lineWidth = lv.width ?? (lv.solid ? 1.5 : 1); ctx.setLineDash(lv.solid ? [] : [2, 3]);
       ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke(); ctx.setLineDash([]);
       const current = lv.to === undefined || lv.to > c[c.length - 1].time; // only the newest of each level gets a text label, older ones stay as plain lines
-      if (current && lv.label) levelLabels.push({ y, x2: Math.min(x2, v.w), txt: `${lv.label} ${lv.price.toFixed(L.digits)}` });
+      if (current && lv.label) levelLabels.push({ y, x1, x2: Math.min(x2, v.w), txt: `${lv.label} ${lv.price.toFixed(L.digits)}` });
     }
-    // labels: right-aligned so they never run under the price scale, and ones that sit on top of each other share a line
+    // labels: right-aligned so they never run under the price scale (on a phone at the left, where they do not cover the newest candles), and ones that sit on top of each other share a line
     levelLabels.sort((a, b) => a.y - b.y);
-    const placed: { y: number; x2: number; txt: string }[] = [];
+    const placed: { y: number; x1: number; x2: number; txt: string }[] = [];
     for (const l of levelLabels) { const last = placed[placed.length - 1]; if (last && l.y - last.y < 15 && Math.abs(l.x2 - last.x2) < 40) last.txt += ` · ${l.txt}`; else placed.push({ ...l }); }
     // every label gets a dark plate, so candles and lines never run through the words
     const plates: { x: number; y: number; w: number }[] = [];
     const write = (text: string, x: number, y: number, w: number) => { plates.push({ x, y, w }); ctx.fillStyle = 'rgba(0,0,0,0.78)'; ctx.fillRect(x - 3, y - 11, w + 6, 14); ctx.fillStyle = '#ffffff'; ctx.fillText(text, x, y); };
     for (const l of placed) {
       if (l.y > v.h || l.y < 0) continue; // its line is off the chart: half a label helps nobody
-      const w = ctx.measureText(l.txt).width; write(l.txt, Math.max(3, l.x2 - w - 4), l.y < 14 ? l.y + 13 : l.y - 4, w);
+      const w = ctx.measureText(l.txt).width; write(l.txt, small ? Math.max(3, Math.min(l.x1 + 4, v.w - w - 4)) : Math.max(3, l.x2 - w - 4), l.y < 14 ? l.y + 13 : l.y - 4, w);
     }
     for (const t of tagsWanted) {
       const w = ctx.measureText(t.text).width, x0 = Math.max(4, Math.min(t.x + 6, v.w - w - 6)), away = t.slope < 0 ? [14, -6] : [-6, 14];

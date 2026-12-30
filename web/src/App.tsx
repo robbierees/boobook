@@ -259,6 +259,10 @@ export function App() {
   const [aiView, setAiView] = useState<'chat' | 'watch'>('chat');
   // a phone opens on its markets page, and only shows a workspace when you pick one there, so your computer's screen is left as it was
   const [deskOpen, setDeskOpen] = useState(false);
+  useEffect(() => { // on a phone the timeframes run off the side: bring the chosen one into view
+    const strip = phone ? document.querySelector<HTMLElement>('.tb-strip') : null, on = strip?.querySelector('.seg button.on'); if (!strip || !on) return;
+    const s = strip.getBoundingClientRect(), b = on.getBoundingClientRect(); if (b.left < s.left || b.right > s.right) strip.scrollLeft += b.left + b.width / 2 - (s.left + s.width / 2);
+  }, [ready, phone, page, ws?.panels[Math.min(active, ws.layout - 1)]?.tf]);
   useEffect(() => { if (!phone) { setPage((p) => (p === 'markets' || p === 'more' ? null : p)); setTradesSheet(false); } }, [phone]);
   const desk = phone && !deskOpen ? null : ws?.desk ? (ws.desks || []).find((d) => d.id === ws.desk) || null : null; // ws is not there until the app has loaded
   useEffect(() => { // a buy or sell started from a market's name: bring the charts to the front so the plan can be seen
