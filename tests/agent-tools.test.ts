@@ -1,3 +1,4 @@
+import { KIND_IDS } from '../shared/playout';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 // These grade whole markets on every timeframe: honest work that can pass 5 seconds on a busy machine.
@@ -267,6 +268,8 @@ describe('AI watcher tools', () => {
     expect(agent.listSetups().map((s: any) => [s.symbol, s.grade, s.quality, !!s.sent])).toEqual([[sym, 'A', 100, true], [other, 'A', 100, false]]);
     expect(agent.listSetups().every((s: any) => s.pic === true)).toBe(true); // the picture the AI saw is kept with each one
     expect(agent.listSetups().map((s: any) => s.tf)).toEqual(['15m', '15m']); // whatever the AI typed (one said 1h), the entry chart is the 15-minute one
+    for (const s of agent.listSetups() as any[]) { expect(Array.isArray(s.models)).toBe(true); expect(s.models.join(' ')).toMatch(/usual/); if (s.play) expect(KIND_IDS).toContain(s.play.kind); } // the type and the models' line are kept with it
+    expect(sent[0]).toMatch(/Models: /); expect(g.trade_type.type).toBeTruthy();
     expect(sent).toHaveLength(1); expect(sent[0]).toContain(`${sym} LONG · grade A (1 of 1)`); expect(sent[0]).toContain('Every condition met');
     (agent as any).flushSetups((agent as any).run); expect(sent).toHaveLength(1); // nothing is sent twice
 
@@ -275,6 +278,10 @@ describe('AI watcher tools', () => {
     (agent as any).run.pending = [b('b1')]; (agent as any).flushSetups((agent as any).run); expect(sent).toHaveLength(1);
     app.settings.grade.sendFrom = 'B';
     (agent as any).run.pending = [b('b2')]; (agent as any).flushSetups((agent as any).run); expect(sent).toHaveLength(2); expect(sent[1]).toContain('grade B (5 of 8)'); expect(sent[1]).toContain('Not met: Inside a kill zone');
+    // with a type, the phone message names it, says what should happen next and what means it failed
+    agent.kindRecord = () => 'On paper, 5 of 12.';
+    (agent as any).run.pending = [{ ...b('b3'), entry: 1.1, invalidation: 1.2, target: 0.9, play: { kind: 'retest', flow: 'with', level: 1.15, found: 'x' }, record: agent.kindRecord('retest'), models: ['One.', 'Two.', 'Three.'] }]; (agent as any).flushSetups((agent as any).run);
+    expect(sent[2]).toContain('Breakdown and retest, with the 4-hour trend. B idea. Entry 1.1, wrong at 1.2, objective 0.9. Next: Price moves down past the low'); expect(sent[2]).toContain('Failed if a 15-minute candle closes back above 1.15. The break was false. The stop at 1.2 gets you out.'); expect(sent[2]).toContain('Models: One. Two. On paper, 5 of 12.'); expect(sent[2]).not.toMatch(/Three|undefined/);
     app.settings.grade.sendFrom = 'A';
     agent.clearSetups(); (agent as any).run = null;
   });

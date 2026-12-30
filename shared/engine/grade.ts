@@ -7,6 +7,7 @@ import { trendOf } from './scan';
 import { dealingRange, findLiquidity, findStructure } from './structure';
 import { findFvgs, findOrderBlocks } from './smc';
 import { sessionsBetween } from '../sessions';
+import { playOf, type Play } from '../playout';
 
 export interface Condition { id: string; name: string; rule: string }
 
@@ -73,6 +74,7 @@ export interface GradeCheck { id: string; name: string; met: boolean; detail: st
 export interface Grade {
   direction: 'long' | 'short'; grade: 'A' | 'B' | 'C'; met: number; of: number; refs: Ref[];
   entry: number; rr: number | null; checks: GradeCheck[]; missing: string[]; blockers: string[];
+  /** which kind of trade this is, worked out from the trigger and the reference points; null when there is neither where price is now */ play: Play | null;
 }
 
 /** How many conditions an A and a B need when `n` are switched on: 8 and 6 of the full 9. */
@@ -137,14 +139,14 @@ export function gradeSetup(inp: GradeInput): Grade {
   add('confluence', kinds.length >= 2, kinds.length >= 2 ? `${kinds.length} kinds together: ${kinds.join(', ')}` : kinds.length === 1 ? `Only one kind here: ${kinds[0]}` : 'No reference point here');
 
   // 7: a trigger in the last 30 candles: breakout, retest, completed pattern or liquidity sweep
-  let trig = '';
+  let trig = '', what: { type: string; level: number } | null = null;
   for (const [c, at, sw, tf] of [[m15, at15, sw15, '15m'], [h1, at1h, sw1h, '1h']] as const) {
     if (trig || c.length < 40) continue;
     const since = c[c.length - 30].time;
     const m = triggersOf(c, tf, engine).filter((x) => x.direction === want && x.confirmedAt >= since).sort((a, z) => z.confirmedAt - a.confirmedAt)[0];
-    if (m) { trig = `${TF_NAME[tf]} ${m.type === 'retest' ? 'breakout and retest' : m.type.replace(/-/g, ' ')} ${want} at ${r(m.level)}`; continue; }
+    if (m) { trig = `${TF_NAME[tf]} ${m.type === 'retest' ? 'breakout and retest' : m.type.replace(/-/g, ' ')} ${want} at ${r(m.level)}`; what = { type: m.type, level: m.level }; continue; }
     const hit = findLiquidity(c, sw, at).filter((p) => p.kind === (long ? 'low' : 'high') && p.swept && p.takenIndex !== undefined && p.takenIndex >= c.length - 30).pop();
-    if (hit) trig = `${TF_NAME[tf]} equal ${long ? 'lows' : 'highs'} at ${r(hit.price)} were swept ${c.length - 1 - hit.takenIndex!} candles ago`;
+    if (hit) { trig = `${TF_NAME[tf]} equal ${long ? 'lows' : 'highs'} at ${r(hit.price)} were swept ${c.length - 1 - hit.takenIndex!} candles ago`; what = { type: 'sweep', level: hit.price }; }
   }
   add('trigger', !!trig, trig || 'No breakout, retest, completed pattern or liquidity sweep in the last 30 candles');
 
@@ -160,9 +162,11 @@ export function gradeSetup(inp: GradeInput): Grade {
   const rr = inp.invalidation !== undefined && inp.target !== undefined ? Math.abs(inp.target - entry) / Math.abs(entry - inp.invalidation) : null;
   add('reward', rr !== null && rr >= minRR - 1e-9, rr === null ? 'No stop and target given yet' : `Reward is ${rr.toFixed(2)} times the risk (needs ${minRR})`);
 
+  const hour = at1h[h1.length - 1] || 2 * (at15[m15.length - 1] || 0), w = what as { type: string; level: number } | null;
+  const play = playOf({ direction: inp.direction, entry, refs: here, trend4h: trend('4h'), trigger: w && hour > 0 ? { ...w, label: trig, away: Math.abs(entry - w.level) / hour } : null });
   const met = checks.filter((c) => c.met).length, of = checks.length, bars = gradeBars(of);
   return {
     direction: inp.direction, grade: of > 0 && met >= bars.a ? 'A' : of > 0 && met >= bars.b ? 'B' : 'C', met, of, entry, rr: rr === null ? null : Number(rr.toFixed(2)),
-    checks, missing: checks.filter((c) => !c.met).map((c) => c.name), blockers: inp.blockers || [], refs: here,
+    checks, missing: checks.filter((c) => !c.met).map((c) => c.name), blockers: inp.blockers || [], refs: here, play,
   };
 }

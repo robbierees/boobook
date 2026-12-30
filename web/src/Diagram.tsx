@@ -1,8 +1,9 @@
 import type { Visual } from '../../shared/visuals';
 
 // Draws one picture-library entry as a small candle diagram, in the same colours as the charts.
-export function Diagram({ v }: { v: Visual }) {
-  const W = 460, H = 230, padL = 10, padR = 10, padT = 22, padB = 16;
+// With `gutter`, line names sit in their own space on the right, clear of the candles.
+export function Diagram({ v, gutter = false }: { v: Visual; gutter?: boolean }) {
+  const W = 460, H = 230, padL = 10, padR = gutter ? 58 : 10, padT = 22, padB = 16;
   const n = v.bars.length;
   let hi = -Infinity, lo = Infinity;
   for (const [, h, l] of v.bars) { hi = Math.max(hi, h); lo = Math.min(lo, l); }
@@ -38,7 +39,7 @@ export function Diagram({ v }: { v: Visual }) {
           return (
             <g key={`l${i}`}>
               <line x1={x1} x2={x2} y1={y(m.price)} y2={y(m.price)} stroke={m.color || '#ffffff'} strokeWidth="1.2" strokeDasharray={m.dashed ? '5 4' : undefined} />
-              {m.label && <text x={x2 - 4} y={y(m.price) - 4} textAnchor="end" {...txt}>{m.label}</text>}
+              {m.label && <text x={gutter ? x2 + 6 : x2 - 4} y={y(m.price) + (gutter ? 5 : -4)} textAnchor={gutter ? 'start' : 'end'} {...txt}>{m.label}</text>}
             </g>
           );
         }
@@ -57,7 +58,7 @@ export function Diagram({ v }: { v: Visual }) {
         }
         return m.label ? <text key={`bl${i}`} x={x(m.from) - step / 2 + 4} y={y(m.top) + 13} {...txt}>{m.label}</text> : null;
       })}
-      <text x={padL} y={14} {...txt} fontWeight="600">{v.title}</text>
+      <text x={padL} y={15} {...txt} fontWeight="700">{v.title}</text>
     </svg>
   );
 }

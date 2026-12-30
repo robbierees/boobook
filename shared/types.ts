@@ -138,6 +138,8 @@ export interface Alert {
 export interface WatchSetup { /** warnings from the user's own past losses, when it was reported */ careful?: string[]; id: string; time: number; symbol: string; direction: 'long' | 'short'; tf: string; quality: number; title: string; summary: string; entry?: number; invalidation?: number; target?: number;
   /** From the fixed checklist (shared/engine/grade.ts), worked out by code. */
   grade?: 'A' | 'B' | 'C'; met?: number; of?: number; rr?: number; checks?: { name: string; met: boolean; detail: string }[]; sent?: boolean;
+  /** The trade type, worked out by code, with how that type has gone on paper and what the models say about this one (shared/playout.ts). */
+  play?: import('./playout').Play; record?: string; models?: string[];
   /** A picture of the 15-minute chart as the AI saw it when it reported, kept on the server. */
   pic?: boolean }
 

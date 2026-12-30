@@ -11,6 +11,7 @@
 //   after 480 fifteen-minute candles (about five trading days) with neither touched it is closed at that candle's close
 import type { Candle } from './types';
 import { atr } from './indicators/math';
+import { KIND_IDS, kindName, type KindId } from './playout';
 
 export const PAPER_RULES = { stopAtr: 1.5, targetR: 2, atrPeriod: 14, expireBars: 480, cooldownSeconds: 4 * 3600, /** open at once in one kind of market, and how many of those may be grade B */ perSection: 40, perSectionB: 25, keep: 3000 } as const;
 
@@ -19,6 +20,8 @@ export interface PaperTrade {
   grade: 'A' | 'B'; met: number; of: number;
   /** ids of the checklist conditions that were NOT met when it was written down */
   missing: string[];
+  /** the trade type, on set-ups written down from 30/12/2026 */
+  kind?: KindId;
   /** when it was written down, and the first candle that counts (the one after the entry candle) */
   at: number; from: number;
   entry: number; stop: number; target: number; risk: number;
@@ -41,7 +44,7 @@ export interface PaperTrade {
 const round = (n: number, dp = 6) => Number(n.toFixed(dp));
 
 /** Write a set-up down. Null when there is not enough history to size the stop. Closed candles only. */
-export function openPaper(inp: { symbol: string; section: string; direction: 'long' | 'short'; grade: 'A' | 'B'; met: number; of: number; missing: string[]; m15: Candle[]; h1: Candle[]; at: number }): PaperTrade | null {
+export function openPaper(inp: { symbol: string; section: string; direction: 'long' | 'short'; grade: 'A' | 'B'; met: number; of: number; missing: string[]; kind?: KindId; m15: Candle[]; h1: Candle[]; at: number }): PaperTrade | null {
   const last = inp.m15[inp.m15.length - 1];
   if (!last || inp.h1.length < PAPER_RULES.atrPeriod + 2) return null;
   const a = atr(inp.h1, PAPER_RULES.atrPeriod), size = a[a.length - 1];
@@ -51,7 +54,7 @@ export function openPaper(inp: { symbol: string; section: string; direction: 'lo
   if (stop <= 0 || target <= 0) return null;
   return {
     id: `p-${inp.symbol}-${inp.direction}-${last.time}`, symbol: inp.symbol, section: inp.section, direction: inp.direction, grade: inp.grade, met: inp.met, of: inp.of,
-    missing: inp.missing.slice(0, 12), at: Math.floor(inp.at), from: last.time + 900, entry: round(entry), stop: round(stop), target: round(target), risk: round(risk, 8), status: 'open',
+    missing: inp.missing.slice(0, 12), at: Math.floor(inp.at), from: last.time + 900, entry: round(entry), stop: round(stop), target: round(target), risk: round(risk, 8), status: 'open', ...(inp.kind ? { kind: inp.kind } : {}),
   };
 }
 
@@ -90,6 +93,7 @@ export function paperGroups(all: PaperTrade[], names: Record<string, string> = {
   for (const g of ['A', 'B'] as const) out.push(group(`grade:${g}`, `Grade ${g}`, done.filter((t) => t.grade === g)));
   out.push(group('dir:long', 'Buys', done.filter((t) => t.direction === 'long')), group('dir:short', 'Sells', done.filter((t) => t.direction === 'short')));
   for (const s of [...new Set(done.map((t) => t.section))].sort()) out.push(group(`section:${s}`, s, done.filter((t) => t.section === s)));
+  for (const k of KIND_IDS) out.push(group(`kind:${k}`, `Type: ${kindName(k, 'long')}${kindName(k, 'long') === kindName(k, 'short') ? '' : ` / ${kindName(k, 'short').toLowerCase()}`}`, done.filter((t) => t.kind === k)));
   out.push(group('missing:none', 'Every condition met', done.filter((t) => !t.missing.length)));
   for (const id of [...new Set(done.flatMap((t) => t.missing))].sort()) out.push(group(`missing:${id}`, `Without: ${names[id] || id}`, done.filter((t) => t.missing.includes(id))));
   return out.filter((g) => g.key === 'all' || g.n > 0);
@@ -107,4 +111,12 @@ export function paperLessons(groups: PaperGroup[], min = 8): string[] {
     return `${g.label}: ${g.n} closed, ${g.win} reached target and ${g.loss} hit the stop${g.expired ? `, ${g.expired} ran out of time` : ''}`
       + `${decided ? ` (${Math.round((g.rate ?? 0) * 100)}% of the decided ones won)` : ''}, average ${g.avgR >= 0 ? '+' : ''}${g.avgR}R${g.n < PAPER_SMALL ? ' [small sample: do not lean on it]' : ''}`;
   });
+}
+
+/** How one trade type has gone on paper so far, in one plain line. */
+export function kindRecord(all: PaperTrade[], kind: KindId): string {
+  const mine = all.filter((t) => t.kind === kind), done = mine.filter((t) => t.status !== 'open'), won = done.filter((t) => t.status === 'win'), lost = done.filter((t) => t.status === 'loss').length, n = won.length + lost;
+  if (!n) return `No finished paper trades of this type yet${mine.length ? ` (${mine.length} still open)` : ''}.`;
+  const mid = won.map((t) => t.bars ?? 0).sort((a, b) => a - b)[Math.floor(won.length / 2)], hours = (mid * 15) / 60;
+  return `On paper, ${won.length} of ${n} of this type reached the target${done.length > n ? ` (${done.length - n} more ran out of time)` : ''}. It needs about 1 in 3 to break even.${won.length >= 5 ? ` The winners usually took about ${hours < 1 ? `${mid * 15} minutes` : hours < 48 ? `${Math.round(hours)} hour${Math.round(hours) === 1 ? '' : 's'}` : `${Math.round(hours / 24)} days`}.` : ''}${n < PAPER_SMALL ? ' Too few to rely on yet.' : ''}`;
 }

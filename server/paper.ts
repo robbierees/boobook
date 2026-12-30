@@ -3,7 +3,8 @@
 import type { Candle } from '../shared/types';
 import { CONDITIONS, type Grade } from '../shared/engine/grade';
 import { sectionOf } from '../shared/markets';
-import { PAPER_BREAKEVEN, PAPER_RULES, PAPER_SMALL, openPaper, paperGroups, paperLessons, settlePaper, type PaperTrade } from '../shared/paper';
+import { isKind, type KindId } from '../shared/playout';
+import { PAPER_BREAKEVEN, PAPER_RULES, PAPER_SMALL, kindRecord, openPaper, paperGroups, paperLessons, settlePaper, type PaperTrade } from '../shared/paper';
 import type { App } from './app';
 import { load, log, save } from './store';
 
@@ -49,7 +50,7 @@ export class PaperBook {
       // each kind of market has its own room, so the kind that is scanned first (shares) cannot crowd out the rest, and room is kept for grade A
       const section = sectionOf(row.symbol, this.descr.get(row.symbol)), there = this.open().filter((t) => t.section === section);
       if (there.length >= PAPER_RULES.perSection || (g.grade === 'B' && there.filter((t) => t.grade === 'B').length >= PAPER_RULES.perSectionB)) continue;
-      const t = openPaper({ symbol: row.symbol, section, direction, grade: g.grade, met: g.met, of: g.of, missing: g.checks.filter((c) => !c.met).map((c) => c.id), m15, h1, at: now });
+      const t = openPaper({ symbol: row.symbol, section, direction, grade: g.grade, met: g.met, of: g.of, missing: g.checks.filter((c) => !c.met).map((c) => c.id), kind: g.play?.kind, m15, h1, at: now });
       if (!t || this.list.some((x) => x.id === t.id)) continue;
       this.list.push(t); this.dirty = true; void this.price(t.id, row.symbol);
     }
@@ -79,11 +80,13 @@ export class PaperBook {
   }
 
   all() { return this.list; }
+  /** how this trade type has gone so far, in one line */
+  record(kind: KindId) { return kindRecord(this.list, kind); }
   /** From a backup: replaces the record with the well-formed entries of the one given. */
   restore(raw: unknown[]) {
     const ok = (t: any): t is PaperTrade => t && typeof t.id === 'string' && typeof t.symbol === 'string' && t.symbol.length < 40 && (t.direction === 'long' || t.direction === 'short') && (t.grade === 'A' || t.grade === 'B')
       && ['open', 'win', 'loss', 'expired'].includes(t.status) && [t.entry, t.stop, t.target, t.risk, t.at, t.from].every((n) => Number.isFinite(n)) && t.risk > 0 && Array.isArray(t.missing);
-    this.list = (Array.isArray(raw) ? raw : []).filter(ok).slice(-PAPER_RULES.keep).map((t) => ({ ...t, section: String(t.section || 'Shares and other').slice(0, 30), missing: t.missing.filter((x: unknown) => typeof x === 'string').slice(0, 12) }));
+    this.list = (Array.isArray(raw) ? raw : []).filter(ok).slice(-PAPER_RULES.keep).map((t) => ({ ...t, kind: isKind(t.kind) ? t.kind : undefined, section: String(t.section || 'Shares and other').slice(0, 30), missing: t.missing.filter((x: unknown) => typeof x === 'string').slice(0, 12) }));
     save(this.key, this.list); this.dirty = false;
   }
   clear() { this.list = []; save(this.key, this.list); this.dirty = false; }

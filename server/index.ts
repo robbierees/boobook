@@ -1,6 +1,7 @@
 // Web server. Listens on 127.0.0.1 ONLY and refuses requests that come from other websites.
 // On the home PC that is the whole story. For the ONLINE copy (MYCHARTS_PUBLIC_HOST etc. set), a separate
 // HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
+import { KIND_IDS } from '../shared/playout';
 import { amendOf } from '../shared/orders';
 import { DrillTrack } from './drilltrack';
 import { finishedDays, followUp } from '../shared/drilltrack';
@@ -498,7 +499,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/grade' && req.method === 'GET') { // the checklist for one market, both directions, worked out by code (no AI)
       const sym = String(url.searchParams.get('symbol') || '');
       if (!sym || sym.startsWith('$')) { json(res, 400, { error: 'symbol is required (a broker market)' }); return; }
-      try { const candles = await gradeCandles(app, sym), blockers = await gradeBlockers(app, sym, Math.floor(Date.now() / 1000)); json(res, 200, { symbol: sym, at: Math.floor(Date.now() / 1000), long: await gradeMarket(app, sym, { direction: 'long', noReward: true, candles, blockers }), short: await gradeMarket(app, sym, { direction: 'short', noReward: true, candles, blockers }), bars: gradeBars(CONDITIONS.length - 1), conditions: CONDITIONS }); }
+      try { const candles = await gradeCandles(app, sym), blockers = await gradeBlockers(app, sym, Math.floor(Date.now() / 1000)); json(res, 200, { symbol: sym, at: Math.floor(Date.now() / 1000), long: await gradeMarket(app, sym, { direction: 'long', noReward: true, candles, blockers }), short: await gradeMarket(app, sym, { direction: 'short', noReward: true, candles, blockers }), bars: gradeBars(CONDITIONS.length - 1), conditions: CONDITIONS, records: Object.fromEntries(KIND_IDS.map((k) => [k, paper.record(k)])) }); }
       catch (e) { json(res, 400, { error: (e as Error).message }); }
       return;
     }
@@ -561,7 +562,7 @@ app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k o
 const gradeScan = new GradeScan(app);
 const marketBook = new MarketBook(app); gradeScan.book = marketBook; agent.marketBook = marketBook;
 const paper = new PaperBook(app);
-gradeScan.paper = paper; agent.paperForAi = () => paper.forAi(); agent.losses = (symbol, side) => lossCheck(app, symbol, side, watch.journal().entries, myJournal.list().entries, paper.all()); agent.tradeModels = () => tradeModels(app, myJournal.list().entries, paper.all());
+gradeScan.paper = paper; agent.paperForAi = () => paper.forAi(); agent.kindRecord = (kind) => paper.record(kind); agent.losses = (symbol, side) => lossCheck(app, symbol, side, watch.journal().entries, myJournal.list().entries, paper.all()); agent.tradeModels = () => tradeModels(app, myJournal.list().entries, paper.all());
 // a finished trade gets its best and worst price once, a couple at a time
 setInterval(() => { void (async () => { for (const e of myJournal.toMeasure().slice(0, 2)) { try { myJournal.measured(e.id, await app.tradeExcursion(e)); } catch { /* the broker was busy: asked again next time */ } } })(); }, 3 * 60000);
 setInterval(() => { if (!app.workspace.replay?.active) void paper.sweep().catch((e) => log(`paper: ${(e as Error).message}`)); }, 10 * 60000);

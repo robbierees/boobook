@@ -22,6 +22,7 @@ import { trendSide, type PastLosses } from '../shared/pastlosses';
 import { chanceAbove, kelly, type TradeModels } from '../shared/models';
 import { marketModels, wideModels } from './models';
 import { VISUALS } from '../shared/visuals';
+import { kindWhat, modelLines, playSteps, playTitle, type KindId, type Play } from '../shared/playout';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { KNOWLEDGE } from '../shared/knowledge';
 import crypto from 'node:crypto';
@@ -112,6 +113,7 @@ How you work:
 - You have a strategy library (list_knowledge, read_knowledge). When a question involves a strategy, setup or concept, read the relevant entries, then check each condition against what the tools show: say which conditions are met, which are not, and what is still missing. The user's own playbook entries outrank the built-in ones. You may explain where a method's rules would put its entry area, invalidation and objective, as education, using only prices from tool results, and add one short line that this is not financial advice. If the conditions are not met, say "no clear setup".
 - The library has pictures. read_knowledge returns "what_it_looks_like_on_a_chart": the candle-by-candle shape. When you explain a concept or say a measured structure is one, describe it in those terms so the user can see it on their chart.
 - When the user asks how good a set-up is, or for the best or highest-probability set-up, use the fixed checklist: grade_setup for the market on screen, rank_setups across the favourites. Quote its grade and say which conditions are met and which are not. "High probability" here means more of the user's conditions line up; never say or imply it will win.
+- Trade type: grade_setup returns trade_type, worked out by code: what kind of trade it is, how it should play out in order, what means it has failed and how that type has gone on paper. When you talk about a trade idea, name the type, give those steps with their prices and say what failure looks like. If the chart picture does not look like that type, say so. If it says still forming, the trade is not ready.
 - You have a library of indicators and strategies (list_library). Any indicator in it can be worked out with read_indicator, whether or not it is on the chart, and any strategy in it can be tested with run_backtest. When a question turns on a number (overbought, above an average, how strong the trend is, where a zone is), look the indicator up and read it; do not guess the value. Say which indicator and settings you used.
 - run_backtest tests a strategy from the library on past candles. Use it when the user asks whether a setup works. Report the trade count, the random-entry comparison and the warnings honestly; a small sample or a result no better than random means no evidence of an edge.
 - get_key_levels gives today's, yesterday's and the week's highs and lows with distances, and how much of an average day is used. get_depth gives the spread and the broker's order book.
@@ -145,7 +147,7 @@ This is a WATCH RUN. Nobody is at the screen; you are looking over the user's fa
 - Start with list_alerts, rank_setups and get_calendar. rank_setups lists the best-graded markets by the user's fixed checklist (every market on the broker account when the whole-account scan is on, otherwise the favourites); work from the top of that list and take at most three markets.
 - For each, call watch_market, then read the measured structures top down and get_key_levels. You can SEE the chart: see_chart gives a picture of any timeframe with the measured trend lines, zones, channels, gaps, blocks and patterns drawn on it. Look before you judge, the way a trader does, and say what you see. Direction comes from the 4-hour and 1-hour charts; the entry is made on the 15-minute chart. Choose the entry, the invalidation and the target from measured 15-minute prices only, then call grade_setup. The grade is worked out by code, not by you: report what it says.
 - Then LOOK: see_chart on 4h and 1h for direction, then on 15m with your entry, invalidation and target. If price is cutting through the reference point instead of respecting it, the candles are a mess, or there is no clear room to the target, it is not a set-up: drop it, whatever its grade.
-- Then name the set-up: check it against the strategy library (list_knowledge, read_knowledge), the user's own playbook entries first. Say in the title which set-up it is (for example a liquidity sweep into an order block, a trend pullback, a breakout and retest). If it matches none of them, it is not a set-up: do not report it, whatever its grade.
+- Then name the set-up: check it against the strategy library (list_knowledge, read_knowledge), the user's own playbook entries first. Say in the title which set-up it is (for example a liquidity sweep into an order block, a trend pullback, a breakout and retest). Use the trade_type that grade_setup gives: the user sees that name, with example pictures and steps, beside your words, so your title must not contradict it. If the type is none or still forming, or it matches none of the library, it is not a set-up yet: do not report it, whatever its grade.
 - Grade A or B and nothing blocking it: report_setup with the same prices. Only the best set-up of this run reaches the user's phone, so report the best one first and do not pad the list.
 - Grade C, or a set-up that is forming but not ready: set_alert at the measured level where a missing condition would be met, with a note saying which condition to check then. Remove your alerts that no longer make sense.
 - Most watch runs should report nothing. Never report a set-up to have something to say.
@@ -201,6 +203,14 @@ export class Agent {
   extras: { bigResult: (list: string, tf: 'D' | 'W') => ScreenResult; holdings: () => Promise<{ rows: HoldingRow[]; totals: HoldingTotals[] }>; details: (ticker: string) => Promise<ShareDetails>; note?: (symbol: string) => string | undefined } | null = null;
   private setups: WatchSetup[] = load<WatchSetup[]>('setups', []);
   listSetups() { return this.setups; }
+  /** Set by the server: how a trade type has gone in the paper trades so far. */
+  kindRecord: ((kind: KindId) => string) | null = null;
+  /** The trade type in words for the AI: what it is, how it should go, and what means it failed. */
+  private playWords(p: Play | null, d: 'long' | 'short', at: { stop?: number; target?: number }) {
+    if (!p) return { type: 'none: no trigger and no reference point where price is now' };
+    const s = playSteps(p, d, at, (n) => String(Number(n.toPrecision(7))));
+    return { type: playTitle(p, d), what_it_is: kindWhat(p.kind, d), based_on: p.found, how_it_should_play_out: s.steps.map((x) => `${x.when}: ${x.text}`), it_has_failed_if: s.fail };
+  }
   clearSetups() { this.setups = []; save('setups', this.setups); }
   /** How many watch runs started today (in the owner's timezone). */
   watchRunsToday(): number {
@@ -390,7 +400,9 @@ export class Agent {
     for (const s of list) { appendLine('setups.jsonl', { ...s, runId: run.id }); this.emit({ kind: 'setup', setup: s }); }
     if (best.sent) {
       const miss = (best.checks || []).filter((c) => !c.met).map((c) => c.name);
-      this.notify?.(`${best.symbol} ${best.direction.toUpperCase()} · grade ${best.grade} (${best.met} of ${best.of})`, `${best.title}. Entry ${best.entry}, wrong at ${best.invalidation}${best.target !== undefined ? `, objective ${best.target}` : ''}. ${miss.length ? `Not met: ${miss.join('; ')}.` : 'Every condition met.'}${best.careful?.length ? ` Careful: ${best.careful.slice(0, 2).join(' ')}` : ''} Information only, not advice.`, `setup:${best.id}`);
+      const px = (n: number) => String(Number(n.toPrecision(7))), way = best.play ? playSteps(best.play, best.direction, { stop: best.invalidation, target: best.target }, px) : null; // what to watch for, short enough for a phone
+      const extra = `${way ? ` ${best.play!.forming ? 'Not ready yet' : 'Next'}: ${way.steps[best.play!.forming ? 1 : 2].text.replace(/^Not ready yet\. /, '')} Failed if ${way.fail}` : ''}${best.models?.length ? ` Models: ${best.models.slice(0, 2).join(' ')}` : ''}${best.record ? ` ${best.record}` : ''}`;
+      this.notify?.(`${best.symbol} ${best.direction.toUpperCase()} · grade ${best.grade} (${best.met} of ${best.of})`, `${best.play ? `${playTitle(best.play, best.direction)}. ` : ''}${best.title}. Entry ${best.entry}, wrong at ${best.invalidation}${best.target !== undefined ? `, objective ${best.target}` : ''}.${extra} ${miss.length ? `Not met: ${miss.join('; ')}.` : 'Every condition met.'}${best.careful?.length ? ` Careful: ${best.careful.slice(0, 2).join(' ')}` : ''} Information only, not advice.`, `setup:${best.id}`);
     }
   }
 
@@ -740,6 +752,7 @@ export class Agent {
         return {
           direction: g.direction, grade: g.grade, conditions_met: `${g.met} of ${g.of}`, grade_a_needs: bars.a, grade_b_needs: bars.b, entry_used: g.entry, reward_to_risk: g.rr,
           checklist: g.checks.map((c) => ({ condition: c.name, met: c.met, found: c.detail, rule: CONDITIONS.find((x) => x.id === c.id)!.rule })),
+          trade_type: { ...this.playWords(g.play, args.direction, { stop: num(args.invalidation), target: num(args.target) }), ...(g.play && !replay && this.kindRecord ? { paper_record: this.kindRecord(g.play.kind) } : {}) },
           blocked_by: g.blockers, phone_message_needs_grade: sendFrom,
           ...(past ? { past_losses: { warnings: past.warnings, how_similar_trades_went: past.groups.map((x) => x.text), losing_trades_in_a_row_now: past.run } } : {}),
           note: 'Worked out by code from finished candles. The grade counts how many of the user\'s conditions line up. It is not a forecast and not advice.',
@@ -770,7 +783,9 @@ export class Agent {
         if (g.grade === 'C') throw new Error(`Not reported: the checklist grades it C (${g.met} of ${g.of}). Not met: ${g.missing.join('; ')}. Set an alert where a missing condition would be met instead.`);
         if (!run.seen?.has(`${run.symbol}|15m`)) throw new Error('Look first: call see_chart on the 15m timeframe of this market with your entry, invalidation and target (and on 4h and 1h for direction), then report it if it still looks right.');
         const careful = (await this.losses?.(run.symbol, args.direction).catch(() => undefined))?.warnings ?? [];
+        const said = modelLines(await marketModels(app, run.symbol).catch(() => null), args.direction, g.entry, num(args.target));
         const s: WatchSetup = {
+          ...(g.play ? { play: g.play, ...(this.kindRecord ? { record: this.kindRecord(g.play.kind) } : {}) } : {}), ...(said.length ? { models: said } : {}),
           id: crypto.randomUUID(), time: now, symbol: run.symbol, direction: args.direction, tf: '15m', quality: Math.round((100 * g.met) / g.of), title, summary,
           entry: g.entry, invalidation: inv, target: num(args.target), grade: g.grade, met: g.met, of: g.of, rr: g.rr ?? undefined, checks: g.checks.map((c) => ({ name: c.name, met: c.met, detail: c.detail })), ...(careful.length ? { careful } : {}),
         };
@@ -779,7 +794,7 @@ export class Agent {
           fs.mkdirSync(path.join(DATA, 'setup-pics'), { recursive: true }); fs.writeFileSync(path.join(DATA, 'setup-pics', `${s.id}.png`), pic.png); s.pic = true;
         } catch (e) { log(`setup picture failed: ${(e as Error).message}`); }
         waiting.push(s);
-        return { ok: true, grade: g.grade, conditions_met: `${g.met} of ${g.of}`, not_met: g.missing, ...(careful.length ? { past_losses_sent_with_it: careful } : {}), note: 'Listed when this run ends. Only the best set-up of the run goes to the phone, and only at the grade the user chose.' };
+        return { ok: true, trade_type: g.play ? playTitle(g.play, args.direction) : 'none', models_sent_with_it: said, grade: g.grade, conditions_met: `${g.met} of ${g.of}`, not_met: g.missing, ...(careful.length ? { past_losses_sent_with_it: careful } : {}), note: 'Listed when this run ends. Only the best set-up of the run goes to the phone, and only at the grade the user chose.' };
       }
       case 'set_chart': {
         if (run.watch) throw new Error('Not in a watch run: the screen belongs to the user. Use watch_market.');
