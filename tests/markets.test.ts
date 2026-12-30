@@ -11,5 +11,10 @@ describe('favourites sections', () => {
     for (const n of ['BTCUSD', 'ETHUSD']) expect(sectionOf(n), n).toBe('Crypto');
     expect(sectionOf('BHP.AX')).toBe('Shares and other');
     expect(sectionOf('STOXX', 'Euro Stoxx Index')).toBe('Indices');
+    // a miner's share is a share, whatever metal is in the company's name
+    expect(sectionOf('AG.US', 'First Majestic Silver Corp')).toBe('Shares and other');
+    expect(sectionOf('NEM.AU', 'Newmont Corporation gold miner')).toBe('Shares and other');
+    expect(sectionOf('XOM.US-24', 'Exxon Mobil crude oil and natural gas')).toBe('Shares and other');
+    expect(sectionOf('XAUUSD', 'Gold vs US Dollar')).toBe('Metals');
   });
 });

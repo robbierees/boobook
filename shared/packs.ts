@@ -6,7 +6,7 @@ import type { AddOnType, Theme, Tf } from './types';
 import { SCREEN_RULES } from './screener';
 import { cleanTicker } from './sharelists';
 
-export const ADDON_TYPES = ['charts', 'favourites', 'markets', 'depth', 'scan', 'screener', 'strength', 'seasons', 'mood', 'economy', 'briefs', 'news', 'alerts', 'ai', 'outlook', 'measure', 'heat', 'trades', 'calendar', 'headlines', 'account', 'scores', 'orders', 'watcher', 'best', 'checklist', 'aipic', 'looks', 'sessions', 'levels', 'range', 'plan', 'size', 'minichart', 'movers', 'journal', 'notes', 'corr', 'vol', 'costs', 'cot', 'earnings', 'anns', 'tracker'] as const satisfies readonly AddOnType[];
+export const ADDON_TYPES = ['charts', 'favourites', 'markets', 'depth', 'scan', 'screener', 'strength', 'seasons', 'mood', 'economy', 'briefs', 'news', 'alerts', 'ai', 'outlook', 'measure', 'heat', 'trades', 'calendar', 'headlines', 'account', 'scores', 'orders', 'watcher', 'best', 'checklist', 'aipic', 'looks', 'sessions', 'levels', 'range', 'plan', 'size', 'minichart', 'movers', 'journal', 'notes', 'corr', 'vol', 'costs', 'cot', 'earnings', 'anns', 'tracker', 'paper'] as const satisfies readonly AddOnType[];
 type Missing = Exclude<AddOnType, (typeof ADDON_TYPES)[number]>;
 const _everyAddOnListed: Missing extends never ? true : never = true; void _everyAddOnListed; // a new add-on type must be added above
 

@@ -1,7 +1,7 @@
 // Ready-made workspaces for one kind of market each. Plain data: which widgets, where, and how big, on the 12-column grid
 // (12 rows to one screen height). To add your own, copy an entry and change the boxes. Everything can be moved afterwards.
 import type { AddOnType } from './types';
-import { sectionOf, type Section } from './markets';
+import { SECTIONS, sectionOf, type Section } from './markets';
 
 /** One widget in a template: type, left column, top row, width, height, and any choices it starts with. */
 export type TemplateBox = [type: AddOnType, x: number, y: number, w: number, h: number, opt?: Record<string, string>];
@@ -41,4 +41,18 @@ export function openOn(t: Pick<MarketTemplate, 'section' | 'prefer'>, favourites
   const upper = new Map(symbols.map((x) => [x.name.toUpperCase(), x.name]));
   for (const p of t.prefer ?? []) { const hit = upper.get(p.toUpperCase()); if (hit) return hit; }
   return symbols.find((x) => inSection(x.name))?.name ?? null;
+}
+
+const NAME_HINTS: [RegExp, Section][] = [
+  [/crypto|bitcoin|\bbtc\b|coins?\b/i, 'Crypto'], [/gold|silver|metal/i, 'Metals'], [/\boil\b|energy|\bgas\b/i, 'Energy'],
+  [/\bfx\b|forex|currenc/i, 'Forex'], [/indices|index|indexes/i, 'Indices'], [/shares?|stocks?|\basx\b|miners?|equit/i, 'Shares and other'],
+];
+/**
+ * The kind of market a workspace is about, or null for any. What you chose for it wins ('' means you chose "any");
+ * otherwise it is read from the workspace's name, so one called "FX" is about forex without being told.
+ */
+export function deskMarket(desk: { name: string; section?: string } | null | undefined): Section | null {
+  if (!desk) return null;
+  if (desk.section !== undefined) return (SECTIONS as readonly string[]).includes(desk.section) ? (desk.section as Section) : null;
+  return NAME_HINTS.find(([re]) => re.test(desk.name))?.[1] ?? null;
 }

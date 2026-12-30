@@ -10,7 +10,8 @@ import { askConfirm, askText, getState, openMenu, set, setWorkspace, toast, useS
 import { COLS, ROWS, arrange, faceOf, freeSpot, moveTo, resizeTo, settle, type Box, type Face } from '../../shared/widgets';
 import { FOLLOWS_MARKET, widgetBody } from './Widgets';
 import { compactBody } from './Compact';
-import { MARKET_TEMPLATES, openOn } from '../../shared/desktemplates';
+import { MARKET_TEMPLATES, deskMarket, openOn } from '../../shared/desktemplates';
+import { SECTIONS } from '../../shared/markets';
 
 /** Every add-on a workspace can hold. To offer a new one, add a line here and a case in `render` below. */
 /** `w` is columns out of 12. `h` is quarter-screens (the older unit, still used by packs); `rows`, when given, is the exact height in twelfths of a screen. */
@@ -56,6 +57,7 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'vol', name: 'Volatility gauge', about: 'How jumpy this market is against its own past, and the VIX fear index.', w: 3, h: 2, rows: 5 },
   { type: 'costs', name: 'Spread', about: 'The spread right now: what it costs to get in and out, as a price and as a per cent.', w: 3, h: 2, rows: 5 },
   { type: 'anns', name: 'ASX announcements', about: "Today's company announcements from the ASX's own list: drill and assay results, all price-sensitive ones, or just your shares.", w: 6, h: 4, rows: 9 },
+  { type: 'paper', name: 'Paper trades', about: 'Every A and B set-up written down as if taken and scored by code: how many reached target, hit the stop, and which kinds do best. No real orders.', w: 6, h: 4, rows: 9 },
   { type: 'tracker', name: 'Results tracker', about: 'Results you chose to keep, your notes and PDFs, and what the share price did 1 day, 1 week and 1 month later.', w: 6, h: 4, rows: 9 },
   // The earnings calendar is NOT offered: its free date source failed a cross-check (see GUIDE.md and BUILD-ON-IT.md). The code is kept for anyone who adds a source they have verified.
   { type: 'cot', name: 'Positioning', about: 'How the big speculators are placed in the futures market, from the weekly US report.', w: 4, h: 2, rows: 6 },
@@ -65,13 +67,13 @@ const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(
 const make = (type: AddOnType, w?: number, h?: number): AddOn => { const d = ADDONS.find((a) => a.type === type)!; return { id: uid(), type, w: w ?? d.w, h: h ?? d.h }; };
 
 /** Ready-made starting points. Everything can be changed afterwards. */
-export const TEMPLATES: { id: string; name: string; about: string; build: () => AddOn[]; market?: boolean; /** the market its charts should open on, if any */ open?: () => string | null }[] = [
+export const TEMPLATES: { id: string; name: string; about: string; build: () => AddOn[]; market?: boolean; /** the kind of market it is about */ section?: string; /** the market its charts should open on, if any */ open?: () => string | null }[] = [
   { id: 'trading', name: 'Trading desk', about: 'Charts, depth, open trades and the orders table', build: () => [make('charts', 8, 3), make('depth', 4, 2), make('trades', 4, 2), make('orders', 8, 1)] },
   { id: 'news', name: 'News desk', about: 'Charts, news coming up, headlines and the heat map', build: () => [make('charts', 8, 3), make('calendar', 4, 2), make('headlines', 4, 2), make('heat', 8, 1)] },
   { id: 'overview', name: 'Market overview', about: 'Account, heat map, scan, open trades and the AI', build: () => [make('account', 12, 1), make('heat', 8, 2), make('ai', 4, 3), make('scan', 4, 1), make('trades', 4, 1)] },
   { id: 'blank', name: 'Blank', about: 'Start empty and add what you want', build: () => [] },
   // One for each kind of market. The layouts are plain data in shared/desktemplates.ts.
-  ...MARKET_TEMPLATES.map((t) => ({ id: t.id, name: t.name, about: t.about, market: true, open: () => openOn(t, getState().settings.watchlist, getState().symbols), build: (): AddOn[] => t.boxes.map(([type, x, y, w, h, opt]) => ({ id: uid(), type, x, y, w, h, ...(opt ? { opt: { ...opt } } : {}) })) })),
+  ...MARKET_TEMPLATES.map((t) => ({ id: t.id, name: t.name, about: t.about, market: true, section: t.section ?? (t.id === 'm-asx' ? 'Shares and other' : undefined), open: () => openOn(t, getState().settings.watchlist, getState().symbols), build: (): AddOn[] => t.boxes.map(([type, x, y, w, h, opt]) => ({ id: uid(), type, x, y, w, h, ...(opt ? { opt: { ...opt } } : {}) })) })),
 ];
 
 const chartsOf = (w: Workspace): ChartSet => ({ layout: w.layout, panels: structuredClone(w.panels), split: w.split });
@@ -95,7 +97,7 @@ export async function newDesk(templateId: string) {
   const open = t.open?.() ?? null;
   setWorkspace((w) => {
     const charts = open ? { ...chartsOf(w), panels: w.panels.map((p) => ({ ...p, symbol: open })) } : undefined;   // same layout and timeframes, on that market
-    w.desks = [...(w.desks || []), { id, name: name.slice(0, 30), addons: t.build(), ...(charts ? { charts } : {}) }].slice(0, 12);
+    w.desks = [...(w.desks || []), { id, name: name.slice(0, 30), addons: t.build(), ...(charts ? { charts } : {}), ...(t.section ? { section: t.section } : {}) }].slice(0, 12);
   });
   showDesk(id);
 }
@@ -216,6 +218,11 @@ export function DeskView({ desk, charts }: { desk: Desk; charts: React.ReactNode
         <button className="primary" onClick={() => setAdding(!adding)}>+ Add a widget</button>
         {!narrow && <button className={desk.locked ? 'on' : ''} aria-pressed={!!desk.locked} title={desk.locked ? 'Widgets are fixed in place. Press to move, resize or close them again.' : 'Fix every widget in place so nothing moves by accident'} onClick={() => edit(desk.id, (d) => { d.locked = !d.locked; })}>{desk.locked ? 'Locked' : 'Lock layout'}</button>}
         <button onClick={async () => { const n = await askText('Rename this workspace', desk.name); if (n) edit(desk.id, (d) => { d.name = n.slice(0, 30); }); }}>Rename</button>
+        <label className="desk-market" title="The kind of market this workspace is about. Lists on it, like the AI watcher's best set-ups, show that kind only. Any market shows everything.">Market
+          <select value={deskMarket(desk) ?? ''} onChange={(e) => edit(desk.id, (d) => { d.section = e.target.value; })}>
+            <option value="">Any market</option>{SECTIONS.map((x) => <option key={x} value={x}>{x}</option>)}
+          </select>
+        </label>
         {canArrange && desk.addons.length > 0 && <span className="desk-hint">Drag a title bar to move. Drag a bottom-right corner to resize.</span>}
         <span className="spacer" />
         <button className="danger" onClick={async () => { if (await askConfirm(`Delete the workspace “${desk.name}”?`, 'Only this layout is removed. Your charts, drawings, alerts and trades are not touched.', 'Delete it', true)) { showDesk(null); setWorkspace((w) => { w.desks = (w.desks || []).filter((d) => d.id !== desk.id); }); } }}>Delete workspace</button>

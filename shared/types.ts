@@ -67,7 +67,7 @@ export interface Theme { primary: string; highlight: string; up: string; down: s
 
 /** One add-on (a tile) in a custom workspace. `w` is its width in twelfths of the screen, `h` its height in quarters. */
 export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'screener' | 'strength' | 'seasons' | 'mood' | 'economy' | 'briefs' | 'news' | 'alerts' | 'ai' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher'
-  | 'best' | 'checklist' | 'aipic' | 'looks' | 'sessions' | 'levels' | 'range' | 'plan' | 'size' | 'minichart' | 'movers' | 'journal' | 'notes' | 'corr' | 'vol' | 'costs' | 'cot' | 'earnings' | 'anns' | 'tracker';
+  | 'best' | 'checklist' | 'aipic' | 'looks' | 'sessions' | 'levels' | 'range' | 'plan' | 'size' | 'minichart' | 'movers' | 'journal' | 'notes' | 'corr' | 'vol' | 'costs' | 'cot' | 'earnings' | 'anns' | 'tracker' | 'paper';
 /**
  * One widget on a screen. `x`, `y`, `w`, `h` are cells on a grid 12 columns wide with 12 rows to a screen height (see shared/widgets.ts);
  * a widget saved before dragging existed has no x and y, and its h counts quarter-screens. `symbol` pins it to one market
@@ -77,7 +77,7 @@ export interface AddOn { id: string; type: AddOnType; w: number; h: number; x?: 
 /** The charts a workspace was showing, kept so each workspace has its own. */
 export interface ChartSet { layout: 1 | 2 | 4; panels: PanelState[]; split?: { x: number; y: number } }
 /** A custom workspace: a named screen built from add-ons. */
-export interface Desk { id: string; name: string; addons: AddOn[]; charts?: ChartSet; /** widgets cannot be moved, resized or closed while this is on */ locked?: boolean }
+export interface Desk { id: string; name: string; addons: AddOn[]; charts?: ChartSet; /** the kind of market this workspace is about ('' = any); lists on it show that kind only. Unset = guessed from the name */ section?: string; /** widgets cannot be moved, resized or closed while this is on */ locked?: boolean }
 
 export interface Workspace {
   /** Custom workspaces, the one showing now (null = the built-in Charts screen) and the Charts screen's own charts. */

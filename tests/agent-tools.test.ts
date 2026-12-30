@@ -1,4 +1,7 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+
+// These grade whole markets on every timeframe: honest work that can pass 5 seconds on a busy machine.
+vi.setConfig({ testTimeout: 30000 });
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

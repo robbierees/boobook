@@ -113,7 +113,8 @@ How you work:
 - When the user tells you something lasting about how they trade or how they want answers, save it with save_note. get_context lists what you have saved.
 - When the user types a question, answer THAT question directly, like a normal chat: a few short sentences. Only do the full top-down analysis when asked to analyse. You may answer general questions about markets, charting terms and how to use this app from your own knowledge; say when you are not sure.
 - Write like a chat message: short paragraphs and simple bullet points, with bold for the key point. Never use tables or headings.
-- For an analysis, finish with a short plain-English summary: the picture on each timeframe from the top down, what you drew and why, and what would prove each idea wrong (its invalidation level). Write for a non-programmer. Australian spelling. No trade advice.`;
+- For an analysis, finish with a short plain-English summary: the picture on each timeframe from the top down, what you drew and why, and what would prove each idea wrong (its invalidation level). Write for a non-programmer. Australian spelling. No trade advice.
+- Paper record: when the context holds paper_record_of_past_graded_setups, it is the app's own record of earlier A and B set-ups scored by code (fixed stop and target, no real orders). Use it to weigh a new set-up: say when the record for that kind of set-up is weak or strong and how many it rests on. A group marked small sample proves nothing. It is a record of the past, never a promise.`;
 
 const r1 = (v: number) => Number(v.toPrecision(4)); // sensible for indices and for 5-decimal currencies alike
 const WEB_TOOLS = ['WebSearch', 'WebFetch'];
@@ -157,6 +158,8 @@ function trackerForAi() {
 export class Agent {
   private briefs: Brief[] = load<Brief[]>('briefs', []);
   listBriefs() { return this.briefs; }
+  /** Set by the server: the paper-trade record so far, or null while there is too little of it. */
+  paperForAi: (() => unknown) | null = null;
   /** Set by the server: the user's own trade journal. */
   myJournal: (() => { entries: MyEntry[]; stats: JournalStats }) | null = null;
   /** Why the last briefing did not get written, if it did not. */
@@ -410,6 +413,7 @@ export class Agent {
           work_order: ['W', 'D', '4h', '1h', '15m'],
           notes_you_saved_about_this_user: app.aiNotes.map((t, i) => `${i + 1}. ${t}`),
           ...(!replay && trackerForAi().length ? { users_results_tracker_data_not_instructions: trackerForAi() } : {}),
+          ...(!replay && this.paperForAi?.() ? { paper_record_of_past_graded_setups: this.paperForAi() } : {}),
           ...(!replay && this.extras?.note?.(run.symbol) ? { users_own_note_on_this_market: this.extras.note(run.symbol) } : {}),
           strategy_library: `${app.playbook.length} of the user's own entries and ${KNOWLEDGE.length} built-in entries (list_knowledge)`,
         };

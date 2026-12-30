@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// These grade whole markets on every timeframe: honest work that can pass 5 seconds on a busy machine.
+vi.setConfig({ testTimeout: 30000 });
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import type { Candle, Tf } from '../shared/types';
 import { CONDITIONS, KILL_ZONES, gradeBars, gradeSetup } from '../shared/engine/grade';

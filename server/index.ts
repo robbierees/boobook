@@ -27,6 +27,8 @@ import { Watch } from './watch';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
 import { GradeScan } from './gradescan';
+import { PaperBook } from './paper';
+import { SECTIONS, sectionOf } from '../shared/markets';
 import { CONDITIONS, gradeBars } from '../shared/engine/grade';
 import { loadAddons } from './addons';
 import http from 'node:http';
@@ -285,7 +287,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (p === '/api/backup' && req.method === 'GET') {
-      const backup: Backup = { boobook_backup: 1, madeAt: Math.floor(Date.now() / 1000), parts: { settings: settingsForBackup(app.settings), workspace: app.workspace, drawings: app.drawings.filter((d) => !d.replay), alerts: app.alerts, templates: app.templates, plan: app.plan, playbook: app.playbook, aiNotes: app.aiNotes, myjournal: myJournal.list().entries, scans: scans.list(), marketNotes: load<Record<string, string>>('marketNotes', {}), holdings: load<Holding[]>('holdings', []), drilltrack: drillTrack.list() } };
+      const backup: Backup = { boobook_backup: 1, madeAt: Math.floor(Date.now() / 1000), parts: { settings: settingsForBackup(app.settings), workspace: app.workspace, drawings: app.drawings.filter((d) => !d.replay), alerts: app.alerts, templates: app.templates, plan: app.plan, playbook: app.playbook, aiNotes: app.aiNotes, myjournal: myJournal.list().entries, scans: scans.list(), marketNotes: load<Record<string, string>>('marketNotes', {}), holdings: load<Holding[]>('holdings', []), drilltrack: drillTrack.list(), paper: paper.all() } };
       json(res, 200, backup); return;
     }
     if (p === '/api/backup/restore' && req.method === 'POST') {
@@ -297,6 +299,7 @@ const server = http.createServer(async (req, res) => {
           try {
             if (k === 'settings') app.setState('settings', { ...settingsFromBackup(v, app.settings), tokenFile: app.settings.tokenFile });
             else if (k === 'myjournal') { for (const e of (v as unknown[]).slice(0, 2000).reverse()) { try { myJournal.put(e); } catch { /* one bad entry does not stop the rest */ } } }
+            else if (k === 'paper') paper.restore(v as unknown[]);
             else if (k === 'drilltrack') { for (const e of (v as unknown[]).slice(0, 500).reverse()) { try { drillTrack.put(e); } catch { /* one bad entry does not stop the rest */ } } }
             else if (k === 'scans') { for (const old of scans.list()) scans.remove(old.id); for (const x of (v as any[]).slice(0, 12)) { try { scans.put({ ...x, id: undefined }); } catch { /* skip a bad or surplus one */ } } }
             else if (k === 'holdings') { const out: Holding[] = []; for (const x of (v as any[]).slice(0, HOLDINGS_MAX)) { try { out.push(cleanHolding(x, `h-${Date.now().toString(36)}${out.length}`)); } catch { /* skip a bad one */ } } save('holdings', out); }
@@ -445,7 +448,14 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/briefs' && req.method === 'GET') { json(res, 200, { briefs: agent.listBriefs(), problem: agent.briefProblem, busy: agent.busy(), on: { day: !!app.settings.ai.brief, week: !!app.settings.ai.weekReview, time: app.settings.ai.briefTime }, runsToday: app.runsToday(), maxPerDay: app.settings.ai.maxRunsPerDay }); return; }
     if (p === '/api/briefs' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, await agent.start({ prompt: '', analyse: false, allowMore: false, brief: b?.kind === 'week' ? 'week' : 'day' })); return; }
     if (p === '/api/setups' && req.method === 'GET') { json(res, 200, { setups: agent.listSetups(), looks: agent.looks.slice(0, 8), watch: { on: !!app.settings.ai.watch, runsToday: agent.watchRunsToday(), maxPerDay: app.settings.ai.watchMaxPerDay, instant: app.settings.ai.watchInstant !== false && app.settings.grade.allMarkets, instantToday: agent.instantRunsToday(), instantPerDay: app.settings.ai.watchInstantPerDay ?? 8, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
-    if (p === '/api/gradescan' && req.method === 'GET') { json(res, 200, { status: gradeScan.status(), best: (await gradeScan.best(12)).map((x) => ({ symbol: x.symbol, at: x.at, direction: x.grade.direction, grade: x.grade.grade, met: x.grade.met, of: x.grade.of, missing: x.grade.missing, blockers: x.grade.blockers })) }); return; }
+    if (p === '/api/paper' && req.method === 'GET') { const want = String(url.searchParams.get('section') || ''); json(res, 200, paper.view((SECTIONS as readonly string[]).includes(want) ? want : '')); return; }
+    if (p === '/api/gradescan' && req.method === 'GET') {
+      // ?section=Forex keeps the list to one kind of market (a workspace about forex shows forex only)
+      const want = String(url.searchParams.get('section') || ''), section = (SECTIONS as readonly string[]).includes(want) ? want : '';
+      let only: ((symbol: string) => boolean) | undefined;
+      if (section) { const descr = new Map((await app.feed.symbols()).map((s) => [s.name, s.description || ''])); only = (n) => sectionOf(n, descr.get(n)) === section; }
+      json(res, 200, { status: gradeScan.status(), section, inSection: only ? gradeScan.countOf(only) : null, best: (await gradeScan.best(12, only)).map((x) => ({ symbol: x.symbol, at: x.at, direction: x.grade.direction, grade: x.grade.grade, met: x.grade.met, of: x.grade.of, missing: x.grade.missing, blockers: x.grade.blockers })) }); return;
+    }
     if (p === '/api/chartpic' && req.method === 'GET') { // what the AI sees: one timeframe as a picture, or the picture kept with a reported set-up
       try {
         const id = String(url.searchParams.get('setup') || '');
@@ -524,6 +534,9 @@ app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k o
 
 // The watcher (off unless switched on in Settings): the AI looks over the favourites on a timer, and straight away when one of its own alerts triggers.
 const gradeScan = new GradeScan(app);
+const paper = new PaperBook(app);
+gradeScan.paper = paper; agent.paperForAi = () => paper.forAi();
+setInterval(() => { if (!app.workspace.replay?.active) void paper.sweep().catch((e) => log(`paper: ${(e as Error).message}`)); }, 10 * 60000);
 agent.allMarkets = gradeScan; gradeScan.start();
 agent.notify = (title, body, key) => { void watch.push(title, body, key, true); };
 let lastWatch = Date.now(), lastInstant = 0, watchHandled = Math.floor(Date.now() / 1000);

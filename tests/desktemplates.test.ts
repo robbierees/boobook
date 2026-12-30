@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MARKET_TEMPLATES, openOn } from '../shared/desktemplates';
+import { MARKET_TEMPLATES, deskMarket, openOn } from '../shared/desktemplates';
 import { ADDON_TYPES } from '../shared/packs';
 import { SECTIONS } from '../shared/markets';
 import { COLS, ROWS, settle } from '../shared/widgets';
@@ -51,4 +51,22 @@ describe('market templates', () => {
     expect(openOn(T('m-forex'), [], [])).toBeNull();
   });
   it('finds a preferred name whatever its capitals', () => { expect(openOn(T('m-energy'), [], [{ name: 'spotcrude' }])).toBe('spotcrude'); });
+  it('reads the kind of market from a workspace name when it has not been told', () => {
+    expect(deskMarket({ name: 'FX' })).toBe('Forex');
+    expect(deskMarket({ name: 'Forex majors' })).toBe('Forex');
+    expect(deskMarket({ name: 'Gold and metals' })).toBe('Metals');
+    expect(deskMarket({ name: 'Oil and energy' })).toBe('Energy');
+    expect(deskMarket({ name: 'Crypto' })).toBe('Crypto');
+    expect(deskMarket({ name: 'Indices' })).toBe('Indices');
+    expect(deskMarket({ name: 'ASX shares and miners' })).toBe('Shares and other');
+    expect(deskMarket({ name: 'Trading desk' })).toBeNull();
+    expect(deskMarket({ name: 'News desk' })).toBeNull();
+    expect(deskMarket(null)).toBeNull();
+  });
+  it('lets your own choice beat the name, including choosing any market', () => {
+    expect(deskMarket({ name: 'FX', section: '' })).toBeNull();
+    expect(deskMarket({ name: 'FX', section: 'Indices' })).toBe('Indices');
+    expect(deskMarket({ name: 'My screen', section: 'Crypto' })).toBe('Crypto');
+    expect(deskMarket({ name: 'My screen', section: 'made up' })).toBeNull();
+  });
 });

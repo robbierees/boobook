@@ -1,3 +1,4 @@
+import { deskMarket } from '../../shared/desktemplates';
 import { useEffect, useState } from 'react';
 import type { WatchSetup } from '../../shared/types';
 import { formatTime } from '../../shared/sessions';
@@ -30,13 +31,16 @@ export function WatcherPanel() {
   const [see, setSee] = useState<string>('');
   const [noPic, setNoPic] = useState(false);
   const [big, setBig] = useState('');
-  const [all, setAll] = useState<{ status: { on: boolean; markets: number; ruledOut?: number; graded: number; trading: number; doneThisPass: number; lastPassAt: number; passes: number; problem: string }; best: { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }[] } | null>(null);
+  const [all, setAll] = useState<{ status: { on: boolean; markets: number; ruledOut?: number; graded: number; trading: number; doneThisPass: number; lastPassAt: number; passes: number; problem: string }; inSection?: { graded: number; trading: number } | null; best: { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }[] } | null>(null);
+  const deskKind = useStore((s) => { const w = s.workspace; return deskMarket(w?.desk ? (w.desks || []).find((x) => x.id === w.desk) : null); });   // a workspace about one kind of market lists that kind only
+  const [wide, setWide] = useState(false);
+  const kind = wide ? null : deskKind;
   useEffect(() => {
     let live = true;
-    const load = () => get<NonNullable<typeof all>>('/api/gradescan').then((x) => { if (live && x && (x as any).status) setAll(x); }).catch(() => { /* keep what we have */ });
+    const load = () => get<NonNullable<typeof all>>(`/api/gradescan${kind ? `?section=${encodeURIComponent(kind)}` : ''}`).then((x) => { if (live && x && (x as any).status) setAll(x); }).catch(() => { /* keep what we have */ });
     load(); const t = window.setInterval(load, 60000);
     return () => { live = false; window.clearInterval(t); };
-  }, []);
+  }, [kind]);
   useEffect(() => {
     let live = true; setNow(null);
     if (!symbol || symbol.startsWith('$')) return;
@@ -85,15 +89,16 @@ export function WatcherPanel() {
       </div>
       {all && (
         <div className="card">
-          <div className="row"><b>Best across {all.status.on ? 'every market' : 'your favourites'}</b></div>
-          <div className="mono">{all.status.on ? `${all.status.markets} markets · ${all.status.graded} graded · ${all.status.ruledOut ?? 0} ruled out on trend · ${all.status.trading} trading now${all.status.passes ? '' : ` · first trip: ${all.status.doneThisPass} done`}` : 'Whole-account scan is off (Settings, Set-up checklist)'}</div>
+          <div className="row"><b>{kind ? `Best in ${kind}` : `Best across ${all.status.on ? 'every market' : 'your favourites'}`}</b><span className="spacer" />{deskKind && <button title={wide ? `Back to ${deskKind} only, the market this workspace is about` : 'Look across every kind of market for a moment'} onClick={() => setWide(!wide)}>{wide ? `${deskKind} only` : 'Every market'}</button>}</div>
+          {kind && all.inSection && <div className="mono">{all.inSection.graded} {kind} {all.inSection.graded === 1 ? 'market' : 'markets'} graded · {all.inSection.trading} trading now</div>}
+          {!kind && <div className="mono">{all.status.on ? `${all.status.markets} markets · ${all.status.graded} graded · ${all.status.ruledOut ?? 0} ruled out on trend · ${all.status.trading} trading now${all.status.passes ? '' : ` · first trip: ${all.status.doneThisPass} done`}` : 'Whole-account scan is off (Settings, Set-up checklist)'}</div>}
           {all.status.problem && <div className="note">{all.status.problem}</div>}
           {all.best.map((x) => (
             <div key={x.symbol + x.direction} className="row" style={{ cursor: 'pointer' }} onClick={() => setSymbol(x.symbol)} title={x.missing.length ? `Not met: ${x.missing.join('; ')}${x.blockers.length ? `. Blocked: ${x.blockers.join('; ')}` : ''}` : 'Every condition met'}>
               <b>{x.symbol}</b><span className={`dirpill ${x.direction === 'long' ? 'buy' : 'sell'}`}>{x.direction.toUpperCase()}</span><b className="mono">{x.met} of {x.of}</b><span className="spacer" /><span className={`gradepill g${x.grade}`}>Grade {x.grade}</span>
             </div>))}
-          {all.status.on && !all.best.length && <div className="note">Nothing graded yet. The first trip round every market takes a while.</div>}
-          <div className="note">Press a market to open it. Plain code, no AI run used. The watcher starts each look from the top of this list.</div>
+          {all.status.on && !all.best.length && <div className="note">{kind ? `No ${kind} market is graded and trading right now.` : 'Nothing graded yet. The first trip round every market takes a while.'}</div>}
+          <div className="note">Press a market to open it. Plain code, no AI run used.{kind ? ` This workspace is about ${kind}, so only ${kind} is listed. Change that with Market on the workspace bar.` : ' The watcher starts each look from the top of this list.'}</div>
         </div>)}
       {mine.length > 0 && (
         <div className="card"><b>Levels the AI is waiting on</b>

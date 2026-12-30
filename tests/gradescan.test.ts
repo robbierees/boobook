@@ -83,6 +83,21 @@ describe('the whole-account checklist scan', () => {
     (agent as any).run = null;
   }, 120000);
 
+  it('can list one kind of market only, for a workspace about that kind', async () => {
+    const { sectionOf } = await import('../shared/markets');
+    await scan.pass();
+    const every = await scan.best(500), kinds = [...new Set(every.map((x: any) => sectionOf(x.symbol)))];
+    expect(kinds.length).toBeGreaterThan(1);   // otherwise this proves nothing
+    for (const kind of kinds) {
+      const only = (n: string) => sectionOf(n) === kind, mine = await scan.best(500, only);
+      expect(mine.length).toBeGreaterThan(0);
+      expect(mine.every((x: any) => sectionOf(x.symbol) === kind), String(kind)).toBe(true);
+      expect(mine.map((x: any) => x.symbol + x.grade.direction)).toEqual(every.filter((x: any) => only(x.symbol)).map((x: any) => x.symbol + x.grade.direction)); // same order, nothing dropped
+      const c = scan.countOf(only);
+      expect(c.trading * 2).toBe(mine.length); expect(c.graded).toBeGreaterThanOrEqual(c.trading);
+    }
+    expect(await scan.best(500, () => false)).toHaveLength(0);
+  });
   it('leaves out markets that are shut, and does nothing when switched off', async () => {
     clock = Math.floor((Date.now() / 1000 + 5 * 3600) / 3600) * 3600 + 60; (scan as any).kept.clear(); // the last candle is now more than three hours old
     await scan.pass();

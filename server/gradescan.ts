@@ -15,6 +15,8 @@ interface Kept { bucket: Partial<Record<Tf, number>>; trends: Partial<Record<Tf,
 type Saved = Record<string, { b: Partial<Record<Tf, number>>; t: Partial<Record<Tf, Trend>>; r?: Partial<Record<Tf, Ref[]>> }>;
 
 export class GradeScan {
+  /** Set by the server: the paper-trade book, told about every market as it is graded. */
+  paper: { names(symbols: { name: string; description?: string }[]): void; see(row: ScanRow, m15: Candle[], h1: Candle[]): void } | null = null;
   private rows = new Map<string, ScanRow>();
   private kept = new Map<string, Kept>();
   private running = false; private halt = false; private timer: ReturnType<typeof setTimeout> | null = null;
@@ -53,7 +55,8 @@ export class GradeScan {
 
   /** One trip round every market. Public so tests can drive it. */
   async pass(): Promise<void> {
-    const all = (await this.app.feed.symbols()).map((s) => s.name).filter((n) => !n.startsWith('$'));
+    const listed = await this.app.feed.symbols(); this.paper?.names(listed);
+    const all = listed.map((s) => s.name).filter((n) => !n.startsWith('$'));
     const fav = new Set(this.app.settings.watchlist);
     const list = [...all.filter((n) => fav.has(n)), ...all.filter((n) => !fav.has(n))].slice(0, 2000); // favourites first; 2000 is a ceiling for memory
     this.total = list.length; this.done = 0; this.problem = '';
@@ -111,6 +114,7 @@ export class GradeScan {
     const ask = { noReward: true, candles, trends, refs: { W: k.refs.W || [], D: k.refs.D || [], '4h': k.refs['4h'] || [] }, blockers: [] as string[] };
     const before = this.rows.get(symbol), row: ScanRow = { symbol, at: Math.floor(now), quiet, long: await gradeMarket(this.app, symbol, { direction: 'long', ...ask }), short: await gradeMarket(this.app, symbol, { direction: 'short', ...ask }) };
     this.rows.set(symbol, row); this.note(symbol, before, row, now);
+    try { this.paper?.see(row, m15, k.h1); } catch (e) { log(`paper: ${(e as Error).message}`); }
   }
 
   /** Markets that have just reached the grade that is sent, waiting for the AI to look: symbol|direction to when and how many conditions. */
@@ -141,12 +145,14 @@ export class GradeScan {
   waiting() { return this.ready.size; }
   has(symbol: string) { return this.rows.has(symbol); }
   /** Best first: the better direction of every market that is trading. Blockers (news, trading plan) are looked up for the ones returned. */
-  async best(most = 10): Promise<{ symbol: string; at: number; grade: Grade }[]> {
-    const out = [...this.rows.values()].filter((r) => !r.quiet).flatMap((r) => [{ symbol: r.symbol, at: r.at, grade: r.long }, { symbol: r.symbol, at: r.at, grade: r.short }])
+  async best(most = 10, only?: (symbol: string) => boolean): Promise<{ symbol: string; at: number; grade: Grade }[]> {
+    const out = [...this.rows.values()].filter((r) => !r.quiet && (!only || only(r.symbol))).flatMap((r) => [{ symbol: r.symbol, at: r.at, grade: r.long }, { symbol: r.symbol, at: r.at, grade: r.short }])
       .sort((a, b) => b.grade.met / b.grade.of - a.grade.met / a.grade.of || b.at - a.at).slice(0, most);
     const now = Math.floor(this.clock());
     return Promise.all(out.map(async (x) => ({ ...x, grade: { ...x.grade, blockers: await gradeBlockers(this.app, x.symbol, now).catch(() => []) } })));
   }
+  /** How many of one kind of market have been graded, and how many of those are trading now. */
+  countOf(only: (symbol: string) => boolean) { const mine = [...this.rows.values()].filter((r) => only(r.symbol)); return { graded: mine.length, trading: mine.filter((r) => !r.quiet).length }; }
   status() {
     const live = [...this.rows.values()].filter((r) => !r.quiet).length;
     return { on: this.on, markets: this.total, ruledOut: [...this.kept.values()].filter((k) => k.out).length, graded: this.rows.size, trading: live, waitingForAi: this.ready.size, doneThisPass: this.done, lastPassAt: this.passAt, passes: this.passes, problem: this.problem };

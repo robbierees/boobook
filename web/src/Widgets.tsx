@@ -1,3 +1,5 @@
+import { PaperWidget } from './Paper';
+import { deskMarket } from '../../shared/desktemplates';
 import { useEffect, useMemo, useState } from 'react';
 import type { AddOn, AddOnType, Candle, Tf } from '../../shared/types';
 import { formatTime } from '../../shared/sessions';
@@ -52,12 +54,13 @@ const Open = ({ symbol }: { symbol: string }) => <button className="wg-link" tit
 // ---- Best set-ups now ----
 interface Best { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }
 function BestWidget({ face }: WidgetProps) {
-  const { d, failed } = usePoll<{ status: { markets: number; graded: number }; best: Best[] }>('/api/gradescan', 60);
+  const kind = useStore((s) => { const w = s.workspace; return deskMarket(w?.desk ? (w.desks || []).find((x) => x.id === w.desk) : null); });   // a workspace about one kind of market lists that kind only
+  const { d, failed } = usePoll<{ status: { markets: number; graded: number }; inSection?: { graded: number; trading: number } | null; best: Best[] }>(`/api/gradescan${kind ? `?section=${encodeURIComponent(kind)}` : ''}`, 60);
   if (!d?.best) return <Wait failed={failed} what="the graded markets" />;
   const rows = d.best.slice(0, face === 'small' ? 3 : face === 'large' ? 12 : 7);
   return (
     <div className="wg">
-      {!rows.length && <div className="wg-note">No market has been graded yet. The scan fills this in as it goes.</div>}
+      {!rows.length && <div className="wg-note">{kind ? `No ${kind} market is graded and trading right now.` : 'No market has been graded yet. The scan fills this in as it goes.'}</div>}
       {rows.map((r) => (
         <div key={r.symbol + r.direction} className="wg-row" title={r.missing.length ? `Still missing: ${r.missing.join(', ')}` : 'Every condition is met'}>
           <Open symbol={r.symbol} /><span className={r.direction === 'long' ? 'up' : 'down'}>{r.direction === 'long' ? '▲ buy' : '▼ sell'}</span>
@@ -65,7 +68,7 @@ function BestWidget({ face }: WidgetProps) {
           {r.blockers.length > 0 && <span className="wg-block" title={r.blockers.join(' ')}>blocked</span>}
         </div>
       ))}
-      {face !== 'small' && <div className="wg-foot">{d.status.graded} of {d.status.markets} markets graded. Press a market to open it.</div>}
+      {face !== 'small' && <div className="wg-foot">{kind && d.inSection ? `${kind} only (this workspace's market): ${d.inSection.graded} graded.` : `${d.status.graded} of ${d.status.markets} markets graded.`} Press a market to open it.</div>}
     </div>
   );
 }
@@ -455,6 +458,7 @@ export function widgetBody(p: WidgetProps): React.ReactNode | undefined {
   switch (p.a.type) {
     case 'anns': return <AnnsWidget {...p} />;
     case 'tracker': return <TrackerWidget {...p} />;
+    case 'paper': return <PaperWidget {...p} />;
     case 'best': return <BestWidget {...p} />;
     case 'checklist': return <ChecklistWidget {...p} />;
     case 'aipic': return <AiPicWidget {...p} />;
