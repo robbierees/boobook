@@ -579,7 +579,7 @@ watch.publicHost = PUBLIC?.host;
 agent.notify = (title, body, key, go) => { void watch.push(title, body, key, true, go); };
 // when each market was last looked at because one of the AI's own alerts was hit
 const alertLooked = new Map<string, number>();
-let lastWatch = Date.now(), lastInstant = 0, watchHandled = Math.floor(Date.now() / 1000);
+let lastWatch = Date.now(), lastInstant = agent.lastInstantRun(), watchHandled = Math.floor(Date.now() / 1000);
 setInterval(() => {
   const ai = app.settings.ai;
   if (!ai.watch || agent.busy() || app.workspace.replay?.active) return;

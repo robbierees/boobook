@@ -28,6 +28,44 @@ export function realLevels(h4: Candle[], h1: Candle[], max = 8): RealLevel[] {
   return out;
 }
 
+/**
+ * The big levels, from the daily or the weekly chart: prices where it really turned at least three separate times. Fewer and
+ * wider apart than the 4-hour and 1-hour ones, so they still read when years of candles are on the screen.
+ */
+export function bigLevels(d: Candle[], tf: 'D' | 'W', max = tf === 'W' ? 5 : 6): { price: number; turns: number }[] {
+  const a = atr(d, 14), A = a[a.length - 1]; if (d.length < 60 || !(A > 0)) return [];
+  const pts = findSwings(d, tf, tf === 'W' ? 2 : 3).sort((x, y) => x.time - y.time), found: { price: number; turns: number; spread: number }[] = [];
+  for (const c of pts) {
+    const near = pts.filter((x) => Math.abs(x.price - c.price) <= 0.35 * A); let turns = 0, last = -Infinity;
+    for (const x of near) { if (x.index - last >= 4) turns++; last = x.index; } // turns within a few candles of each other are one visit
+    const ps = near.map((x) => x.price).sort((x, y) => x - y);
+    if (turns >= 3) found.push({ price: ps[ps.length >> 1], turns, spread: ps[ps.length - 1] - ps[0] });
+  }
+  const out: { price: number; turns: number }[] = [];
+  for (const l of found.sort((x, y) => y.turns - x.turns || x.spread - y.spread)) { if (out.length >= max) break; if (out.every((o) => Math.abs(o.price - l.price) > 1.5 * A)) out.push({ price: l.price, turns: l.turns }); }
+  return out;
+}
+
+export interface ChartLevel { price: number; /** the chart it comes from */ tf: 'W' | 'D' | '4h' | '1h' }
+/**
+ * What one chart shows: its own levels and the bigger ones. Weekly and slower: weekly only. Daily: weekly and daily.
+ * 1-hour to 4-hour: those plus every 4-hour and 1-hour level. Under an hour: the two nearest 4-hour/1-hour levels each side
+ * of price, and the nearest daily or weekly one each side when it is within a normal day's move.
+ * Two levels in the same place are drawn once, as the bigger one at its own price, so a line never shifts between charts.
+ */
+export function levelsFor(seconds: number, price: number, c: { W: Candle[]; D: Candle[]; h4: Candle[]; h1: Candle[] }, max = 8): ChartLevel[] {
+  const last = (x: Candle[]) => { const a = atr(x, 14); return a[a.length - 1] || 0; }, sort = (l: ChartLevel[]) => l.sort((x, y) => y.price - x.price);
+  const under = (big: ChartLevel[], small: ChartLevel[], reach: number) => small.filter((s) => big.every((b) => Math.abs(b.price - s.price) > reach));
+  const week: ChartLevel[] = bigLevels(c.W, 'W').map((l) => ({ price: l.price, tf: 'W' })); if (seconds > 86400) return sort(week);
+  const AD = last(c.D); let big = [...week, ...under(week, bigLevels(c.D, 'D').map((l) => ({ price: l.price, tf: 'D' })), AD)]; if (seconds === 86400) return sort(big);
+  let small = under(big, realLevels(c.h4, c.h1, max).map((l) => ({ price: l.price, tf: l.tf })), 0.4 * last(c.h4));
+  if (seconds < 3600) {
+    const by = (l: ChartLevel[], up: boolean, n: number) => l.filter((x) => (up ? x.price > price : x.price <= price)).sort((x, y) => Math.abs(x.price - price) - Math.abs(y.price - price)).slice(0, n);
+    small = [...by(small, true, 2), ...by(small, false, 2)]; const close = big.filter((x) => Math.abs(x.price - price) <= AD); big = [...by(close, true, 1), ...by(close, false, 1)];
+  }
+  return sort([...big, ...small]);
+}
+
 /** The level the last 15-minute candle closed through, if it did: price was closing on the other side, and this is the first close past it. */
 export function levelBreak(m15: Candle[], levels: RealLevel[]): { level: RealLevel; direction: 'up' | 'down' } | null {
   const i = m15.length - 1, a = atr(m15, 14)[i], pad = 0.25 * a; if (i < 20 || !(a > 0)) return null;

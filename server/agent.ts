@@ -218,6 +218,10 @@ export class Agent {
     return readLines<{ time: number; watch?: boolean; instant?: boolean }>('ai-runs.jsonl').filter((r) => r.watch && !r.instant && day(r.time) === today).length;
   }
   /** How many straight-away looks (woken by the background scan) started today. */
+  /** When the last straight-away look began (ms). Read from the log, so the pause between two paid looks survives a restart. */
+  lastInstantRun(): number {
+    return readLines<{ time: number; instant?: boolean }>('ai-runs.jsonl').reduce((t, r) => (r.instant && r.time * 1000 > t ? r.time * 1000 : t), 0);
+  }
   instantRunsToday(): number {
     const tz = this.app.settings.timezone, day = (t: number) => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: tz }), today = day(Date.now() / 1000);
     return readLines<{ time: number; instant?: boolean }>('ai-runs.jsonl').filter((r) => r.instant && day(r.time) === today).length;

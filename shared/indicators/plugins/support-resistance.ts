@@ -1,28 +1,38 @@
 import type { IndicatorPlugin } from '../api';
-import { finished } from '../../timeframes';
-import { realLevels } from '../../engine/reallevels';
+import { finished, TF_SECONDS } from '../../timeframes';
+import { levelsFor } from '../../engine/reallevels';
 
-// Support and resistance: the few prices where the 4-hour and 1-hour charts clearly turned. They are always worked out
-// from those two charts, so every timeframe shows the very same lines, and they are the ones the breakout messages use.
+// Support and resistance: the few prices where the weekly, daily, 4-hour and 1-hour charts clearly turned. Each chart shows the ones
+// that suit it (see levelsFor), always at the same price, and the 4-hour and 1-hour ones are those the breakout messages use.
+const LOOK = {
+  W: { key: 'colorW', color: '#ff7a1a', width: 5, name: 'Weekly' },
+  D: { key: 'color', color: '#ffd166', width: 3.5, name: 'Daily' },
+  '4h': { key: 'color4h', color: '#22d3ee', width: 2.5, name: '4h' },
+  '1h': { key: 'color1h', color: '#c084fc', width: 1.5, name: '1h' },
+};
 const plugin: IndicatorPlugin = {
   id: 'support-resistance',
-  name: 'Support and resistance (4-hour and 1-hour)',
+  name: 'Support and resistance',
   group: 'Structure',
-  about: 'The prices where the 4-hour and 1-hour charts really turned. The same lines on every timeframe, and the ones breakout messages use.',
+  about: 'The prices where the market really turned. Weekly levels are the thickest, then daily, 4-hour and 1-hour, each in its own colour. A chart shows its own levels and the bigger ones. The 15-minute shows only the nearest.',
   params: [
-    { key: 'max', label: 'Most lines to show', type: 'number', default: 8, min: 1, max: 8 },
+    { key: 'max', label: 'Most 4-hour and 1-hour lines to find', type: 'number', default: 8, min: 1, max: 8 },
     { key: 'labels', label: 'Show labels', type: 'boolean', default: true },
-    { key: 'color', label: 'Line colour', type: 'color', default: '#ffd166' },
+    { key: 'colorW', label: 'Weekly colour', type: 'color', default: '#ff7a1a' },
+    { key: 'color', label: 'Daily colour', type: 'color', default: '#ffd166' },
+    { key: 'color4h', label: '4-hour colour', type: 'color', default: '#22d3ee' },
+    { key: 'color1h', label: '1-hour colour', type: 'color', default: '#c084fc' },
   ],
-  needs: () => ['4h', '1h'],
-  needsCount: 301,
+  needs: (_p, tf) => (TF_SECONDS[tf] > 86400 ? ['W'] : tf === 'D' ? ['W', 'D'] : ['W', 'D', '4h', '1h']),
+  needsCount: 401,
   compute: ({ candles, tf, params, other }) => {
     if (!candles.length) return {};
     // the newest candle of each may still be forming, so it is left out: a line never moves because of an unfinished candle
-    const h4 = finished(other('4h'), '4h', candles).slice(-200), h1 = finished(other('1h'), '1h', candles).slice(-300), price = candles[candles.length - 1].close;
-    return { levels: realLevels(h4, h1).slice(0, Math.max(1, Math.min(8, Number(params.max) || 8))).map((l) => ({
-      price: l.price, from: candles[0].time, color: String(params.color), solid: true,
-      label: params.labels === false || ['D', 'W', 'M'].includes(tf) ? '' /* the lines sit too close together there for words */ : price >= l.price ? 'Support' : 'Resistance',
+    const done = (t: 'W' | 'D' | '4h' | '1h', n: number) => finished(other(t), t, candles).slice(-n), price = candles[candles.length - 1].close;
+    const sec = TF_SECONDS[tf], small = sec < 86400;
+    return { levels: levelsFor(sec, price, { W: done('W', 208), D: sec <= 86400 ? done('D', 400) : [], h4: small ? done('4h', 200) : [], h1: small ? done('1h', 300) : [] }, Math.max(1, Math.min(8, Number(params.max) || 8))).map((l) => ({
+      price: l.price, from: candles[0].time, solid: true, width: LOOK[l.tf].width, color: String(params[LOOK[l.tf].key] || LOOK[l.tf].color),
+      label: params.labels === false ? '' : `${LOOK[l.tf].name} ${price >= l.price ? 'support' : 'resistance'}`,
     })) };
   },
 };

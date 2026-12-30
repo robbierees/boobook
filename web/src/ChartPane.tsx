@@ -731,7 +731,7 @@ export function ChartPane({ index }: { index: number }) {
       const y = v.y(lv.price); if (y === null) continue;
       const x1 = Math.max(0, v.x(lv.from) ?? 0), x2 = Math.min(v.w, lv.to !== undefined ? v.x(lv.to) ?? v.w : v.w);
       if (x2 < 0 || x1 > v.w || x2 <= x1) continue;
-      ctx.strokeStyle = lv.color; ctx.lineWidth = lv.solid ? 1.5 : 1; ctx.setLineDash(lv.solid ? [] : [2, 3]);
+      ctx.strokeStyle = lv.color; ctx.lineWidth = lv.width ?? (lv.solid ? 1.5 : 1); ctx.setLineDash(lv.solid ? [] : [2, 3]);
       ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke(); ctx.setLineDash([]);
       const current = lv.to === undefined || lv.to > c[c.length - 1].time; // only the newest of each level gets a text label, older ones stay as plain lines
       if (current && lv.label) levelLabels.push({ y, x2: Math.min(x2, v.w), txt: `${lv.label} ${lv.price.toFixed(L.digits)}` });

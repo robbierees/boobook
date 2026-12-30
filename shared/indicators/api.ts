@@ -24,6 +24,7 @@ export interface LineOut {
 
 /** A horizontal level drawn from `from` to `to` (Unix seconds; `to` missing = up to the latest bar). */
 export interface LevelOut {
+  /** how thick to draw it, in pixels */ width?: number;
   price: number;
   from: number;
   to?: number;
