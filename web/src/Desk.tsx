@@ -54,7 +54,7 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'corr', name: 'Correlation grid', about: 'Which of your favourites move together, so two trades are not secretly one.', w: 4, h: 2, rows: 6 },
   { type: 'vol', name: 'Volatility gauge', about: 'How jumpy this market is against its own past, and the VIX fear index.', w: 3, h: 2, rows: 5 },
   { type: 'costs', name: 'Spread and overnight costs', about: 'The spread right now and what the broker charges to hold a trade overnight.', w: 3, h: 2, rows: 5 },
-  { type: 'earnings', name: 'Earnings calendar', about: 'Which US companies report results in the next two weeks, yours first. Needs a free key.', w: 4, h: 2, rows: 6 },
+  { type: 'earnings', name: 'Earnings calendar', about: 'When your shares and the 50 largest ASX or US companies next report results. No key needed.', w: 4, h: 2, rows: 6 },
   { type: 'cot', name: 'Positioning', about: 'How the big speculators are placed in the futures market, from the weekly US report.', w: 4, h: 2, rows: 6 },
 ];
 const nameOf = (t: AddOnType) => ADDONS.find((a) => a.type === t)?.name || t;

@@ -92,16 +92,20 @@ Two rules that keep an indicator honest:
 
 Good files to copy from: `sma.ts` (simplest), `rsi.ts` (sub panel), `pivots.ts` (levels), `smc.ts` (boxes), `candle-patterns.ts` (marks).
 
-## Recipe 2: add a workspace add-on
+## Recipe 2: add a workspace widget
 
-Workspaces are screens made of add-ons (charts, depth, news, heat map and so on). In `web/src/Desk.tsx`:
+Workspaces are screens made of widgets you drag, resize and fold (charts, depth, news, key levels, positioning, earnings and so on).
 
-1. add your type to the `ADDONS` list (name, a one-line description, default width and height);
-2. add its type name to `AddOnType` in `shared/types.ts`;
-3. draw it where the other add-ons are drawn in `Desk.tsx` (search for one of the existing type names to find the place);
-4. optionally add it to a ready-made screen in `TEMPLATES`.
+1. add your type name to `AddOnType` in `shared/types.ts` and to `ADDON_TYPES` in `shared/packs.ts`;
+2. add it to the `ADDONS` list in `web/src/Desk.tsx` (name, a one-line description, default size);
+3. write the widget in `web/src/Widgets.tsx` and add a `case` for it in `widgetBody` at the bottom. Copy a small one such as `CostsWidget` to start. It is handed `face` (`small`, `medium` or `large`) so it can show a headline when shrunk and the detail when big, and `symbol` if it follows the chart (add its type to `FOLLOWS_MARKET` for that);
+4. the layout rules (12 columns, no overlaps) are in `shared/widgets.ts` and need no change.
 
-If it needs data the screen does not have yet, add one address in `server/index.ts` that returns it, and fetch it with `get('/api/your-thing')` from `web/src/api.ts`.
+If it needs data the screen does not have yet, add one address in `server/index.ts` that returns it and read it in the widget with `usePoll('/api/your-thing', seconds)`.
+
+### Widgets that use an outside source
+
+Positioning (the US regulator's weekly report), the fear index and the earnings calendar fetch from public sources in `server/outside.ts`. Each one is two small pieces: a function that reads the source's answer (`shared/positioning.ts`, `shared/earnings.ts`, with tests that use real answers) and a fetch with a kept copy so the source is not asked too often. To use a different provider, or add your own country's share market, write those two pieces for it. The ready-made share lists (ASX 50, US 50) are in `shared/sharelists.ts`: add your own market's list there and it becomes a choice. If a source needs a key, store it the way the earnings key is stored in `server/setup.ts`: in the private keys file, never sent to the browser, never logged.
 
 ## Recipe 3: add a colour theme
 

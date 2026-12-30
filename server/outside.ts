@@ -1,7 +1,7 @@
 // Two public figures fetched from outside and kept for a while: the weekly positioning report and the fear index. Read-only, no keys.
 import { contractsFor, cotUrl, cotView, parseCot, volView, type CotContract, type CotView, type VolView } from '../shared/positioning';
 import { parseShares } from './shares';
-import { earningsUrl, earningsView, parseEarnings, type Earning, type EarningsView } from '../shared/earnings';
+import { companyAhead, companyUrl, earningsUrl, earningsView, parseCompany, parseEarnings, type Earning, type EarningsView } from '../shared/earnings';
 
 const HEAD = { 'user-agent': 'Mozilla/5.0 (Boobook charts)', accept: 'application/json' };
 export interface PositioningAnswer { symbol: string; rows: (CotContract & { view: CotView | null; problem?: string })[]; source: string; note?: string }
@@ -45,6 +45,64 @@ export class Outside {
       this.earn = { at: now, rows: parseEarnings(await r.json().catch(() => null)) };
     }
     return earningsView(this.earn.rows, mine, now);
+  }
+  // ---- one company at a time: works for ASX shares and needs no key ----
+  private pass: { at: number; cookie: string; crumb: string } | null = null;
+  private company = new Map<string, { at: number; row: Earning | null }>();
+  private filling = false;
+  /** Yahoo's company pages want a visitor cookie and a matching "crumb" first. Nothing of the user's is sent. Kept for an hour. */
+  private async visitor(): Promise<{ cookie: string; crumb: string }> {
+    if (this.pass && this.now() - this.pass.at < 3600 * 1000) return this.pass;
+    const first = await this.fetchImpl('https://fc.yahoo.com/', { headers: HEAD, signal: AbortSignal.timeout(15000), redirect: 'manual' });
+    const cookie = (first.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).filter(Boolean).join('; ');
+    if (!cookie) throw new Error('no visitor cookie');
+    const r = await this.fetchImpl('https://query2.finance.yahoo.com/v1/test/getcrumb', { headers: { ...HEAD, accept: '*/*', cookie }, signal: AbortSignal.timeout(15000) });   // the crumb comes back as plain text; asking for JSON is refused
+    const crumb = r.ok ? (await r.text()).trim() : '';
+    if (!crumb || crumb.length > 40 || /[<{\s]/.test(crumb)) throw new Error('no crumb');
+    this.pass = { at: this.now(), cookie, crumb };
+    return this.pass;
+  }
+  /**
+   * Next reporting dates for a list of companies. Answers at once with what is already known and fills the rest in behind,
+   * one company at a time with a pause between, so the source is never hammered. Each answer is kept for twelve hours.
+   */
+  /** milliseconds to wait between companies */
+  pause = 350;
+  companyDates(list: [ticker: string, name: string][], pause = this.pause): { rows: (Earning | null)[]; done: number; of: number } {
+    const fresh = (t: string) => { const h = this.company.get(t); return h && this.now() - h.at < 12 * 3600 * 1000 ? h : null; };
+    const todo = list.filter(([t]) => !fresh(t));
+    if (todo.length && !this.filling) {
+      this.filling = true;
+      void (async () => {
+        try {
+          for (const [t, name] of todo) {
+            let v: { cookie: string; crumb: string };
+            try { v = await this.visitor(); } catch { break; }           // the source is not letting us in: stop, try again on a later ask
+            try {
+              const r = await this.fetchImpl(companyUrl(t, v.crumb), { headers: { ...HEAD, cookie: v.cookie }, signal: AbortSignal.timeout(15000) });
+              if (r.status === 401 || r.status === 403) { this.pass = null; continue; }
+              if (r.status === 429) break;
+              this.company.set(t, { at: this.now(), row: r.ok ? parseCompany(t, await r.json().catch(() => null), name) : null });   // 404: no such company, remembered as "no date"
+            } catch { /* one company failing is not the end of the list */ }
+            if (pause) await new Promise((res) => setTimeout(res, pause));
+          }
+        } finally { this.filling = false; }
+      })();
+    }
+    return { rows: list.map(([t]) => this.company.get(t)?.row ?? null), done: list.length - list.filter(([t]) => !this.company.has(t)).length, of: list.length };
+  }
+  /**
+   * The whole earnings widget: your own shares and the big ASX names (no key), plus the full US list when a Finnhub key is saved.
+   * `mine` are tickers written Yahoo's way (BHP.AX, AAPL).
+   */
+  async earningsAll(key: string, mine: [string, string][], asx: [string, string][]): Promise<EarningsView> {
+    const all = [...mine, ...asx.filter(([t]) => !mine.some(([m]) => m === t))].slice(0, 90);
+    const got = this.companyDates(all), by = new Map(all.map(([t], i) => [t, got.rows[i]]));
+    const us = await this.earnings(key, mine.map(([t]) => t));
+    const yoursCo = companyAhead(mine.map(([t]) => by.get(t)), this.now());
+    const yours = [...yoursCo, ...us.yours.filter((u) => !yoursCo.some((y) => y.symbol === u.symbol))].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    return { ready: true, from: us.from, to: us.to, total: us.total, yours, coming: us.coming, asx: companyAhead(asx.map(([t]) => by.get(t)), this.now()),
+      loading: got.done < got.of ? { done: got.done, of: got.of } : undefined, usNote: us.ready ? undefined : us.note };
   }
   /** Forget the kept list, so a newly saved key is tried straight away. */
   forgetEarnings() { this.earn = null; }

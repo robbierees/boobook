@@ -1,6 +1,7 @@
 // Web server. Listens on 127.0.0.1 ONLY and refuses requests that come from other websites.
 // On the home PC that is the whole story. For the ONLINE copy (MYCHARTS_PUBLIC_HOST etc. set), a separate
 // HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
+import { brokerShare } from '../shared/earnings';
 import { earningsKey, saveKeys, setupStatus } from './setup';
 import { dividendReminders, dividendRows } from '../shared/dividends';
 import type { ShareDetails } from '../shared/sharedetails';
@@ -16,7 +17,7 @@ import { HOLDINGS_MAX, cleanHolding, holdingRows, type Holding } from '../shared
 import { BigScan } from './bigscan';
 import { Scans } from './scans';
 import { isBigList } from '../shared/scans';
-import { isShareSymbol } from '../shared/sharelists';
+import { SHARE_LISTS, isShareSymbol, shareName, tickerOf } from '../shared/sharelists';
 import { communityPacks } from './library';
 import { checkPlan } from '../shared/plan';
 import { Watch } from './watch';
@@ -212,8 +213,14 @@ const server = http.createServer(async (req, res) => {
       json(res, 200, { ok: ok && !queued, queued, error: queued ? `${watch.lastPushError} The test is waiting and will be tried again by itself.` : ok ? '' : watch.lastPushError || 'Notifications are switched off, or too many were sent this hour.' }); return;
     }
     if (p === '/api/earnings') {
-      const mine = [...app.settings.watchlist.filter(isShareSymbol).map((x) => x.slice(1)), ...load<Holding[]>('holdings', []).map((h) => h.ticker)].map((t) => String(t).toUpperCase().replace(/\.US$/, ''));
-      try { json(res, 200, await outside.earnings(earningsKey(), mine)); } catch { json(res, 200, { ready: false, note: 'The earnings list could not be read.', from: '', to: '', total: 0, yours: [], coming: [] }); }
+      const asx = SHARE_LISTS.find((l) => l.id === (q.get('list') === 'shares-us' ? 'shares-us' : 'shares-asx'))?.tickers ?? [];   // the ready-made list shown under your own shares
+      const tickers = [...app.settings.watchlist.filter(isShareSymbol).map(tickerOf), ...load<Holding[]>('holdings', []).map((h) => String(h.ticker).toUpperCase())].filter(Boolean);
+      // shares traded through the broker count as yours too: starred ones and anything open right now
+      let open: string[] = [];
+      try { open = (await app.trades()).positions.map((x) => x.symbol); } catch { /* no broker connection: starred and held shares still show */ }
+      for (const sym of [...app.settings.watchlist, ...open]) { const t = brokerShare(sym); if (t) tickers.push(t); }
+      const mine = [...new Set(tickers)].slice(0, 40).map((t): [string, string] => [t, shareName(t)]);
+      try { json(res, 200, await outside.earningsAll(earningsKey(), mine, asx)); } catch { json(res, 200, { ready: false, note: 'The earnings list could not be read.', from: '', to: '', total: 0, yours: [], coming: [] }); }
       return;
     }
     if (p === '/api/costs') { try { json(res, 200, await app.costs(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }

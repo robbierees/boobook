@@ -409,21 +409,34 @@ function CotWidget({ face, symbol }: WidgetProps) {
 // ---- Earnings calendar ----
 const dayWord = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 function EarnRow({ r, full }: { r: Earning; full: boolean }) {
-  return <div className="wg-row" title={`${r.symbol} reports ${dayWord(r.date)}, ${HOUR_WORDS[r.hour]} (US market time)`}><b className="mono">{r.symbol}</b><span>{dayWord(r.date)}</span><span className="spacer" />{full && <span className="mono wg-wide">{[r.epsEstimate === null ? '' : `EPS est. ${r.epsEstimate.toFixed(2)}`, r.revenueEstimate === null ? '' : `rev. ${money(r.revenueEstimate)}`].filter(Boolean).join(' · ')}</span>}<span>{r.hour ? HOUR_WORDS[r.hour] : ''}</span></div>;
+  const bits = [r.epsEstimate === null ? '' : `EPS est. ${r.epsEstimate.toFixed(2)}`, r.revenueEstimate === null ? '' : `rev. ${money(r.revenueEstimate)}`].filter(Boolean).join(' · ');
+  const when = r.hour ? HOUR_WORDS[r.hour] : r.estimated ? 'date not confirmed' : r.estimated === false ? 'confirmed' : '';
+  return <div className="wg-row" title={`${r.name || r.symbol} reports ${dayWord(r.date)}${when ? `, ${when}` : ''}`}><b className="mono">{r.symbol.replace(/\.AX$/, '')}</b>{full && r.name && <span className="wg-wide">{r.name}</span>}<span>{dayWord(r.date)}</span><span className="spacer" />{full && bits && <span className="mono wg-wide">{bits}</span>}<span>{when}</span></div>;
 }
-function EarningsWidget({ face }: WidgetProps) {
-  const { d, failed } = usePoll<EarningsView>('/api/earnings', 1800);
-  if (!d) return <Wait failed={failed} what="the earnings calendar" />;
-  if (!d.ready) return <div className="wg-note">{d.note === 'needs-key' ? <>The earnings calendar needs a free key from finnhub.io. Sign up there, copy your API key, and paste it in <b>Settings, Connections, Earnings calendar</b>. It stays on your own server.</> : d.note}</div>;
+function EarningsWidget({ a, face, save }: WidgetProps) {
+  const list = a.opt?.list === 'shares-us' ? 'shares-us' : 'shares-asx';
+  const [fast, setFast] = useState(true);   // while companies are still being looked up, ask again sooner
+  const { d, failed } = usePoll<EarningsView>(`/api/earnings?list=${list}`, fast ? 21 : 900);
+  useEffect(() => { if (d) setFast(!!d.loading); }, [d]);
+  if (!d) return <Wait failed={failed} what="the reporting dates" />;
+  if (!d.ready) return <div className="wg-note">{d.note}</div>;
+  const big = d.asx ?? [], filling = d.loading ? ` Still looking up ${d.loading.of - d.loading.done} of ${d.loading.of} companies…` : '';
   const rest = d.coming.filter((r) => !d.yours.some((y) => y.symbol === r.symbol && y.date === r.date));
-  if (face === 'small') { const n = d.yours[0] || d.coming[0]; return <div className="wg">{n ? <><div className="wg-head"><b className="wg-big mono">{n.symbol}</b><span>reports {dayWord(n.date)}</span></div><div className="wg-foot">{d.yours.length ? `${d.yours.length} of yours` : 'None of yours'} and {d.total} US companies in all report in the next two weeks.</div></> : <div className="wg-note">No US company reports in the next two weeks.</div>}</div>; }
+  if (face === 'small') { const n = d.yours[0] || big[0] || d.coming[0]; return <div className="wg">{n ? <><div className="wg-head"><b className="wg-big mono">{n.symbol.replace(/\.AX$/, '')}</b><span>reports {dayWord(n.date)}</span></div><div className="wg-foot">{d.yours.length ? `${d.yours.length} of yours` : 'None of yours'} and {big.length} of the 50 largest {list === 'shares-us' ? 'US' : 'ASX'} companies report in the next three months.{filling}</div></> : <div className="wg-note">{filling || 'Nothing reports in the next three months.'}</div>}</div>; }
+  const full = face === 'large';
   return (
     <div className="wg">
-      <div className="wg-head"><b>Yours</b><span>shares you hold or have starred</span></div>
-      {d.yours.length ? d.yours.map((r) => <EarnRow key={r.symbol + r.date} r={r} full={face === 'large'} />) : <div className="wg-foot">None of yours report in the next two weeks.</div>}
-      <div className="wg-head wg-sep"><b>Coming up</b><span>{d.total} US companies, biggest first each day</span></div>
-      <div className="wg-scroll">{rest.map((r) => <EarnRow key={r.symbol + r.date} r={r} full={face === 'large'} />)}</div>
-      <div className="wg-foot">US companies only. Times are US market time. From Finnhub.</div>
+      <div className="wg-scroll">
+        <div className="wg-head"><b>Yours</b><span>shares you hold or have starred</span></div>
+        {d.yours.length ? d.yours.map((r) => <EarnRow key={r.symbol + r.date} r={r} full={full} />) : <div className="wg-foot">None of yours report in the next three months.</div>}
+        <div className="wg-head wg-sep"><b>50 largest</b><label className="wg-pick"><select aria-label="Which list of companies" value={list} onChange={(e) => save((x) => { x.opt = { ...x.opt, list: e.target.value }; })}><option value="shares-asx">ASX</option><option value="shares-us">US</option></select></label><span>next three months</span></div>
+        {big.map((r) => <EarnRow key={r.symbol + r.date} r={r} full={full} />)}
+        {!big.length && <div className="wg-foot">{filling || 'None of them report in the next three months.'}</div>}
+        {d.usNote === 'needs-key' ? (full && <div className="wg-foot wg-sep">Optional: for every US company reporting in the next two weeks, add a free finnhub.io key in Settings, Connections, Earnings calendar.</div>)
+          : d.usNote ? <div className="wg-foot wg-sep">{d.usNote}</div>
+          : <><div className="wg-head wg-sep"><b>All US companies</b><span>{d.total} in the next two weeks, biggest first each day</span></div>{rest.map((r) => <EarnRow key={r.symbol + r.date} r={r} full={full} />)}</>}
+      </div>
+      <div className="wg-foot">Dates from Yahoo Finance. "Not confirmed" is the provider's estimate. Check the company's own announcement before relying on one.{big.length ? filling : ''}</div>
     </div>
   );
 }
