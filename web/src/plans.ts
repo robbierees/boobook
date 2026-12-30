@@ -1,9 +1,9 @@
 // Buy and sell plans on the chart: putting one down in one go, sending it, and alerts that move with it.
 import { newPlan, flip, planNow, PARTS, type Side } from '../../shared/tradeplan';
 import { TF_SECONDS } from '../../shared/timeframes';
-import { type Alert, type Candle, type Notice, type Tf } from '../../shared/types';
+import { type Alert, type Candle, type Notice, type NoticeSee, type Tf } from '../../shared/types';
 import { fetchCandles } from './api';
-import { addDrawing, getState, noticeSymbol, openSettings, set, setAlerts, setSymbol, setTf, toast, updateDrawing } from './store';
+import { addDrawing, getState, noticeSymbol, openSettings, replaceDrawings, set, setAlerts, setSymbol, setTf, toast, updateDrawing } from './store';
 
 const tag = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 /** Puts a finished plan on the chart and selects it. */
@@ -28,8 +28,19 @@ export async function planMarket(symbol: string, side: Side) {
   const id = placePlan(side, { symbol, tf, price, time: last.time, candles, digits: now.symbols.find((x) => x.name === symbol)?.digits ?? 2 });
   if (now.settings.trading?.enabled) openTicket(id, true);
 }
+/** A tap on a chart event: its market and timeframe come up with the level and the candle marked. The marks from the event opened before are taken away. */
+function openEvent(e: NoticeSee) {
+  const s0 = getState(), at = s0.workspace.panels.slice(0, s0.workspace.layout).findIndex((p) => p.tf === e.tf);
+  if (at >= 0) set({ active: at }); else setTf(e.tf);
+  setSymbol(e.symbol); window.dispatchEvent(new CustomEvent('boobook-charts'));
+  const now = Math.floor(Date.now() / 1000), showOn = (Object.keys(TF_SECONDS) as Tf[]).filter((t) => TF_SECONDS[t] <= TF_SECONDS[e.tf]);
+  replaceDrawings('u-see-', e.marks.map((m, i) => ({ id: `u-see-${now}-${i}`, owner: 'user' as const, symbol: e.symbol, createdTf: e.tf, showOn, createdAt: now, ...m })));
+  set({ tool: 'cursor', selected: null, clean: false });
+  window.dispatchEvent(new CustomEvent('boobook-fit'));
+}
 /** A tap on a message: its market comes up and, for a set-up, on the 15-minute chart with the entry, stop and target drawn. Nothing is ever sent from here. */
-export async function openNotice(n: Notice) {
+export async function openNotice(n: Notice, which = 0) {
+  if (n.see?.length) { openEvent(n.see[Math.min(which, n.see.length - 1)]); return; }
   const symbol = n.go?.symbol ?? noticeSymbol(n, getState().symbols); if (!symbol) return;
   const go = n.go, s0 = getState();
   if (go) { // use a 15-minute chart that is already on screen, or turn the current one into one

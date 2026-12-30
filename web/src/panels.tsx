@@ -127,7 +127,7 @@ export function WatchlistPanel() {
 }
 
 // ---------------- Markets: everything the broker offers, by section ----------------
-export function MarketsPanel() {
+export function MarketsPanel({ onPick }: { onPick?: () => void } = {}) {
   const symbols = useStore((s) => s.symbols);
   const list = useStore((s) => s.settings.watchlist);
   const current = useStore((s) => s.workspace.panels[s.active].symbol);
@@ -155,7 +155,7 @@ export function MarketsPanel() {
             {isOpen && rows.slice(0, 400).map((s) => {
               const fav = list.includes(s.name);
               return (
-                <div key={s.name} className={`row${s.name === current ? ' on' : ''}`} onClick={() => setSymbol(s.name)} onContextMenu={(e) => marketMenu(e, s.name)} title={s.description || s.name}>
+                <div key={s.name} className={`row${s.name === current ? ' on' : ''}`} onClick={() => { setSymbol(s.name); onPick?.(); }} onContextMenu={(e) => marketMenu(e, s.name)} title={s.description || s.name}>
                   <b><MarketIcon name={s.name} />{s.name}</b>
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{s.description}</span>
                   <span className="spacer" />
@@ -580,7 +580,7 @@ export function ScorecardPanel() {
 }
 
 // ---------------- Indicators + templates ----------------
-const POPULAR = ['trendlines', 'ema', 'vwap', 'rsi', 'macd', 'bollinger', 'atr', 'supertrend', 'volume-profile', 'prev-levels', 'smc'];
+const POPULAR = ['support-resistance', 'trendlines', 'ema', 'vwap', 'rsi', 'macd', 'bollinger', 'atr', 'supertrend', 'volume-profile', 'prev-levels', 'smc'];
 export function IndicatorsModal({ onClose }: { onClose: () => void }) {
   const ws = useStore((s) => s.workspace);
   const templates = useStore((s) => s.templates);
@@ -588,7 +588,10 @@ export function IndicatorsModal({ onClose }: { onClose: () => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [find, setFind] = useState('');
   const change = (id: string, fn: (i: IndicatorInstance) => void) => setWorkspace((w) => { const i = w.indicators.find((x) => x.id === id); if (i) fn(i); });
-  const add = (plugin: string, params: Record<string, unknown>, tag = plugin) => { const id = `${tag}-${Date.now().toString(36)}`; setWorkspace((w) => { w.indicators.push({ id, plugin, params: params as IndicatorInstance['params'], visible: true }); }); setOpenId(id); };
+  const add = (plugin: string, params: Record<string, unknown>, tag = plugin) => {
+    // a second copy of these would only draw the same lines again, so + shows the one already there
+    const have = ws.indicators.find((i) => i.plugin === plugin); if (have && (plugin === 'support-resistance' || plugin === 'trendlines')) { setWorkspace((w) => { for (const i of w.indicators) if (i.id === have.id) i.visible = true; }); setOpenId(have.id); return; }
+    const id = `${tag}-${Date.now().toString(36)}`; setWorkspace((w) => { w.indicators.push({ id, plugin, params: params as IndicatorInstance['params'], visible: true }); }); setOpenId(id); };
   const remove = (id: string) => setWorkspace((w) => { w.indicators = w.indicators.filter((x) => x.id !== id); });
   const lib = Object.values(PLUGINS).filter((p) => !find.trim() || `${p.name} ${IND_INFO[p.id]?.[1] || p.about || ''}`.toLowerCase().includes(find.trim().toLowerCase()));
   const searching = !!find.trim();
@@ -796,7 +799,7 @@ const LABELS: Record<string, string> = {
   'trading.enabled': 'Let me place, change and close trades from Boobook', 'trading.maxRiskPct': 'Most I can risk on one trade (% of balance)', 'trading.maxOpen': 'Most Boobook trades open at once', 'trading.others': 'Let me close or change trades placed outside Boobook (a bot, or the broker\'s own app)',
   'push.digest': 'Weekly digest every Saturday (your markets, holdings, scans, next week’s news)', 'push.digestTime': 'Weekly digest time (24-hour, like 08:00)',
   'push.backupUrl': 'Backup channel: a Discord or Slack webhook address (optional)',
-  'push.enabled': 'Send notifications to my phone', 'push.alerts': 'My price and line alerts', 'push.news': 'High-impact news 15 minutes before', 'push.scanEvents': 'New events on my favourites (can be busy)',
+  'push.enabled': 'Send notifications to my phone', 'push.alerts': 'My price and line alerts', 'push.news': 'High-impact news 15 minutes before', 'push.scanEvents': 'Breaks of 4-hour and 1-hour support or resistance, and of chart patterns, on my favourites. Only with the 4-hour trend',
   'grade.sendFrom': 'Send to my phone from this grade up (A or B)', 'grade.allMarkets': 'Grade every market on my broker account in the background (off = favourites only)', 'grade.trendHigh': 'Count: weekly and daily trend agree', 'grade.trendMid': 'Count: 4-hour and 1-hour trend agree', 'grade.structure': 'Count: structure broke my way (15m)', 'grade.value': 'Count: buying low or selling high (discount or premium)', 'grade.reference': 'Count: at a reference point (trend line, support or resistance, gap or order block)', 'grade.confluence': 'Count: two or more reference points line up', 'grade.trigger': 'Count: a trigger happened (breakout, retest, pattern or liquidity sweep)', 'grade.session': 'Count: inside a kill zone', 'grade.reward': 'Count: reward covers the risk',
   'ai.watch': 'Watcher: let the AI look over my favourites by itself', 'ai.watchEveryMinutes': 'Watcher: minutes between looks (15 or more)', 'ai.watchMaxPerDay': 'Watcher: most looks a day', 'ai.watchInstant': 'Watcher: look straight away when any market reaches the grade I am sent', 'ai.watchInstantPerDay': 'Watcher: most straight-away looks a day',
   'ai.model': 'AI model (sonnet, opus or haiku)', 'ai.provider': 'AI provider (claude or other)', 'ai.otherUrl': 'Other AI: address', 'ai.otherModel': 'Other AI: model name', 'ai.maxDrawingsPerChart': 'Most AI drawings per chart', 'ai.brief': 'Morning brief: the AI writes one each weekday', 'ai.briefTime': 'Morning brief time (your display timezone, HH:MM)', 'ai.weekReview': 'Week in review: the AI writes one each Saturday', economyCountries: 'Economy read-out: countries (two-letter codes, e.g. AU,US,GB)', shareTickers: 'My share list for the screener and mood (tickers, e.g. BHP.AX, CBA.AX, AAPL)', libraryRepo: 'Add-on library: GitHub repository (owner/name, empty = the official one)', 'ai.dailyRun': 'Run once a day before the ASX open', 'ai.dailyRunTime': 'Daily run time (Sydney time)', 'ai.dailyRunSymbol': 'Daily run symbol', 'ai.maxRunsPerDay': 'Most AI runs per day', 'ai.webAccess': 'Let the AI search and read the web (off during replay)',

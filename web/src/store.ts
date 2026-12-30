@@ -1,4 +1,5 @@
 // One shared state object for the whole screen, saved to the local server as it changes.
+import { onPhone } from './phone';
 import { openNotice, planMarket } from './plans';
 import { IS_DEMO } from './backend';
 import { addGroup, putInGroup } from '../../shared/watchlists';
@@ -52,13 +53,15 @@ export interface State {
   undo: Drawing[][];
   redo: Drawing[][];
   prices: Record<string, number>;
+  /** today's highest and lowest price of each favourite */
+  dayRange: Record<string, [number, number]>;
   prevClose: Record<string, number>;
   playbook: PlaybookEntry[];
   plan: TradingPlan;
   aiNotes: string[]; // previous day's close for each favourite
 }
 
-let state = { notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, focusTrade: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
+let state = { dayRange: {}, notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, focusTrade: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
 const subs = new Set<() => void>();
 export const getState = () => state;
 export function set(patch: Partial<State>) { state = { ...state, ...patch }; for (const s of subs) s(); }
@@ -85,6 +88,8 @@ export function askText(title: string, value = '', okLabel = 'Save'): Promise<st
 }
 /** Opens the right-click menu at a screen position. */
 export function openMenu(x: number, y: number, items: MenuItem[], title?: string) { set({ menu: { x, y, title, items } }); }
+/** A phone shows one page at a time, so opening a market there has to bring the chart up too. */
+const showOnPhone = () => { if (onPhone()) window.dispatchEvent(new CustomEvent('boobook-charts')); };
 /** The right-click menu for a market name (used in the Markets, Favourites and Scan lists). */
 export function marketMenu(e: { preventDefault(): void; clientX: number; clientY: number }, name: string) {
   e.preventDefault();
@@ -93,8 +98,8 @@ export function marketMenu(e: { preventDefault(): void; clientX: number; clientY
   const trade = !state.workspace.replay?.active && state.symbols.some((x) => x.name === name), at = price !== undefined ? price.toFixed(digits) : undefined; // not for a share your broker does not have, and not in replay
   openMenu(e.clientX, e.clientY, [
     ...(trade ? [{ label: 'Buy…', hint: at, fn: () => { void planMarket(name, 'long'); } }, { label: 'Sell…', hint: at, fn: () => { void planMarket(name, 'short'); } }, { sep: true }] : []),
-    { label: 'Open on the selected chart', fn: () => setSymbol(name) },
-    { label: 'Open on its own in one big chart', fn: () => { setSymbol(name); set({ maxPane: state.active }); } },
+    { label: 'Open on the selected chart', fn: () => { setSymbol(name); showOnPhone(); } },
+    { label: 'Open on its own in one big chart', fn: () => { setSymbol(name); set({ maxPane: state.active }); showOnPhone(); } },
     { sep: true },
     { label: fav ? '★ Remove from Favourites' : '☆ Add to Favourites', fn: () => setSettings((x) => { x.watchlist = fav ? x.watchlist.filter((y) => y !== name) : [...x.watchlist, name]; }) },
     { label: 'Put in a category…', hint: (state.settings.listGroups || []).find((g) => g.symbols.includes(name) && fav)?.name, fn: () => {
@@ -135,7 +140,7 @@ function openTapped() {
   const url = new URL(location.href), id = url.searchParams.get('n') || document.cookie.match(/(?:^|; )bb_open=([0-9a-f-]{36})/)?.[1]; if (!id || IS_DEMO) return;
   document.cookie = 'bb_open=; Path=/; Max-Age=0'; url.searchParams.delete('n'); history.replaceState(null, '', url.pathname + url.search + url.hash);
   const n = state.notices.find((x) => x.id === id);
-  if (n) void openNotice(n); else toast('That message is no longer in the list, so there is nothing to open.');
+  if (n) { void openNotice(n); if ((n.see?.length ?? 0) > 1) toast(`That message has ${n.see!.length} events. The first is open; the rest are under the bell.`); } else toast('That message is no longer in the list, so there is nothing to open.');
 }
 export function seeNotices() { set({ noticeSeen: Math.max(Date.now(), state.notices[0]?.time ?? 0) }); void send('POST', '/api/notices/seen', {}).catch(() => undefined); }
 export function clearNotices() { set({ notices: [], popups: [] }); void send('POST', '/api/notices/clear', {}).catch(() => undefined); }
@@ -197,6 +202,7 @@ export async function loadFavourites(fresh = false) {
       if (state.prevClose[symbol] !== undefined || (!isShareSymbol(symbol) && !state.symbols.some((x) => x.name === symbol))) continue;
       try {
         const c = await fetchCandles(symbol, 'D', { count: 3 });
+        if (c.length) set({ dayRange: { ...state.dayRange, [symbol]: [c[c.length - 1].high, c[c.length - 1].low] } });
         if (c.length >= 2) set({ prevClose: { ...state.prevClose, [symbol]: c[c.length - 2].close }, prices: state.prices[symbol] === undefined ? { ...state.prices, [symbol]: c[c.length - 1].close } : state.prices });
         else set({ prevClose: { ...state.prevClose, [symbol]: 0 } });
       } catch { /* try again next round */ }
@@ -212,6 +218,8 @@ function commitDrawings(next: Drawing[], track = true) {
   set({ drawings: next });
   persist('drawings');
 }
+/** Swaps every drawing whose id starts with `prefix` for these, as one step. */
+export function replaceDrawings(prefix: string, next: Drawing[]) { commitDrawings([...state.drawings.filter((d) => !d.id.startsWith(prefix)), ...next]); }
 export function addDrawing(d: Drawing) { commitDrawings([...state.drawings, d]); }
 export function updateDrawing(id: string, patch: Partial<Drawing>, track = true) {
   commitDrawings(state.drawings.map((d) => (d.id === id ? { ...d, ...patch } : d)), track);
@@ -365,6 +373,7 @@ export async function boot() {
     else if (m.t === 'bar') {
       const prev = state.prices[m.symbol];
       if (prev !== m.bar.close) { state.prices = { ...state.prices, [m.symbol]: m.bar.close }; }
+      if (m.tf === 'D') { const r = state.dayRange[m.symbol]; if (r?.[0] !== m.bar.high || r?.[1] !== m.bar.low) state.dayRange = { ...state.dayRange, [m.symbol]: [m.bar.high, m.bar.low] }; }
     } else if (m.t === 'agent') {
       const ev = m.ev; const a = state.agent; const log = [...a.log];
       if (ev.kind === 'start') { log.push({ kind: 'user', text: ev.user }); set({ agent: { busy: true, log, runsToday: ev.runsToday } }); }

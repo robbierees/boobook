@@ -398,6 +398,10 @@ export class CTraderFeed extends EventEmitter implements Feed {
   /** Stops watching a market and forgets its last price, so an old price can never be taken for a live one. */
   private dropSpot(id: number) { this.spotSubs.delete(id); this.bids.delete(id); this.asks.delete(id); }
   /** A background look: subscribes, reads one bid and ask, and unsubscribes. Never joins the watched list, so it cannot disturb the check for stale prices. */
+  latest(symbol: string): { bid: number; ask: number } | undefined {
+    const s = this.symbolsByName.get(symbol), b = s && this.bids.get(s.id), a = s && this.asks.get(s.id);
+    return this.state === 'live' && s && this.spotSubs.has(s.id) && b != null && a != null ? { bid: b / PRICE_SCALE, ask: a / PRICE_SCALE } : undefined;
+  }
   async peek(symbol: string): Promise<{ bid: number; ask: number }> {
     if (this.state !== 'live') throw new Error('Feed not connected');
     const s = this.symbolsByName.get(symbol); if (!s) throw new Error(`Unknown symbol ${symbol}`);

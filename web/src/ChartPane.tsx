@@ -9,6 +9,7 @@ import { BarSeries, CandlestickSeries, LineSeries, createChart, type IChartApi, 
 import type { Candle, Drawing, Point, Tf } from '../../shared/types';
 import { TF_SECONDS, mergeCandles, heikinAshi } from '../../shared/timeframes';
 import { formatTime, localDate, sessionsBetween } from '../../shared/sessions';
+import { magnet, SNAPS } from '../../shared/magnet';
 import type { BoxOut, LevelOut, MarkOut, SegmentOut } from '../../shared/indicators/api';
 import { defaultParams } from '../../shared/indicators/api';
 import type { Analysis } from '../../shared/engine';
@@ -77,6 +78,7 @@ export function ChartPane({ index }: { index: number }) {
   const ohlcRef = useRef<HTMLSpanElement>(null);
   const underRef = useRef<number | null>(null); // the candle time under the crosshair
   const hoverBox = useStore((s) => s.workspace.hoverBox !== false);
+  const magnetOn = useStore((s) => s.workspace.magnet !== false);
   /** The pinned read-out in the chart's header. Written straight to the page, so moving the mouse does not redraw the whole pane. */
   function writeOhlc() {
     const el = ohlcRef.current, c = candlesRef.current; if (!el || !c.length) return;
@@ -130,10 +132,15 @@ export function ChartPane({ index }: { index: number }) {
     showAll(candlesRef.current); dirty.current++;
   }, [style, settings.colors, digits, made]);
   useEffect(() => { chartRef.current?.priceScale('right').applyOptions({ mode: logScale ? 1 : 0 }); dirty.current++; }, [logScale, made]);
+  // a message was opened: fit the prices and go to the newest candles, whatever the chart was doing before
+  useEffect(() => {
+    const fit = () => { const ch = chartRef.current, n = candlesRef.current.length; if (!ch || !n) return; ch.priceScale('right').applyOptions({ autoScale: true }); ch.timeScale().setVisibleLogicalRange({ from: n - 140, to: n + 6 }); };
+    window.addEventListener('boobook-fit', fit); return () => window.removeEventListener('boobook-fit', fit);
+  }, []);
   // picking a trade in the trades panel: go back to automatic price scaling so its stop and target come into view straight away
   useEffect(() => { try { seriesRef.current?.priceScale().applyOptions({ autoScale: true }); } catch { /* chart not built yet */ } }, [focusTrade]);
-  const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, focusTrade });
-  live.current = { panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, focusTrade };
+  const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade });
+  live.current = { panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade };
   const [ver, setVer] = useState(0);
   const [err, setErr] = useState('');
   const [last, setLast] = useState<Candle | null>(null);
@@ -304,6 +311,8 @@ export function ChartPane({ index }: { index: number }) {
       return best;
     };
     const here = () => { const L = live.current; return { symbol: L.panel.symbol, tf: L.panel.tf, digits: L.digits, candles: candlesRef.current }; };
+    /** The point under the pointer, pulled on to a nearby high, low or level when the magnet is on. */
+    const snapped = (type: string, pt: Point | null, x: number, y: number, touchy: boolean): Point | null => (pt && live.current.magnetOn && SNAPS.includes(type) ? magnet(pt, x, y, candlesRef.current, levelsRef.current.map((l) => l.price), view(), touchy ? 26 : 14) : pt);
     const down = (e: PointerEvent) => {
       if (e.button !== 0) return;
       const { x, y } = local(e);
@@ -320,7 +329,7 @@ export function ChartPane({ index }: { index: number }) {
       }
       if (L.tool !== 'cursor') {
         e.stopPropagation(); e.preventDefault();
-        const pt = pointAt(x, y); if (!pt) return;
+        const pt = snapped(L.tool, pointAt(x, y), x, y, e.pointerType === 'touch'); if (!pt) return;
         const d = draft.current && draft.current.type === L.tool ? draft.current : (draft.current = { type: L.tool, points: [], hover: null });
         d.points.push(pt);
         if (d.points.length >= POINTS_NEEDED[d.type]) {
@@ -356,7 +365,7 @@ export function ChartPane({ index }: { index: number }) {
       }
       const over = !td && !drag.current && live.current.tool === 'cursor' && inPane(x, y) ? hitTest(shown().filter((z) => z.type === 'long' || z.type === 'short'), view(), x, y) : null;
       el.style.cursor = !td && !drag.current && ownLineAt(x, y) ? 'ns-resize' : over ? (over.point === null ? 'move' : 'ns-resize') : '';
-      if (draft.current) { draft.current.hover = pointAt(x, y); dirty.current++; }
+      if (draft.current) { draft.current.hover = snapped(draft.current.type, pointAt(x, y), x, y, e.pointerType === 'touch'); dirty.current++; }
       const g = drag.current;
       if (g) {
         e.stopPropagation();
@@ -364,6 +373,7 @@ export function ChartPane({ index }: { index: number }) {
         const dt = pt.time - g.start.time, dp = pt.price - g.start.price, d = getState().drawings.find((z) => z.id === g.id);
         if (d && (d.type === 'long' || d.type === 'short') && g.point !== null) { updateDrawing(g.id, { points: movePart(d.type, g.orig, PARTS[g.point], g.orig[g.point].price + dp, live.current.digits) }, false); return; } // the stop and entry carry the target along; see shared/tradeplan.ts
         const pts = g.orig.map((p, i) => (g.point === null || g.point === i ? { time: p.time + dt, price: p.price + dp } : p));
+        if (d && g.point !== null && pts[g.point]) { const v = view(), q = pts[g.point], qx = v.x(q.time), qy = v.y(q.price); if (qx !== null && qy !== null) pts[g.point] = snapped(d.type, q, qx, qy, e.pointerType === 'touch')!; } // one end being moved snaps; a whole line being slid does not
         updateDrawing(g.id, { points: pts }, false);
       }
     };
@@ -508,6 +518,7 @@ export function ChartPane({ index }: { index: number }) {
         setLast(merged[merged.length - 1] || null);
         if (fresh) {
           const toEnd = () => { if (viewKey.current === key && chartRef.current === chart) chart.timeScale().setVisibleLogicalRange({ from: candlesRef.current.length - 140, to: candlesRef.current.length + 6 }); };
+          chart.priceScale('right').applyOptions({ autoScale: true }); // a scale squashed by hand on the last market must not carry over
           toEnd();
           setTimeout(toEnd, 350); // again once the pane has settled, in case the layout was still resizing
         }
@@ -717,10 +728,10 @@ export function ChartPane({ index }: { index: number }) {
       const y = v.y(lv.price); if (y === null) continue;
       const x1 = Math.max(0, v.x(lv.from) ?? 0), x2 = Math.min(v.w, lv.to !== undefined ? v.x(lv.to) ?? v.w : v.w);
       if (x2 < 0 || x1 > v.w || x2 <= x1) continue;
-      ctx.strokeStyle = lv.color; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+      ctx.strokeStyle = lv.color; ctx.lineWidth = lv.solid ? 1.5 : 1; ctx.setLineDash(lv.solid ? [] : [2, 3]);
       ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke(); ctx.setLineDash([]);
       const current = lv.to === undefined || lv.to > c[c.length - 1].time; // only the newest of each level gets a text label, older ones stay as plain lines
-      if (current) levelLabels.push({ y, x2: Math.min(x2, v.w), txt: `${lv.label} ${lv.price.toFixed(L.digits)}` });
+      if (current && lv.label) levelLabels.push({ y, x2: Math.min(x2, v.w), txt: `${lv.label} ${lv.price.toFixed(L.digits)}` });
     }
     // labels: right-aligned so they never run under the price scale, and ones that sit on top of each other share a line
     levelLabels.sort((a, b) => a.y - b.y);

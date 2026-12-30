@@ -1,7 +1,7 @@
 // In-app notifications: the same messages the phone gets, kept in a short list so nothing is missed while the app is closed.
 // They are written down whether or not phone notifications are switched on.
 import { randomUUID } from 'node:crypto';
-import type { Notice, NoticeGo } from '../shared/types';
+import type { Notice, NoticeGo, NoticeSee } from '../shared/types';
 import { load, save } from './store';
 
 export const NOTICES_KEPT = 100;
@@ -12,9 +12,9 @@ export class Notices {
   /** told of every new notice, and (with null) when the list was read or cleared on another screen */
   onChange: ((n: Notice | null) => void) | null = null;
   /** The same key never makes a second notice. */
-  add(title: string, body: string, key?: string, urgent = false, go?: NoticeGo, now = Date.now()): Notice | null {
+  add(title: string, body: string, key?: string, urgent = false, go?: NoticeGo, now = Date.now(), see?: NoticeSee[]): Notice | null {
     if (key && this.f.keys.includes(key)) return null;
-    const n: Notice = { id: randomUUID(), time: now, title: title.slice(0, 200), body: body.slice(0, 2000), ...(urgent ? { urgent: true } : {}), ...(go ? { go } : {}) };
+    const n: Notice = { id: randomUUID(), time: now, title: title.slice(0, 200), body: body.slice(0, 2000), ...(urgent ? { urgent: true } : {}), ...(go ? { go } : {}), ...(see?.length ? { see } : {}) };
     if (key) this.f.keys = [...this.f.keys, key].slice(-500);
     this.f.list = [n, ...this.f.list].slice(0, NOTICES_KEPT);
     save('notices', this.f); this.onChange?.(n);

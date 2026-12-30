@@ -27,6 +27,8 @@ export interface Feed extends EventEmitter {
   swap?(symbol: string): Promise<import('../../shared/positioning').SwapInfo | null>;
   /** Current sell (bid) and buy (ask) price. */
   quote(symbol: string): Promise<{ bid: number; ask: number }>;
+  /** The sell and buy price already streaming in, straight away, or nothing. Never asks the broker. */
+  latest?(symbol: string): { bid: number; ask: number } | undefined;
   /** The same, for a background look at a market nobody is watching: lets go of it straight after. */
   peek?(symbol: string): Promise<{ bid: number; ask: number }>;
   /** What 1.0 of price movement on one unit of this market is worth in the account's currency. Null when it cannot be worked out. */

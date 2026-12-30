@@ -4,7 +4,8 @@ import type { NewsData } from '../../server/news';
 import type { ScanData } from '../../server/app';
 import { formatTime } from '../../shared/sessions';
 import { get } from './api';
-import { marketMenu, setSymbol, useStore } from './store';
+import { worth } from './TradeActions';
+import { getState, marketMenu, setSymbol, useStore } from './store';
 
 const SCAN_TFS = ['W', 'D', '4h', '1h', '15m'] as const;
 const money = (n: number) => n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -98,19 +99,19 @@ export function OpenTrades({ go = justOpen }: { go?: Go }) {
     {!pos.length && <div className="note">No open trades or waiting orders.</div>}
     {pos.map((p) => {
       const px = prices[p.symbol], d = digitsOf(p.symbol), dir = p.side === 'buy' ? 1 : -1, who = p.label === 'Boobook' ? 'MY' : 'OTHER';
-      const move = px !== undefined && p.kind === 'position' ? (px - p.price) * dir : null, risk = p.stopLoss !== undefined ? Math.abs(p.price - p.stopLoss) : 0;
+      const move = px !== undefined && p.kind === 'position' ? (px - p.price) * dir : null;
       const span = p.stopLoss !== undefined && p.takeProfit !== undefined ? p.takeProfit - p.stopLoss : 0;
       const at = (v: number) => `${Math.max(0, Math.min(1, (v - p.stopLoss!) / span)) * 100}%`;
       return (
         <div key={p.id} className="trade" onClick={() => go(p.symbol)} onContextMenu={(e) => marketMenu(e, p.symbol)} title={`Open ${p.symbol} on the charts`}>
           <div className="row"><span className={`who ${who === 'MY' ? 'my' : ''}`}>{who}</span><b><MarketIcon name={p.symbol} />{p.symbol}</b><span className={`dirpill ${p.side}`}>{p.kind === 'order' ? `${p.orderType || 'order'} ${p.side}` : p.side === 'buy' ? 'LONG' : 'SHORT'}</span><span className="mono">{p.volume} @ {p.price.toFixed(d)}</span><span className="spacer" />
-            {move !== null && <b className={`mono ${move >= 0 ? 'pos' : 'neg'}`}>{move >= 0 ? '+' : ''}{move.toFixed(d)}{risk > 0 ? ` (${(move / risk >= 0 ? '+' : '') + (move / risk).toFixed(1)}R)` : ''}</b>}
+            {move !== null && <b className={`mono ${move >= 0 ? 'pos' : 'neg'}`}>{move >= 0 ? '+' : ''}{move.toFixed(d)}{(() => { const m = px === undefined ? undefined : worth(p, px), bal = getState().botTrades?.balance; return m !== undefined && bal ? ` · ${m >= 0 ? '+' : ''}${((m / bal) * 100).toFixed(2)}%` : ''; })()}</b>}
             {p.kind === 'order' && <span>waiting</span>}</div>
           {span !== 0 && <div className="track" title="Left end is the stop, right end is the target. The line is the entry and the dot is the price now."><i className="entry" style={{ left: at(p.price) }} />{px !== undefined && <i className={`now ${move !== null && move < 0 ? 'neg' : ''}`} style={{ left: at(px) }} />}</div>}
           {span !== 0 && <div className="row mono track-lab"><span>Stop {p.stopLoss!.toFixed(d)}</span><span className="spacer" /><span>Target {p.takeProfit!.toFixed(d)}</span></div>}
         </div>);
     })}
-    <div className="note">Moves are in price points, and R is the move measured in units of the trade's own risk.</div>
+    <div className="note">Moves are in price points, then as per cent of your balance.</div>
   </>);
 }
 

@@ -220,6 +220,7 @@ const server = http.createServer(async (req, res) => {
       json(res, 200, { online: !!PUBLIC, settings: publicSettings(), workspace: app.workspace, drawings: app.drawings, alerts: app.alerts, templates: app.templates, playbook: app.playbook, plan: app.plan, aiNotes: app.aiNotes, status: app.status(), symbols: await app.feed.symbols(), runsToday: app.runsToday(), agentBusy: agent.busy() });
       return;
     }
+    if (p === '/api/quotes') { json(res, 200, app.latestQuotes(String(q.get('symbols') || '').split(','))); return; }
     if (p === '/api/symbols') { json(res, 200, await app.feed.symbols()); return; }
     if (p === '/api/candles') {
       const symbol = String(q.get('symbol')), tf = q.get('tf');

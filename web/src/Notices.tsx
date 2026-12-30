@@ -8,10 +8,10 @@ import { clearNotices, closePopup, noticeSymbol, seeNotices, useStore } from './
 
 function Body({ n, onGone }: { n: Notice; onGone: () => void }) {
   const [all, setAll] = useState(false);
-  const symbols = useStore((s) => s.symbols), sym = n.go?.symbol ?? noticeSymbol(n, symbols), long = n.body.length > 170, open = () => { void openNotice(n); onGone(); };
+  const symbols = useStore((s) => s.symbols), sym = n.go?.symbol ?? n.see?.[0].symbol ?? noticeSymbol(n, symbols), many = n.see && n.see.length > 1 ? n.see : null, long = n.body.length > 260, open = () => { void openNotice(n); onGone(); };
   return (<>
     <div className={`nt-body${long && !all ? ' nt-short' : ''}${sym ? ' tap' : ''}`} title={sym ? `Open ${sym}` : undefined} onClick={sym ? open : undefined}>{n.body}</div>
-    {(sym || long) && <div className="row">{sym && <button className="primary" onClick={open}>{n.go ? 'Open the set-up' : `Open ${sym}`}</button>}{long && <button onClick={() => setAll(!all)}>{all ? 'Show less' : 'Read all'}</button>}</div>}
+    {(sym || long) && <div className="row nt-acts">{many ? many.map((x, i) => <button key={i} className="primary" onClick={() => { void openNotice(n, i); onGone(); }}>{x.symbol} {x.tf}</button>) : sym && <button className="primary" onClick={open}>{n.go ? 'Open the set-up' : n.see ? 'Show me on the chart' : `Open ${sym}`}</button>}{long && <button onClick={() => setAll(!all)}>{all ? 'Show less' : 'Read all'}</button>}</div>}
   </>);
 }
 

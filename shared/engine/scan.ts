@@ -4,6 +4,7 @@ import { TF_SECONDS } from '../timeframes';
 import { atr as atrCalc, ema } from '../indicators/math';
 import { analyse, findSwings, DEFAULT_ENGINE } from './index';
 import { localDate, sessionsBetween } from '../sessions';
+import { marksOf, type EventFacts } from '../events';
 
 export type Trend = 'up' | 'down' | 'flat';
 /** Trend by the 20 and 50 EMAs: up = price above the 50 and the 20 above the 50; down = the mirror; otherwise flat. */
@@ -15,30 +16,69 @@ export function trendOf(c: Candle[]): Trend {
   return 'flat';
 }
 
-export interface ScanEvent { tf: Tf; kind: string; direction: 'up' | 'down' | 'neutral'; text: string; time: number; price: number }
+export type ScanEvent = EventFacts;
+const SHAPE: Record<string, string> = { 'double-top': 'Double top', 'double-bottom': 'Double bottom', 'head-shoulders': 'Head and shoulders', 'inverse-head-shoulders': 'Inverse head and shoulders', triangle: 'Triangle', wedge: 'Wedge', flag: 'Flag' };
+/**
+ * The first close out of a chart pattern: outside a triangle, wedge or flag, through a neckline, past the middle point of a double
+ * top or bottom. The pattern is measured on the candles BEFORE the one that breaks it, so nothing is fitted afterwards.
+ */
+export function patternBreaks(c: Candle[], tf: Tf, recent = 3): ScanEvent[] {
+  const out: ScanEvent[] = [], last = c.length - 1, seen = new Set<string>();
+  for (let i = Math.max(60, last - recent + 1); i <= last; i++) {
+    const a = analyse(c.slice(0, i), tf, DEFAULT_ENGINE), pad = 0.25 * a.atr;
+    for (const m of a.measures) {
+      if (!SHAPE[m.type] || seen.has(m.id)) continue;
+      const A = m.anchors.map((x) => ({ i: c.findIndex((k) => k.time === x.time), p: x.price })), from = Math.max(...A.map((x) => x.i));
+      const line = (p: { i: number; p: number }, q: { i: number; p: number }) => (k: number) => p.p + ((q.p - p.p) / (q.i - p.i)) * (k - p.i);
+      const flat = (v: number) => () => v;
+      const edges: { dir: 'up' | 'down'; at: (k: number) => number; wrong: number }[] = [];
+      if (m.type === 'triangle' || m.type === 'wedge') {
+        const hi = line(A[0], A[1]), lo = line(A[2], A[3]), start = Math.min(A[0].i, A[2].i), wide = hi(i) - lo(i);
+        if (wide < a.atr || wide < 0.25 * (hi(start) - lo(start))) continue; // the lines have all but met: there is no pattern left to break
+        if (m.type === 'triangle' || m.direction === 'up') edges.push({ dir: 'up', at: hi, wrong: lo(i) - pad });
+        if (m.type === 'triangle' || m.direction === 'down') edges.push({ dir: 'down', at: lo, wrong: hi(i) + pad });
+      } else if (m.direction !== 'neutral') edges.push({ dir: m.direction, wrong: m.invalidation, at: m.type === 'flag' ? flat(A[1].p) : m.type.includes('shoulders') ? line(A[1], A[3]) : flat(A[1].p) });
+      for (const e of edges) {
+        const past = (k: number) => (e.dir === 'up' ? c[k].close > e.at(k) + pad : c[k].close < e.at(k) - pad);
+        if (!past(i)) continue;
+        const at = c[i].close; // no room: it closed into, or right under, another tested level
+        if (a.measures.some((z) => z.type === 'zone' && z.touches >= 2 && (e.dir === 'up' ? z.top! > at && z.bottom! < at + a.atr && z.bottom! > e.at(i) : z.bottom! < at && z.top! > at - a.atr && z.top! < e.at(i)))) continue;
+        let earlier = false; for (let k = from + 1; k < i; k++) if (past(k)) { earlier = true; break; }
+        if (earlier) continue;
+        seen.add(m.id);
+        out.push({ tf, kind: 'pattern-break', direction: e.dir, text: `${SHAPE[m.type]} ${e.dir === 'up' ? 'breakout' : 'breakdown'}`, time: c[i].time, price: e.at(i), close: c[i].close, touches: m.touches, wrong: e.wrong, why: m.reasons.slice(0, 2).join('. '), marks: marksOf(m, c[i], c[last].time) });
+      }
+    }
+  }
+  return out;
+}
+
 /** Things that happened within the last `recent` closed candles. */
 export function recentEvents(c: Candle[], tf: Tf, recent = 3): ScanEvent[] {
   if (c.length < 60) return [];
   const s = TF_SECONDS[tf], last = c.length - 1, since = c[last].time + s - recent * s;
   const a = analyse(c, tf, DEFAULT_ENGINE), out: ScanEvent[] = [], A = a.atr;
-  const NAMES: Record<string, string> = { breakout: 'Breakout', retest: 'Retest of a broken level', fvg: 'New fair value gap', 'order-block': 'New order block', 'double-top': 'Double top confirmed', 'double-bottom': 'Double bottom confirmed', 'head-shoulders': 'Head and shoulders', 'inverse-head-shoulders': 'Inverse head and shoulders', triangle: 'Triangle', wedge: 'Wedge', flag: 'Flag' };
+  const NAMES: Record<string, string> = { breakout: 'Breakout', retest: 'Retest of a broken level', fvg: 'New fair value gap', 'order-block': 'New order block', 'double-top': 'Double top forming', 'double-bottom': 'Double bottom forming', 'head-shoulders': 'Head and shoulders forming', 'inverse-head-shoulders': 'Inverse head and shoulders forming', triangle: 'Triangle forming', wedge: 'Wedge forming', flag: 'Flag forming' };
   for (const m of a.measures) {
     if (m.type === 'trendline' && m.anchors.length >= 2 && Number.isFinite(A)) {
       const [p, q] = m.anchors, at = p.price + ((q.price - p.price) / (q.time - p.time)) * (c[last].time - p.time);
-      if (c[last].low - 0.15 * A <= at && c[last].high + 0.15 * A >= at) out.push({ tf, kind: 'trendline-touch', direction: m.direction === 'up' ? 'up' : 'down', text: `Touched a ${q.price >= p.price ? 'rising' : 'falling'} trend line (${m.touches} touches)`, time: c[last].time, price: at });
+      if (c[last].low - 0.15 * A <= at && c[last].high + 0.15 * A >= at) out.push({ tf, kind: 'trendline-touch', direction: m.direction === 'up' ? 'up' : 'down', text: `Touched a ${q.price >= p.price ? 'rising' : 'falling'} trend line (${m.touches} touches)`, time: c[last].time, price: at, close: c[last].close, touches: m.touches, wrong: m.invalidation, marks: marksOf(m, c[last], c[last].time) });
       continue;
     }
     if (!NAMES[m.type] || m.confirmedAt <= since) continue;
-    out.push({ tf, kind: m.type, direction: m.direction === 'up' ? 'up' : m.direction === 'down' ? 'down' : 'neutral', text: `${NAMES[m.type]}${m.subtype ? ` (${m.subtype})` : ''}`, time: m.confirmedAt - s, price: m.level });
+    const at = c.find((x) => x.time === m.confirmedAt - s) ?? c[last];
+    out.push({ tf, kind: m.type, direction: m.direction === 'up' ? 'up' : m.direction === 'down' ? 'down' : 'neutral', text: `${NAMES[m.type]}${m.subtype ? ` (${m.subtype})` : ''}`, time: m.confirmedAt - s, price: m.level, close: at.close, top: m.top, bottom: m.bottom, touches: m.touches, wrong: m.invalidation, why: m.reasons.join('. '), marks: marksOf(m, at, c[last].time) });
   }
+  out.push(...patternBreaks(c, tf, recent));
   // liquidity sweep and break of structure on the latest candles, against swings already confirmed before them
   const swings = findSwings(c, tf, 3);
+  const line = (w: { time: number; price: number; kind: string }, i: number) => [{ type: 'trend' as const, points: [{ time: w.time, price: w.price }, { time: c[i].time, price: w.price }], label: `Swing ${w.kind}`, color: '#ffd166' }];
   for (let i = Math.max(1, last - recent + 1); i <= last; i++) {
     let hi, lo; for (const w of swings) { if (w.confirmedIndex >= i) continue; if (w.kind === 'high' && (!hi || w.index > hi.index)) hi = w; if (w.kind === 'low' && (!lo || w.index > lo.index)) lo = w; }
-    if (lo && c[i].low < lo.price && c[i].close > lo.price && c[i - 1].low >= lo.price) out.push({ tf, kind: 'sweep', direction: 'up', text: 'Swept a swing low and closed back above', time: c[i].time, price: lo.price });
-    if (hi && c[i].high > hi.price && c[i].close < hi.price && c[i - 1].high <= hi.price) out.push({ tf, kind: 'sweep', direction: 'down', text: 'Swept a swing high and closed back below', time: c[i].time, price: hi.price });
-    if (hi && c[i].close > hi.price && c[i - 1].close <= hi.price) out.push({ tf, kind: 'break', direction: 'up', text: 'Closed above the last swing high', time: c[i].time, price: hi.price });
-    if (lo && c[i].close < lo.price && c[i - 1].close >= lo.price) out.push({ tf, kind: 'break', direction: 'down', text: 'Closed below the last swing low', time: c[i].time, price: lo.price });
+    if (lo && c[i].low < lo.price && c[i].close > lo.price && c[i - 1].low >= lo.price) out.push({ tf, kind: 'sweep', direction: 'up', text: 'Swept a swing low and closed back above', time: c[i].time, price: lo.price, close: c[i].close, marks: line(lo, i) });
+    if (hi && c[i].high > hi.price && c[i].close < hi.price && c[i - 1].high <= hi.price) out.push({ tf, kind: 'sweep', direction: 'down', text: 'Swept a swing high and closed back below', time: c[i].time, price: hi.price, close: c[i].close, marks: line(hi, i) });
+    if (hi && c[i].close > hi.price && c[i - 1].close <= hi.price) out.push({ tf, kind: 'break', direction: 'up', text: 'Closed above the last swing high', time: c[i].time, price: hi.price, close: c[i].close, marks: line(hi, i) });
+    if (lo && c[i].close < lo.price && c[i - 1].close >= lo.price) out.push({ tf, kind: 'break', direction: 'down', text: 'Closed below the last swing low', time: c[i].time, price: lo.price, close: c[i].close, marks: line(lo, i) });
   }
   return out.sort((x, y) => y.time - x.time);
 }

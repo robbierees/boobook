@@ -9,7 +9,6 @@ type Tab = 'open' | 'waiting' | 'closed';
 
 /** The orders blotter: open trades, waiting orders and closed trades in one table. Your own Boobook trades can be changed or closed here when trading is switched on; the bot's are look-only. */
 /** "+0.4R"; a move too small to show is plain 0.0R, never -0.0R. */
-const rText = (r: number) => { const v = Number(r.toFixed(1)) || 0; return `${v > 0 ? '+' : ''}${v.toFixed(1)}R`; };
 export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
   const trades = useStore((s) => s.botTrades);
   const prices = useStore((s) => s.prices);
@@ -26,7 +25,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
   const closed = (trades?.deals || []).filter((x) => x.closing).sort((a, b) => b.time - a.time).slice(0, 60);
   const rows = tab === 'open' ? open : waiting;
   return (
-    <div className={`orders${onHide && tab !== 'closed' && !open.length && !waiting.length ? ' empty' : ''}`} title="Results are in price points, and in money where the exchange rate is known. R is the result as a multiple of what the first stop risked. New trades are placed from a Buy or Sell plan drawn on a chart. Trades can be changed here only while trading is switched on in Settings. Trades placed outside Boobook need the second switch there as well.">
+    <div className={`orders${onHide && tab !== 'closed' && !open.length && !waiting.length ? ' empty' : ''}`} title="Results are in price points, and in money where the exchange rate is known. New trades are placed from a Buy or Sell plan drawn on a chart. Trades can be changed here only while trading is switched on in Settings. Trades placed outside Boobook need the second switch there as well.">
       <div className="subtabs">
         <button className={tab === 'open' ? 'on' : ''} onClick={() => setTab('open')}>Open trades ({open.length})</button>
         <button className={tab === 'waiting' ? 'on' : ''} onClick={() => setTab('waiting')}>Waiting orders ({waiting.length})</button>
@@ -45,7 +44,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
               {rows.map((p) => {
                 const mine = isOwn(p.label), can = canManage(p.label, tradingCfg), px = prices[p.symbol], n = d(p.symbol), dir = p.side === 'buy' ? 1 : -1;
                 const move = px === undefined ? null : tab === 'open' ? (px - p.price) * dir : Math.abs(px - p.price);
-                const first = p.firstStop ?? p.stopLoss, risk = first !== undefined ? Math.max(0, (p.price - first) * dir) : 0, money = tab === 'open' && px !== undefined ? worth(p, px) : undefined; // R is measured against the first stop, not one that has been moved since
+                const money = tab === 'open' && px !== undefined ? worth(p, px) : undefined;
                 return [
                   <tr key={p.id} className={`pick ${focus === p.id ? 'picked' : ''}`} aria-selected={focus === p.id} title="Click to show this on the charts: entry, stop and target. Click again to stop highlighting it." onClick={(e) => { if (!(e.target as HTMLElement).closest('button, input')) showTrade(p); }}>
                     <td><span className={`who ${mine ? 'my' : ''}`}>{mine ? 'MY' : 'OTHER'}</span></td>
@@ -56,7 +55,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
                     <td className="mono" data-l="Stop">{p.stopLoss !== undefined ? p.stopLoss.toFixed(n) : 'none'}{p.trailing ? ' ⇢' : ''}</td>
                     <td className="mono" data-l="Target">{p.takeProfit !== undefined ? p.takeProfit.toFixed(n) : 'none'}</td>
                     <td className="mono" data-l="Now">{px !== undefined ? px.toFixed(n) : '…'}</td>
-                    <td data-l={tab === 'open' ? 'Move' : 'Away'} className={`mono ${tab === 'open' && move !== null ? (move >= 0 ? 'pos' : 'neg') : ''}`}>{move === null ? '…' : tab === 'open' ? `${move >= 0 ? '+' : ''}${move.toFixed(n)}${risk > 0 && !(money !== undefined && trades?.balance) ? ` (${rText(move / risk)})` : ''}` : move.toFixed(n)}{money !== undefined && !!trades?.balance && <> · <b title="Per cent of your balance">{money > 0 ? '+' : ''}{((money / trades.balance) * 100).toFixed(2)}%</b></>}{money !== undefined && <> · <b>{cash(money, trades?.currency)}</b></>}</td>
+                    <td data-l={tab === 'open' ? 'Move' : 'Away'} className={`mono ${tab === 'open' && move !== null ? (move >= 0 ? 'pos' : 'neg') : ''}`}>{move === null ? '…' : tab === 'open' ? `${move >= 0 ? '+' : ''}${move.toFixed(n)}` : move.toFixed(n)}{money !== undefined && !!trades?.balance && <> · <b title="Per cent of your balance">{money > 0 ? '+' : ''}{((money / trades.balance) * 100).toFixed(2)}%</b></>}{money !== undefined && <> · <b>{cash(money, trades?.currency)}</b></>}</td>
                     <td className="mono">{formatTime(p.openedAt, tz)}</td>
                     <td>{can && tradingOn ? (<span className="row trade-acts">
                       <TradeActions p={p} />

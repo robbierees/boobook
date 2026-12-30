@@ -29,6 +29,8 @@ export interface LevelOut {
   to?: number;
   label: string;
   color: string;
+  /** An unbroken, slightly heavier line instead of the usual fine dots. */
+  solid?: boolean;
 }
 
 /** A shaded price band from `from` to `to` (Unix seconds; `to` missing = up to the latest bar). */

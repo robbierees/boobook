@@ -2,7 +2,7 @@
 // Read-only towards cTrader (it only uses the existing view-only trade and candle reads). Phone notifications are
 // OFF until the owner switches them on in Settings; when on, short alert texts are posted to the ntfy.sh service
 // under a private random topic name. Nothing else leaves this computer.
-import type { NoticeGo } from '../shared/types';
+import type { NoticeGo, NoticeSee } from '../shared/types';
 import { noticeLink, Notices } from './notices';
 import { randomBytes } from 'node:crypto';
 import type { Alert, BotTrades, Candle, Tf } from '../shared/types';
@@ -16,15 +16,16 @@ import { AlertWatch } from './alerts';
 import { INDICATORS, loadAddons } from './addons';
 import { currenciesFor } from '../shared/markets';
 import { formatTime, sessionFor } from '../shared/sessions';
+import { eventTitle, eventWords, seeOf, withTrend } from '../shared/events';
 
 interface JournalFile { entries: JournalEntry[]; seen: string[]; own?: string[] }
 /** One phone message for all the new chart events of a round. */
-export function scanBundle(ev: { symbol: string; tf: string; text: string }[]): { title: string; body: string } {
+export function scanBundle(ev: { symbol: string; tf: string; text: string; title?: string; words?: string }[]): { title: string; body: string } {
   const markets = [...new Set(ev.map((e) => e.symbol))];
-  if (ev.length === 1) return { title: `${ev[0].symbol} ${ev[0].tf}`, body: ev[0].text };
-  const lines = ev.slice(0, 12).map((e) => (markets.length === 1 ? `${e.tf}: ${e.text}` : `${e.symbol} ${e.tf}: ${e.text}`));
+  if (ev.length === 1) return { title: ev[0].title ?? `${ev[0].symbol} ${ev[0].tf}`, body: ev[0].words ?? ev[0].text };
+  const lines = ev.slice(0, 12).map((e) => e.words ? `${e.title}\n${e.words}\n` : (markets.length === 1 ? `${e.tf}: ${e.text}` : `${e.symbol} ${e.tf}: ${e.text}`));
   if (ev.length > 12) lines.push(`and ${ev.length - 12} more`);
-  return { title: markets.length === 1 ? `${markets[0]}: ${ev.length} new events` : `${ev.length} new events on ${markets.length} markets`, body: lines.join('\n') };
+  return { title: markets.length === 1 ? `${markets[0]}: ${ev.length} new events` : `${ev.length} new events on ${markets.length} markets`, body: lines.join('\n').trim() };
 }
 const NTFY = 'https://ntfy.sh', RETRY_MIN = [1, 5, 15, 30, 60];
 /** The request for the backup channel, or null if none is set or the address is not one we know how to post to.
@@ -136,10 +137,10 @@ export class Watch {
   private waiting: { title: string; body: string; urgent: boolean; click?: string; tries: number; next: number; first: number }[] = load('push-queue', []);
   queued() { return this.waiting.length; }
   /** True when the message was sent, or is safely queued to be tried again. False when notifications are off, the message is a repeat, or the hourly cap was hit. */
-  async push(title: string, body: string, key?: string, urgent = false, go?: NoticeGo): Promise<boolean> {
+  async push(title: string, body: string, key?: string, urgent = false, go?: NoticeGo, see?: NoticeSee[]): Promise<boolean> {
     const p = this.app.settings.push;
     if (key && this.pushed.has(key)) return false;
-    const note = this.notices.add(title, body, key, urgent, go), click = note ? noticeLink(this.publicHost, note.id) : undefined;
+    const note = this.notices.add(title, body, key, urgent, go, undefined, see), click = note ? noticeLink(this.publicHost, note.id) : undefined;
     if (!p.enabled || !p.topic) return false;
     if (key) { this.pushed.add(key); save('pushed', [...this.pushed].slice(-500)); }
     const now = Date.now(); this.sentAt = this.sentAt.filter((x) => now - x < 3600000);
@@ -198,11 +199,12 @@ export class Watch {
         for (const e of (await this.app.news.load()).calendar) if (e.impact === 'High' && ccy.has(e.currency) && e.time - now > 0 && e.time - now <= 900) await this.push(`${e.currency} news in ${Math.max(1, Math.round((e.time - now) / 60))} min`, `${e.title} at ${formatTime(e.time, tz, false)}. Prices can jump around it.`, `news:${e.currency}:${e.title}:${e.time}`, true);
       }
       if (p.enabled && p.scanEvents) {
-        const d = await this.app.scan();
+        const d = await this.app.scan(), digits = new Map((await this.app.feed.symbols()).map((x) => [x.name, x.digits]));
         // every new event of one round goes in ONE message: a message each used up the free service's allowance in bursts
-        const fresh: { symbol: string; tf: string; text: string }[] = [];
-        for (const r of d.rows) for (const e of r.events) { const key = `scan:${r.symbol}:${e.tf}:${e.kind}:${e.time}`; if (this.pushed.has(key)) continue; this.pushed.add(key); if (this.scanSeeded) fresh.push({ symbol: r.symbol, tf: e.tf, text: e.text }); }
-        if (fresh.length) { save('pushed', [...this.pushed].slice(-500)); const m = scanBundle(fresh); await this.push(m.title, m.body); }
+        const fresh: { symbol: string; tf: string; text: string; title: string; words: string; see: NoticeSee; at: number }[] = [];
+        for (const r of d.rows) for (const e of r.events) { const key = `scan:${r.symbol}:${e.tf}:${e.kind}:${e.time}`; if (this.pushed.has(key)) continue; this.pushed.add(key); if (this.scanSeeded && withTrend(e, r.trends) && !fresh.some((x) => x.symbol === r.symbol && x.tf === e.tf && x.at === e.time)) fresh.push({ at: e.time, ...({ symbol: r.symbol, tf: e.tf, text: e.text, title: eventTitle(r.symbol, e, digits.get(r.symbol) ?? 5), words: eventWords(e, digits.get(r.symbol) ?? 5), see: seeOf(r.symbol, e, digits.get(r.symbol) ?? 5) }) }); }
+        save('pushed', [...this.pushed].slice(-500));
+        if (fresh.length) { const m = scanBundle(fresh); await this.push(m.title, m.body, undefined, false, undefined, fresh.slice(0, 12).map((x) => x.see)); }
         this.scanSeeded = true;
       } else this.scanSeeded = false;
     } catch (e) { log(`watch: ${(e as Error).message}`); }

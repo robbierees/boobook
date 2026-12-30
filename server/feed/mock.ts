@@ -169,6 +169,7 @@ export class MockFeed extends EventEmitter implements Feed {
   private async other(id: string) { const x = this.manageOthers ? (await this.trades()).positions.find((p) => p.id === id && p.label !== OWN_LABEL) : undefined; if (!x) throw new Error(NOT_OURS); return x; }
   /** Pretend overnight charges, steady for each market. */
   async swap(symbol: string) { const s = this.sym(symbol), k = (s.seed % 7) + 1; return { long: -(k * 0.9), short: k * 0.35 - 1, unit: 'pips' as const, tripleDay: 'Wednesday', everyHours: 24, weekends: false }; }
+  latest(symbol: string) { const s = this.sym(symbol), mid = mockPrice(s, this.now()), half = Math.max(10 ** -s.digits, mid * 0.00008), r = (v: number) => +v.toFixed(s.digits); return { bid: r(mid - half), ask: r(mid + half) }; }
   async quote(symbol: string) { const d = await this.depth(symbol); return { bid: d.bid!, ask: d.ask! }; }
   /** Pretend, fixed exchange rates to a pretend Australian dollar account. */
   async moneyRate(symbol: string) {

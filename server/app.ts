@@ -7,6 +7,7 @@ import { SharePrices } from './shares';
 import { MY_SHARES, SHARE_TF_NOTE, isShareList, isShareSymbol, shareTickers, tickerOf } from '../shared/sharelists';
 import type { Depth } from '../shared/types';
 import { correlation, lastMoveAtr, recentEvents, timeStats, trendOf, type ScanEvent, type TimeStats, type Trend } from '../shared/engine/scan';
+import { levelEvents } from '../shared/engine/reallevels';
 import { mergeCandles, withLiveBar } from '../shared/timeframes';
 import { dotsOf, edge, elapsedOf, excursion, handling, levelOdds, marketTz, openRisk, rangeLeft, sameClock, splitDays, unusual, type AccountAnalytics, type MarketAnalytics, type OpenRisk, type TradeDot, type TradeSet } from '../shared/analytics';
 import { badDay, tripOdds, whatIf, type BadDay, type BeforeTrade, type TripOdds, type WhatIf } from '../shared/before';
@@ -97,6 +98,15 @@ export class App extends EventEmitter {
       if (t) t.visible = true; else this.workspace.indicators.unshift({ id: 'trendlines', plugin: 'trendlines', params: {}, visible: true });
       save('workspace', this.workspace);
       this.settings.showSession = false; this.settings.look = 4; save('settings', this.settings);
+    }
+    // One-off (look 5, 30/12/2026): support and resistance on every chart, for workspaces saved before it existed.
+    if ((load<Partial<Settings>>('settings', {}).look ?? 0) < 5) {
+      if (!this.workspace.indicators.some((i) => i.plugin === 'support-resistance')) { this.workspace.indicators.push({ id: 'support-resistance', plugin: 'support-resistance', params: {}, visible: true }); save('workspace', this.workspace); }
+      this.settings.look = 5; save('settings', this.settings);
+    }
+    { // two copies draw the same lines twice: keep the newest, showing if either was
+      const twice = this.workspace.indicators.filter((i) => i.plugin === 'support-resistance'), keep = twice[twice.length - 1];
+      if (twice.length > 1) { keep.visible = twice.some((i) => i.visible); this.workspace.indicators = this.workspace.indicators.filter((i) => i.plugin !== 'support-resistance' || i === keep); save('workspace', this.workspace); }
     }
     if (process.env.MYCHARTS_TOKEN_FILE) this.settings.tokenFile = process.env.MYCHARTS_TOKEN_FILE; // where the bot's key file is on this machine
     // Safety: start on fake prices. Real prices need an explicit click - unless this is the always-on online copy
@@ -554,13 +564,14 @@ export class App extends EventEmitter {
     const rows: ScanRow[] = [], daily = new Map<string, Candle[]>(), problems: string[] = [];
     for (const symbol of symbols) {
       try {
-        const trends = {} as Record<Tf, Trend>; let events: ScanEvent[] = [];
+        const trends = {} as Record<Tf, Trend>, had = {} as Record<Tf, Candle[]>; let events: ScanEvent[] = [];
         for (const tf of TFS5) {
-          const c = await this.closedCandles(symbol, tf, tf === '15m' || tf === '1h' ? 300 : 120);
-          trends[tf] = trendOf(c);
+          const c = await this.closedCandles(symbol, tf, tf === '15m' || tf === '1h' ? 300 : tf === '4h' ? 200 : 120);
+          trends[tf] = trendOf(c); had[tf] = c;
           if (tf === 'D') daily.set(symbol, c);
           if (tf === '15m' || tf === '1h') events = events.concat(recentEvents(c, tf));
         }
+        events = events.concat(levelEvents(had['4h'], had['1h'], had['15m']));
         const up = TFS5.filter((t) => trends[t] === 'up').length, down = TFS5.filter((t) => trends[t] === 'down').length;
         rows.push({ symbol, trends, agree: up >= down ? up : down, agreeDirection: up === down ? 'flat' : up > down ? 'up' : 'down', events: events.sort((a, b) => b.time - a.time).slice(0, 8), todayMoveAtr: lastMoveAtr(daily.get(symbol) || []) });
       } catch (e) { problems.push(`${symbol}: ${(e as Error).message}`); }
@@ -591,6 +602,12 @@ export class App extends EventEmitter {
     else if (wk && t.time >= wk.time + 7 * 86400) w.push({ ...t });
   }
   /** What a trade costs right now: the spread, and the broker's overnight charge where it publishes one. */
+  /** Sell and buy prices for a list of markets, from what is already streaming. A market with none is left out. */
+  latestQuotes(names: string[]): Record<string, { bid: number; ask: number }> {
+    const out: Record<string, { bid: number; ask: number }> = {};
+    for (const n of names.slice(0, 48)) { try { const q = this.feed.latest?.(n); if (q) out[n] = q; } catch { /* not on this feed */ } }
+    return out;
+  }
   async costs(symbol: string): Promise<Costs> {
     const q = await this.feed.quote(symbol), spread = q.ask - q.bid, mid = (q.ask + q.bid) / 2;
     let swap: SwapInfo | null = null, note: string | undefined;

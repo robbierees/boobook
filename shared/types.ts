@@ -97,6 +97,8 @@ export interface Workspace {
   logScale?: boolean;
   /** The small price box that follows the mouse over a chart (on unless switched off). */
   hoverBox?: boolean;
+  /** Line ends snap to nearby candle highs and lows, and to support and resistance. On unless switched off. */
+  magnet?: boolean;
   linkCrosshair: boolean;
   indicators: IndicatorInstance[];
   showAiLayer: boolean;
@@ -239,7 +241,7 @@ export const DEFAULT_SETTINGS: Settings = {
   colors: { up: '#2962ff', down: '#ffffff', user: '#ffd54a', ai: '#4fc3f7', session: '#b388ff', bg: '#000000', grid: '#1f1f1f' },
   showGrid: false,
   theme: { primary: '#2962ff', highlight: '#4cc9ff', up: '#3ee08f', down: '#ff6b81', tint: '#0c1a3d', accent: '#d4ff3a' },
-  look: 4,
+  look: 5,
   alertSound: true,
   noticePopups: true,
   alertVolume: 0.6,
@@ -262,8 +264,9 @@ export const DEFAULT_WORKSPACE: Workspace = {
   ],
   linkSymbol: true,
   linkCrosshair: true,
-  indicators: [ // clean charts to start: trend lines only; the rest are one tick away under Indicators
+  indicators: [ // clean charts to start: trend lines, support and resistance only; the rest are one tick away under Indicators
     { id: 'trendlines', plugin: 'trendlines', params: {}, visible: true },
+    { id: 'support-resistance', plugin: 'support-resistance', params: {}, visible: true },
     { id: 'ema20', plugin: 'ema', params: { period: 20, color: '#ffb74d' }, visible: false },
     { id: 'sessvwap', plugin: 'vwap', params: { color: '#f48fb1' }, visible: false },
     { id: 'pdhl', plugin: 'prev-levels', params: { day: true, week: true }, visible: false },
@@ -307,5 +310,6 @@ export interface PlaybookEntry { id: string; title: string; body: string; update
 export interface Brief { id: string; kind: 'day' | 'week'; time: number; text: string }
 
 /** One in-app notification. `time` is in milliseconds. */
-export interface Notice { id: string; time: number; title: string; body: string; /** stays on screen until closed */ urgent?: boolean; /** what a tap opens: a set-up with its plan */ go?: NoticeGo }
+export interface Notice { id: string; time: number; title: string; body: string; /** stays on screen until closed */ urgent?: boolean; /** what a tap opens: a set-up with its plan */ go?: NoticeGo; /** or the chart events it is about, with what to draw for each */ see?: NoticeSee[] }
+export interface NoticeSee { symbol: string; tf: Tf; title: string; marks: { type: DrawingType; points: Point[]; label?: string; color?: string; text?: string }[] }
 export interface NoticeGo { symbol: string; side: 'long' | 'short'; entry: number; stop: number; target?: number }

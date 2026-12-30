@@ -276,14 +276,27 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
   // --- breakouts and retests of zones
   for (const { z } of zoneMeasures) {
     for (const dir of ['up', 'down'] as const) {
-      let j = -1;
-      for (let k = last; k >= Math.max(1, last - 30); k--) {
-        const brk = dir === 'up' ? c[k].close > z.top + pad && c[k - 1].close <= z.top + pad : c[k].close < z.bottom - pad && c[k - 1].close >= z.bottom - pad;
-        if (brk) { j = k; break; }
+      // A break needs price to have been closing on the OTHER side first (a dip back to the level and a bounce is not a new break),
+      // and the break candle to close past the last swing high (low) as well, so a pop inside a sideways mess is not one either.
+      let j = -1, side = 0;
+      const want = dir === 'up' ? 1 : -1;
+      for (let k = 0; k <= last; k++) {
+        const now = c[k].close > z.top + pad ? 1 : c[k].close < z.bottom - pad ? -1 : 0;
+        if (!now) continue;
+        if (now === want && side === -want && k >= last - 30) {
+          let past: Swing | undefined;
+          for (const w of dir === 'up' ? highs : lows) if (w.confirmedIndex < k && (!past || w.index > past.index)) past = w;
+          // and there must be room: not straight into the next resistance (support) within one average candle
+          const wall = zoneMeasures.some(({ z: o }) => o !== z && o.members.filter((m) => m.confirmedIndex < k && m.kind === (dir === 'up' ? 'high' : 'low')).length >= 2 && (dir === 'up' ? o.top > c[k].close && o.bottom < c[k].close + A : o.bottom < c[k].close && o.top > c[k].close - A));
+          j = !wall && (!past || (dir === 'up' ? c[k].close > past.price : c[k].close < past.price)) ? k : -1;
+        }
+        side = now;
       }
       if (j < 0) continue;
       const before = z.members.filter((m) => m.confirmedIndex < j);
-      if (before.length < cfg.minTouches) continue; // the zone had to be known before the break
+      // the level had to be known before the break, and to have turned price back from this side: resistance for a break up, support for a break down
+      const turned = before.filter((m) => m.kind === (dir === 'up' ? 'high' : 'low')).length;
+      if (before.length < cfg.minTouches || turned < 2) continue;
       let failed = false, retest = -1;
       for (let k = j + 1; k <= last; k++) {
         if (dir === 'up' ? c[k].close < z.bottom - pad : c[k].close > z.top + pad) { failed = true; break; }
@@ -293,9 +306,9 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
       const edge = dir === 'up' ? z.top : z.bottom;
       const strength = Math.abs(c[j].close - edge) / A;
       const anchors: Anchor[] = [anchorOf(before[0]), { id: `${tf}:break:${c[j].time}`, time: c[j].time, price: c[j].close }];
-      const reasons = [`Closed ${dir === 'up' ? 'above' : 'below'} a zone with ${before.length} earlier touches`, `Break candle closed ${r2(strength)} ATR beyond the edge`];
+      const reasons = [`Closed ${dir === 'up' ? 'above resistance' : 'below support'} that had turned price back ${turned} times`, `Break candle closed ${r2(strength)} ATR beyond the edge`];
       const base: Omit<Measure, 'id' | 'type' | 'score'> = {
-        tf, direction: dir, anchors, touches: before.length, reasons, level: edge,
+        tf, direction: dir, anchors, touches: turned, reasons, level: edge,
         invalidation: dir === 'up' ? z.bottom - pad : z.top + pad, confirmedAt: Math.max(confOf(...before), c[j].time + s), top: z.top, bottom: z.bottom,
       };
       if (retest >= 0) {
