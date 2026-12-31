@@ -56,6 +56,7 @@ export class CTraderFeed extends EventEmitter implements Feed {
   private depositAsset = ''; // id of the account's currency
   private symbolsById = new Map<number, string>();
   private digitsLoaded = new Set<number>();
+  private digitsBusy = new Map<number, Promise<void>>(); // everyone who asks while the answer is on its way waits for the same answer
   private hours = new Map<number, TradingHours>(); // each watched market's own trading hours, from the broker
   private hoursAsked = new Set<number>();
   private subs = new Map<string, number>(); // "symbol|tf" -> count
@@ -323,13 +324,17 @@ export class CTraderFeed extends EventEmitter implements Feed {
   private async ensureDigits(symbol: string) {
     const s = this.symbolsByName.get(symbol);
     if (!s || this.digitsLoaded.has(s.id)) return;
-    this.digitsLoaded.add(s.id);
-    try {
-      const r = await this.request(2116, { ctidTraderAccountId: this.accountId, symbolId: [s.id] });
-      const d = r.symbol?.[0]?.digits;
-      if (typeof d === 'number') s.info.digits = d;
-      this.keepHours(s.id, r.symbol?.[0]); this.hoursAsked.add(s.id);
-    } catch { this.digitsLoaded.delete(s.id); }
+    const asked = this.digitsBusy.get(s.id); if (asked) return asked;
+    const ask = (async () => {
+      try {
+        const r = await this.request(2116, { ctidTraderAccountId: this.accountId, symbolId: [s.id] });
+        const d = r.symbol?.[0]?.digits, now = this.symbolsByName.get(symbol) ?? s; // the list may have been read again meanwhile
+        if (typeof d === 'number') { now.info.digits = d; this.digitsLoaded.add(s.id); }
+        this.keepHours(s.id, r.symbol?.[0]); this.hoursAsked.add(s.id);
+      } catch { /* not known yet: asked again next time, and nothing is rounded until it is */ } finally { this.digitsBusy.delete(s.id); }
+    })();
+    this.digitsBusy.set(s.id, ask);
+    return ask;
   }
 
   async history(symbol: string, tf: Tf, to: number, count: number, urgent: Urgency = false): Promise<Candle[]> {
@@ -345,7 +350,8 @@ export class CTraderFeed extends EventEmitter implements Feed {
         const r = await this.request(2137, { ctidTraderAccountId: this.accountId, fromTimestamp: Math.max(0, toMs - window * 1000), toTimestamp: toMs, period: PERIOD[tf], symbolId: s.id, count }, 20000, urgent);
         const bars = ((r.trendbar || []) as any[]).map((tb) => this.toCandle(tb)).filter((c): c is Candle => !!c && c.time < to);
         bars.sort((a, b) => a.time - b.time);
-        const m = 10 ** s.info.digits;
+        // never round to a guess: until the broker has said how many decimals this market has, its prices are left exactly as sent
+        const m = 10 ** (this.digitsLoaded.has(s.id) ? this.symbolsByName.get(symbol)?.info.digits ?? 5 : 5);
         for (const c of bars) { c.open = Math.round(c.open * m) / m; c.high = Math.round(c.high * m) / m; c.low = Math.round(c.low * m) / m; c.close = Math.round(c.close * m) / m; }
         return bars.slice(-count);
       } catch (e) {

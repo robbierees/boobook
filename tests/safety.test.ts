@@ -83,6 +83,8 @@ class FakeSocket {
   /** what the pretend broker answers an order with: a list of [delay in ms, message type, payload]; empty = silence */
   static orderReplies: [number, number, any][] | null = null;
   static restricted = false;
+  /** how long the broker takes to say how many decimals a market has; 'never' = it refuses */
+  static decimals: { after: number; digits: number } | 'never' | null = null;
   readyState = 0; sent: any[] = []; sentAt: number[] = [];
   private h: Record<string, ((...a: any[]) => void)[]> = {};
   constructor(public url: string) { FakeSocket.all.push(this); setTimeout(() => { this.readyState = 1; this.fire('open'); }, 5); }
@@ -96,6 +98,8 @@ class FakeSocket {
     else if (m.payloadType === 2149) FakeSocket.tokenOk ? reply(2150, { ctidTraderAccount: [{ ctidTraderAccountId: 777, traderLogin: 12345 }] }) : reply(2142, { errorCode: 'CH_ACCESS_TOKEN_INVALID' });
     else if (m.payloadType === 2102) reply(2103, { ctidTraderAccountId: 777 });
     else if (m.payloadType === 2114) reply(2115, { symbol: [{ symbolId: 1, symbolName: 'AUS200', enabled: true }] });
+    else if (m.payloadType === 2116 && FakeSocket.decimals) { const f = FakeSocket.decimals; if (f === 'never') reply(2142, { errorCode: 'NOPE' }); else setTimeout(() => reply(2117, { symbol: [{ symbolId: 1, digits: f.digits }] }), f.after); }
+    else if (m.payloadType === 2137 && FakeSocket.decimals) reply(2138, { trendbar: [{ volume: 5, low: 64872, deltaOpen: 52, deltaClose: 27, deltaHigh: 77, utcTimestampInMinutes: 29000000 }] });
     else if (m.payloadType === 2116) reply(2117, { symbol: [{ symbolId: 1, digits: 1, ...(FakeSocket.restricted ? { tradingMode: 3 } : {}) }] });
     else if (m.payloadType === 2156) { reply(2157, { ctidTraderAccountId: 777 }); setTimeout(() => this.fire('message', JSON.stringify({ payloadType: 2155, payload: { ctidTraderAccountId: 777, symbolId: 1, newQuotes: [{ id: 1, size: 500, bid: 860000000 }, { id: 2, size: 300, bid: 860000000 }, { id: 3, size: 700, ask: 860100000 }, { id: 4, size: 100, bid: 859900000 }], deletedQuotes: [] } })), 4); setTimeout(() => this.fire('message', JSON.stringify({ payloadType: 2155, payload: { ctidTraderAccountId: 777, symbolId: 1, newQuotes: [], deletedQuotes: [4] } })), 6); }
     else if (m.payloadType === 2158) reply(2159, { ctidTraderAccountId: 777 });
@@ -123,12 +127,26 @@ describe('cTrader connection behaviour (against a pretend server)', () => {
   let envFile: string;
   beforeEach(() => {
     vi.useFakeTimers();
-    FakeSocket.all = []; FakeSocket.tokenOk = true; FakeSocket.orderReplies = null; FakeSocket.restricted = false;
+    FakeSocket.all = []; FakeSocket.tokenOk = true; FakeSocket.orderReplies = null; FakeSocket.restricted = false; FakeSocket.decimals = null;
     envFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mycharts-env-')), '.env');
     fs.writeFileSync(envFile, 'CTRADER_CLIENT_ID=test-id\nCTRADER_CLIENT_SECRET=test-secret\nCTRADER_ACCESS_TOKEN=test-token\nCTRADER_REFRESH_TOKEN=test-refresh\nCTRADER_ACCOUNT_ID=12345\nCTRADER_ENV=demo\n');
   });
   afterEach(() => { vi.useRealTimers(); });
   const make = () => new CTraderFeed(envFile, (url) => new FakeSocket(url) as any);
+
+  it('four charts of one market opened together all get exact prices, even while the broker is still saying how many decimals it has', async () => {
+    const exact = { open: 0.64924, high: 0.64949, low: 0.64872, close: 0.64899 };
+    for (const decimals of [{ after: 700, digits: 5 }, 'never'] as const) {
+      FakeSocket.all = []; FakeSocket.decimals = decimals;
+      const feed = make(); await feed.start(); await vi.advanceTimersByTimeAsync(3000);
+      const all = Promise.all((['15m', '1h', '4h', 'D'] as const).map((tf) => feed.history('AUS200', tf, 29000000 * 60 + 86400 * 30, 10, true)));
+      await vi.advanceTimersByTimeAsync(20000);
+      for (const bars of await all) { expect(bars.length).toBeGreaterThan(0); expect(bars[0]).toMatchObject(exact); } // AUDUSD, 31/12/2026: three of these came back as 0.65
+      const asked = FakeSocket.all.flatMap((x) => x.sent).filter((m) => m.payloadType === 2116).length;
+      if (decimals !== 'never') expect(asked).toBe(1);
+      feed.stop?.();
+    }
+  });
 
   it('uses the JSON port 5036 on the demo host, logs in, and only ever sends allowed messages', async () => {
     const feed = make();

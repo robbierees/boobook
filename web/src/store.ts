@@ -1,4 +1,5 @@
 // One shared state object for the whole screen, saved to the local server as it changes.
+import type { GradeShow } from './gradeshow';
 import type { PastTrade } from '../../shared/history';
 import { onPhone } from './phone';
 import { openNotice, planMarket } from './plans';
@@ -33,6 +34,7 @@ export interface State {
   active: number; // active chart panel
   tool: Tool;
   selected: string | null; // selected drawing id
+  gradeShow: GradeShow | null; // the checklist grade being shown on the charts, with what it was based on
   pastTrade: PastTrade | null; // the finished trade picked in the history: its entry and exit are drawn on the chart
   focusTrade: string | null; // the trade or waiting order picked in the trades panel: its entry, stop and target are highlighted on the charts
   crosshair: { time: number; price: number; from: number } | null;
@@ -64,7 +66,7 @@ export interface State {
   aiNotes: string[]; // previous day's close for each favourite
 }
 
-let state = { dayRange: {}, notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, focusTrade: null, pastTrade: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
+let state = { dayRange: {}, notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, focusTrade: null, pastTrade: null, gradeShow: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
 const subs = new Set<() => void>();
 export const getState = () => state;
 export function set(patch: Partial<State>) { state = { ...state, ...patch }; for (const s of subs) s(); }

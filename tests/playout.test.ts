@@ -49,6 +49,10 @@ describe('naming the trade', () => {
     expect(playOf({ ...base, refs: [zone, range] })!.kind).toBe('range');
     expect(playOf({ ...base, refs: [{ ...zone, bottom: 80 }, zone] })!.level).toBe(99.5); // the tighter of two
     expect(playOf(base)).toBeNull();
+    // Bitcoin on 31/12/2026: a sell off a line at 50,520 with price already at 50,803. The level must still be holding.
+    const line = { kind: 'trend line', side: 'resistance', top: 50520, bottom: 50520, label: '4-hour falling trend line' }, wide = { kind: 'zone', side: 'resistance', top: 51000, bottom: 50300, label: '4-hour resistance zone' };
+    expect(playOf({ ...base, direction: 'short', entry: 50803, refs: [line], trend4h: 'down' })).toBeNull();
+    expect(playOf({ ...base, direction: 'short', entry: 50803, refs: [line, wide], trend4h: 'down' })!.level).toBe(51000);
   });
 });
 

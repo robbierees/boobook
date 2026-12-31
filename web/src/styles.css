@@ -1419,3 +1419,7 @@ input, select, textarea { border-radius: 6px; }
 .tv-lightweight-charts table { margin: 0; min-width: 0; }
 .tv-lightweight-charts table tr td { border: 0; padding: 0; background: none; }
 .pane-head .catching { color: #ffffff; font-size: 13px; font-weight: 700; }
+
+/* why a checklist grade is what it is, above the chart it is drawn on */
+.gradebar { flex: none; display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; background: #000; color: #ffffff; border-bottom: 1px solid var(--edge); font-size: 13px; line-height: 1.35; max-height: 45%; overflow: auto; }
+.gradebar .row { gap: 8px; align-items: center; } .gradebar button { padding: 0 8px; }

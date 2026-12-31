@@ -79,8 +79,8 @@ function byHand(c: Set, long: boolean, now: number, entry: number, inv?: number,
     for (const z of findOrderBlocks(cc, at, sw)) if (z.direction === want && inside(z.bottom, z.top)) kinds.add('order block');
     if (cc.length < 40) continue;
     const since = cc[cc.length - 30].time, shapes = ['breakout', 'retest', 'double-top', 'double-bottom', 'triangle', 'wedge', 'flag', 'head-shoulders', 'inverse-head-shoulders'];
-    if (analyse(cc, tf, { swingStrength: 3 }).measures.some((m) => shapes.includes(m.type) && m.direction === want && m.confirmedAt >= since)) out.trigger = true;
-    for (const p of findLiquidity(cc, sw, at)) if (p.kind === (long ? 'low' : 'high') && p.swept === true && p.takenIndex !== undefined && cc.length - 1 - p.takenIndex <= 29) out.trigger = true;
+    if (analyse(cc, tf, { swingStrength: 3 }).measures.some((m) => shapes.includes(m.type) && m.direction === want && m.confirmedAt >= since && (!['breakout', 'retest'].includes(m.type) || (long ? m15[m15.length - 1].close > m.level : m15[m15.length - 1].close < m.level)))) out.trigger = true;
+    for (const p of findLiquidity(cc, sw, at)) if (p.kind === (long ? 'low' : 'high') && p.swept === true && p.takenIndex !== undefined && cc.length - 1 - p.takenIndex <= 29 && (long ? m15[m15.length - 1].close > p.price : m15[m15.length - 1].close < p.price)) out.trigger = true;
   }
   out.reference = kinds.size >= 1; out.confluence = kinds.size >= 2;
   const m = nyMinutes(now);
@@ -111,6 +111,10 @@ describe('the set-up checklist', () => {
         const g = gradeSetup({ direction: long ? 'long' : 'short', candles: c, now, entry, invalidation: inv, target });
         const hand = byHand(c, long, now, entry, inv, target);
         for (const k of g.checks) { expect(`${k.id} ${k.met}`, `${s.name} moment ${i} ${long ? 'long' : 'short'}: ${k.detail}`).toBe(`${k.id} ${hand[k.id]}`); (seen[k.id] ||= [0, 0])[k.met ? 0 : 1]++; }
+        // what gets drawn on the chart is what was measured, and nothing from later than the moment graded
+        expect(g.marks.filter((m) => m.kind === 'level').length).toBe(new Set(g.refs.map((x) => (x.kind === 'channel' ? 'trend line' : x.kind === 'range' ? 'zone' : x.kind))).size);
+        expect(g.marks.some((m) => m.kind === 'trigger')).toBe(hand.trigger);
+        for (const m of g.marks) { expect(m.from).toBeLessThan(now); if (m.to !== undefined) { expect(m.to).toBeLessThan(now); expect(m.to).toBeGreaterThanOrEqual(m.from); } expect(m.top).toBeGreaterThanOrEqual(m.bottom); expect(m.words).not.toMatch(/undefined|NaN/); }
         expect(g.of).toBe(9); expect(g.met).toBe(Object.values(hand).filter(Boolean).length);
         expect(g.grade).toBe(g.met >= 8 ? 'A' : g.met >= 6 ? 'B' : 'C');
         looked++;

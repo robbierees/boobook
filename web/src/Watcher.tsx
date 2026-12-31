@@ -8,6 +8,7 @@ import { AiJournalCard } from './AiJournal';
 import { PlayNow, PlayOut, TradeTypes } from './PlayOut';
 import { get, send } from './api';
 import { lastAnswer } from './remember';
+import { ShowGradeButton, showGrade } from './gradeshow';
 import { marketMenu, askConfirm, setSettings, setSymbol, toast, useStore } from './store';
 
 interface Check { id?: string; name: string; met: boolean; detail: string }
@@ -85,7 +86,7 @@ export function WatcherPanel() {
             <div className="row" style={{ cursor: 'pointer' }} onClick={() => setOpen(open === k ? '' : k)} title="Show the trade type, how it should go, and each condition">
               <span className={`dirpill ${k === 'long' ? 'buy' : 'sell'}`}>{k.toUpperCase()}</span><b className="mono">{g.met} of {g.of}</b><span className="spacer" /><span className={`gradepill g${g.grade}`}>Grade {g.grade}</span>
             </div>
-            {g.play && open !== k && <div>{kindName(g.play.kind, k)}{g.play.forming ? ' (still forming)' : ''}</div>}
+            <div className="row"><span>{g.play ? `${kindName(g.play.kind, k)}${g.play.forming ? ' (still forming)' : ''}` : 'No clear trade here'}</span><span className="spacer" /><ShowGradeButton symbol={now.symbol} dir={k} /></div>
             {open === k && <><PlayNow symbol={now.symbol} play={g.play} dir={k} entry={g.entry} record={g.play ? now.records?.[g.play.kind] : undefined} digits={dg(now.symbol)} /><Ticks checks={g.checks} /></>}
           </div>); })}
         <div className="row wrap"><span>What the AI sees:</span>{(['4h', '1h', '15m'] as const).map((t) => <button key={t} className={see === t ? 'on' : ''} onClick={() => setSee(see === t ? '' : t)}>{t}</button>)}</div>
@@ -101,11 +102,11 @@ export function WatcherPanel() {
           {!kind && <div className="mono">{all.status.on ? `${all.status.markets} markets · ${all.status.graded} graded · ${all.status.ruledOut ?? 0} ruled out on trend · ${all.status.trading} trading now${all.status.passes ? '' : ` · first trip: ${all.status.doneThisPass} done`}` : 'Whole-account scan is off (Settings, Set-up checklist)'}</div>}
           {all.status.problem && <div className="note">{all.status.problem}</div>}
           {all.best.map((x) => (
-            <div key={x.symbol + x.direction} className="row" style={{ cursor: 'pointer' }} onClick={() => setSymbol(x.symbol)} onContextMenu={(e) => marketMenu(e, x.symbol)} title={x.missing.length ? `Not met: ${x.missing.join('; ')}${x.blockers.length ? `. Blocked: ${x.blockers.join('; ')}` : ''}` : 'Every condition met'}>
+            <div key={x.symbol + x.direction} className="row" style={{ cursor: 'pointer' }} onClick={() => showGrade(x.symbol, x.direction, true)} onContextMenu={(e) => marketMenu(e, x.symbol)} title={x.missing.length ? `Not met: ${x.missing.join('; ')}${x.blockers.length ? `. Blocked: ${x.blockers.join('; ')}` : ''}` : 'Every condition met'}>
               <b><MarketIcon name={x.symbol} />{x.symbol}</b><span className={`dirpill ${x.direction === 'long' ? 'buy' : 'sell'}`}>{x.direction.toUpperCase()}</span><b className="mono">{x.met} of {x.of}</b><span className="spacer" /><span className={`gradepill g${x.grade}`}>Grade {x.grade}</span>
             </div>))}
           {all.status.on && !all.best.length && <div className="note">{kind ? `No ${kind} market is graded and trading right now.` : 'Nothing graded yet. The first trip round every market takes a while.'}</div>}
-          <div className="note">Press a market to open it. Plain code, no AI run used.{kind ? ` This workspace is about ${kind}, so only ${kind} is listed. Change that with Market on the workspace bar.` : ' The watcher starts each look from the top of this list.'}</div>
+          <div className="note">Press a market to open it with the reasons drawn on the chart. Plain code, no AI run used.{kind ? ` This workspace is about ${kind}, so only ${kind} is listed. Change that with Market on the workspace bar.` : ' The watcher starts each look from the top of this list.'}</div>
         </div>)}
       {mine.length > 0 && (
         <div className="card"><b>Levels the AI is waiting on</b>

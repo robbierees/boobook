@@ -1,3 +1,5 @@
+import { marksFor } from './grademarks';
+import { GradeBar, paintGrade } from './gradeshow';
 import { MarketIcon } from './MarketIcon';
 import { movePart, PARTS, type Side } from '../../shared/tradeplan';
 import { flipPlan, openTicket, placePlan, planAlertsOn, togglePlanAlerts } from './plans';
@@ -53,6 +55,9 @@ export function ChartPane({ index }: { index: number }) {
   const cleanMode = useStore((s) => s.clean);
   const focusTrade = useStore((s) => s.focusTrade);
   const pastTrade = useStore((s) => s.pastTrade);
+  const gradeShow = useStore((s) => (s.gradeShow?.symbol === panel.symbol && !s.workspace.replay?.active ? s.gradeShow : null));
+  // the words go above one chart only: the fastest one showing this market
+  const gradeHere = useStore((s) => { if (s.gradeShow?.symbol !== panel.symbol || s.workspace.replay?.active) return false; const list = s.workspace.panels.slice(0, s.workspace.layout); let best = -1; list.forEach((p, i) => { if (p.symbol === panel.symbol && (best < 0 || TF_SECONDS[p.tf] < TF_SECONDS[list[best].tf])) best = i; }); return best === index; });
   const indicators = useMemo(() => (cleanMode ? [] : allIndicators), [cleanMode, allIndicators]);
   const clean = useStore((s) => s.clean);
   const maxPane = useStore((s) => s.maxPane);
@@ -146,8 +151,8 @@ export function ChartPane({ index }: { index: number }) {
   }, []);
   // picking a trade in the trades panel: go back to automatic price scaling so its stop and target come into view straight away
   useEffect(() => { try { seriesRef.current?.priceScale().applyOptions({ autoScale: true }); } catch { /* chart not built yet */ } }, [focusTrade]);
-  const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade, pastTrade });
-  live.current = { panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade, pastTrade };
+  const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade, pastTrade, gradeShow });
+  live.current = { panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade, pastTrade, gradeShow };
   const [ver, setVer] = useState(0);
   const [err, setErr] = useState('');
   const [last, setLast] = useState<Candle | null>(null);
@@ -231,6 +236,7 @@ export function ChartPane({ index }: { index: number }) {
       // plans made on this chart are kept in view too, unless they are so far off that the candles would be squashed; while one is dragged the scale holds still
       const { minValue: lo, maxValue: hi } = base.priceRange, room = hi - lo;
       for (const d of L.drawings) if ((d.type === 'long' || d.type === 'short') && d.owner === 'user' && d.symbol === L.panel.symbol && d.createdTf === L.panel.tf) { const at = (drag.current?.id === d.id ? drag.current.orig : d.points).map((x) => x.price); if (Math.max(...at) <= hi + room && Math.min(...at) >= lo - room) lv.push(...at); }
+      if (L.gradeShow?.side) for (const m of marksFor(L.gradeShow.side.marks, L.panel.tf)) if (m.kind !== 'break' && m.top <= hi + room && m.bottom >= lo - room) lv.push(m.top, m.bottom);
       if (!lv.length) return base;
       return { ...base, priceRange: { minValue: Math.min(base.priceRange.minValue, ...lv), maxValue: Math.max(base.priceRange.maxValue, ...lv) } };
     } } as never);
@@ -764,9 +770,11 @@ export function ChartPane({ index }: { index: number }) {
       ctx.globalAlpha = 1;
       if (x2 - x1 > ctx.measureText(b.label).width + 10) { ctx.fillStyle = '#ffffff'; ctx.fillText(b.label, x1 + 4, h >= 14 ? y1 + 12 : y1 - 3); } // label sits at the start of the box, clear of the price labels on the right
     }
+    // while a grade is being explained, only what it is about is labelled: the usual level lines step aside on that chart
+    const explaining = !!L.gradeShow?.side && marksFor(L.gradeShow.side.marks, L.panel.tf).length > 0;
     // indicator levels (previous day/week, first hour, gap)
     const levelLabels: { y: number; x1: number; x2: number; txt: string }[] = [];
-    for (const lv of levelsRef.current) {
+    for (const lv of explaining ? [] : levelsRef.current) {
       const y = v.y(lv.price); if (y === null) continue;
       const x1 = Math.max(0, v.x(lv.from) ?? 0), x2 = Math.min(v.w, lv.to !== undefined ? v.x(lv.to) ?? v.w : v.w);
       if (x2 < 0 || x1 > v.w || x2 <= x1) continue;
@@ -887,6 +895,7 @@ export function ChartPane({ index }: { index: number }) {
       if (xo !== null && ye !== null) arrow(xo, ye, buy ? 1 : -1, `${buy ? 'Bought' : 'Sold'} ${past.entry.toFixed(L.digits)}`);
       if (xc !== null && yx !== null) arrow(xc, yx, buy ? -1 : 1, `Closed ${past.exit.toFixed(L.digits)}${past.pct !== undefined ? `  ${past.pct > 0 ? '+' : ''}${past.pct.toFixed(2)}%` : ''}`);
     }
+    if (L.gradeShow) paintGrade(ctx, L.gradeShow, v, c[c.length - 1].time, L.digits); // what a checklist grade was based on
     // drawings
     for (const d of visibleDrawings(L.drawings, L.panel.symbol, L.panel.tf, L.showAi, !!L.replay?.active)) {
       paintDrawing(ctx, d, v, d.color || (d.owner === 'ai' ? S.colors.ai : S.colors.user), d.id === L.selected, L.digits, riskMoneyNow(), { ...moneyNow(L.panel.symbol), balance: getState().botTrades?.balance });
@@ -928,6 +937,7 @@ export function ChartPane({ index }: { index: number }) {
         {err ? <span className="err"> {err}</span> : !last && <span className="loading-note"> Loading candles…</span>}
         {guard && <span className={`guard${guard.mins <= 15 ? ' soon' : ''}`} title="A high-impact economic release for this market's currency. Prices can jump around it.">⚠ {guard.currency} {guard.title} {guard.mins > 0 ? `in ${guard.mins >= 60 ? `${Math.floor(guard.mins / 60)} h ${guard.mins % 60} min` : `${guard.mins} min`}` : guard.mins === 0 ? 'now' : `${-guard.mins} min ago`}</span>}
       </div>
+      {gradeHere && <GradeBar digits={digits} />}
       <div className="pane-chart" data-mark={replayActive ? panel.tf : `${panel.symbol} · ${panel.tf}`} ref={wrapRef} style={{ cursor: tool === 'cursor' ? undefined : 'crosshair' }}>
         <canvas ref={canvasRef} className="overlay" />
         <div ref={tipRef} className="hover-box" aria-hidden="true" />

@@ -18,7 +18,7 @@ export const CONDITIONS: Condition[] = [
   { id: 'value', name: 'Buying low or selling high', rule: 'Entry is in the lower half of the latest 1-hour swing range for a buy (discount), the upper half for a sell (premium).' },
   { id: 'reference', name: 'At a reference point', rule: 'Entry is within half an average 1-hour candle of a measured reference point on your side: a trend line or channel edge (daily or weekly), a support or resistance zone or range edge (daily, 4-hour or 1-hour), or a live fair value gap or order block (1-hour or 15-minute). Support for a buy, resistance for a sell.' },
   { id: 'confluence', name: 'Two or more reference points line up', rule: 'At least two different kinds of reference point sit at the entry together (for example a trend line and a support zone, or a support zone and an order block).' },
-  { id: 'trigger', name: 'A trigger happened', rule: 'In the last 30 candles of the 15-minute or 1-hour chart: a measured breakout or breakout-and-retest your way, a chart pattern completed your way (double top or bottom, head and shoulders, triangle, wedge, flag), or liquidity was swept (equal lows before a buy, equal highs before a sell).' },
+  { id: 'trigger', name: 'A trigger happened', rule: 'In the last 30 candles of the 15-minute or 1-hour chart: a measured breakout or breakout-and-retest your way, a chart pattern completed your way (double top or bottom, head and shoulders, triangle, wedge, flag), or liquidity was swept (equal lows before a buy, equal highs before a sell). A breakout, retest or sweep counts only while price is still on the right side of it: above for a buy, below for a sell.' },
   { id: 'session', name: 'Inside a kill zone', rule: 'The time is inside the London (02:00 to 05:00), New York (07:00 to 10:00) or Asian (20:00 to 24:00) kill zone, New York time, or the first two hours of the market\'s own cash session.' },
   { id: 'reward', name: 'Reward covers the risk', rule: 'The distance to the target is at least the minimum number of times the distance to the stop (2, or the trading plan\'s own minimum).' },
 ];
@@ -51,7 +51,9 @@ export interface GradeInput {
 }
 
 /** One reference point a trader would mark: where it is now and which side it works on. */
-export interface Ref { kind: 'trend line' | 'channel' | 'zone' | 'range' | 'fair value gap' | 'order block'; tf: Tf; side: 'support' | 'resistance'; top: number; bottom: number; label: string }
+export interface Ref { kind: 'trend line' | 'channel' | 'zone' | 'range' | 'fair value gap' | 'order block'; tf: Tf; side: 'support' | 'resistance'; top: number; bottom: number; label: string; /** when it starts */ from?: number; /** trend lines: the price at that start */ slope?: number }
+/** One place on the chart the grade was worked out from, for drawing. Built only from what was measured. */
+export interface GradeMark { kind: 'level' | 'trigger' | 'break' | 'wrong'; tf: Tf; words: string; top: number; bottom: number; from: number; to?: number; slope?: number }
 
 const TF_NAME: Partial<Record<Tf, string>> = { W: 'Weekly', D: 'Daily', '4h': '4-hour', '1h': '1-hour', '15m': '15-minute' };
 const PATTERNS = new Set(['double-top', 'double-bottom', 'triangle', 'wedge', 'flag', 'head-shoulders', 'inverse-head-shoulders']);
@@ -61,10 +63,11 @@ export function refsOf(c: Candle[], tf: Tf, engine: Partial<EngineCfg> = {}): Re
   const out: Ref[] = [], name = TF_NAME[tf] || tf;
   if (c.length < 40) return out;
   for (const m of analyse(c, tf, engine).measures) {
-    if (m.type === 'trendline') out.push({ kind: 'trend line', tf, side: m.subtype === 'support' ? 'support' : 'resistance', top: m.level, bottom: m.level, label: `${name} ${m.subtype === 'support' ? 'rising' : 'falling'} trend line at ${r(m.level)}` });
-    else if (m.type === 'channel' && m.top !== undefined && m.bottom !== undefined) { out.push({ kind: 'channel', tf, side: 'support', top: m.bottom, bottom: m.bottom, label: `${name} channel floor at ${r(m.bottom)}` }); out.push({ kind: 'channel', tf, side: 'resistance', top: m.top, bottom: m.top, label: `${name} channel ceiling at ${r(m.top)}` }); }
-    else if (m.type === 'zone' && m.top !== undefined && m.bottom !== undefined) out.push({ kind: 'zone', tf, side: m.subtype === 'support' ? 'support' : 'resistance', top: m.top, bottom: m.bottom, label: `${name} ${m.subtype} zone ${r(m.bottom)} to ${r(m.top)} (${m.touches} touches)` });
-    else if (m.type === 'range' && m.top !== undefined && m.bottom !== undefined) { out.push({ kind: 'range', tf, side: 'support', top: m.bottom, bottom: m.bottom, label: `${name} range floor at ${r(m.bottom)}` }); out.push({ kind: 'range', tf, side: 'resistance', top: m.top, bottom: m.top, label: `${name} range ceiling at ${r(m.top)}` }); }
+    const first = m.anchors.length ? m.anchors.reduce((a, b) => (b.time < a.time ? b : a)) : null, from = first?.time;
+    if (m.type === 'trendline') out.push({ kind: 'trend line', tf, side: m.subtype === 'support' ? 'support' : 'resistance', top: m.level, bottom: m.level, label: `${name} ${m.subtype === 'support' ? 'rising' : 'falling'} trend line at ${r(m.level)}`, from, slope: first?.price });
+    else if (m.type === 'channel' && m.top !== undefined && m.bottom !== undefined) { out.push({ kind: 'channel', tf, side: 'support', top: m.bottom, bottom: m.bottom, label: `${name} channel floor at ${r(m.bottom)}`, from }); out.push({ kind: 'channel', tf, side: 'resistance', top: m.top, bottom: m.top, label: `${name} channel ceiling at ${r(m.top)}`, from }); }
+    else if (m.type === 'zone' && m.top !== undefined && m.bottom !== undefined) out.push({ kind: 'zone', tf, side: m.subtype === 'support' ? 'support' : 'resistance', top: m.top, bottom: m.bottom, label: `${name} ${m.subtype} zone ${r(m.bottom)} to ${r(m.top)} (${m.touches} touches)`, from });
+    else if (m.type === 'range' && m.top !== undefined && m.bottom !== undefined) { out.push({ kind: 'range', tf, side: 'support', top: m.bottom, bottom: m.bottom, label: `${name} range floor at ${r(m.bottom)}`, from }); out.push({ kind: 'range', tf, side: 'resistance', top: m.top, bottom: m.top, label: `${name} range ceiling at ${r(m.top)}`, from }); }
   }
   return out;
 }
@@ -73,7 +76,7 @@ export const triggersOf = (c: Candle[], tf: Tf, engine: Partial<EngineCfg> = {})
 export interface GradeCheck { id: string; name: string; met: boolean; detail: string }
 export interface Grade {
   direction: 'long' | 'short'; grade: 'A' | 'B' | 'C'; met: number; of: number; refs: Ref[];
-  entry: number; rr: number | null; checks: GradeCheck[]; missing: string[]; blockers: string[];
+  entry: number; rr: number | null; checks: GradeCheck[]; missing: string[]; blockers: string[]; /** where to look on the chart */ marks: GradeMark[];
   /** which kind of trade this is, worked out from the trigger and the reference points; null when there is neither where price is now */ play: Play | null;
 }
 
@@ -129,7 +132,7 @@ export function gradeSetup(inp: GradeInput): Grade {
     if (c.length < 30) continue;
     for (const z of [...findFvgs(c, at, sw), ...findOrderBlocks(c, at, sw)]) {
       const kind = z.kind === 'fvg' ? 'fair value gap' : 'order block';
-      all.push({ kind, tf, side: z.direction === 'up' ? 'support' : 'resistance', top: z.top, bottom: z.bottom, label: `${TF_NAME[tf]} ${z.kind === 'fvg' ? (z.inverted ? 'inversion gap' : 'fair value gap') : z.inverted ? 'breaker block' : 'order block'} ${r(z.bottom)} to ${r(z.top)}` });
+      all.push({ kind, tf, side: z.direction === 'up' ? 'support' : 'resistance', top: z.top, bottom: z.bottom, label: `${TF_NAME[tf]} ${z.kind === 'fvg' ? (z.inverted ? 'inversion gap' : 'fair value gap') : z.inverted ? 'breaker block' : 'order block'} ${r(z.bottom)} to ${r(z.top)}`, from: c[z.startIndex]?.time });
     }
   }
   const here = all.filter((x) => x.side === side && entry <= x.top + pad && entry >= x.bottom - pad);
@@ -139,14 +142,16 @@ export function gradeSetup(inp: GradeInput): Grade {
   add('confluence', kinds.length >= 2, kinds.length >= 2 ? `${kinds.length} kinds together: ${kinds.join(', ')}` : kinds.length === 1 ? `Only one kind here: ${kinds[0]}` : 'No reference point here');
 
   // 7: a trigger in the last 30 candles: breakout, retest, completed pattern or liquidity sweep
-  let trig = '', what: { type: string; level: number } | null = null;
+  // a breakout, retest or sweep that price has since gone back through has failed, so it no longer counts
+  const px = m15[m15.length - 1].close, holds = (level: number) => (long ? px > level : px < level);
+  let trig = '', what: { type: string; level: number } | null = null, trigMark: GradeMark | null = null;
   for (const [c, at, sw, tf] of [[m15, at15, sw15, '15m'], [h1, at1h, sw1h, '1h']] as const) {
     if (trig || c.length < 40) continue;
     const since = c[c.length - 30].time;
-    const m = triggersOf(c, tf, engine).filter((x) => x.direction === want && x.confirmedAt >= since).sort((a, z) => z.confirmedAt - a.confirmedAt)[0];
-    if (m) { trig = `${TF_NAME[tf]} ${m.type === 'retest' ? 'breakout and retest' : m.type.replace(/-/g, ' ')} ${want} at ${r(m.level)}`; what = { type: m.type, level: m.level }; continue; }
-    const hit = findLiquidity(c, sw, at).filter((p) => p.kind === (long ? 'low' : 'high') && p.swept && p.takenIndex !== undefined && p.takenIndex >= c.length - 30).pop();
-    if (hit) { trig = `${TF_NAME[tf]} equal ${long ? 'lows' : 'highs'} at ${r(hit.price)} were swept ${c.length - 1 - hit.takenIndex!} candles ago`; what = { type: 'sweep', level: hit.price }; }
+    const m = triggersOf(c, tf, engine).filter((x) => x.direction === want && x.confirmedAt >= since && ((x.type !== 'breakout' && x.type !== 'retest') || holds(x.level))).sort((a, z) => z.confirmedAt - a.confirmedAt)[0];
+    if (m) { trig = `${TF_NAME[tf]} ${m.type === 'retest' ? 'breakout and retest' : m.type.replace(/-/g, ' ')} ${want} at ${r(m.level)}`; what = { type: m.type, level: m.level }; trigMark = { kind: 'trigger', tf, words: `${m.type === 'retest' ? 'Broke, then came back' : m.type === 'breakout' ? `Broke ${want}` : m.type.replace(/-/g, ' ').replace(/^./, (x) => x.toUpperCase())}`, top: m.level, bottom: m.level, from: Math.min(...m.anchors.map((a) => a.time)), to: Math.max(...m.anchors.map((a) => a.time)) }; continue; }
+    const hit = findLiquidity(c, sw, at).filter((p) => p.kind === (long ? 'low' : 'high') && p.swept && p.takenIndex !== undefined && p.takenIndex >= c.length - 30 && holds(p.price)).pop();
+    if (hit) { trig = `${TF_NAME[tf]} equal ${long ? 'lows' : 'highs'} at ${r(hit.price)} were swept ${c.length - 1 - hit.takenIndex!} candles ago`; what = { type: 'sweep', level: hit.price }; trigMark = { kind: 'trigger', tf, words: `Swept these equal ${long ? 'lows' : 'highs'}`, top: hit.price, bottom: hit.price, from: hit.from, to: hit.takenTime }; }
   }
   add('trigger', !!trig, trig || 'No breakout, retest, completed pattern or liquidity sweep in the last 30 candles');
 
@@ -164,9 +169,14 @@ export function gradeSetup(inp: GradeInput): Grade {
 
   const hour = at1h[h1.length - 1] || 2 * (at15[m15.length - 1] || 0), w = what as { type: string; level: number } | null;
   const play = playOf({ direction: inp.direction, entry, refs: here, trend4h: trend('4h'), trigger: w && hour > 0 ? { ...w, label: trig, away: Math.abs(entry - w.level) / hour } : null });
+  const marks: GradeMark[] = [];
+  for (const k of kinds) { const x = here.find((y) => (y.kind === 'channel' ? 'trend line' : y.kind === 'range' ? 'zone' : y.kind) === k)!; marks.push({ kind: 'level', tf: x.tf, words: x.label.replace(/ (at )?[\d.]+( to [\d.]+)?/, ''), top: x.top, bottom: x.bottom, from: x.from ?? inp.now - 86400, ...(x.slope !== undefined && x.kind === 'trend line' ? { slope: x.slope } : {}) }); }
+  if (trigMark) marks.push(trigMark);
+  if (lastBreak) marks.push({ kind: 'break', tf: '15m', words: `Last break: ${lastBreak.direction}${lastBreak.direction === want ? '' : ', against this'}`, top: lastBreak.swing.price, bottom: lastBreak.swing.price, from: lastBreak.swing.time, to: lastBreak.time });
+  if (play && !play.forming) marks.push({ kind: 'wrong', tf: '15m', words: 'Wrong past here', top: play.level, bottom: play.level, from: m15[m15.length - 1].time });
   const met = checks.filter((c) => c.met).length, of = checks.length, bars = gradeBars(of);
   return {
     direction: inp.direction, grade: of > 0 && met >= bars.a ? 'A' : of > 0 && met >= bars.b ? 'B' : 'C', met, of, entry, rr: rr === null ? null : Number(rr.toFixed(2)),
-    checks, missing: checks.filter((c) => !c.met).map((c) => c.name), blockers: inp.blockers || [], refs: here, play,
+    checks, missing: checks.filter((c) => !c.met).map((c) => c.name), blockers: inp.blockers || [], marks, refs: here, play,
   };
 }

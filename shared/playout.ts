@@ -26,7 +26,9 @@ export const NEAR = 2;
 export function playOf(g: PlayInput): Play | null {
   const long = g.direction === 'long', want = long ? 'up' : 'down', flow: Play['flow'] = g.trend4h === want ? 'with' : g.trend4h === 'up' || g.trend4h === 'down' ? 'against' : 'flat';
   const t = g.trigger, past = t ? (long ? g.entry > t.level : g.entry < t.level) : false;
-  const edge = g.refs.find((x) => x.kind === 'range'), at = edge ?? [...g.refs].sort((a, b) => (a.top - a.bottom) - (b.top - b.bottom))[0]; // the tightest level says most clearly when the idea is wrong
+  // a level price has already closed through is no place to trade from, so only the ones still holding count
+  const held = g.refs.filter((x) => (long ? g.entry >= x.bottom : g.entry <= x.top));
+  const edge = held.find((x) => x.kind === 'range'), at = edge ?? [...held].sort((a, b) => (a.top - a.bottom) - (b.top - b.bottom))[0]; // the tightest level says most clearly when the idea is wrong
   if (t && t.away <= NEAR) {
     const kind = PATTERN[t.type];
     if (kind && (past || !at)) return { kind, flow, level: t.level, found: t.label, ...(past ? {} : { forming: true }) };

@@ -1,3 +1,4 @@
+import { ShowGradeButton, showGrade } from './gradeshow';
 import { MarketIcon } from './MarketIcon';
 import { PaperWidget } from './Paper';
 import { deskMarket } from '../../shared/desktemplates';
@@ -53,7 +54,7 @@ export const Wait = ({ failed, what }: { failed: boolean; what: string }) => <di
 export const useDigits = (symbol: string) => useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits ?? 2);
 export const px = (n: number | null | undefined, digits: number) => (typeof n === 'number' && Number.isFinite(n) ? n.toFixed(digits) : '–');
 const Grade = ({ g }: { g: string }) => <span className={`wg-grade g-${g}`}>{g}</span>;
-const Open = ({ symbol }: { symbol: string }) => <button className="wg-link" title={`Open ${symbol} on the chart`} onClick={() => setSymbol(symbol)} onContextMenu={(e) => marketMenu(e, symbol)}><MarketIcon name={symbol} />{symbol}</button>;
+const Open = ({ symbol, dir }: { symbol: string; dir?: 'long' | 'short' }) => <button className="wg-link" title={dir ? `Open ${symbol} with the reasons drawn on the chart` : `Open ${symbol} on the chart`} onClick={() => (dir ? showGrade(symbol, dir, true) : setSymbol(symbol))} onContextMenu={(e) => marketMenu(e, symbol)}><MarketIcon name={symbol} />{symbol}</button>;
 
 // ---- Best set-ups now ----
 interface Best { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }
@@ -67,12 +68,12 @@ function BestWidget({ face }: WidgetProps) {
       {!rows.length && <div className="wg-note">{kind ? `No ${kind} market is graded and trading right now.` : 'No market has been graded yet. The scan fills this in as it goes.'}</div>}
       {rows.map((r) => (
         <div key={r.symbol + r.direction} className="wg-row" title={r.missing.length ? `Still missing: ${r.missing.join(', ')}` : 'Every condition is met'}>
-          <Open symbol={r.symbol} /><span className={r.direction === 'long' ? 'up' : 'down'}>{r.direction === 'long' ? '▲ buy' : '▼ sell'}</span>
+          <Open symbol={r.symbol} dir={r.direction} /><span className={r.direction === 'long' ? 'up' : 'down'}>{r.direction === 'long' ? '▲ buy' : '▼ sell'}</span>
           <span className="spacer" /><span className="mono">{r.met} of {r.of}</span><Grade g={r.grade} />
           {r.blockers.length > 0 && <span className="wg-block" title={r.blockers.join(' ')}>blocked</span>}
         </div>
       ))}
-      {face !== 'small' && <div className="wg-foot">{kind && d.inSection ? `${kind} only (this workspace's market): ${d.inSection.graded} graded.` : `${d.status.graded} of ${d.status.markets} markets graded.`} Press a market to open it.</div>}
+      {face !== 'small' && <div className="wg-foot">{kind && d.inSection ? `${kind} only (this workspace's market): ${d.inSection.graded} graded.` : `${d.status.graded} of ${d.status.markets} markets graded.`} Press a market to see why on the chart.</div>}
     </div>
   );
 }
@@ -90,6 +91,7 @@ function ChecklistWidget({ face, symbol }: WidgetProps) {
       {(face === 'large' ? sides : sides.slice(0, 1)).map(([dir, s]) => (
         <div key={dir} className="wg-side">
           <div className="wg-head"><b className={dir === 'long' ? 'up' : 'down'}>{dir === 'long' ? '▲ Buy' : '▼ Sell'}</b><span className="mono">{s.met} of {s.of}</span><Grade g={s.grade} /></div>
+          {face !== 'small' && <div><ShowGradeButton symbol={symbol} dir={dir} /></div>}
           {s.blockers.map((b) => <div key={b} className="wg-block">{b}</div>)}
           {face !== 'small' && s.checks.map((c) => (
             <div key={c.name} className="wg-tick" title={c.detail}><span className={c.met ? 'yes' : 'no'}>{c.met ? '✓' : '✗'}</span><span>{c.name}{face === 'large' && <i>{c.detail}</i>}</span></div>
