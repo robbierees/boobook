@@ -54,7 +54,7 @@ export function ChartPane({ index }: { index: number }) {
   const allIndicators = useStore((s) => s.workspace.indicators);
   const cleanMode = useStore((s) => s.clean);
   const focusTrade = useStore((s) => s.focusTrade);
-  const pastTrade = useStore((s) => s.pastTrade);
+  const pastTrade = useStore((s) => s.pastTrade), fired = useStore((s) => s.fired);
   const gradeShow = useStore((s) => (s.gradeShow?.symbol === panel.symbol && !s.workspace.replay?.active ? s.gradeShow : null));
   // the words go above one chart only: the fastest one showing this market
   const gradeHere = useStore((s) => { if (s.gradeShow?.symbol !== panel.symbol || s.workspace.replay?.active) return false; const list = s.workspace.panels.slice(0, s.workspace.layout); let best = -1; const own = list.findIndex((p) => p.symbol === panel.symbol && p.tf === s.gradeShow!.tf); if (own >= 0) return own === index; list.forEach((p, i) => { if (p.symbol === panel.symbol && (best < 0 || TF_SECONDS[p.tf] < TF_SECONDS[list[best].tf])) best = i; }); return best === index; });
@@ -151,8 +151,8 @@ export function ChartPane({ index }: { index: number }) {
   }, []);
   // picking a trade in the trades panel: go back to automatic price scaling so its stop and target come into view straight away
   useEffect(() => { try { seriesRef.current?.priceScale().applyOptions({ autoScale: true }); } catch { /* chart not built yet */ } }, [focusTrade]);
-  const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade, pastTrade, gradeShow });
-  live.current = { panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade, pastTrade, gradeShow };
+  const live = useRef({ panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade, pastTrade, fired, gradeShow });
+  live.current = { panel, replay, settings, tool, showAi, showBot, botTrades, showMeasures, selected, drawings, digits, index, active, hoverBox, magnetOn, focusTrade, pastTrade, fired, gradeShow };
   const [ver, setVer] = useState(0);
   const [err, setErr] = useState('');
   const [last, setLast] = useState<Candle | null>(null);
@@ -236,6 +236,7 @@ export function ChartPane({ index }: { index: number }) {
       // plans made on this chart are kept in view too, unless they are so far off that the candles would be squashed; while one is dragged the scale holds still
       const { minValue: lo, maxValue: hi } = base.priceRange, room = hi - lo;
       for (const d of L.drawings) if ((d.type === 'long' || d.type === 'short') && d.owner === 'user' && d.symbol === L.panel.symbol && d.createdTf === L.panel.tf) { const at = (drag.current?.id === d.id ? drag.current.orig : d.points).map((x) => x.price); if (Math.max(...at) <= hi + room && Math.min(...at) >= lo - room) lv.push(...at); }
+      if (L.fired && L.fired.symbol === L.panel.symbol && L.fired.tf === L.panel.tf && !L.replay?.active) for (const y of [L.fired.entry, L.fired.stop]) if (y <= hi + room && y >= lo - room) lv.push(y);
       if (L.gradeShow?.side) for (const m of marksFor(L.gradeShow.side.marks, L.panel.tf)) if (m.kind !== 'break' && m.top <= hi + room && m.bottom >= lo - room) lv.push(m.top, m.bottom);
       if (!lv.length) return base;
       return { ...base, priceRange: { minValue: Math.min(base.priceRange.minValue, ...lv), maxValue: Math.max(base.priceRange.maxValue, ...lv) } };
@@ -571,6 +572,19 @@ export function ChartPane({ index }: { index: number }) {
     return () => clearTimeout(t);
   }, [pastTrade, active, panel.symbol, panel.tf, ver]);
 
+  const firedSeen = useRef('');
+  useEffect(() => { // a strategy's signal: zoom in until its candle, entry and stop are easy to see, once its candles are there
+    if (!fired) { firedSeen.current = ''; return; }
+    if (fired.symbol !== panel.symbol || fired.tf !== panel.tf || firedSeen.current === fired.key || loadedKey.current !== viewKey.current || !candlesRef.current.length) return;
+    const t = window.setTimeout(() => { 
+      const show = () => { const c = candlesRef.current, chart = chartRef.current, at = c.findIndex((x) => x.time === fired.time); if (!chart || at < 0) return; firedSeen.current = fired.key; chart.priceScale('right').applyOptions({ autoScale: true }); chart.timeScale().setVisibleLogicalRange({ from: at - 45, to: c.length + 14 }); };
+      show();
+      // a chart that is still loading jumps back to its usual 140 candles: zoom in again, but only from exactly that view, so nobody's own scrolling is undone
+      for (const ms of [500, 1200, 2500, 4000]) setTimeout(() => { const r = chartRef.current?.timeScale().getVisibleLogicalRange(), n = candlesRef.current.length; if (r && live.current.fired?.key === fired.key && firedSeen.current === fired.key && Math.abs(r.to - (n + 6)) < 1.5 && Math.abs(r.to - r.from - 146) < 3) show(); }, ms);
+    }, 700);
+    return () => clearTimeout(t);
+  }, [fired, panel.symbol, panel.tf, ver]);
+
   // ---- live candle
   useEffect(() => onMessage((m) => {
     if (m.t !== 'bar' || m.symbol !== panel.symbol || m.tf !== panel.tf || live.current.replay?.active) return;
@@ -894,6 +908,18 @@ export function ChartPane({ index }: { index: number }) {
       if (xo !== null && xc !== null && ye !== null && yx !== null) { ctx.strokeStyle = tint; ctx.lineWidth = 2.5; ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.moveTo(xo, ye); ctx.lineTo(xc, yx); ctx.stroke(); ctx.setLineDash([]); }
       if (xo !== null && ye !== null) arrow(xo, ye, buy ? 1 : -1, `${buy ? 'Bought' : 'Sold'} ${past.entry.toFixed(L.digits)}`);
       if (xc !== null && yx !== null) arrow(xc, yx, buy ? -1 : 1, `Closed ${past.exit.toFixed(L.digits)}${past.pct !== undefined ? `  ${past.pct > 0 ? '+' : ''}${past.pct.toFixed(2)}%` : ''}`);
+    }
+    // where a strategy fired: its candle, its entry and its stop
+    const fd = L.fired;
+    if (fd && fd.symbol === L.panel.symbol && fd.tf === L.panel.tf && !L.replay?.active) {
+      const x = v.x(fd.time), k = candlesRef.current.find((q) => q.time === fd.time), ye = v.y(fd.entry), ys = v.y(fd.stop), from = Math.max(0, x ?? 0);
+      const tip = k ? v.y(fd.long ? k.low : k.high) : null, clear = tip === null ? null : fd.long ? tip + 34 : tip - 24; // the words for the stop stay clear of the arrow
+      const line = (y: number | null, col: string, words: string) => {
+        if (y === null) return; ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.moveTo(from, y); ctx.lineTo(v.w, y); ctx.stroke(); ctx.setLineDash([]);
+        const w = ctx.measureText(words).width, tx = Math.max(4, Math.min(from + 8, v.w - w - 8)), stop = col === '#ff7b7b', usual = y + ((ye ?? 0) <= (ys ?? 0) === stop ? 16 : -7), ty = stop && clear !== null ? (fd.long ? Math.max(usual, clear) : Math.min(usual, clear)) : usual; ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(tx - 3, ty - 12, w + 6, 16); ctx.fillStyle = '#ffffff'; ctx.fillText(words, tx, ty);
+      };
+      if (k && x !== null) { const up = fd.long ? 1 : -1, y = v.y(fd.long ? k.low : k.high); if (y !== null) { ctx.fillStyle = fd.long ? '#4ade80' : '#ff7b7b'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y + up * 4); ctx.lineTo(x - 8, y + up * 19); ctx.lineTo(x + 8, y + up * 19); ctx.closePath(); ctx.fill(); ctx.stroke(); } }
+      line(ye, '#4ade80', `${fd.name}: ${fd.long ? 'buy' : 'sell'} ${fd.entry.toFixed(L.digits)}`); line(ys, '#ff7b7b', `Wrong at ${fd.stop.toFixed(L.digits)}`);
     }
     if (L.gradeShow) paintGrade(ctx, L.gradeShow, v, c[c.length - 1].time, L.digits); // what a checklist grade was based on
     // drawings

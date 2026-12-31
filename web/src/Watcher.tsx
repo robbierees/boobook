@@ -7,6 +7,7 @@ import { formatTime } from '../../shared/sessions';
 import { AiJournalCard } from './AiJournal';
 import { PlayNow, PlayOut, TradeTypes } from './PlayOut';
 import { get, send } from './api';
+import { FindTrades } from './FindTrades';
 import { lastAnswer } from './remember';
 import { gradePath, ShowGradeButton, showGrade } from './gradeshow';
 import { ENTRY_TFS, type EntryTf } from '../../shared/engine/grade';
@@ -79,6 +80,7 @@ export function WatcherPanel() {
         <div className="row"><button disabled={busy} onClick={runNow}>{busy ? 'The AI is busy…' : 'Look now'}</button></div>
         <div className="note">The AI checks your favourites top down, sets its own alerts at measured levels, and comes back when price gets there. Looks are spread evenly {hours}, so they are not all used at once. The hours and how many a day are under Settings, AI agent. It can never place a trade.</div>
       </div>
+      <FindTrades symbol={symbol} digits={dg(symbol)} busy={busy} />
       <div className="card">
         <div className="row"><b>Checklist now: {symbol}</b></div>
         <div className="row wrap"><span>Entry chart:</span>{ENTRY_TFS.map((t) => <button key={t} className={etf === t ? 'on' : ''} title={`Grade ${symbol} for an entry on the ${t} chart`} onClick={() => setEtf(t)}>{t}</button>)}</div>

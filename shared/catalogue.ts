@@ -4,6 +4,7 @@
 import type { IndicatorOutput, IndicatorPlugin } from './indicators/api';
 import { IND_INFO } from './indicators/info';
 import { STRATEGY_REFS, type Reference } from './references';
+import { CARDS } from './judgement';
 
 export interface CatalogueItem {
   kind: 'indicator' | 'strategy';
@@ -14,6 +15,14 @@ export interface CatalogueItem {
   rule?: string;
   /** Strategies: the published page the rule came from, and how ours did on its example. */
   reference?: Reference;
+  /** Strategies: when the people who teach it take the signal, and when they leave it. */
+  judgement?: ReturnType<typeof cardForAi>;
+}
+/** The card in plain lines, each with the page that says it. */
+export function cardForAi(id: string) {
+  const c = Object.hasOwn(CARDS, id) ? CARDS[id] : undefined; if (!c) return undefined;
+  const say = ([t, s]: [string, number]) => (c.sources.length > 1 ? `${t} (${c.sources[s].name})` : t);
+  return { take_it_when: c.take.map(say), leave_it_when: c.leave.map(say), ...(c.tested ? { a_published_test_found: say(c.tested) } : {}), ...(c.ours ? { our_note: c.ours } : {}), sources: c.sources.map((s) => s.url) };
 }
 
 export function indicatorCard(p: IndicatorPlugin): CatalogueItem {
@@ -23,7 +32,7 @@ export function indicatorCard(p: IndicatorPlugin): CatalogueItem {
   };
 }
 export function strategyCard(s: { id: string; name: string; rule: string; group?: string; about?: string }): CatalogueItem {
-  return { kind: 'strategy', id: s.id, name: s.name, group: s.group || 'Built in', about: s.about || '', rule: s.rule, ...(STRATEGY_REFS[s.id] ? { reference: STRATEGY_REFS[s.id] } : {}) };
+  return { kind: 'strategy', id: s.id, name: s.name, group: s.group || 'Built in', about: s.about || '', rule: s.rule, ...(STRATEGY_REFS[s.id] ? { reference: STRATEGY_REFS[s.id] } : {}), ...(Object.hasOwn(CARDS, s.id) ? { judgement: cardForAi(s.id) } : {}) };
 }
 
 /** Find items by words in the id, name, heading or description. Every word must be there. No words = everything. */

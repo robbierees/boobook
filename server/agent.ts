@@ -9,6 +9,8 @@ import { INDICATORS, catalogue, loadAddons } from './addons';
 import { CONDITIONS, gradeBars, gradeRank } from '../shared/engine/grade';
 import { gradeMarket, rankFavourites } from './grade';
 import { strategyScan } from './strategyscan';
+import { factWords } from '../shared/signalfacts';
+import { cardForAi } from '../shared/catalogue';
 import { ENTRY_TFS, isEntryTf, type EntryTf } from '../shared/engine/grade';
 import { readableOutput, searchCatalogue } from '../shared/catalogue';
 import { cleanParams, defaultParams } from '../shared/indicators/api';
@@ -53,6 +55,8 @@ interface Run {
   symbol: string; alias: Map<string, string>; rev: Map<string, string>; analyses: Map<Tf, Analysis>; n: number; pending?: WatchSetup[];
   /** Charts the AI has looked at as a picture in this run, as symbol|timeframe. */
   seen?: Set<string>;
+  /** A look at one market only: it may not move to another. */
+  only?: string;
   /** For a watcher look: what set it off, in a few words. */
   label?: string;
   /** The market and direction a straight-away look was started for. */
@@ -166,6 +170,7 @@ This is a WATCH RUN. Nobody is at the screen; you are looking over the user's fa
 - YOUR JUDGEMENT IS THE JOB. The checklist and the strategies only find candidates. On a year of past candles, taking every grade A, or every signal of any strategy here, did no better than a coin toss after costs. So never report something because it scores well. Read the chart as an experienced trader would and ask: which way is this market really going, is this the obvious level everyone can see, how did price arrive at it (tired or charging), what did it do when it touched it, who is trapped, is there clear room to the target, what is the news and the time of day, and is the spread small next to the stop? Report only the one you would pick over all the others, and say in plain words what you saw that the checklist cannot see. The grade is a count of conditions, not a probability: never give a per cent chance.
 - ICT's set-up: call find_ict_setups once each watch run. If it lists one that can still be traded, in his hours, and the weekly and daily charts agree with it, look at it (see_chart on 1m, 15m and D) beside his own trade (see_strategy_example, ict-forex or fvg) and judge it like any other. Its entry is on the 1-minute gap: grade and report it with entry_timeframe 1m.
 - Strategies: call find_strategy_signals once each watch run. It lists what has just fired on each strategy's own chart. The list is long and mostly noise: take at most one or two that the bigger picture really supports.
+- THE CARDS: every strategy has a card (take_it_when, leave_it_when) from the people who teach it. This is their discretion, written down. Before you take a strategy's signal, go through its card line by line and see on the chart whether each line is true. One true leave_it_when line is enough to leave it: name that line in pass_on_setup. If you take it, say which take_it_when lines you saw. When the card cannot settle it, use your own judgement and say so.
 - When a set-up matches a strategy in the library, call see_strategy_example and compare: does this chart really look like the documented one? If not, do not give it that name.
 - Then LOOK: see_chart on the bigger charts for direction, then on the entry chart with your entry, invalidation and target. If price is cutting through the reference point instead of respecting it, the candles are a mess, or there is no clear room to the target, it is not a set-up: drop it, whatever its grade.
 - Then name the set-up: check it against the strategy library (list_knowledge, read_knowledge), the user's own playbook entries first. Say in the title which set-up it is (for example a liquidity sweep into an order block, a trend pullback, a breakout and retest). Use the trade_type that grade_setup gives: the user sees that name, with example pictures and steps, beside your words, so your title must not contradict it. If the type is none or still forming, or it matches none of the library, it is not a set-up yet: do not report it, whatever its grade.
@@ -295,10 +300,12 @@ export class Agent {
     throw new Error('Claude Code is not installed on this computer');
   }
 
-  async start(opts: { prompt: string; analyse: boolean; allowMore: boolean; scheduled?: boolean; watch?: { symbol?: string; reason?: string; instant?: { direction: 'long' | 'short'; met: number; of: number } }; brief?: 'day' | 'week' }): Promise<{ ok: boolean; error?: string }> {
+  async start(opts: { prompt: string; analyse: boolean; allowMore: boolean; scheduled?: boolean; watch?: { symbol?: string; reason?: string; /** look for a trade on this market and no other */ focus?: boolean; instant?: { direction: 'long' | 'short'; met: number; of: number } }; brief?: 'day' | 'week' }): Promise<{ ok: boolean; error?: string }> {
     if (this.run) return { ok: false, error: 'The agent is already running' };
     const used = this.app.runsToday();
     if (used >= this.app.settings.ai.maxRunsPerDay) return { ok: false, error: `Daily limit reached (${used} runs today)` };
+    if (opts.watch?.focus && !(await this.app.feed.symbols()).some((s) => s.name === opts.watch!.symbol)) return { ok: false, error: `${opts.watch.symbol || 'That'} is not a market on this account, so no AI look was used` };
+    if (this.run) return { ok: false, error: 'The agent is already running' };
     const ws = this.app.workspace;
     const replay = ws.replay?.active ? ws.replay : null;
     const run: Run = {
@@ -306,7 +313,8 @@ export class Agent {
       mode: replay ? 'replay' : 'live', cursor: replay?.cursor, watch: !!opts.watch, brief: opts.brief, symbol: opts.watch?.symbol || ws.panels[0].symbol, alias: new Map(), rev: new Map(), analyses: new Map(), n: 0,
     };
     this.run = run;
-    if (opts.watch) run.label = opts.watch.instant ? `Straight away: ${opts.watch.symbol} ${opts.watch.instant.direction} reached ${opts.watch.instant.met} of ${opts.watch.instant.of}` : opts.watch.symbol ? `AI alert on ${opts.watch.symbol}` : 'Timed look';
+    if (opts.watch) run.label = opts.watch.instant ? `Straight away: ${opts.watch.symbol} ${opts.watch.instant.direction} reached ${opts.watch.instant.met} of ${opts.watch.instant.of}` : opts.watch.focus ? `Looking for a trade on ${opts.watch.symbol} only` : opts.watch.symbol ? `AI alert on ${opts.watch.symbol}` : 'Timed look';
+    if (opts.watch?.focus && opts.watch.symbol) run.only = opts.watch.symbol;
     if (opts.watch?.instant && opts.watch.symbol) run.asked = { symbol: opts.watch.symbol, direction: opts.watch.instant.direction };
     appendLine('ai-runs.jsonl', { id: run.id, time: Math.floor(Date.now() / 1000), mode: run.mode, analyse: opts.analyse, scheduled: !!opts.scheduled, watch: !!opts.watch || undefined, instant: !!opts.watch?.instant || undefined, brief: opts.brief });
 
@@ -317,6 +325,7 @@ export class Agent {
     const extra = opts.watch ? WATCH_PROMPT : opts.brief ? BRIEF_PROMPT : '';
     const userText = opts.brief === 'week' ? 'Write the week in review for my favourite markets.' : opts.brief ? 'Write this morning\'s brief for my favourite markets.' : opts.watch
       ? opts.watch.instant ? `Watch run: the background checklist scan has just graded ${opts.watch.symbol} ${opts.watch.instant.direction.toUpperCase()} at ${opts.watch.instant.met} of ${opts.watch.instant.of} conditions (before reward against risk is counted). Look at THIS market only, do not go through the others. Check get_calendar for it, then see_chart on 4h and 1h for direction and on 15m; the scan works on the 15-minute chart, so enter there unless another chart suits the set-up better; pick the entry, invalidation and target from measured prices on the entry chart; see_chart on it again with them; grade_setup with that entry_timeframe; and report_setup only if it grades high enough AND the picture looks clean. If it does not hold up, call pass_on_setup with the main reason, say why in one line and report nothing.`
+      : opts.watch.focus ? `Watch run on ONE market: find the best trade on ${opts.watch.symbol}, or say there is none. Look at no other market. In this order: get_calendar for it; get_key_levels and see_chart on W, D and 4h, to decide which way it is really going and where it is likely to turn; then find_strategy_signals with symbol ${opts.watch.symbol}, which lists every strategy that has fired here and is still alive, each on its own chart, with its card and its measured numbers; find_ict_setups for it if it is one of his markets; and grade_setup both ways. For each candidate worth a look, go through its card line by line. Then pick the one you would take over all the others, look at its entry chart with your prices, grade it on that entry_timeframe and report it if it holds up. If none holds up, that is a good answer: set an alert at the level where it would become a trade, and call pass_on_setup for each direction with the card line or reason that decided it. The user reads your last message: name the market, say take or leave, and why, in plain words.`
       : (opts.watch.symbol ? `Watch run: your alert on ${opts.watch.symbol} just triggered (${opts.watch.reason || 'no note'}). Re-check that market first, then the rest if worthwhile.` : 'Watch run: look over my favourite markets for high-probability set-ups.')
       : opts.analyse
       ? 'Analyse the chart the user has open, top down (W, D, 4h, 1h, 15m). Remove any of your earlier drawings that no longer apply, draw the clearest measured structures, then summarise.'
@@ -744,6 +753,7 @@ export class Agent {
       }
       case 'watch_market': {
         if (!run.watch) throw new Error('watch_market only works in a watch run. Use set_chart when the user asks to see another market.');
+        if (run.only) throw new Error(`This look is about ${run.only} only. Do not go to another market.`);
         const fav = app.settings.watchlist, asked = String(args.symbol).toLowerCase();
         let hit = fav.find((s) => s.toLowerCase() === asked);
         // with the whole-account scan on, any market the broker lists can be looked at
@@ -892,15 +902,16 @@ export class Agent {
       case 'find_strategy_signals': {
         if (replay) throw new Error('Not available in replay: it reads live markets.');
         let sym: string | undefined; if (args.symbol) { sym = (await app.feed.symbols()).find((s) => s.name.toLowerCase() === String(args.symbol).toLowerCase())?.name; if (!sym) throw new Error('The broker does not list that market.'); }
-        const d = await strategyScan(app, sym);
-        return { looked_at: d.looked, problems: d.problems, just_fired: d.hits.map((h) => ({ symbol: h.symbol, strategy: h.id, name: h.name, entry_timeframe: h.tf, direction: h.long ? 'long' : 'short', entry: h.entry, stop: h.stop, ...(h.resting ? { waits_at_entry: true } : {}), candles_ago: h.ago, fired: this.t(run, h.time), matches_its_documentation: h.match })), note: 'Fired on finished candles only. A signal is not a set-up: check direction on the bigger charts, look at the chart, then grade_setup with that entry_timeframe.' };
+        if (run.only) { if (sym && sym !== run.only) throw new Error(`This look is about ${run.only} only.`); sym = run.only; }
+        const d = await strategyScan(app, sym), ids = [...new Set(d.hits.map((h) => h.id))];
+        return { looked_at: d.looked, problems: d.problems, just_fired: d.hits.map((h) => ({ symbol: h.symbol, strategy: h.id, name: h.name, entry_timeframe: h.tf, direction: h.long ? 'long' : 'short', entry: h.entry, stop: h.stop, ...(h.resting ? { waits_at_entry: true } : {}), candles_ago: h.ago, fired: this.t(run, h.time), price_has_moved_percent_in_its_favour: h.now, measured: factWords(h.facts), matches_its_documentation: h.match })), cards: Object.fromEntries(ids.map((id) => [id, cardForAi(id)])), note: 'Fired on finished candles only. A signal is not a set-up. Go through its card line by line against the chart and the measured numbers: a leave_it_when line that is true means leave it. Then check direction on the bigger charts, look at the chart, then grade_setup with that entry_timeframe.' };
       }
       case 'see_strategy_example': {
         if (replay) throw new Error('Not available in replay: the example has dates on it.');
         const id = String(args.id || ''), extra = EXTRA_REFS[id], one = extra ? { name: extra.name, rule: extra.rule, reference: { source: extra.source, url: extra.url, match: extra.match, checked: extra.checked, differs: extra.differs } } : (await catalogue()).find((x) => x.kind === 'strategy' && x.id === id);
         if (!one) throw new Error('No strategy has that id. Use list_library to find it.');
         const png = this.referencePicture?.(id);
-        return { ...(png ? { __image: png.toString('base64') } : { picture: 'This copy of the app has no picture for it. Open the source page instead.' }), id, name: one.name, rule: one.rule, reference: one.reference ?? 'Added by the user: no reference recorded.' };
+        return { ...(png ? { __image: png.toString('base64') } : { picture: 'This copy of the app has no picture for it. Open the source page instead.' }), id, name: one.name, rule: one.rule, reference: one.reference ?? 'Added by the user: no reference recorded.', ...(cardForAi(id) ? { judgement: cardForAi(id) } : {}) };
       }
       case 'list_library': {
         const all = (await catalogue()).map((x) => (replay && x.reference ? { ...x, reference: undefined } : x));

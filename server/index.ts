@@ -535,7 +535,11 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (p === '/api/setups/clear' && req.method === 'POST') { agent.clearSetups(); json(res, 200, { ok: true }); return; }
-    if (p === '/api/agent/watch' && req.method === 'POST') { const r = await agent.start({ prompt: '', analyse: false, allowMore: false, watch: {} }); json(res, 200, r); return; }
+    if (p === '/api/agent/watch' && req.method === 'POST') { // look now: over the favourites, or at one market only
+      const only = String(((await readBody(req).catch(() => null)) as { symbol?: unknown } | null)?.symbol || ''), listed = only ? (await app.feed.symbols()).some((s) => s.name === only) : true;
+      if (!listed) { json(res, 200, { ok: false, error: 'The broker does not list that market' }); return; }
+      const r = await agent.start({ prompt: '', analyse: false, allowMore: false, watch: only ? { symbol: only, focus: true } : {} }); json(res, 200, r); return;
+    }
     if (p === '/api/agent/stop' && req.method === 'POST') { agent.stop(); json(res, 200, { ok: true }); return; }
     if (p === '/api/agent/reset' && req.method === 'POST') { agent.resetChat(); json(res, 200, { ok: true }); return; }
     if (p.startsWith('/api/')) { json(res, 404, { error: 'not found' }); return; }
@@ -629,7 +633,7 @@ setInterval(() => {
   // straight away: the background scan has just graded a market high enough to be sent, so the AI looks at that one chart now
   if (ai.watchInstant !== false && app.settings.grade.allMarkets && Date.now() - lastInstant >= 10 * 60000 && gradeScan.waiting() > 0) {
     if (agent.instantRunsSince(hours.countFrom) < looksReleased(hours, ai.watchInstantPerDay ?? 8) && app.runsToday() < ai.maxRunsPerDay) {
-      const r = gradeScan.takeReady();
+      const r = gradeScan.takeReady(undefined, ai.watchOnly || undefined);
       if (r) {
         lastInstant = Date.now();
         void gradeBlockers(app, r.symbol, Math.floor(Date.now() / 1000)).then((blocked) => {
@@ -642,11 +646,11 @@ setInterval(() => {
   }
   const most = Math.max(1, ai.watchMaxPerDay), used = agent.watchRunsSince(hours.countFrom), released = looksReleased(hours, most);
   if (used >= Math.min(most, released + 2)) return; // one of the AI's own alerts may borrow up to two looks from later in the day
-  const hit = nextAlertLook(app.alerts, alertLooked, watchHandled, Math.floor(Date.now() / 1000));
+  const hit = nextAlertLook(ai.watchOnly ? app.alerts.filter((a) => a.symbol === ai.watchOnly) : app.alerts, alertLooked, watchHandled, Math.floor(Date.now() / 1000));
   const due = Date.now() - lastWatch >= Math.max(15, ai.watchEveryMinutes) * 60000;
   if (!hit && (!due || used >= released)) return;
   lastWatch = Date.now(); if (hit) alertLooked.set(hit.symbol, Math.floor(Date.now() / 1000));
-  agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: hit ? { symbol: hit.symbol, reason: `${hit.price}: ${hit.note || ''}` } : {} }).then((r) => log(`watch run${hit ? ` (alert on ${hit.symbol})` : ''}: ${r.ok ? 'started' : r.error}`));
+  agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: hit ? { symbol: hit.symbol, reason: `${hit.price}: ${hit.note || ''}` } : ai.watchOnly ? { symbol: ai.watchOnly, focus: true } : {} }).then((r) => log(`watch run${hit ? ` (alert on ${hit.symbol})` : ''}: ${r.ok ? 'started' : r.error}`));
 }, 20000).unref();
 
 // account growth: note the broker's own balance figure when it changes, and at least once a day

@@ -1428,3 +1428,10 @@ input, select, textarea { border-radius: 6px; }
 .ref-note p { margin: 0 0 6px; color: #fff; line-height: 1.45; }
 .ref-note a { color: #7cc4ff; }
 .ref-note img { display: block; width: 100%; height: auto; margin-top: 6px; border-radius: 6px; }
+.card-note ul { margin: 2px 0 8px; padding-left: 20px; color: #fff; }
+.card-note li { margin: 2px 0; line-height: 1.45; }
+.card-take { color: #3ee08f; }
+.card-leave { color: #ff8a9a; }
+.found { border-top: 1px solid #26324a; padding: 8px 0; }
+.found .facts { margin: 6px 0; padding-left: 20px; color: #fff; }
+.found .facts li { margin: 2px 0; }

@@ -33,7 +33,7 @@ export function showGrade(symbol: string, dir: Dir, keep = false, tf: EntryTf = 
   setSymbol(symbol);
   if (!shownPanels().some((p) => p.symbol === symbol && p.tf === tf)) setTf(tf); // the entry chart: the reasons are clearest there
   const had = lastAnswer<{ long: Side; short: Side }>(gradePath(symbol, tf)); // the checklist panel has usually just asked
-  set({ gradeShow: { symbol, dir, tf, side: had?.[dir] || null }, pastTrade: null, clean: false });
+  set({ gradeShow: { symbol, dir, tf, side: had?.[dir] || null }, pastTrade: null, fired: null, clean: false });
   window.dispatchEvent(new Event('boobook-charts'));
   window.clearInterval(timer); timer = window.setInterval(() => { void refresh(); }, 60000); void refresh();
 }

@@ -207,6 +207,8 @@ export interface Settings {
     /** The hours looks may be spent in (HH:MM, display timezone). The day's looks are spread evenly across them. Both empty = all day. */
     watchFrom: string;
     watchTo: string;
+    /** Keep every look by itself on this one market. Empty = the best of the favourites. */
+    watchOnly: string;
     /** Wake the AI straight away when the background scan grades a market high enough to be sent. */
     watchInstant: boolean;
     /** Most of those straight-away looks in a day. */
@@ -255,7 +257,7 @@ export const DEFAULT_SETTINGS: Settings = {
   alertVolume: 0.6,
   push: { enabled: false, topic: '', alerts: true, news: true, scanEvents: false, digest: true, digestTime: '08:00', backupUrl: '' },
   trading: { enabled: false, maxRiskPct: 1, maxOpen: 3, others: false },
-  ai: { model: 'sonnet', provider: 'claude', otherUrl: 'https://api.openai.com/v1', otherModel: 'gpt-4o', maxDrawingsPerChart: 6, brief: false, briefTime: '08:30', weekReview: false, dailyRun: false, dailyRunTime: '09:30', dailyRunSymbol: 'AUS200', maxRunsPerDay: 20, webAccess: true, watch: false, watchEveryMinutes: 60, watchMaxPerDay: 6, watchFrom: '07:00', watchTo: '23:00', watchInstant: true, watchInstantPerDay: 8 },
+  ai: { watchOnly: '', model: 'sonnet', provider: 'claude', otherUrl: 'https://api.openai.com/v1', otherModel: 'gpt-4o', maxDrawingsPerChart: 6, brief: false, briefTime: '08:30', weekReview: false, dailyRun: false, dailyRunTime: '09:30', dailyRunSymbol: 'AUS200', maxRunsPerDay: 20, webAccess: true, watch: false, watchEveryMinutes: 60, watchMaxPerDay: 6, watchFrom: '07:00', watchTo: '23:00', watchInstant: true, watchInstantPerDay: 8 },
   grade: { sendFrom: 'A', allMarkets: true, trendHigh: true, trendMid: true, structure: true, value: true, reference: true, confluence: true, trigger: true, session: true, reward: true },
   engine: { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2 },
   scoring: { horizonBars: 20, targetR: 1, baselineSamples: 20 },
