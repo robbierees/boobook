@@ -36,6 +36,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { TOOL } from '../shared/drawtools';
 import type { Candle, Drawing, DrawingType, IndicatorInstance, Tf } from '../shared/types';
 import { TFS } from '../shared/types';
 import { TF_SECONDS } from '../shared/timeframes';
@@ -754,7 +755,8 @@ export class Agent {
       case 'read_drawings': {
         const mine = this.aiDrawings(run);
         const users = app.drawings.filter((d) => d.owner === 'user' && d.symbol === run.symbol);
-        const f = (d: Drawing) => ({ id: d.id, type: d.type, timeframe: d.createdTf, label: d.label || d.text, points: d.points.map((p) => ({ t: this.t(run, p.time), price: p.price })), reason: d.reason, score: d.score, invalidation: d.invalidation });
+        const few = (p: Drawing['points']) => (p.length <= 12 ? p : p.filter((_, i) => i % Math.ceil(p.length / 12) === 0)); // a freehand line has hundreds of points
+        const f = (d: Drawing) => ({ id: d.id, type: d.type, tool: TOOL[d.type]?.name, levels: d.levels, timeframe: d.createdTf, label: d.label || d.text, points: few(d.points).map((p) => ({ t: this.t(run, p.time), price: p.price })), reason: d.reason, score: d.score, invalidation: d.invalidation });
         return { yours: mine.map(f), users_read_only: users.map(f) };
       }
       case 'add_drawing': return this.addDrawing(run, args);

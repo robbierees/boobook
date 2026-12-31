@@ -1,5 +1,6 @@
 // The magnet: the end of a line you draw jumps to the price you were aiming at. Plain sums on screen distances, so it
 // feels the same at any zoom. It never touches buy and sell plans or the stops and targets of real trades.
+import { DRAW_TOOLS } from './drawtools';
 import type { Candle } from './types';
 
 export interface MagnetPoint { time: number; price: number }
@@ -7,7 +8,7 @@ export interface MagnetPoint { time: number; price: number }
 export interface MagnetView { x: (time: number) => number | null; y: (price: number) => number | null }
 
 /** Tools whose points snap. A plan has its own rules, and a note goes exactly where you put it. */
-export const SNAPS = ['hline', 'trend', 'ray', 'channel', 'rect', 'fib', 'measure'];
+export const SNAPS: string[] = DRAW_TOOLS.filter((t) => !t.free && t.id !== 'long' && t.id !== 'short').map((t) => t.id);
 
 /**
  * The point to use for a tap at (x, y): the nearest candle high, low, open or close, or a support or resistance line,

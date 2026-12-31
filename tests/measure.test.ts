@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { hitTest, measureOf, POINTS_NEEDED, segments, spanText, type View } from '../web/src/draw';
+import { hitTest, measureOf, segments, spanText, type View } from '../web/src/draw';
+import { TOOL } from '../shared/drawtools';
 import type { Drawing } from '../shared/types';
 
 const v: View = { x: (t) => t, y: (p) => 1000 - p, w: 800, h: 600 };
 const ruler = (a: [number, number], b: [number, number]): Drawing => ({ id: 'm', owner: 'user', symbol: 'X', type: 'measure', points: [{ time: a[0], price: a[1] }, { time: b[0], price: b[1] }], createdTf: '15m' });
 
 describe('the measuring ruler', () => {
-  it('needs two clicks', () => expect(POINTS_NEEDED.measure).toBe(2));
+  it('needs two clicks', () => expect(TOOL.measure.n).toBe(2));
   it('works out the change, the per cent and the time, up and down', () => {
     const up = measureOf(ruler([100, 200], [1000, 250]))!;
     expect(up.change).toBe(50); expect(up.pct).toBeCloseTo(25, 6); expect(up.seconds).toBe(900); expect(up.up).toBe(true);

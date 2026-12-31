@@ -4,7 +4,7 @@ import type { ListGroup, NamedList } from './watchlists';
 export type Tf = '1m' | '5m' | '15m' | '30m' | '1h' | '2h' | '4h' | 'D' | 'W' | 'M';
 export const TFS: Tf[] = ['1m', '5m', '15m', '30m', '1h', '2h', '4h', 'D', 'W', 'M'];
 /** How the candles are drawn. Only the look changes: every price, indicator and measurement still uses the real candles. */
-export type ChartStyle = 'candles' | 'heikin' | 'bars' | 'line';
+export type ChartStyle = 'candles' | 'heikin' | 'bars' | 'line' | 'hollow' | 'volume' | 'highlow' | 'columns' | 'markers' | 'step' | 'area' | 'hlc' | 'baseline' | 'renko' | 'linebreak' | 'kagi' | 'pnf' | 'range';
 
 /** One candle. `time` is the bar's start, in Unix seconds (UTC). `volume` is tick volume. */
 export interface Candle {
@@ -28,7 +28,15 @@ export interface Point {
 }
 
 /** 'long' and 'short' are trade plans: points are [entry, stop, target]. They are drawings only; nothing is sent to the broker. */
-export type DrawingType = 'hline' | 'trend' | 'ray' | 'channel' | 'rect' | 'fib' | 'text' | 'long' | 'short' | 'measure';
+export type DrawingType =
+  | 'trend' | 'ray' | 'extended' | 'info' | 'angle' | 'hline' | 'hray' | 'vline' | 'cross' | 'channel' | 'regress' | 'flat'
+  | 'disjoint' | 'pitch' | 'schiff' | 'mschiff' | 'inpitch' | 'fib' | 'fibext' | 'fibchan' | 'fibtime' | 'fibtimeext' | 'fibfan' | 'fibarc'
+  | 'fibcircle' | 'fibspiral' | 'fibwedge' | 'pitchfan' | 'gannbox' | 'gannsq' | 'gannfix' | 'gannfan' | 'xabcd' | 'cypher' | 'abcd' | 'hs'
+  | 'tripat' | 'drives' | 'ell5' | 'ellabc' | 'elltri' | 'ellwxy' | 'ellwxyxz' | 'cyclic' | 'cycles' | 'sine' | 'long' | 'short'
+  | 'forecast' | 'barspat' | 'ghost' | 'sector' | 'avwap' | 'rangevp' | 'anchvp' | 'measure' | 'pricerange' | 'daterange' | 'rect' | 'rotrect'
+  | 'circle' | 'ellipse' | 'tri' | 'path' | 'poly' | 'arc' | 'curve' | 'dcurve' | 'brush' | 'marker' | 'arrow' | 'bigarrow'
+  | 'arrowup' | 'arrowdown' | 'text' | 'note' | 'pricenote' | 'pricelabel' | 'callout' | 'comment' | 'pin' | 'flag' | 'signpost' | 'table'
+  | 'icon';
 
 export interface Drawing {
   id: string;
@@ -36,10 +44,16 @@ export interface Drawing {
   origin?: 'ai'; // set when an AI drawing was kept by the user
   symbol: string;
   type: DrawingType;
-  points: Point[]; // hline:1, trend/ray/rect/fib:2, channel:3 (line a-b plus a point on the parallel), text:1
+  points: Point[]; // as many as shared/drawtools.ts says, in the order they were clicked
   text?: string;
   color?: string;
   width?: number;
+  /** Broken lines instead of solid ones. */
+  dash?: 'dash' | 'dot';
+  /** Cannot be moved, rubbed out or cleared until it is unlocked. */
+  locked?: boolean;
+  /** Level lines, when they are not the tool's own. */
+  levels?: number[];
   createdTf: Tf;
   /** Timeframes this drawing shows on. Empty or missing = all timeframes. */
   showOn?: Tf[];
@@ -93,6 +107,8 @@ export interface Workspace {
   /** Show smoothed Heikin Ashi candles instead of the real ones (display only). */
   heikin?: boolean; // from before chartStyle existed; still read
   chartStyle?: ChartStyle;
+  /** How big a brick or box is on the charts built from price, in average candles (1 unless changed), and how many blocks or boxes make a turn. */
+  brick?: { times?: number; lines?: number; turn?: number };
   /** price scale where equal distances are equal per cent moves */
   logScale?: boolean;
   /** The small price box that follows the mouse over a chart (on unless switched off). */
@@ -101,6 +117,12 @@ export interface Workspace {
   favStrip?: boolean;
   /** Line ends snap to nearby candle highs and lows, and to support and resistance. On unless switched off. */
   magnet?: boolean;
+  /** Drawing tools on the bar beside the chart, the look each one starts with, and whether a tool stays in hand after use. */
+  pins?: DrawingType[];
+  penStyle?: Partial<Record<DrawingType, { color?: string; width?: number; dash?: 'dash' | 'dot'; levels?: number[] }>>;
+  keepTool?: boolean;
+  /** Your own drawings are hidden for now. */
+  hideDrawings?: boolean;
   linkCrosshair: boolean;
   indicators: IndicatorInstance[];
   showAiLayer: boolean;

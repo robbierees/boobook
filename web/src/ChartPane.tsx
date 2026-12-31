@@ -7,11 +7,16 @@ import { useEffect, useRef, useState, useMemo } from 'react';
 import { noteFor, saveNote } from './notes';
 import { NoteTag, ShareTag } from './ShareBits';
 import { isShareSymbol, shareName, tickerOf } from '../../shared/sharelists';
-import { BarSeries, CandlestickSeries, LineSeries, createChart, type IChartApi, type ISeriesApi, type Logical, type UTCTimestamp } from 'lightweight-charts';
+import { CandlestickSeries, LineSeries, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type Logical, type UTCTimestamp } from 'lightweight-charts';
+import { bricksFor, brickWords, boxFor, isBrick } from '../../shared/charttypes';
+import { addSkin, candleItem, ownStyle, type SkinLook, type SkinSeries } from './skins';
 import type { Candle, Drawing, Point, Tf } from '../../shared/types';
-import { TF_SECONDS, mergeCandles, heikinAshi } from '../../shared/timeframes';
+import { TF_SECONDS, closedOnly, mergeCandles, heikinAshi } from '../../shared/timeframes';
 import { formatTime, localDate, sessionsBetween } from '../../shared/sessions';
 import { magnet, SNAPS } from '../../shared/magnet';
+import { TOUCHABLE } from '../../shared/lines';
+import { TOOL, toolWord } from '../../shared/drawtools';
+import { thin } from '../../shared/shapes';
 import { CandleTimer } from './candleTimer';
 import { PriceTag } from './backend';
 import type { BoxOut, LevelOut, MarkOut, SegmentOut } from '../../shared/indicators/api';
@@ -25,7 +30,7 @@ import { moneyNow, useMoney } from './money';
 import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
 import { PLUGINS } from './plugins';
 import { currenciesFor } from '../../shared/markets';
-import { POINTS_NEEDED, hitTest, paintDrawing, spread, type View } from './draw';
+import { hitTest, paintDrawing, spread, type View } from './draw';
 import { registerChart } from './shots';
 import { addDrawing, getState, set, setWorkspace, snapshotDrawings, updateDrawing, useStore, askText, askConfirm, keepAiDrawing, lineValueAt, openMenu, removeDrawing, runAgent, setAlerts, addPriceAlert, setSettings, toast, type MenuItem } from './store';
 
@@ -98,7 +103,10 @@ export function ChartPane({ index }: { index: number }) {
   }
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  /** What is drawn, one entry for each place along the chart: the candles, or on a Renko, Kagi, line break, point and figure or range chart the bricks made from them. */
   const candlesRef = useRef<Candle[]>([]);
+  /** The real candles, always. Loading, live prices, the countdown and buy and sell plans use these. */
+  const rawRef = useRef<Candle[]>([]);
   const timerRef = useRef<CandleTimer | null>(null);
   const tickAt = useRef(0); // when a live price for this chart last came in
   const indSeries = useRef(new Map<string, ISeriesApi<'Line'>>());
@@ -117,7 +125,9 @@ export function ChartPane({ index }: { index: number }) {
   const loadingMore = useRef(false);
   const exhausted = useRef(false);
   const dirty = useRef(0);
-  const draft = useRef<{ type: Drawing['type']; points: Point[]; hover: Point | null } | null>(null);
+  const stroke = useRef<{ x: number; y: number }[]>([]); // the pen line being drawn freehand, in pixels
+  const rubbing = useRef(false); // the eraser is held down
+  const draft = useRef<{ type: Drawing['type'] | 'zoom'; points: Point[]; hover: Point | null } | null>(null);
   const drag = useRef<{ id: string; point: number | null; start: Point; orig: Point[] } | null>(null);
   /** A stop or target line of one of the owner's own trades being dragged. Nothing is sent until the confirm box is accepted. */
   const tradeDrag = useRef<{ id: string; which: 'stop' | 'target'; price: number; orig: number; other: number | undefined; what: string; held: boolean } | null>(null);
@@ -126,23 +136,42 @@ export function ChartPane({ index }: { index: number }) {
   useStore((z) => z.riskPct); // repaint trade plans when the risk setting changes
   const style = useStore((z) => z.workspace.chartStyle ?? (z.workspace.heikin ? 'heikin' : 'candles'));
   const logScale = useStore((z) => !!z.workspace.logScale);
-  const heikin = style === 'heikin';
-  const hkRef = useRef(heikin); hkRef.current = heikin;
-  // Bars and the line are drawn by a second series on top, with the candles made invisible: the candles still set the price scale and place every drawing.
+  const brick = useStore((z) => z.workspace.brick);
+  const bricky = isBrick(style);
+  const styleRef = useRef(style); styleRef.current = style;
+  // Every type but plain, hollow and smoothed candles, Renko and line break is drawn by a second series on top, with the candles made invisible: the candles still set the price scale and place every drawing.
   const [made, setMade] = useState(0); // goes up when the chart has been built, so the chart type and scale are put on it even when it is new
-  const skinRef = useRef<ISeriesApi<'Bar'> | ISeriesApi<'Line'> | null>(null);
-  const skinBar = (c: Candle) => (skinRef.current?.seriesType() === 'Line' ? { time: c.time as UTCTimestamp, value: c.close } : { ...c, time: c.time as UTCTimestamp });
-  const showAll = (cs: Candle[]) => { seriesRef.current?.setData(shownData(cs)); skinRef.current?.setData(cs.map(skinBar) as never); };
-  const shownData = (cs: Candle[]) => (hkRef.current ? heikinAshi(cs) : cs).map((c) => ({ ...c, time: c.time as UTCTimestamp }));
+  const skinRef = useRef<SkinSeries | null>(null);
+  const liveLine = useRef<IPriceLine | null>(null); // on a chart built from price, where price is right now
+  const boxRef = useRef<{ key: string; box: number }>({ key: '', box: 0 }); // held while the chart is open, so bricks already drawn keep their size
+  const [brickNote, setBrickNote] = useState('');
+  const look = (): SkinLook => { const c = live.current.settings.colors; return { up: c.up, down: c.down, precision: live.current.digits, box: boxRef.current.box || 1 }; };
+  const shownItem = (cs: Candle[], i: number) => candleItem(styleRef.current, cs[i], cs[i - 1], look());
+  /** The baseline type splits at the middle of the prices on screen. */
+  const middle = () => { const r = chartRef.current?.timeScale().getVisibleLogicalRange(); if (!r || !skinRef.current?.base) return; let hi = -Infinity, lo = Infinity; for (const k of candlesRef.current.slice(Math.max(0, Math.floor(r.from)), Math.max(0, Math.ceil(r.to) + 1))) { hi = Math.max(hi, k.close); lo = Math.min(lo, k.close); } skinRef.current.base((hi + lo) / 2); };
+  const showAll = (cs: Candle[]) => { const own = styleRef.current === 'heikin' ? heikinAshi(cs) : cs; seriesRef.current?.setData(own.map((_, i) => shownItem(own, i))); skinRef.current?.set(cs); middle(); };
+  /** Takes in new real candles and works out what to draw from them. Returns how many places were added in front. */
+  const putCandles = (raw: Candle[]) => {
+    const st = styleRef.current; rawRef.current = raw;
+    if (!isBrick(st) || !raw.length) { candlesRef.current = raw; showAll(raw); setBrickNote(''); return; }
+    const L = live.current, done = L.replay?.active ? raw : closedOnly(raw, L.panel.tf, Date.now() / 1000), o = getState().workspace.brick ?? {}, key = `${viewKey.current}|${st}|${JSON.stringify(o)}`;
+    if (boxRef.current.key !== key) { boxRef.current = { key, box: boxFor(done, L.digits, o) }; if (st === 'pnf') remake(); } // the X and O size is part of how the series is made
+    const opt = { ...o, box: boxRef.current.box };
+    candlesRef.current = bricksFor(st, done, L.digits, opt); showAll(candlesRef.current);
+    setBrickNote(brickWords(st, done, L.digits, opt)); liveLine.current?.applyOptions({ price: raw[raw.length - 1].close });
+  };
+  function remake() { const chart = chartRef.current; if (!chart) return; if (skinRef.current) chart.removeSeries(skinRef.current.series); skinRef.current = addSkin(chart, styleRef.current, look()); }
   useEffect(() => {
     const chart = chartRef.current, series = seriesRef.current; if (!chart || !series) return;
-    if (skinRef.current) { chart.removeSeries(skinRef.current); skinRef.current = null; }
-    const c = live.current.settings.colors, own = style === 'candles' || style === 'heikin', off = 'rgba(0,0,0,0)', fmt = { type: 'price' as const, precision: live.current.digits, minMove: 1 / 10 ** live.current.digits };
-    if (style === 'bars') skinRef.current = chart.addSeries(BarSeries, { upColor: c.up, downColor: c.down, thinBars: false, priceFormat: fmt });
-    else if (style === 'line') skinRef.current = chart.addSeries(LineSeries, { color: c.up, lineWidth: 2, priceFormat: fmt });
-    series.applyOptions({ upColor: own ? c.up : off, downColor: own ? c.down : off, wickUpColor: own ? c.up : off, wickDownColor: own ? c.down : off, lastValueVisible: own, priceLineVisible: own });
-    showAll(candlesRef.current); dirty.current++;
-  }, [style, settings.colors, digits, made]);
+    const c = live.current.settings.colors, own = ownStyle(style), off = 'rgba(0,0,0,0)', price = own && !bricky;
+    remake();
+    if (liveLine.current) { series.removePriceLine(liveLine.current); liveLine.current = null; }
+    if (bricky) liveLine.current = series.createPriceLine({ price: rawRef.current[rawRef.current.length - 1]?.close ?? 0, color: '#ffffff', lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: '' });
+    series.applyOptions({ upColor: own ? c.up : off, downColor: own ? c.down : off, wickUpColor: own ? c.up : off, wickDownColor: own ? c.down : off, borderVisible: style === 'hollow', borderUpColor: c.up, borderDownColor: c.down, lastValueVisible: price, priceLineVisible: price });
+    const was = candlesRef.current.length; boxRef.current.key = ''; putCandles(rawRef.current); dirty.current++;
+    if (candlesRef.current.length !== was) { const n = candlesRef.current.length; chart.priceScale('right').applyOptions({ autoScale: true }); chart.timeScale().setVisibleLogicalRange({ from: n - 140, to: n + 6 }); }
+    setVer((v) => v + 1); // indicators are worked out from what is drawn, as on other charting sites
+  }, [style, brick, settings.colors, digits, made]);
   useEffect(() => { chartRef.current?.priceScale('right').applyOptions({ mode: logScale ? 1 : 0 }); dirty.current++; }, [logScale, made]);
   // a message was opened: fit the prices and go to the newest candles, whatever the chart was doing before
   useEffect(() => {
@@ -171,10 +200,13 @@ export function ChartPane({ index }: { index: number }) {
     while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m].time <= time) lo = m; else hi = m - 1; }
     return lo + Math.min(1, (time - c[lo].time) / (c[lo + 1].time - c[lo].time));
   };
+  /** The drawings on this chart now. Plans stay when the rest of yours are hidden: they are trades you are about to make. */
+  const seenNow = () => { const L = live.current, hide = getState().workspace.hideDrawings; return visibleDrawings(L.drawings, L.panel.symbol, L.panel.tf, L.showAi, !!L.replay?.active).filter((d) => !hide || d.owner !== 'user' || d.type === 'long' || d.type === 'short'); };
   const view = (): View => {
     const chart = chartRef.current!, series = seriesRef.current!;
     const size = chart.paneSize(0);
     return {
+      digits: live.current.digits, candles: candlesRef.current,
       // the chart library only places whole candle numbers, so a time between two candles is placed by hand between them
       x: (t) => {
         const l = timeToLogical(t); if (l === null) return null;
@@ -224,7 +256,7 @@ export function ChartPane({ index }: { index: number }) {
     });
     const series = chart.addSeries(CandlestickSeries, { upColor: settings.colors.up, downColor: settings.colors.down, borderVisible: false, wickUpColor: settings.colors.up, wickDownColor: settings.colors.down });
     chartRef.current = chart; seriesRef.current = series;
-    const timer = new CandleTimer(() => { const L = live.current, c = candlesRef.current; return { on: L.settings.showTimer !== false && !L.replay?.active && !isShareSymbol(L.panel.symbol) && loadedKey.current === viewKey.current, symbol: L.panel.symbol, tf: L.panel.tf, last: c[c.length - 1]?.time, tickAt: tickAt.current }; });
+    const timer = new CandleTimer(() => { const L = live.current, c = rawRef.current; return { price: isBrick(styleRef.current) ? c[c.length - 1]?.close : undefined, on: L.settings.showTimer !== false && !L.replay?.active && !isShareSymbol(L.panel.symbol) && loadedKey.current === viewKey.current, symbol: L.panel.symbol, tf: L.panel.tf, last: c[c.length - 1]?.time, tickAt: tickAt.current }; });
     series.attachPrimitive(timer); timerRef.current = timer;
     setMade((n) => n + 1);
     // When a trade is picked in the trades panel, stretch the price scale so its entry, stop and target are all on screen.
@@ -273,25 +305,28 @@ export function ChartPane({ index }: { index: number }) {
         if (price !== null) set({ crosshair: { time: p.time as number, price, from: index } });
       } else if (getState().crosshair?.from === index) set({ crosshair: null });
     });
-    chart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
-      if (!r || r.from > 30 || loadingMore.current || exhausted.current || !candlesRef.current.length || loadedKey.current !== viewKey.current) return; // the last test: the candles in memory are still the old market's or timeframe's
+    let alive = true;
+    const fillBack = () => {
+      const r = chart.timeScale().getVisibleLogicalRange();
+      if (!r || r.from > 30 || loadingMore.current || exhausted.current || !rawRef.current.length || (isBrick(styleRef.current) && rawRef.current.length > 8000) || loadedKey.current !== viewKey.current) return; // the last test: the candles in memory are still the old market's or timeframe's
       const { panel: p, replay: rp } = live.current;
-      const key = viewKey.current, before = candlesRef.current[0].time;
+      const key = viewKey.current, before = rawRef.current[0].time; let got = false;
       loadingMore.current = true;
       fetchCandles(p.symbol, p.tf, { to: before, count: 500, asof: rp?.active ? rp.cursor : undefined })
         .then((older) => {
-          if (viewKey.current !== key || candlesRef.current[0]?.time !== before) return; // it no longer joins on to what is showing
-          if (!older.length || older[0].time >= candlesRef.current[0].time) { exhausted.current = true; return; }
+          if (viewKey.current !== key || rawRef.current[0]?.time !== before) return; // it no longer joins on to what is showing
+          if (!older.length || older[0].time >= rawRef.current[0].time) { exhausted.current = true; return; }
           const had = candlesRef.current.length, was = chart.timeScale().getVisibleLogicalRange();
-          candlesRef.current = mergeCandles(older, candlesRef.current);
-          showAll(candlesRef.current);
+          putCandles(mergeCandles(older, rawRef.current));
           const added = candlesRef.current.length - had;
           if (was) chart.timeScale().setVisibleLogicalRange({ from: was.from + added, to: was.to + added }); // the same candles stay in view
-          setVer((v) => v + 1);
+          setVer((v) => v + 1); got = true;
         })
         .catch(() => undefined)
-        .finally(() => { setTimeout(() => { loadingMore.current = false; }, 300); });
-    });
+        .finally(() => { setTimeout(() => { loadingMore.current = false; if (got && alive) fillBack(); }, 300); }); // and again if there is still empty room, as when many candles make few bricks
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => { middle(); fillBack(); });
+
 
     // overlay painting loop: repaints only when something moved
     let raf = 0, lastSig = '';
@@ -312,7 +347,7 @@ export function ChartPane({ index }: { index: number }) {
     // ---- mouse: drawing tools, selecting and dragging
     const local = (e: PointerEvent) => { const b = el.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
     const inPane = (x: number, y: number) => { const s = chart.paneSize(0); return x >= 0 && y >= 0 && x <= s.width && y <= s.height; };
-    const shown = () => { const L = live.current; return visibleDrawings(L.drawings, L.panel.symbol, L.panel.tf, L.showAi, !!L.replay?.active); };
+    const shown = seenNow;
     /** The stop or target line of one of your own trades under the pointer, if trading is on. The bot's lines can never be picked up. */
     const ownLineAt = (x: number, y: number, reach = 1) => {
       const L = live.current;
@@ -329,9 +364,33 @@ export function ChartPane({ index }: { index: number }) {
       }
       return best;
     };
-    const here = () => { const L = live.current; return { symbol: L.panel.symbol, tf: L.panel.tf, digits: L.digits, candles: candlesRef.current }; };
+    const here = () => { const L = live.current; return { symbol: L.panel.symbol, tf: L.panel.tf, digits: L.digits, candles: rawRef.current }; };
     /** The point under the pointer, pulled on to a nearby high, low or level when the magnet is on. */
     const snapped = (type: string, pt: Point | null, x: number, y: number, touchy: boolean): Point | null => (pt && live.current.magnetOn && SNAPS.includes(type) ? magnet(pt, x, y, candlesRef.current, levelsRef.current.map((l) => l.price), view(), touchy ? 26 : 14) : pt);
+    /** A freehand point goes exactly where the pen is, between candles too. */
+    const freeAt = (x: number, y: number): Point | null => {
+      const p = pointAt(x, y), v = view(); if (!p) return null; const at = v.x(p.time), price = series.coordinateToPrice(y); if (at === null || price === null) return p;
+      const gap = chart.timeScale().options().barSpacing, i = candlesRef.current.findIndex((k) => k.time === p.time), c = candlesRef.current, s = TF_SECONDS[live.current.panel.tf], next = x >= at ? (c[i + 1]?.time ?? p.time + s) - p.time : p.time - (c[i - 1]?.time ?? p.time - s);
+      return { time: Math.round(p.time + ((x - at) / gap) * (i < 0 ? s : next)), price: Number(price) };
+    };
+    const dropDraft = () => { draft.current = null; stroke.current = []; if (getState().drafted) set({ drafted: 0 }); dirty.current++; };
+    /** Turns the points clicked so far into a drawing. */
+    const finishDraft = () => {
+      const d = draft.current, L = live.current; if (!d || d.type === 'zoom' || d.points.length < (TOOL[d.type].n === 0 ? 2 : 1)) { dropDraft(); return; }
+      const type = d.type, meta = TOOL[type], look = getState().workspace.penStyle?.[type] ?? {}, keep = meta.n === -1 || !!getState().workspace.keepTool;
+      const make = (text?: string) => {
+        const id = `u-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+        addDrawing({ id, owner: 'user', symbol: L.panel.symbol, type, points: d.points, text, createdTf: L.panel.tf, ...look, ...(type === 'measure' ? { showOn: [L.panel.tf] } : {}), createdAt: Math.floor(Date.now() / 1000) });
+        set(keep ? { selected: null } : { tool: 'cursor', selected: id });
+      };
+      dropDraft();
+      if (getState().workspace.hideDrawings) setWorkspace((w) => { w.hideDrawings = false; }); // or the new one would not be seen
+      if (type === 'icon') make(getState().icon);
+      else if (meta.words) { set({ tool: 'cursor' }); void askText(meta.words).then((t) => { if (t) make(t); }); }
+      else make();
+    };
+    const finishKey = (e: Event) => { if (draft.current && (e as CustomEvent).detail !== 'drop') finishDraft(); else dropDraft(); };
+    window.addEventListener('boobook-draft', finishKey);
     const down = (e: PointerEvent) => {
       if (e.button !== 0) return;
       const { x, y } = local(e);
@@ -348,16 +407,22 @@ export function ChartPane({ index }: { index: number }) {
       }
       if (L.tool !== 'cursor') {
         e.stopPropagation(); e.preventDefault();
-        const pt = snapped(L.tool, pointAt(x, y), x, y, e.pointerType === 'touch'); if (!pt) return;
-        const d = draft.current && draft.current.type === L.tool ? draft.current : (draft.current = { type: L.tool, points: [], hover: null });
-        d.points.push(pt);
-        if (d.points.length >= POINTS_NEEDED[d.type]) {
-          const id = `u-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-          if (d.type === 'long' || d.type === 'short') { draft.current = null; placePlan(d.type, { ...here(), price: pt.price, time: pt.time }); dirty.current++; return; } // one click is a finished plan
-          const make = (text?: string) => { addDrawing({ id, owner: 'user', symbol: L.panel.symbol, type: d.type, points: d.points, text, createdTf: L.panel.tf, ...(d.type === 'measure' ? { showOn: [L.panel.tf] } : {}), createdAt: Math.floor(Date.now() / 1000) }); set({ tool: 'cursor', selected: id }); };
-          draft.current = null;
-          if (d.type === 'text') { set({ tool: 'cursor' }); void askText('Text to show on the chart').then((t) => { if (t) make(t); }); }
-          else make();
+        if (L.tool === 'erase') { const h = hitTest(shown(), view(), x, y, reach), d = h && L.drawings.find((z) => z.id === h.id); if (d?.locked) toast('That drawing is locked'); else if (d) removeDrawing(d.id); rubbing.current = true; return; }
+        const type = L.tool, meta = type === 'zoom' ? null : TOOL[type], free = meta?.n === -1;
+        const pt = free ? freeAt(x, y) : snapped(type, pointAt(x, y), x, y, e.pointerType === 'touch'); if (!pt) return;
+        const d = draft.current && draft.current.type === type ? draft.current : (draft.current = { type, points: [], hover: null });
+        if (free) { d.points = [pt]; stroke.current = [{ x, y }]; el.setPointerCapture(e.pointerId); dirty.current++; return; }
+        const near = (q: Point | undefined) => { const v = view(), qx = q && v.x(q.time), qy = q && v.y(q.price); return typeof qx === 'number' && typeof qy === 'number' && Math.hypot(qx - x, qy - y) < 8 * reach; };
+        if (meta?.n === 0 && d.points.length > 1) { // a second click on the last point finishes; a click on the first one closes the shape
+          if (near(d.points[d.points.length - 1])) { finishDraft(); return; }
+          if (type === 'poly' && d.points.length > 2 && near(d.points[0])) { d.points.push({ ...d.points[0] }); finishDraft(); return; }
+        }
+        d.points.push(pt); set({ drafted: d.points.length });
+        if (type === 'zoom') {
+          if (d.points.length > 1) { const [p, q] = d.points.map((k) => timeToLogical(k.time) ?? 0); dropDraft(); set({ tool: 'cursor' }); if (Math.abs(p - q) >= 1) { chart.timeScale().setVisibleLogicalRange({ from: Math.min(p, q) - 0.5, to: Math.max(p, q) + 0.5 }); chart.priceScale('right').applyOptions({ autoScale: true }); } }
+        } else if (meta!.n > 0 && d.points.length >= meta!.n) {
+          if (type === 'long' || type === 'short') { dropDraft(); placePlan(type, { ...here(), price: pt.price, time: pt.time }); } // one click is a finished plan
+          else finishDraft();
         }
         dirty.current++;
         return;
@@ -367,7 +432,7 @@ export function ChartPane({ index }: { index: number }) {
       set({ selected: hit.id });
       const d = L.drawings.find((z) => z.id === hit.id)!;
       e.stopPropagation(); e.preventDefault();
-      if (d.owner !== 'user') return; // AI drawings can be selected but not dragged
+      if (d.owner !== 'user' || d.locked) return; // AI drawings and locked ones can be selected but not dragged
       const pt = pointAt(x, y); if (!pt) return;
       snapshotDrawings();
       drag.current = { id: d.id, point: hit.point, start: pt, orig: d.points.map((p) => ({ ...p })) };
@@ -384,6 +449,12 @@ export function ChartPane({ index }: { index: number }) {
       }
       const over = !td && !drag.current && live.current.tool === 'cursor' && inPane(x, y) ? hitTest(shown().filter((z) => z.type === 'long' || z.type === 'short'), view(), x, y) : null;
       el.style.cursor = !td && !drag.current && ownLineAt(x, y) ? 'ns-resize' : over ? (over.point === null ? 'move' : 'ns-resize') : '';
+      if (rubbing.current && live.current.tool === 'erase' && e.buttons) { const h = hitTest(shown(), view(), x, y), d = h && getState().drawings.find((z) => z.id === h.id); if (d && !d.locked) removeDrawing(d.id); return; }
+      if (stroke.current.length && draft.current) { // the pen is down
+        e.stopPropagation(); const last = stroke.current[stroke.current.length - 1], pt = freeAt(x, y);
+        if (pt && Math.hypot(x - last.x, y - last.y) >= 2 && stroke.current.length < 4000) { stroke.current.push({ x, y }); draft.current.points.push(pt); dirty.current++; }
+        return;
+      }
       if (draft.current) { draft.current.hover = snapped(draft.current.type, pointAt(x, y), x, y, e.pointerType === 'touch'); dirty.current++; }
       const g = drag.current;
       if (g) {
@@ -397,6 +468,12 @@ export function ChartPane({ index }: { index: number }) {
       }
     };
     const up = (e: PointerEvent) => {
+      rubbing.current = false;
+      if (stroke.current.length) {
+        try { el.releasePointerCapture(e.pointerId); } catch { /* fine */ }
+        const d = draft.current, keep = thin(stroke.current); if (d && keep.length > 1) { d.points = keep.map((i) => d.points[i]); finishDraft(); } else dropDraft();
+        return;
+      }
       const td = tradeDrag.current;
       if (td?.held) {
         td.held = false; try { el.releasePointerCapture(e.pointerId); } catch { /* fine */ }
@@ -435,19 +512,20 @@ export function ChartPane({ index }: { index: number }) {
           ], `${buy ? 'Buy' : 'Sell'} plan, ${sym}`);
           return;
         }
-        if (d.type === 'hline' || d.type === 'trend' || d.type === 'ray' || d.type === 'channel') items.push({ label: 'Alert when price touches this line', fn: () => {
+        if (TOUCHABLE.includes(d.type)) items.push({ label: 'Alert when price touches this line', fn: () => {
           if (lineValueAt(d, Math.floor(Date.now() / 1000)) === null) { toast('This line does not reach the current time, so it cannot be touched'); return; }
-          setAlerts([...getState().alerts, { id: `a-${Date.now().toString(36)}`, symbol: d.symbol, kind: 'drawing', drawingId: d.id, active: true, note: d.label || d.type }]); toast('Alert set on this line');
+          setAlerts([...getState().alerts, { id: `a-${Date.now().toString(36)}`, symbol: d.symbol, kind: 'drawing', drawingId: d.id, active: true, note: d.label || toolWord(d.type) }]); toast('Alert set on this line');
         } });
-        if (d.owner === 'user' && d.type === 'text') items.push({ label: 'Edit the text…', fn: () => { void askText('Text to show on the chart', d.text || '').then((t) => { if (t) updateDrawing(d.id, { text: t }); }); } });
+        if (d.owner === 'user' && TOOL[d.type].words) items.push({ label: 'Edit the text…', fn: () => { void askText(TOOL[d.type].words!, d.text || '').then((t) => { if (t) updateDrawing(d.id, { text: t }); }); } });
         if (d.owner === 'ai') items.push({ label: 'Keep this AI drawing as mine', fn: () => keepAiDrawing(d.id) });
         if (d.owner === 'user') items.push({ label: 'Make a copy', fn: () => { const off = d.points[0].price * 0.002; addDrawing({ ...d, id: newId(), points: d.points.map((p) => ({ ...p, price: p.price + off })) }); } });
+        if (d.owner === 'user') items.push({ label: d.locked ? 'Unlock it' : 'Lock it in place', fn: () => updateDrawing(d.id, { locked: !d.locked }) });
         items.push({ label: 'Delete this drawing', hint: 'Del', danger: true, fn: () => removeDrawing(d.id) }, { sep: true });
       }
       if (pt) {
         const price = Number(pt.price.toFixed(L.digits)), txt = price.toFixed(L.digits);
         if (!L.replay?.active) {
-          const now = st.prices[sym], cs = candlesRef.current, last = cs[cs.length - 1]?.time ?? pt.time, go = (side: Side, at: number, time: number, market: boolean) => { const id = placePlan(side, { ...here(), price: at, time }); if (L.settings.trading?.enabled) openTicket(id, market); };
+          const now = st.prices[sym], cs = rawRef.current, last = cs[cs.length - 1]?.time ?? pt.time, go = (side: Side, at: number, time: number, market: boolean) => { const id = placePlan(side, { ...here(), price: at, time }); if (L.settings.trading?.enabled) openTicket(id, market); };
           const why = (buy: boolean) => (now === undefined ? '' : price > now ? (buy ? 'if price rises to it' : 'when price rises to it') : (buy ? 'when price falls to it' : 'if price falls to it'));
           items.push({ label: `Buy at ${txt}…`, hint: why(true), fn: () => go('long', price, pt.time, false) }, { label: `Sell at ${txt}…`, hint: why(false), fn: () => go('short', price, pt.time, false) });
           if (now !== undefined) items.push({ label: 'Buy now…', hint: now.toFixed(L.digits), fn: () => go('long', now, last, true) }, { label: 'Sell now…', hint: now.toFixed(L.digits), fn: () => go('short', now, last, true) });
@@ -484,17 +562,17 @@ export function ChartPane({ index }: { index: number }) {
     el.addEventListener('pointerup', up, true);
     el.addEventListener('pointercancel', up, true);
     // on a touch screen the chart library listens for touches itself, so while a finger is drawing or dragging a line it must not also scroll the chart
-    const busy = () => !!drag.current || !!tradeDrag.current?.held || live.current.tool !== 'cursor';
+    const busy = () => stroke.current.length > 0 || !!drag.current || !!tradeDrag.current?.held || live.current.tool !== 'cursor';
     const touch = (e: TouchEvent) => { if (busy()) { e.stopPropagation(); if (e.cancelable) e.preventDefault(); } };
     el.addEventListener('touchstart', touch, { capture: true, passive: false });
     el.addEventListener('touchmove', touch, { capture: true, passive: false });
 
     return () => {
-      el.removeEventListener('contextmenu', context);
+      el.removeEventListener('contextmenu', context); window.removeEventListener('boobook-draft', finishKey);
       cancelAnimationFrame(raf);
       el.removeEventListener('pointerdown', down, true); el.removeEventListener('pointermove', move, true); el.removeEventListener('pointerup', up, true); el.removeEventListener('pointercancel', up, true);
       el.removeEventListener('touchstart', touch, true); el.removeEventListener('touchmove', touch, true);
-      unregisterShot(); timer.detached(); timerRef.current = null; /* the chart library does not stop it, and it would go on counting for a chart that is gone */ chart.remove(); chartRef.current = null; seriesRef.current = null; skinRef.current = null; indSeries.current.clear(); subSig.current = '';
+      alive = false; unregisterShot(); timer.detached(); timerRef.current = null; /* the chart library does not stop it, and it would go on counting for a chart that is gone */ chart.remove(); chartRef.current = null; seriesRef.current = null; skinRef.current = null; liveLine.current = null; indSeries.current.clear(); subSig.current = '';
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -518,7 +596,7 @@ export function ChartPane({ index }: { index: number }) {
       // left sitting on the new chart at the wrong prices while the new ones are worked out
       levelsRef.current = []; boxesRef.current = []; segmentsRef.current = []; marksRef.current = [];
       for (const sr of indSeries.current.values()) sr.setData([]);
-      showAll([]); // and the old market's candles, so the new name never sits above the old market's prices
+      putCandles([]); // and the old market's candles, so the new name never sits above the old market's prices
       dirty.current++;
     }
     const memKey = `${getState().settings.feedMode}|${panel.symbol}|${panel.tf}`;
@@ -526,7 +604,7 @@ export function ChartPane({ index }: { index: number }) {
     const seen = fresh && !replayActive ? lastChart(memKey, TF_SECONDS[panel.tf]) : null;
     let fromMemory = !!seen;
     if (seen) { // this chart was open a little while ago: show it at once, and put the up-to-date candles over it when they come
-      loadedKey.current = key; candlesRef.current = seen; showAll(seen); setLast(seen[seen.length - 1]); setErr('');
+      loadedKey.current = key; putCandles(seen); setLast(seen[seen.length - 1]); setErr('');
       chart.priceScale('right').applyOptions({ autoScale: true }); showEnd(); setTimeout(() => { if (fromMemory) showEnd(); }, 350); setVer((v) => v + 1);
     }
     setCatching(!!seen);
@@ -539,11 +617,10 @@ export function ChartPane({ index }: { index: number }) {
         // before the first one came back, the candles in memory are still the old market's and must not be merged in
         const fresh = loadedKey.current !== key;
         loadedKey.current = key;
-        const keepOlder = !fresh && candlesRef.current.length ? candlesRef.current.filter((c) => data.length && c.time < data[0].time) : [];
+        const keepOlder = !fresh && rawRef.current.length ? rawRef.current.filter((c) => data.length && c.time < data[0].time) : [];
         const was = candlesRef.current.length, view = fromMemory ? chart.timeScale().getVisibleLogicalRange() : null;
-        const merged = fromMemory ? freshen(candlesRef.current, data, mergeCandles) : replayActive ? mergeCandles(keepOlder, data) : fresh ? data : mergeCandles(candlesRef.current, data); // refill after a gap keeps what we had and adds what was missed
-        candlesRef.current = merged;
-        showAll(merged);
+        const merged = fromMemory ? freshen(rawRef.current, data, mergeCandles) : replayActive ? mergeCandles(keepOlder, data) : fresh ? data : mergeCandles(rawRef.current, data); // refill after a gap keeps what we had and adds what was missed
+        putCandles(merged); const now = candlesRef.current.length;
         setLast(merged[merged.length - 1] || null);
         if (fresh) {
           const toEnd = showEnd;
@@ -551,13 +628,13 @@ export function ChartPane({ index }: { index: number }) {
           toEnd();
           setTimeout(toEnd, 350); // again once the pane has settled, in case the layout was still resizing
         }
-        if (view && Math.abs(view.to - (was + 6)) < 3) chart.timeScale().setVisibleLogicalRange({ from: merged.length - (was - view.from), to: merged.length + 6 }); // still at the newest candle: stay there
+        if (view && Math.abs(view.to - (was + 6)) < 3) chart.timeScale().setVisibleLogicalRange({ from: now - (was - view.from), to: now + 6 }); // still at the newest candle: stay there
         if (!fromMemory) otherRef.current.clear();
         fromMemory = false; setCatching(false);
         setVer((v) => v + 1);
       })
-      .catch((e) => { if (!cancelled) { setErr(String(e.message || e)); if (loadedKey.current !== key) { loadedKey.current = key; candlesRef.current = []; showAll([]); setLast(null); } } });
-    return () => { cancelled = true; if (!replayActive && !fromMemory && loadedKey.current === key) keepChart(memKey, candlesRef.current); };
+      .catch((e) => { if (!cancelled) { setErr(String(e.message || e)); if (loadedKey.current !== key) { loadedKey.current = key; putCandles([]); setLast(null); } } });
+    return () => { cancelled = true; if (!replayActive && !fromMemory && loadedKey.current === key) keepChart(memKey, rawRef.current); };
   }, [panel.symbol, panel.tf, replayActive, cursor, feedEpoch]);
 
   const pastSeen = useRef('');
@@ -588,13 +665,18 @@ export function ChartPane({ index }: { index: number }) {
   // ---- live candle
   useEffect(() => onMessage((m) => {
     if (m.t !== 'bar' || m.symbol !== panel.symbol || m.tf !== panel.tf || live.current.replay?.active) return;
-    const c = candlesRef.current, bar = m.bar as Candle, series = seriesRef.current;
+    const c = rawRef.current, bar = m.bar as Candle, series = seriesRef.current;
     tickAt.current = Date.now();
     if (!series || !c.length || bar.time < c[c.length - 1].time) return;
     const isNew = bar.time !== c[c.length - 1].time; // a candle we did not have yet: today's candle arriving, or a new one starting
     if (isNew) c.push(bar); else c[c.length - 1] = bar;
-    if (hkRef.current) { const h = heikinAshi(c); series.update({ ...h[h.length - 1], time: bar.time as UTCTimestamp }); } else series.update({ ...bar, time: bar.time as UTCTimestamp });
-    skinRef.current?.update(skinBar(bar) as never);
+    if (isBrick(styleRef.current)) { // a brick needs a finished candle; until then only the live price line moves
+      if (isNew) { const chart = chartRef.current, was = candlesRef.current.length, r = chart?.timeScale().getVisibleLogicalRange(); putCandles(c); const n = candlesRef.current.length; if (r && r.to >= was) chart!.timeScale().setVisibleLogicalRange({ from: r.from + n - was, to: r.to + n - was }); }
+      else liveLine.current?.applyOptions({ price: bar.close });
+    } else {
+      const own = styleRef.current === 'heikin' ? heikinAshi(c) : c; series.update(shownItem(own, own.length - 1));
+      skinRef.current?.update(bar);
+    }
     setLast(bar);
     dirty.current++;
     if (isNew) { if (verTimer.current) { window.clearTimeout(verTimer.current); verTimer.current = 0; } setVer((v) => v + 1); } // indicators catch up at once, not after the usual pause
@@ -656,7 +738,8 @@ export function ChartPane({ index }: { index: number }) {
           if (w.pane > 0) for (const g of w.guides || []) s.createPriceLine({ price: g, color: '#888888', lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: '' });
           indSeries.current.set(k, s);
         } else s.applyOptions({ color: w.color });
-        s.setData(w.points.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
+        const places = isBrick(styleRef.current) ? new Set(candles.map((k) => k.time)) : null; // on a price-built chart a point between bricks would open a gap in it
+        s.setData((places ? w.points.filter((p) => places.has(p.time)) : w.points).map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
       }
       const panes = chart.panes();
       for (let p = 1; p < panes.length; p++) panes[p].setHeight(Math.max(70, Math.round((wrapRef.current?.clientHeight || 400) * 0.18)));
@@ -701,7 +784,7 @@ export function ChartPane({ index }: { index: number }) {
     } catch { /* a linked crosshair is a nicety: never let it take the screen down */ }
   }, [crosshair, linkCrosshair]);
 
-  useEffect(() => { if (tool === 'cursor') draft.current = null; dirty.current++; }, [tool]);
+  useEffect(() => { if (draft.current?.type !== tool) { draft.current = null; stroke.current = []; if (getState().drafted) set({ drafted: 0 }); } dirty.current++; }, [tool]);
 
   // ---- paint the overlay
   function paint() {
@@ -923,14 +1006,15 @@ export function ChartPane({ index }: { index: number }) {
     }
     if (L.gradeShow) paintGrade(ctx, L.gradeShow, v, c[c.length - 1].time, L.digits); // what a checklist grade was based on
     // drawings
-    for (const d of visibleDrawings(L.drawings, L.panel.symbol, L.panel.tf, L.showAi, !!L.replay?.active)) {
+    for (const d of seenNow()) {
       paintDrawing(ctx, d, v, d.color || (d.owner === 'ai' ? S.colors.ai : S.colors.user), d.id === L.selected, L.digits, riskMoneyNow(), { ...moneyNow(L.panel.symbol), balance: getState().botTrades?.balance });
     }
     // the shape being drawn right now
     const dr = draft.current;
     if (dr && dr.points.length) {
       const pts = dr.hover ? [...dr.points, dr.hover] : dr.points;
-      paintDrawing(ctx, { id: 'draft', owner: 'user', symbol: L.panel.symbol, type: pts.length < 2 && dr.type !== 'hline' ? 'trend' : dr.type, points: pts, createdTf: L.panel.tf }, v, S.colors.user, true, L.digits);
+      const look = dr.type === 'zoom' ? {} : getState().workspace.penStyle?.[dr.type] ?? {};
+      paintDrawing(ctx, { id: 'draft', owner: 'user', symbol: L.panel.symbol, type: dr.type === 'zoom' ? 'rect' : dr.type, points: pts, createdTf: L.panel.tf, ...look, ...(dr.type !== 'zoom' && TOOL[dr.type].words ? { text: '…' } : {}) }, v, look.color || S.colors.user, true, L.digits);
     }
     ctx.restore();
   }
@@ -959,6 +1043,7 @@ export function ChartPane({ index }: { index: number }) {
         {!replayActive && <NoteTag symbol={panel.symbol} />}
         {last && <span key={last.close} className={`mono px ${(dayChg ?? chg) >= 0 ? 'up' : 'down'}`}>{last.close.toFixed(digits)}</span>}
         {last && dayChg !== null && <span className={`mono chg ${dayChg >= 0 ? 'up' : 'down'}`} title="Change since yesterday's close">{dayChg >= 0 ? '▲' : '▼'} {Math.abs(dayChg).toFixed(2)}%</span>}
+        {brickNote && <span className="brick-note" title="This chart is built from price, not time, from finished candles. The dotted line is the price now. Indicators on it are worked out from the bricks. Change the size in the chart type menu.">{brickNote}</span>}
         {last && <span ref={ohlcRef} className="mono ohlc" title="Open, high, low and close of the candle under the crosshair, or the latest one" />}
         {err ? <span className="err"> {err}</span> : !last && <span className="loading-note"> Loading candles…</span>}
         {guard && <span className={`guard${guard.mins <= 15 ? ' soon' : ''}`} title="A high-impact economic release for this market's currency. Prices can jump around it.">⚠ {guard.currency} {guard.title} {guard.mins > 0 ? `in ${guard.mins >= 60 ? `${Math.floor(guard.mins / 60)} h ${guard.mins % 60} min` : `${guard.mins} min`}` : guard.mins === 0 ? 'now' : `${-guard.mins} min ago`}</span>}

@@ -1,4 +1,4 @@
-import type { Drawing } from './types';
+import type { Drawing, DrawingType } from './types';
 import { TF_SECONDS } from './timeframes';
 import type { Tf } from './types';
 
@@ -16,14 +16,18 @@ export interface LineView {
   /** the chart uses the per-cent (log) scale, on which a straight line is not a straight line in price */ log?: boolean;
   /** candle times of the timeframe the line was drawn on, and that timeframe. Without them the line is worked out by the clock. */ times?: number[]; tf?: Tf;
 }
+/** Tools an alert can be set on: price can touch them. */
+export const TOUCHABLE: DrawingType[] = ['hline', 'trend', 'ray', 'channel', 'extended', 'info', 'angle', 'arrow', 'hray', 'cross'];
 /** Price of a line drawing at a moment in time (for line-touch alerts): the same place the chart draws it. */
 export function lineValueAt(d: Drawing, time: number, v: LineView = {}): number | null {
-  if (d.type === 'hline') return d.points[0].price;
-  if ((d.type === 'trend' || d.type === 'ray' || d.type === 'channel') && d.points.length >= 2) {
+  if (d.type === 'hline' || d.type === 'cross') return d.points[0].price;
+  if (d.type === 'hray') return time >= d.points[0].time ? d.points[0].price : null;
+  const ends = d.type === 'trend' || d.type === 'info' || d.type === 'angle' || d.type === 'arrow'; // stops at its second point
+  if ((ends || d.type === 'ray' || d.type === 'channel' || d.type === 'extended') && d.points.length >= 2) {
     const [a, b] = d.points;
     if (b.time === a.time) return null;
-    if (time < Math.min(a.time, b.time)) return null;
-    if (d.type === 'trend' && time > Math.max(a.time, b.time)) return null;
+    if (d.type !== 'extended' && time < Math.min(a.time, b.time)) return null;
+    if (ends && time > Math.max(a.time, b.time)) return null;
     let part = (time - a.time) / (b.time - a.time);
     if (v.times?.length && v.tf) {
       const s = TF_SECONDS[v.tf], last = v.times[v.times.length - 1], at = (t: number) => candleIndex(v.times!, v.tf!, t)!;

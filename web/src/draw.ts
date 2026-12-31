@@ -2,6 +2,9 @@
 import type { Drawing } from '../../shared/types';
 import { sizeFor } from '../../shared/money';
 import { sizeWords } from '../../shared/tradeplan';
+import { TOOL } from '../../shared/drawtools';
+import { distTo, inside, shapeOf, spanWords, tagBox, words, type Shape } from '../../shared/shapes';
+import type { Candle } from '../../shared/types';
 
 export interface View {
   x: (time: number) => number | null;
@@ -12,6 +15,9 @@ export interface View {
   tf?: string;
   /** How many candles lie between two times on this chart (for the measuring ruler). */
   bars?: (from: number, to: number) => number | null;
+  digits?: number;
+  /** What is drawn on this chart, for the tools that are worked out from candles. */
+  candles?: Candle[];
 }
 
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
@@ -51,7 +57,7 @@ export function segments(d: Drawing, v: View): Seg[] {
     case 'fib': {
       if (p.length < 2) return [];
       const x0 = Math.min(p[0].x, p[1].x);
-      return FIB_LEVELS.map((f) => { const y = p[1].y + (p[0].y - p[1].y) * f; return { x1: x0, y1: y, x2: v.w, y2: y }; });
+      return (d.levels ?? FIB_LEVELS).map((f) => { const y = v.y(d.points[1].price + (d.points[0].price - d.points[1].price) * f) ?? -100; return { x1: x0, y1: y, x2: v.w, y2: y }; }); // through the price, so it is right on the per-cent scale too
     }
     case 'long': case 'short': {
       if (p.length < 3) return [];
@@ -99,7 +105,7 @@ export function hitTest(list: Drawing[], v: View, px: number, py: number, reach 
       if (best >= 0) return { id: d.id, point: best };
       continue;
     }
-    for (let k = 0; k < d.points.length; k++) {
+    for (let k = 0; k < d.points.length && TOOL[d.type]?.n !== -1; k++) { // a freehand line moves as a whole
       const x = d.type === 'hline' ? px : v.x(d.points[k].time), y = v.y(d.points[k].price);
       if (x !== null && y !== null && Math.hypot(px - x, py - y) < 8 * reach) return { id: d.id, point: d.type === 'hline' ? null : k };
     }
@@ -108,11 +114,19 @@ export function hitTest(list: Drawing[], v: View, px: number, py: number, reach 
       if (x !== null && y !== null && px >= x - 4 && px <= x + (d.text || '').length * 8 + 8 && py >= y - 16 && py <= y + 6) return { id: d.id, point: null };
       continue;
     }
+    const shape = shapeOf(d, v);
+    if (shape) {
+      const at = { x: px, y: py };
+      if (shape.paths.some((q) => !q.ghost && !(q.bare && q.fill) && q.pts.some((b, k) => (k || q.close) && distTo(at, q.pts[(k || q.pts.length) - 1], b) < 6 * reach + ((q.thick ?? 1) > 4 ? 6 : 0)))) return { id: d.id, point: null };
+      if (shape.tags.some((t) => { const b = tagBox(t); return px >= b.x1 && px <= b.x2 && py >= b.y1 && py <= b.y2; })) return { id: d.id, point: null };
+      continue;
+    }
     for (const s of segments(d, v)) if (distToSeg(px, py, s) < 6 * reach) return { id: d.id, point: null };
   }
   // nothing was hit on an edge: a click inside a box grabs the box
   for (let i = list.length - 1; i >= 0; i--) {
-    const d = list[i];
+    const d = list[i], shape = shapeOf(d, v);
+    if (shape?.paths.some((q) => q.fill && !q.ghost && inside({ x: px, y: py }, q.pts))) return { id: d.id, point: null };
     const plan = d.type === 'long' || d.type === 'short';
     if ((d.type !== 'rect' && d.type !== 'measure' && !plan) || d.points.length < 2) continue;
     if (plan) { const s = segments(d, v); if (s.length === 3 && px >= s[0].x1 && px <= s[0].x2 && py >= Math.min(s[1].y1, s[2].y1) && py <= Math.max(s[1].y1, s[2].y1)) return { id: d.id, point: null }; continue; }
@@ -162,7 +176,11 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
   ctx.strokeStyle = color; ctx.fillStyle = color;
   ctx.lineWidth = (d.width || 1.5) + (selected ? 1 : 0);
   ctx.font = '12px Inter, Segoe UI, Boobook Sans, sans-serif';
-  if (d.owner === 'ai') ctx.setLineDash([6, 4]);
+  const dash = d.owner === 'ai' ? [6, 4] : d.dash === 'dash' ? [8, 5] : d.dash === 'dot' ? [2, 4] : [];
+  const shape = shapeOf(d, v), started = !shape && TOOL[d.type] && !OWN.has(d.type) && d.points.length > 1; // still being drawn: join up the points so far
+  if (started) d = { ...d, type: 'path' };
+  if (shape || started) { paintShape(ctx, shape ?? shapeOf(d, v), color, d.width || 1.5, dash, selected, v); if (selected && !d.locked) paintHandles(ctx, d, v, color); ctx.restore(); return; }
+  ctx.setLineDash(dash);
   const segs = segments(d, v);
   if (d.type === 'rect' && segs.length === 4) {
     ctx.globalAlpha = 0.13;
@@ -179,13 +197,13 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
   ctx.fillStyle = '#ffffff';
   if (d.type === 'fib' && d.points.length === 2) {
     segs.forEach((s, i) => {
-      const price = d.points[1].price + (d.points[0].price - d.points[1].price) * FIB_LEVELS[i];
-      ctx.fillText(`${(FIB_LEVELS[i] * 100).toFixed(1)}%  ${price.toFixed(digits)}`, s.x1 + 4, s.y1 - 3);
+      const price = d.points[1].price + (d.points[0].price - d.points[1].price) * (d.levels ?? FIB_LEVELS)[i];
+      ctx.fillText(`${((d.levels ?? FIB_LEVELS)[i] * 100).toFixed(1)}%  ${price.toFixed(digits)}`, s.x1 + 4, s.y1 - 3);
     });
   }
   const p0x = d.type === 'hline' ? 6 : v.x(d.points[0].time), p0y = v.y(d.points[0].price);
   if (p0x !== null && p0y !== null) {
-    if (d.type === 'text') { ctx.font = '13px Inter, Segoe UI, Boobook Sans, sans-serif'; ctx.fillStyle = color; ctx.fillText(d.text || '', p0x, p0y); }
+    if (d.type === 'text') { ctx.font = `${d.width ? words(d.width) : 13}px Inter, Segoe UI, Boobook Sans, sans-serif`; ctx.fillStyle = color; ctx.fillText(d.text || '', p0x, p0y); }
     const label = d.label ? `${d.owner === 'ai' ? 'AI: ' : ''}${d.label}${d.score !== undefined ? ` (${d.score})` : ''}` : d.type === 'hline' ? d.points[0].price.toFixed(digits) : '';
     if (label && d.type !== 'text') {
       const lx = Math.max(4, Math.min(p0x, v.w - ctx.measureText(label).width - 6)), ly = Math.max(14, p0y - 5);
@@ -193,21 +211,43 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
       ctx.fillStyle = '#ffffff'; ctx.fillText(label, lx, ly);
     }
   }
-  if (selected) {
-    ctx.fillStyle = '#ffffff';
-    for (const pt of d.points) {
-      const x = d.type === 'hline' ? v.w / 2 : v.x(pt.time), y = v.y(pt.price);
-      if (x !== null && y !== null) { ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = color; ctx.stroke(); }
-    }
-  }
+  if (selected && !d.locked) paintHandles(ctx, d, v, color);
   ctx.restore();
 }
 
-/** How long a stretch of time is, in plain words: "3d 4h", "45m". */
-export function spanText(seconds: number): string {
-  const s = Math.abs(Math.round(seconds)), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
-  return d >= 7 ? `${Math.floor(d / 7)}w ${d % 7}d` : d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+/** The ten tools painted by hand above; every other one comes from shared/shapes.ts. */
+const OWN = new Set<Drawing['type']>(['hline', 'trend', 'ray', 'channel', 'rect', 'fib', 'measure', 'text', 'long', 'short']);
+function paintHandles(ctx: CanvasRenderingContext2D, d: Drawing, v: View, color: string) {
+  if (TOOL[d.type]?.n === -1) return;
+  ctx.setLineDash([]); ctx.globalAlpha = 1; ctx.lineWidth = 1.5; ctx.strokeStyle = color; ctx.fillStyle = '#ffffff';
+  for (const pt of d.points) {
+    const x = d.type === 'hline' ? v.w / 2 : v.x(pt.time), y = v.y(pt.price);
+    if (x !== null && y !== null) { ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+  }
 }
+function paintShape(ctx: CanvasRenderingContext2D, shape: Shape | null, color: string, width: number, dash: number[], selected: boolean, v: View) {
+  if (!shape) return;
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  for (const p of shape.paths) {
+    ctx.beginPath(); p.pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); if (p.close) ctx.closePath();
+    const col = p.color ?? color;
+    if (p.fill) { ctx.globalAlpha = p.fill; ctx.fillStyle = col; ctx.fill(); }
+    if (p.bare) continue;
+    ctx.globalAlpha = p.alpha ?? 1; ctx.strokeStyle = col; ctx.lineWidth = width * (p.thick ?? 1) + (selected ? 1 : 0); ctx.setLineDash(p.dash ?? dash); ctx.stroke();
+  }
+  ctx.globalAlpha = 1; ctx.setLineDash([]);
+  for (const t of shape.tags) {
+    if (!t.text) continue;
+    const s = t.size ?? 13; ctx.font = `600 ${s}px Inter, Segoe UI, Boobook Sans, sans-serif`;
+    const w = ctx.measureText(t.text).width; let x = t.at === 'mid' ? t.x - w / 2 : t.at === 'right' ? t.x - w : t.x;
+    if (!t.plain && x < v.w && x + w > 0) x = Math.max(6, Math.min(x, v.w - w - 6)); // a label in a box is pulled back on to the chart
+    if (!t.plain) { ctx.fillStyle = 'rgba(0,0,0,0.82)'; ctx.beginPath(); ctx.roundRect(x - 5, t.y - s - 1, w + 10, s + 7, 4); ctx.fill(); if (t.solid) { ctx.globalAlpha = 0.45; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke(); } }
+    ctx.fillStyle = '#ffffff'; ctx.fillText(t.text, x, t.y);
+  }
+}
+
+/** How long a stretch of time is, in plain words: "3d 4h", "45m". */
+export const spanText = spanWords;
 
 /** The numbers a measuring ruler shows between its two points. */
 export function measureOf(d: Drawing): { change: number; pct: number; seconds: number; up: boolean } | null {
@@ -239,5 +279,3 @@ function paintMeasure(ctx: CanvasRenderingContext2D, d: Drawing, v: View, select
   ctx.fillStyle = '#ffffff'; ctx.fillText(text, lx, ly);
   if (selected) for (const [x, y] of [[x1, y1], [x2, y2]]) { ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = col; ctx.stroke(); }
 }
-
-export const POINTS_NEEDED: Record<Drawing['type'], number> = { hline: 1, text: 1, trend: 2, ray: 2, rect: 2, fib: 2, channel: 3, long: 1, short: 1, measure: 2 };

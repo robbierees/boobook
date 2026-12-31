@@ -31,6 +31,8 @@ Work on **fake prices** while you build. Everything works there, including a pre
 | `shared/engine/` | The measuring engine (swings, zones, trend lines, patterns), the back-tester, the outlook and the scanner. Plain code, no AI. |
 | `shared/knowledge.ts` | The strategy library the AI reads. |
 | `shared/plan.ts`, `shared/orders.ts` | Trading-plan checks and order safety checks. |
+| `shared/drawtools.ts`, `shared/shapes.ts` | The drawing tools: the list, and the shape of each one as plain lines. |
+| `shared/charttypes.ts`, `web/src/skins.ts` | The chart types: the sums for Renko, Kagi, line break, range bars and point and figure, and how the special ones are painted. |
 | `shared/types.ts` | Settings, workspace and drawing shapes, and every default value. |
 | `web/src/` | The screen. `App.tsx` (top bar and layout), `ChartPane.tsx` (one chart), `panels.tsx` (side panel and settings), `Desk.tsx` (workspaces and their add-ons), `Dashboard.tsx`, `theme.ts` (colour themes), `styles.css`. |
 | `server/index.ts` | The small web server: every address the screen calls is listed here in one place. |
@@ -95,6 +97,8 @@ Two rules that keep an indicator honest:
 - **Need another timeframe?** Add `needs: () => ['D']` and read it with `other('D')`. Look at `prev-levels.ts` or `trendlines.ts` for examples.
 
 Good files to copy from: `sma.ts` (simplest), `rsi.ts` (sub panel), `pivots.ts` (levels), `smc.ts` (boxes), `candle-patterns.ts` (marks).
+
+**Your own drawing tool** takes three small steps. (1) Add its id to `DrawingType` in `shared/types.ts`. (2) Add one line to `shared/drawtools.ts`: name, group, what it does and how many clicks it needs. (3) Add a `case` to `shapeOf` in `shared/shapes.ts` that turns the clicked points into lines and labels. The tools window, its picture, picking it up with the mouse, saving, undo, colours and the phone all follow by themselves, and `tests/shapes.test.ts` tries every tool on the list, yours too.
 
 If the lines your indicator draws for today come from **yesterday's** day or week candle (a yesterday's-high line, for example), set `wantsToday: true` on it, so alerts on those lines know that a new day has begun. Do not read the running day's own high, low or close.
 

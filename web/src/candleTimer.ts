@@ -3,7 +3,7 @@ import type { ISeriesApi, ISeriesPrimitive, SeriesAttachedParameter, Time } from
 import { candleCloses, crossLabel, timeLeft } from '../../shared/timer';
 import type { Tf } from '../../shared/types';
 
-export interface TimerFacts { on: boolean; symbol: string; tf: Tf; /** start of the newest candle */ last: number | undefined; /** when a live price last came in (ms) */ tickAt: number }
+export interface TimerFacts { on: boolean; /** the live price, when the newest thing drawn is not at it */ price?: number; symbol: string; tf: Tf; /** start of the newest candle */ last: number | undefined; /** when a live price last came in (ms) */ tickAt: number }
 /** With no price for this long the market is taken to be shut, and a countdown would mean nothing. */
 const QUIET_MS = 5 * 60000;
 
@@ -23,7 +23,7 @@ export class CandleTimer implements ISeriesPrimitive<Time> {
     const f = this.facts(), now = Date.now();
     this.text = ''; this.crossY = undefined;
     if (!f.on || !f.last || now - f.tickAt > QUIET_MS || !this.series) return;
-    const bar = this.series.dataByIndex(Number.MAX_SAFE_INTEGER, -1) as { close?: number } | null, y = bar?.close === undefined ? null : this.series.priceToCoordinate(bar.close);
+    const bar = this.series.dataByIndex(Number.MAX_SAFE_INTEGER, -1) as { close?: number } | null, at = f.price ?? bar?.close, y = at === undefined ? null : this.series.priceToCoordinate(at);
     if (y === null) return;
     this.y = y + 20; // straight under the price label
     this.text = timeLeft(candleCloses(f.last, f.tf, now / 1000, f.symbol) - now / 1000);

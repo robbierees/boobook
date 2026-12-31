@@ -15,7 +15,8 @@ import { DEFAULT_PLAN, type TradingPlan } from '../../shared/plan';
 import { get, onMessage, send, setSubs, fetchCandles } from './api';
 
 export type PublicSettings = Omit<Settings, 'tokenFile'>;
-export type Tool = 'cursor' | DrawingType;
+/** 'erase' rubs out what you click; 'zoom' closes in on the stretch you mark. */
+export type Tool = 'cursor' | 'erase' | 'zoom' | DrawingType;
 
 export interface AgentMsg { kind: 'user' | 'text' | 'tool' | 'error' | 'info'; text: string }
 
@@ -33,6 +34,10 @@ export interface State {
   linkUp: boolean;
   active: number; // active chart panel
   tool: Tool;
+  /** The picture the Icon tool puts down. */
+  icon: string;
+  /** How many points of the drawing in hand are down. */
+  drafted: number;
   selected: string | null; // selected drawing id
   gradeShow: GradeShow | null; // the checklist grade being shown on the charts, with what it was based on
   /** a strategy's signal picked in the list: its candle, entry and stop are drawn on the chart */
@@ -68,7 +73,7 @@ export interface State {
   aiNotes: string[]; // previous day's close for each favourite
 }
 
-let state = { dayRange: {}, notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', selected: null, focusTrade: null, pastTrade: null, fired: null, gradeShow: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
+let state = { dayRange: {}, notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', icon: '⭐', drafted: 0, selected: null, focusTrade: null, pastTrade: null, fired: null, gradeShow: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
 const subs = new Set<() => void>();
 export const getState = () => state;
 export function set(patch: Partial<State>) { state = { ...state, ...patch }; for (const s of subs) s(); }
@@ -247,6 +252,12 @@ export function updateDrawing(id: string, patch: Partial<Drawing>, track = true)
   commitDrawings(state.drawings.map((d) => (d.id === id ? { ...d, ...patch } : d)), track);
 }
 /** Record the current drawings as an undo step (used at the start of a drag). */
+/** Removes every drawing of yours on a market, except locked ones and plans. One undo brings them all back. */
+export function clearMine(symbol: string): number {
+  const gone = state.drawings.filter((d) => d.owner === 'user' && d.symbol === symbol && !d.locked && d.type !== 'long' && d.type !== 'short');
+  if (gone.length) commitDrawings(state.drawings.filter((d) => !gone.includes(d)));
+  return gone.length;
+}
 export function snapshotDrawings() { set({ undo: [...state.undo.slice(-99), state.drawings], redo: [] }); }
 export function removeDrawing(id: string) {
   const d = state.drawings.find((x) => x.id === id);

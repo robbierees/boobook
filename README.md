@@ -1,6 +1,6 @@
 # Boobook: your own copy
 
-Boobook is a private charting desk you own: live broker prices, drawing tools, 50+ indicators, a trading plan, an order ticket and an AI that reads the chart with you. It runs on your own **Windows PC**, **Mac** or **rented cloud server**, and it is built to be changed: add your own indicators, screens and AI behaviour (see **BUILD-ON-IT.md**). Your copy is yours alone: your broker login, your AI key and everything you draw stay on your computer. Nothing is shared with whoever gave you this.
+Boobook is a private charting desk you own: live broker prices, 18 chart types, 85 drawing tools, 150+ indicators, a trading plan, an order ticket and an AI that reads the chart with you. It runs on your own **Windows PC**, **Mac** or **rented cloud server**, and it is built to be changed: add your own indicators, screens and AI behaviour (see **BUILD-ON-IT.md**). Your copy is yours alone: your broker login, your AI key and everything you draw stay on your computer. Nothing is shared with whoever gave you this.
 
 **Before you start:** Boobook is free for your own personal use, not for resale or re-publishing (see **LICENSE.md**), and it gives information only, not financial advice (see **DISCLAIMER.md**). Using it means you accept both.
 
@@ -141,7 +141,8 @@ These sit beside the ones already there: Supertrend, Donchian channel, Chandelie
 
 ## 3b-2. Charts, alerts, trades and the journal in short
 
-- **Charts:** ten timeframes from 1 minute to monthly. The **View** menu switches between candles, bars, line, Heikin Ashi and a log price scale.
+- **Charts:** ten timeframes from 1 minute to monthly. The chart type button on the top bar has 18 types, from candles and Heikin Ashi to Renko, Kagi, line break, range bars and point and figure (with their brick size). The **View** menu has a log price scale.
+- **Drawing tools:** the bar beside the chart has the ten most used. **All tools** (key D) opens all 85: lines, channels, pitchforks, fibonacci, Gann, chart and Elliott patterns, cycles, forecasts, volume profiles, anchored VWAP, shapes, arrows and notes, plus an eraser and a zoom. The star puts any tool on the bar. Click a drawing to change its colour, thickness, dashes and levels, lock it, or make its look the usual one.
 - **Alerts tab:** a price, a line you drew, a per cent move, or almost any of the indicators (price against its line or level, a value, two lines crossing, a new signal or zone). Indicator alerts use finished candles and are checked by the server once a minute.
 - **Trades panel (Trading switched on):** **+ New order** opens a ticket where you type the prices or fill at the market. Each open trade has Break-even, Close half, Trail stop, Change and Close, and each asks you to confirm. Trailing is done by the broker (cTrader and OANDA). These buttons were tested on the pretend account and against stand-in brokers, not on a real account, so **try each one on a demo account first**.
 - **Journal (Tools):** your trades are written in when they open and finished off when they close. You add the why. Switch it off at the top of the journal.

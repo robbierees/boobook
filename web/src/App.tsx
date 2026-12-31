@@ -25,6 +25,11 @@ import { ChartPane } from './ChartPane';
 import { PlanLines, PlanModal } from './Plan';
 import { secId, AgentPanel, AlertsPanel, BacktestModal, DeskPanel, JournalModal, TrackRecordModal, IndicatorsModal, PlaybookModal, MeasurePanel, NewsPanel, OutlookPanel, ScanPanel, ScorecardPanel, SettingsModal } from './panels';
 import { send } from './api';
+import { ChartTypes, StylePic, styleNow } from './ChartTypes';
+import { DraftBar, DrawToolsModal, ToolPic, pinsOf } from './DrawTools';
+import { TOOL, readLevels, toolWord } from '../../shared/drawtools';
+import { TOUCHABLE } from '../../shared/lines';
+import { STYLES } from '../../shared/charttypes';
 import { useMoney } from './money';
 import { sizeFor } from '../../shared/money';
 import { marketMenu,
@@ -75,7 +80,7 @@ function SymbolSearch({ home, onPick }: { /** on the phone's markets page the bo
 }
 
 /** A small drop-down menu for the top bar. Closes on a click outside or Esc. */
-function Menu({ label, title, children }: { label: string; title?: string; children: (close: () => void) => React.ReactNode }) {
+function Menu({ label, title, children }: { label: React.ReactNode; title?: string; children: (close: () => void) => React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -140,8 +145,10 @@ function ReplayBar() {
 
 function SelectedBar() {
   const d = useStore((s) => s.drawings.find((x) => x.id === s.selected));
+  const inHand = useStore((s) => s.tool !== 'cursor');
   const alerts = useStore((s) => s.alerts);
   const colors = useStore((s) => s.settings.colors);
+  if (inHand) return <DraftBar />;
   if (!d) return null;
   if ((d.type === 'long' || d.type === 'short') && d.owner === 'user') return <PlanCard key={d.id} d={d} />;
   const all = !d.showOn?.length;
@@ -150,10 +157,10 @@ function SelectedBar() {
     const next = cur.includes(tf) ? cur.filter((x) => x !== tf) : [...cur, tf];
     updateDrawing(d.id, { showOn: next.length === TFS.length ? [] : next.length ? next : [d.createdTf] });
   };
-  const canAlert = d.type === 'hline' || d.type === 'trend' || d.type === 'ray' || d.type === 'channel';
+  const canAlert = TOUCHABLE.includes(d.type), meta = TOOL[d.type], words = !!meta.words || ['pricenote', 'pricelabel', 'icon'].includes(d.type), mine = d.owner === 'user', wide = Math.round(d.width || (words ? 1 : 2));
   return (
     <div className="selbar">
-      <b>{`${d.owner === 'ai' ? 'AI drawing' : d.origin === 'ai' ? 'Kept AI drawing' : 'Your drawing'}: ${d.type}`}</b>
+      <b>{`${d.owner === 'ai' ? 'AI drawing' : d.origin === 'ai' ? 'Kept AI drawing' : 'Your drawing'}: ${toolWord(d.type)}`}{d.locked ? ' (locked)' : ''}</b>
       {d.label && <span>“{d.label}”</span>}
       {d.score !== undefined && <span>Quality {d.score}/100</span>}
       {d.invalidation !== undefined && <span>Wrong if price closes beyond {d.invalidation.toFixed(1)}</span>}
@@ -161,11 +168,21 @@ function SelectedBar() {
       <span className="group">Show on:
         {TFS.map((tf) => (<button key={tf} className={all || d.showOn!.includes(tf) ? 'on' : ''} onClick={() => toggleTf(tf)}>{tf}</button>))}
       </span>
-      {d.owner === 'user' && <input type="color" value={d.color || colors.user} onChange={(e) => updateDrawing(d.id, { color: e.target.value })} title="Colour" />}
-      {d.owner === 'user' && d.type === 'text' && <button onClick={async () => { const t = await askText('Text to show on the chart', d.text || ''); if (t) updateDrawing(d.id, { text: t }); }}>Edit text</button>}
+      {mine && <span className="group">
+        <input type="color" value={d.color || colors.user} onChange={(e) => updateDrawing(d.id, { color: e.target.value })} title="Colour" aria-label="Colour" />
+        {[1, 2, 3, 4].map((n) => <button key={n} className={wide === n ? 'on' : ''} aria-pressed={wide === n} title={`${words ? 'Size' : 'Thickness'} ${n}`} aria-label={`${words ? 'Size' : 'Thickness'} ${n}`} onClick={() => updateDrawing(d.id, { width: n })}>{words ? <span style={{ fontSize: 10 + n * 2 }}>A</span> : <i className="pen" style={{ height: n }} />}</button>)}
+        {!words && ([[undefined, 'Solid'], ['dash', 'Dashes'], ['dot', 'Dots']] as const).map(([k, n]) => <button key={n} className={d.dash === k ? 'on' : ''} aria-pressed={d.dash === k} onClick={() => updateDrawing(d.id, { dash: k })}>{n}</button>)}
+      </span>}
+      {mine && meta.levels && <button title="Change which level lines it shows" onClick={async () => {
+        const t = await askText('Levels to show, with commas between (0.618 or 61.8%)', (d.levels ?? meta.levels!).join(', ')); if (t === null) return;
+        const got = readLevels(t); if (got) updateDrawing(d.id, { levels: got }); else toast('Those are not all numbers, so nothing was changed');
+      }}>Levels</button>}
+      {mine && meta.words && <button onClick={async () => { const t = await askText(meta.words!, d.text || ''); if (t) updateDrawing(d.id, { text: t }); }}>Edit text</button>}
+      {mine && <button aria-pressed={!!d.locked} className={d.locked ? 'on' : ''} title="A locked drawing cannot be moved or rubbed out" onClick={() => updateDrawing(d.id, { locked: !d.locked })}>{d.locked ? 'Unlock' : 'Lock'}</button>}
+      {mine && <button title={`Every new ${toolWord(d.type)} starts with this colour, thickness and levels`} onClick={() => { setWorkspace((w) => { w.penStyle = { ...w.penStyle, [d.type]: { color: d.color, width: d.width, dash: d.dash, levels: d.levels } }; }); toast(`New ones will look like this`); }}>Use this look</button>}
       {canAlert && <button onClick={() => {
         if (lineValueAt(d, Math.floor(Date.now() / 1000)) === null) { toast('This line does not reach the current time, so it cannot be touched'); return; }
-        setAlerts([...alerts, { id: `a-${Date.now().toString(36)}`, symbol: d.symbol, kind: 'drawing', drawingId: d.id, active: true, note: d.label || d.type }]);
+        setAlerts([...alerts, { id: `a-${Date.now().toString(36)}`, symbol: d.symbol, kind: 'drawing', drawingId: d.id, active: true, note: d.label || toolWord(d.type) }]);
         toast('Alert set: you will hear a sound when price touches this line');
       }}>Alert on touch</button>}
       {d.owner === 'ai' && <button onClick={() => keepAiDrawing(d.id)} title="Make it yours. The AI can no longer change or remove it.">Keep this one</button>}
@@ -269,7 +286,7 @@ export function App() {
     const show = () => { setPage(null); setModal(null); if (onPhone()) { setDeskOpen(false); setSideOpen(false); setTradesSheet(false); return; } const w = getState().workspace, on = (w.desks || []).find((d) => d.id === w.desk); if (on && !on.addons.some((a) => a.type === 'charts')) showDesk(null); };
     window.addEventListener('boobook-charts', show); return () => window.removeEventListener('boobook-charts', show);
   }, []);
-  const [modal, setModal] = useState<'settings' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | 'library' | 'holdings' | 'compare' | 'setup' | 'growth' | 'size' | 'keys' | 'tour' | null>(null);
+  const [modal, setModal] = useState<'settings' | 'tools' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | 'library' | 'holdings' | 'compare' | 'setup' | 'growth' | 'size' | 'keys' | 'tour' | null>(null);
 
   const modalRef = useRef(modal);
   modalRef.current = modal;
@@ -280,6 +297,7 @@ export function App() {
       if (e.key === 'Escape' && modalRef.current) { setModal(null); return; }
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'Escape') set({ tool: 'cursor', selected: null });
+      if (e.key === 'Enter' && getState().drafted > 1) window.dispatchEvent(new CustomEvent('boobook-draft', { detail: 'finish' }));
       if (!e.ctrlKey && !e.metaKey && !e.altKey && !modalRef.current) {
         const k = e.key.toLowerCase();
         const t = TOOLS.find((x) => x.key === k);
@@ -287,6 +305,8 @@ export function App() {
         else if (k >= '1' && k <= '7') setTf(KEY_TFS[Number(k) - 1]);
         else if (k === '/') { e.preventDefault(); document.getElementById('symbol-search')?.focus(); }
         else if (e.key === '?') setModal('keys');
+        else if (k === 'd') setModal('tools');
+        else if (k === 'e') set({ tool: 'erase', selected: null });
       }
       if (e.key === 'Delete' || e.key === 'Backspace') { const id = getState().selected; if (id) removeDrawing(id); }
       if (e.ctrlKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
@@ -367,9 +387,9 @@ export function App() {
         </span>
         <i className="tb-sep not-phone" aria-hidden="true" />
         <button onClick={() => setModal('indicators')} title="Add, remove or change indicators">Indicators</button>
+        <Menu label={<><StylePic s={styleNow(ws)} /><span className="ct-name">{STYLES.find((x) => x.id === styleNow(ws))?.name}</span></>} title="Chart type: candles, bars, lines, Renko and more">{(close) => <ChartTypes close={close} />}</Menu>
         <button className={clean ? 'on' : ''} title="Hide everything on the charts except the candles and your own drawings. Press again to bring it all back. Nothing is deleted." onClick={() => set({ clean: !clean })}>{clean ? 'Clean: on' : 'Clean'}</button>
         <Menu label="View" title="What shows on the charts">{(close) => (<>
-          <div className="menu-seg" role="group" aria-label="Chart type">{([['candles', 'Candles', 'Ordinary candles'], ['bars', 'Bars', 'Open, high, low and close as thin bars'], ['line', 'Line', 'One line through the closing prices'], ['heikin', 'Heikin Ashi', 'Smoothed candles that make trends easier to see. The numbers at the top of each chart stay the real prices.']] as [ChartStyle, string, string][]).map(([k, name, tip]) => { const now = ws.chartStyle ?? (ws.heikin ? 'heikin' : 'candles'); return <button key={k} role="menuitemradio" aria-checked={now === k} className={now === k ? 'on' : ''} title={tip} onClick={() => setWorkspace((w) => { w.chartStyle = k; w.heikin = k === 'heikin'; })}>{name}</button>; })}</div>
           {toggle(!!ws.logScale, 'Log price scale', 'Equal distances up the chart are equal per cent moves. Useful on monthly charts and anything that has risen a long way.', () => setWorkspace((w) => { w.logScale = !w.logScale; }))}
           {toggle(ws.linkSymbol, 'All charts show the same market', 'When on, changing the market changes every chart', () => setWorkspace((w) => { w.linkSymbol = !w.linkSymbol; if (w.linkSymbol) for (const p of w.panels) p.symbol = w.panels[active].symbol; }))}
           {toggle(ws.linkCrosshair, 'Crosshair moves on all charts', 'The crosshair moves on all charts together', () => setWorkspace((w) => { w.linkCrosshair = !w.linkCrosshair; }))}
@@ -446,7 +466,9 @@ export function App() {
           <button className="only-phone" title="Add, remove or change indicators" onClick={() => setModal('indicators')}><span className="glyph">ƒ</span>Indicators</button>
           {magnetButton('only-phone')}
           <span className="sep only-phone" />
-          {TOOLS.map((t) => (<button key={t.id} className={tool === t.id ? 'on' : ''} title={`${t.tip} (key ${t.key.toUpperCase()})`} onClick={() => set({ tool: t.id as DrawingType | 'cursor' })}><span className="glyph">{t.glyph}</span>{t.label}</button>))}
+          <button className={tool === 'cursor' ? 'on' : ''} title="Select and move drawings (key V)" onClick={() => set({ tool: 'cursor' })}><span className="glyph">↖</span>Select</button>
+          {pinsOf(ws).map((id) => { const t = TOOLS.find((x) => x.id === id), m = TOOL[id]; return <button key={id} className={tool === id ? 'on' : ''} title={t ? `${t.tip} (key ${t.key.toUpperCase()})` : `${m.name}: ${m.tip}`} onClick={() => set({ tool: id })}>{t ? <span className="glyph">{t.glyph}</span> : <ToolPic id={id} />}{t?.label ?? m.name}</button>; })}
+          <button className={tool !== 'cursor' && !pinsOf(ws).includes(tool as DrawingType) ? 'on' : ''} title="Every drawing tool, the eraser, and which ones sit on this bar (key D)" onClick={() => setModal('tools')}><span className="glyph">⋯</span>All tools</button>
           <span className="sep" />
           {magnetButton('not-phone')}
           <button disabled={!canUndo} onClick={undo} title="Undo (Ctrl+Z)"><span className="glyph">↶</span>Undo</button>
@@ -500,6 +522,7 @@ export function App() {
       </div>
       <Suspense fallback={<div className="modal-back"><div className="modal"><div className="note">Opening…</div></div></div>}>
       {modal === 'settings' && <SettingsModal onClose={() => setModal(null)} onFeed={async (mode, confirm) => { const r = await send<{ ok?: boolean; error?: string }>('POST', '/api/feed', { mode, confirm }); if (!r.ok) toast(r.error || 'Could not switch feed'); }} />}
+      {modal === 'tools' && <DrawToolsModal onClose={() => setModal(null)} />}
       {modal === 'indicators' && <IndicatorsModal onClose={() => setModal(null)} />}
       {modal === 'playbook' && <PlaybookModal onClose={() => setModal(null)} />}
       {modal === 'plan' && <PlanModal onClose={() => setModal(null)} />}
