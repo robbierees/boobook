@@ -55,6 +55,8 @@ interface Run {
   symbol: string; alias: Map<string, string>; rev: Map<string, string>; analyses: Map<Tf, Analysis>; n: number; pending?: WatchSetup[];
   /** Charts the AI has looked at as a picture in this run, as symbol|timeframe. */
   seen?: Set<string>;
+  /** The tools used so far, for the record of a look. */
+  steps?: string[];
   /** A look at one market only: it may not move to another. */
   only?: string;
   /** For a watcher look: what set it off, in a few words. */
@@ -196,6 +198,12 @@ function trackerForAi() {
   return load<TrackEntry[]>('drilltrack', []).slice(0, 25).map((e) => ({ company: e.code, announced: new Date(e.time * 1000).toISOString().slice(0, 10), headline: e.headline.slice(0, 120), project: e.project || undefined, intercepts_as_the_user_read_them: e.intercepts.slice(0, 300) || undefined, users_rating_out_of_5: e.rating || undefined, users_note: e.note.slice(0, 300) || undefined }));
 }
 
+/** A look's last message as plain words, line breaks kept. Long enough for a full answer; if one is ever longer it says so. */
+export function lookWords(text: string): string {
+  const t = text.replace(/[#*_`]/g, '').replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return t.length > 6000 ? `${t.slice(0, 5970)}… (shortened)` : t;
+}
+
 export class Agent {
   private briefs: Brief[] = load<Brief[]>('briefs', []);
   listBriefs() { return this.briefs; }
@@ -208,8 +216,8 @@ export class Agent {
   /** A run has ended with this final text: chat runs go into the chat's memory, briefings into the briefings list. */
   private ended(run: Run, finalText: string) {
     if (run.watch) { // every look leaves a line the user can read: what it looked at and what it concluded, reported or not
-      const said = (finalText || 'The AI stopped without saying anything.').replace(/[#*_`]/g, '').replace(/\s+/g, ' ').trim();
-      this.looks = [{ id: run.id, time: Math.floor(Date.now() / 1000), what: run.label || 'Timed look', reported: (run.pending || []).map((s) => `${s.symbol} ${s.direction} grade ${s.grade}`), said: said.slice(0, 600) }, ...this.looks].slice(0, 30);
+      const said = lookWords(finalText || 'The AI stopped without saying anything.');
+      this.looks = [{ id: run.id, time: Math.floor(Date.now() / 1000), what: run.label || 'Timed look', reported: (run.pending || []).map((s) => `${s.symbol} ${s.direction} grade ${s.grade}`), said, steps: run.steps }, ...this.looks].slice(0, 30);
       save('looks', this.looks);
       if (finalText) this.journalRest(run); // a look that was cut off decided nothing
     }
@@ -232,7 +240,7 @@ export class Agent {
     for (const [k, p] of left) { const cut = k.lastIndexOf('|'); this.write({ runId: run.id, symbol: k.slice(0, cut), direction: k.slice(cut + 1) as 'long' | 'short', picked: false, ...p }); }
   }
   /** The last watcher looks, newest first. */
-  looks: { id: string; time: number; what: string; reported: string[]; said: string }[] = load('looks', []);
+  looks: { id: string; time: number; what: string; reported: string[]; said: string; /** the tools it used, in order */ steps?: string[] }[] = load('looks', []);
   /** Set by the server: sends a phone notification if the owner switched those on. */
   notify: ((title: string, body: string, key: string, go?: import('../shared/types').NoticeGo) => void) | null = null;
   /** The whole-account checklist scan, when the server runs one. */
@@ -325,7 +333,7 @@ export class Agent {
     const extra = opts.watch ? WATCH_PROMPT : opts.brief ? BRIEF_PROMPT : '';
     const userText = opts.brief === 'week' ? 'Write the week in review for my favourite markets.' : opts.brief ? 'Write this morning\'s brief for my favourite markets.' : opts.watch
       ? opts.watch.instant ? `Watch run: the background checklist scan has just graded ${opts.watch.symbol} ${opts.watch.instant.direction.toUpperCase()} at ${opts.watch.instant.met} of ${opts.watch.instant.of} conditions (before reward against risk is counted). Look at THIS market only, do not go through the others. Check get_calendar for it, then see_chart on 4h and 1h for direction and on 15m; the scan works on the 15-minute chart, so enter there unless another chart suits the set-up better; pick the entry, invalidation and target from measured prices on the entry chart; see_chart on it again with them; grade_setup with that entry_timeframe; and report_setup only if it grades high enough AND the picture looks clean. If it does not hold up, call pass_on_setup with the main reason, say why in one line and report nothing.`
-      : opts.watch.focus ? `Watch run on ONE market: find the best trade on ${opts.watch.symbol}, or say there is none. Look at no other market. In this order: get_calendar for it; get_key_levels and see_chart on W, D and 4h, to decide which way it is really going and where it is likely to turn; then find_strategy_signals with symbol ${opts.watch.symbol}, which lists every strategy that has fired here and is still alive, each on its own chart, with its card and its measured numbers; find_ict_setups for it if it is one of his markets; and grade_setup both ways. For each candidate worth a look, go through its card line by line. Then pick the one you would take over all the others, look at its entry chart with your prices, grade it on that entry_timeframe and report it if it holds up. If none holds up, that is a good answer: set an alert at the level where it would become a trade, and call pass_on_setup for each direction with the card line or reason that decided it. The user reads your last message: name the market, say take or leave, and why, in plain words.`
+      : opts.watch.focus ? `Watch run on ONE market: find the best trade on ${opts.watch.symbol}, or say there is none. Look at no other market. In this order: get_calendar for it; get_key_levels and see_chart on W, D and 4h, to decide which way it is really going and where it is likely to turn; then find_strategy_signals with symbol ${opts.watch.symbol}, which lists every strategy that has fired here and is still alive, each on its own chart, with its card and its measured numbers; find_ict_setups for it if it is one of his markets; and grade_setup both ways. For each candidate worth a look, go through its card line by line. Then pick the one you would take over all the others, look at its entry chart with your prices, grade it on that entry_timeframe and report it if it holds up. If none holds up, that is a good answer: set an alert at the level where it would become a trade, and call pass_on_setup twice, once for long and once for short, with the card line or reason that decided it. The user reads your last message, so keep it under 250 words, in this order: take or leave, and why, in plain words; then one short line for EVERY strategy signal the tool listed, with its name, buy or sell, take or leave, and the card line (or your own reason) that decided it; then the price you are waiting for, if there is one. Plain words, no jargon.`
       : (opts.watch.symbol ? `Watch run: your alert on ${opts.watch.symbol} just triggered (${opts.watch.reason || 'no note'}). Re-check that market first, then the rest if worthwhile.` : 'Watch run: look over my favourite markets for high-probability set-ups.')
       : opts.analyse
       ? 'Analyse the chart the user has open, top down (W, D, 4h, 1h, 15m). Remove any of your earlier drawings that no longer apply, draw the clearest measured structures, then summarise.'
@@ -481,6 +489,7 @@ export class Agent {
     if (!run) throw new Error('No agent run is active');
     const app = this.app;
     const replay = run.mode === 'replay';
+    if (run.watch && (run.steps ??= []).length < 80) run.steps.push(name);
     switch (name) {
       case 'get_context': {
         const ws = app.workspace;

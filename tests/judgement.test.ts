@@ -1,5 +1,7 @@
 // The cards that say when each strategy is taken and when it is left, the numbers measured beside them, and the look at one market only.
-import { readFileSync, readdirSync } from 'node:fs'; import { describe, expect, it } from 'vitest';
+import { readFileSync, readdirSync } from 'node:fs'; import { describe, expect, it, vi } from 'vitest';
+vi.hoisted(() => { process.env.MYCHARTS_DATA = `${process.env.TEMP || process.env.TMPDIR || '/tmp'}/mycharts-judgement-${process.pid}`; }); // never the real data folder
+
 import { CARDS } from '../shared/judgement'; import { cardForAi, strategyCard } from '../shared/catalogue'; import { SETUPS, registerStrategy } from '../shared/engine/backtest'; import { STRATEGY_REFS } from '../shared/references';
 import { factBase, factWords, signalFacts } from '../shared/signalfacts'; import { atr, ema, sma } from '../shared/indicators/math'; import { BACK_ONE, strategyScan } from '../server/strategyscan'; import type { Candle, Tf } from '../shared/types'; import { TF_SECONDS } from '../shared/timeframes';
 for (const f of readdirSync('shared/strategies/plugins')) if (f.endsWith('.ts')) registerStrategy((await import(`../shared/strategies/plugins/${f}`)).default);
@@ -17,6 +19,20 @@ describe('the cards', () => {
     for (const s of SETUPS) expect(strategyCard(s).judgement, s.id).toEqual(cardForAi(s.id));
     expect(cardForAi('nr7')!.leave_it_when.length).toBeGreaterThan(0); expect(cardForAi('constructor')).toBeUndefined();
     const a = readFileSync('server/agent.ts', 'utf8'); for (const w of ['THE CARDS:', 'One true leave_it_when line is enough to leave it', 'This look is about ${run.only} only']) expect(a).toContain(w);
+  });
+});
+
+describe('the answer of a look is kept whole', () => {
+  it('long answers, line breaks and all', async () => {
+    const { lookWords } = await import('../server/agent'); const line = '- **Dual thrust** buy: leave. Volatile without a trend.', text = `Leave it.\n\n\n\n${Array.from({ length: 27 }, () => line).join('\n')}\nWaiting for 0.65087`;
+    const t = lookWords(text); expect(t.length).toBeGreaterThan(1200); expect(t.endsWith('Waiting for 0.65087')).toBe(true); expect(t.split('\n')).toHaveLength(30); expect(t).not.toContain('*');
+    expect(lookWords('x'.repeat(9000)).endsWith('(shortened)')).toBe(true);
+  });
+  it('and the tools it used are kept with it', async () => {
+    const { Agent } = await import('../server/agent'), a = Object.create(Agent.prototype) as any; a.looks = []; a.journalRest = () => {}; a.app = { settings: { ai: {}, watchlist: ['A', 'B'] }, feed: { symbols: async () => [{ name: 'A' }, { name: 'B' }] } };
+    a.run = { id: 'r1', watch: true, mode: 'live', symbol: 'A', only: 'A', analyses: new Map() }; await a.callTool('watch_market', { symbol: 'B' }).then(() => { throw new Error('went to another market'); }, (e: Error) => expect(e.message).toContain('about A only'));
+    await a.callTool('find_strategy_signals', { symbol: 'B' }).then(() => { throw new Error('went to another market'); }, (e: Error) => expect(e.message).toContain('about A only'));
+    a.ended(a.run, 'Leave it.'); expect(a.looks[0]).toMatchObject({ said: 'Leave it.', steps: ['watch_market', 'find_strategy_signals'] });
   });
 });
 

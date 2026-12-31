@@ -4,6 +4,8 @@ import { MATCH_WORDS } from '../../shared/references';
 import { factWords, type SignalFacts } from '../../shared/signalfacts';
 import type { Tf } from '../../shared/types';
 import { get, send } from './api';
+import { formatTime } from '../../shared/sessions';
+import { LookText } from './LookText';
 import { CardNote } from './RefNote';
 import { askConfirm, setSettings, showFired, toast, useStore } from './store';
 
@@ -11,9 +13,9 @@ interface Hit { symbol: string; id: string; name: string; tf: Tf; long: boolean;
 interface Found { hits?: Hit[]; problems?: string[]; error?: string }
 
 /** Every strategy that has fired on the market on screen and is still alive, each with its card. The AI can then be asked to judge them. */
-export function FindTrades({ symbol, digits, busy }: { symbol: string; digits: number; busy: boolean }) {
+export function FindTrades({ symbol, digits, busy, looks }: { symbol: string; digits: number; busy: boolean; looks?: { id: string; time: number; what: string; said: string }[] }) {
   const only = useStore((s) => s.settings.ai.watchOnly || ''), used = useStore((s) => s.agent.runsToday), max = useStore((s) => s.settings.ai.maxRunsPerDay);
-  const fired = useStore((s) => s.fired?.key);
+  const fired = useStore((s) => s.fired?.key), tz = useStore((s) => s.settings.timezone), answer = looks?.find((l) => l.what === `Looking for a trade on ${symbol} only`);
   const [d, setD] = useState<Found | null>(null), [open, setOpen] = useState(''), [looking, setLooking] = useState(false);
   useEffect(() => { setD(null); setOpen(''); }, [symbol]);
   if (!symbol || symbol.startsWith('$')) return null;
@@ -21,12 +23,13 @@ export function FindTrades({ symbol, digits, busy }: { symbol: string; digits: n
   const ask = async () => {
     if (!(await askConfirm(`Ask the AI to find a trade on ${symbol}?`, `It looks at ${symbol} and no other market: the bigger charts first, then every strategy that has fired here, each against its card. It reports the one it would take, or says there is none. This uses one AI look (${used} of ${max} used today). It can never place a trade.`, 'Look now'))) return;
     const r = await send<{ ok: boolean; error?: string }>('POST', '/api/agent/watch', { symbol }).catch((e) => ({ ok: false, error: String(e.message || e) }));
-    toast(r.ok ? `The AI is looking at ${symbol}. Follow it in the AI chat.` : `Not started: ${r.error}`);
+    toast(r.ok ? `The AI is looking at ${symbol}. Its answer will show here, usually within a few minutes.` : `Not started: ${r.error}`);
   };
   return (
     <div className="card find-trades">
       <div className="row"><b>Find trades on {symbol}</b></div>
       <div className="row wrap"><button disabled={looking} onClick={find}>{looking ? 'Looking…' : 'Show what has fired'}</button><button className="primary" disabled={busy} onClick={ask}>{busy ? 'The AI is busy…' : 'Ask the AI to judge'}</button></div>
+      {answer && <div className="found"><b>The AI's answer</b> <span className="mono">{formatTime(answer.time, tz)}</span><LookText text={answer.said} /></div>}
       {d?.error && <div className="note">{d.error}</div>}
       {d?.hits && !d.hits.length && <div className="note">No strategy has a live signal on {symbol} right now. That is normal.</div>}
       {d?.hits?.map((h) => { const k = `${h.symbol}${h.id}${h.tf}${h.time}${h.long}`; return (

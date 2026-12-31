@@ -1,3 +1,4 @@
+import { LookText } from './LookText';
 import { ShowGradeButton, showGrade } from './gradeshow';
 import { MarketIcon } from './MarketIcon';
 import { PaperWidget } from './Paper';
@@ -133,7 +134,7 @@ function LooksWidget({ face }: WidgetProps) {
         <div key={l.id} className="wg-look">
           <div className="wg-head"><span className="mono">{formatTime(l.time, tz)}</span><b className={l.reported.length ? 'up' : ''}>{l.reported.length ? `Reported ${l.reported.join(', ')}` : 'Nothing reported'}</b></div>
           <div>{l.what}</div>
-          {face !== 'small' && <div className="wg-said">{l.said}</div>}
+          {face !== 'small' && <div className="wg-said"><LookText text={l.said} /></div>}
         </div>
       ))}
     </div>
