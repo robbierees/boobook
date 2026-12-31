@@ -13,8 +13,8 @@ import { addSkin, candleItem, ownStyle, type SkinLook, type SkinSeries } from '.
 import type { Candle, Drawing, Point, Tf } from '../../shared/types';
 import { TF_SECONDS, closedOnly, mergeCandles, heikinAshi } from '../../shared/timeframes';
 import { formatTime, localDate, sessionsBetween } from '../../shared/sessions';
-import { magnet, SNAPS } from '../../shared/magnet';
-import { TOUCHABLE } from '../../shared/lines';
+import { magnet, SNAPS, snapTo } from '../../shared/magnet';
+import { RUNS, runsOn, TOUCHABLE } from '../../shared/lines';
 import { TOOL, toolWord } from '../../shared/drawtools';
 import { thin } from '../../shared/shapes';
 import { CandleTimer } from './candleTimer';
@@ -112,6 +112,7 @@ export function ChartPane({ index }: { index: number }) {
   const indSeries = useRef(new Map<string, ISeriesApi<'Line'>>());
   const subSig = useRef('');
   const levelsRef = useRef<LevelOut[]>([]);
+  const aim = useRef<Point | null>(null);
   const boxesRef = useRef<BoxOut[]>([]);
   const cleanRef = useRef(false);
   cleanRef.current = clean;
@@ -366,7 +367,7 @@ export function ChartPane({ index }: { index: number }) {
     };
     const here = () => { const L = live.current; return { symbol: L.panel.symbol, tf: L.panel.tf, digits: L.digits, candles: rawRef.current }; };
     /** The point under the pointer, pulled on to a nearby high, low or level when the magnet is on. */
-    const snapped = (type: string, pt: Point | null, x: number, y: number, touchy: boolean): Point | null => (pt && live.current.magnetOn && SNAPS.includes(type) ? magnet(pt, x, y, candlesRef.current, levelsRef.current.map((l) => l.price), view(), touchy ? 26 : 14) : pt);
+    const snapped = (type: string, pt: Point | null, x: number, y: number, touchy: boolean): Point | null => (pt && live.current.magnetOn && SNAPS.includes(type) ? magnet(pt, x, y, candlesRef.current, levelsRef.current.map((l) => l.price), view(), touchy ? 26 : 14, snapTo(styleRef.current)) : pt);
     /** A freehand point goes exactly where the pen is, between candles too. */
     const freeAt = (x: number, y: number): Point | null => {
       const p = pointAt(x, y), v = view(); if (!p) return null; const at = v.x(p.time), price = series.coordinateToPrice(y); if (at === null || price === null) return p;
@@ -455,6 +456,10 @@ export function ChartPane({ index }: { index: number }) {
         if (pt && Math.hypot(x - last.x, y - last.y) >= 2 && stroke.current.length < 4000) { stroke.current.push({ x, y }); draft.current.points.push(pt); dirty.current++; }
         return;
       }
+      if (!draft.current && live.current.tool !== 'cursor' && e.pointerType !== 'touch') { // before the first click: a ring where it would land
+        const p = pointAt(x, y), q = inPane(x, y) ? snapped(live.current.tool, p, x, y, false) : null, next = q && q !== p ? q : null;
+        if (next?.time !== aim.current?.time || next?.price !== aim.current?.price) { aim.current = next; dirty.current++; }
+      } else if (aim.current) { aim.current = null; dirty.current++; }
       if (draft.current) { draft.current.hover = snapped(draft.current.type, pointAt(x, y), x, y, e.pointerType === 'touch'); dirty.current++; }
       const g = drag.current;
       if (g) {
@@ -462,8 +467,8 @@ export function ChartPane({ index }: { index: number }) {
         const pt = pointAt(x, y); if (!pt) return;
         const dt = pt.time - g.start.time, dp = pt.price - g.start.price, d = getState().drawings.find((z) => z.id === g.id);
         if (d && (d.type === 'long' || d.type === 'short') && g.point !== null) { updateDrawing(g.id, { points: movePart(d.type, g.orig, PARTS[g.point], g.orig[g.point].price + dp, live.current.digits) }, false); return; } // the stop and entry carry the target along; see shared/tradeplan.ts
-        const pts = g.orig.map((p, i) => (g.point === null || g.point === i ? { time: p.time + dt, price: p.price + dp } : p));
-        if (d && g.point !== null && pts[g.point]) { const v = view(), q = pts[g.point], qx = v.x(q.time), qy = v.y(q.price); if (qx !== null && qy !== null) pts[g.point] = snapped(d.type, q, qx, qy, e.pointerType === 'touch')!; } // one end being moved snaps; a whole line being slid does not
+        const pts = g.orig.map((p, i) => (g.point === i ? pt : g.point === null ? { time: p.time + dt, price: p.price + dp } : p)); // an end goes where the pointer is, so nights and weekends cannot push it off
+        if (d && g.point !== null && pts[g.point]) pts[g.point] = snapped(d.type, pt, x, y, e.pointerType === 'touch')!; // one end being moved snaps; a whole line being slid does not
         updateDrawing(g.id, { points: pts }, false);
       }
     };
@@ -512,10 +517,11 @@ export function ChartPane({ index }: { index: number }) {
           ], `${buy ? 'Buy' : 'Sell'} plan, ${sym}`);
           return;
         }
-        if (TOUCHABLE.includes(d.type)) items.push({ label: 'Alert when price touches this line', fn: () => {
-          if (lineValueAt(d, Math.floor(Date.now() / 1000)) === null) { toast('This line does not reach the current time, so it cannot be touched'); return; }
+        if (TOUCHABLE.includes(d.type)) items.push({ label: d.type === 'channel' ? 'Alert when price touches either side' : TOOL[d.type].levels ? 'Alert when price touches a level' : 'Alert when price touches this line', fn: () => {
+          if (lineValueAt(d, Math.floor(Date.now() / 1000)) === null) { toast(d.type in RUNS ? 'It stops before now. Turn on “Carry on to the right” first' : 'This line does not reach the current time, so it cannot be touched'); return; }
           setAlerts([...getState().alerts, { id: `a-${Date.now().toString(36)}`, symbol: d.symbol, kind: 'drawing', drawingId: d.id, active: true, note: d.label || toolWord(d.type) }]); toast('Alert set on this line');
         } });
+        if (d.owner === 'user' && d.type in RUNS) items.push({ label: runsOn(d) ? 'Stop it at the last click' : 'Carry on to the right', fn: () => updateDrawing(d.id, { run: !runsOn(d) }) });
         if (d.owner === 'user' && TOOL[d.type].words) items.push({ label: 'Edit the text…', fn: () => { void askText(TOOL[d.type].words!, d.text || '').then((t) => { if (t) updateDrawing(d.id, { text: t }); }); } });
         if (d.owner === 'ai') items.push({ label: 'Keep this AI drawing as mine', fn: () => keepAiDrawing(d.id) });
         if (d.owner === 'user') items.push({ label: 'Make a copy', fn: () => { const off = d.points[0].price * 0.002; addDrawing({ ...d, id: newId(), points: d.points.map((p) => ({ ...p, price: p.price + off })) }); } });
@@ -1009,6 +1015,8 @@ export function ChartPane({ index }: { index: number }) {
     for (const d of seenNow()) {
       paintDrawing(ctx, d, v, d.color || (d.owner === 'ai' ? S.colors.ai : S.colors.user), d.id === L.selected, L.digits, riskMoneyNow(), { ...moneyNow(L.panel.symbol), balance: getState().botTrades?.balance });
     }
+    // where the magnet would put the first point
+    if (aim.current && !draft.current && live.current.tool !== 'cursor') { const x = v.x(aim.current.time), y = v.y(aim.current.price); if (x !== null && y !== null) { ctx.setLineDash([]); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.stroke(); } }
     // the shape being drawn right now
     const dr = draft.current;
     if (dr && dr.points.length) {

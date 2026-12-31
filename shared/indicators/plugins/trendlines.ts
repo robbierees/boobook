@@ -41,12 +41,12 @@ export function carryDown(c: Candle[], a: { time: number; price: number }, b: { 
 }
 
 const LOOK: Record<string, { key: string; color: string; width: number; name: string }> = {
-  W: { key: 'colorW', color: '#ff7a1a', width: 3.5, name: 'Weekly' },
-  D: { key: 'colorD', color: '#ffd166', width: 2.5, name: 'Daily' },
-  '4h': { key: 'color4h', color: '#22d3ee', width: 2, name: '4h' },
-  '1h': { key: 'color1h', color: '#c084fc', width: 1.5, name: '1h' },
+  W: { key: 'colorW', color: '#ff7a1a', width: 2, name: 'Weekly' },
+  D: { key: 'colorD', color: '#ffd166', width: 1.75, name: 'Daily' },
+  '4h': { key: 'color4h', color: '#22d3ee', width: 1.5, name: '4h' },
+  '1h': { key: 'color1h', color: '#c084fc', width: 1.25, name: '1h' },
 };
-const OTHER = { key: '', color: '#ffffff', width: 1.5, name: '' };
+const OTHER = { key: '', color: '#ffffff', width: 1.25, name: '' };
 
 interface Line { tf: Tf; side?: string; touches: number; rising: boolean; dashed: boolean; anchors: { time: number; price: number }[]; /** the line itself, one point per candle of its own timeframe */ pts: { time: number; price: number }[]; /** where it is now */ now: number }
 
@@ -77,6 +77,7 @@ const plugin: IndicatorPlugin = {
     { key: 'carry', label: 'Show the main higher-timeframe lines on the lower charts too, so all charts match', type: 'boolean', default: true },
     { key: 'minScore', label: 'Lowest quality score to show (0-100)', type: 'number', default: 40, min: 0, max: 100 },
     { key: 'labels', label: 'Add the number of touches to each name', type: 'boolean', default: false },
+    { key: 'thick', label: 'Line thickness (1 is normal, 2 is double)', type: 'number', default: 1, min: 0.5, max: 3 },
     { key: 'colorW', label: 'Weekly colour', type: 'color', default: '#ff7a1a' },
     { key: 'colorD', label: 'Daily colour', type: 'color', default: '#ffd166' },
     { key: 'color4h', label: '4-hour colour', type: 'color', default: '#22d3ee' },
@@ -99,7 +100,7 @@ const plugin: IndicatorPlugin = {
     }
     const segments: SegmentOut[] = [], D = higher.includes('D') ? finished(other('D'), 'D', candles) : [];
     for (const l of choose(lines, TF_SECONDS[tf], candles[candles.length - 1].close, usual(D) || 0)) {
-      const k = LOOK[l.tf] ?? { ...OTHER, name: l.tf }, look = { color: String(params[k.key] || k.color), width: k.width, dashed: l.dashed };
+      const k = LOOK[l.tf] ?? { ...OTHER, name: l.tf }, look = { color: String(params[k.key] || k.color), width: k.width * Math.max(0.5, Math.min(3, Number(params.thick) || 1)), dashed: l.dashed };
       const label = `${k.name} trend${params.labels ? ` · ${l.touches} touches` : ''}`;
       if (l.tf === tf) { segments.push({ from: l.anchors[0], to: l.anchors[1], extend: true, ...look, label }); continue; }
       for (let i = 0; i + 1 < l.pts.length; i++) { const last = i === l.pts.length - 2; segments.push({ from: l.pts[i], to: l.pts[i + 1], extend: last, noDots: true, ...look, label: last ? label : '' }); }

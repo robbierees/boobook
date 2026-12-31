@@ -8,6 +8,7 @@ import { AiJournalCard } from './AiJournal';
 import { PlayNow, PlayOut, TradeTypes } from './PlayOut';
 import { get, send } from './api';
 import { FindTrades } from './FindTrades';
+import { Fold } from './Fold';
 import { LookText } from './LookText';
 import { lastAnswer } from './remember';
 import { gradePath, ShowGradeButton, showGrade } from './gradeshow';
@@ -73,54 +74,25 @@ export function WatcherPanel() {
     setSettings((s) => { s.ai.watch = !on; });
   };
   const runNow = async () => { const r = await send<{ ok: boolean; error?: string }>('POST', '/api/agent/watch', {}).catch((e) => ({ ok: false, error: String(e.message || e) })); toast(r.ok ? 'Watch run started. Follow it in the AI chat.' : `Not started: ${r.error}`); };
+  const only = useStore((s) => s.settings.ai.watchOnly || '');
+  const top = all?.best[0], newest = setups[0];
   return (
     <div className="list watcher">
-      <div className={`card watch-status${on ? ' on' : ''}`}>
-        <div className="row"><span className={`dot ${on ? 'ok' : ''}`} /><b>{on ? 'Watcher is ON' : 'Watcher is off'}</b><span className="spacer" /><button className={on ? '' : 'primary'} onClick={toggle}>{on ? 'Switch off' : 'Switch on'}</button></div>
-        <div className="row wrap mono"><span>{d ? `${d.watch.runsToday}/${d.watch.maxPerDay} looks today` : '…'}</span><span>{hours}{d?.watch.open === false ? ' (outside those hours now)' : ''}</span>{d?.watch.instant && <span title="The moment any market reaches the grade you are sent, the AI looks at that chart straight away">{d.watch.instantToday}/{d.watch.instantPerDay} straight-away looks</span>}<span>{mine.length} AI alert{mine.length === 1 ? '' : 's'} waiting</span></div>
-        <div className="row"><button disabled={busy} onClick={runNow}>{busy ? 'The AI is busy…' : 'Look now'}</button></div>
-        <div className="note">The AI checks your favourites top down, sets its own alerts at measured levels, and comes back when price gets there. Looks are spread evenly {hours}, so they are not all used at once. The hours and how many a day are under Settings, AI agent. It can never place a trade.</div>
-      </div>
-      <FindTrades symbol={symbol} digits={dg(symbol)} busy={busy} looks={d?.looks} />
-      <div className="card">
-        <div className="row"><b>Checklist now: {symbol}</b></div>
-        <div className="row wrap"><span>Entry chart:</span>{ENTRY_TFS.map((t) => <button key={t} className={etf === t ? 'on' : ''} title={`Grade ${symbol} for an entry on the ${t} chart`} onClick={() => setEtf(t)}>{t}</button>)}</div>
-        {!now && <div className="note">Working it out…</div>}
+      <div className={`ai-status${on ? ' on' : ''}`}><span className={`dot ${on ? 'ok' : ''}`} /><b>{on ? 'Watcher is on' : 'Watcher is off'}</b><span>{d ? `${d.watch.runsToday} ${d.watch.runsToday === 1 ? 'look' : 'looks'} today` : ''}</span><span className="spacer" />{on ? <button disabled={busy} title="Have the AI look over your favourites now. It uses one AI look" onClick={runNow}>{busy ? 'Looking…' : 'Look now'}</button> : <button onClick={toggle}>Switch on</button>}</div>
+      <FindTrades symbol={symbol} digits={dg(symbol)} busy={busy} looks={d?.looks}>
+        {!now && <div>Working out the grade…</div>}
         {now?.error && <div className="note">{now.error}</div>}
         {now && !now.error && (['long', 'short'] as const).map((k) => { const g = now[k]; return (
-          <div key={k}>
-            <div className="row" style={{ cursor: 'pointer' }} onClick={() => setOpen(open === k ? '' : k)} title="Show the trade type, how it should go, and each condition">
-              <span className={`dirpill ${k === 'long' ? 'buy' : 'sell'}`}>{k.toUpperCase()}</span><b className="mono">{g.met} of {g.of}</b><span className="spacer" /><span className={`gradepill g${g.grade}`}>Grade {g.grade}</span>
-            </div>
-            <div className="row"><span>{g.play ? `${kindName(g.play.kind, k)}${g.play.forming ? ' (still forming)' : ''}` : 'No clear trade here'}</span><span className="spacer" /><ShowGradeButton symbol={now.symbol} dir={k} tf={etf} /></div>
-            {open === k && <><PlayNow symbol={now.symbol} play={g.play} dir={k} entry={g.entry} record={g.play ? now.pastYear?.[k] ?? now.records?.[g.play.kind] : undefined} digits={dg(now.symbol)} /><Ticks checks={g.checks} /></>}
+          <div key={k} className="ai-grade">
+            <button className="ai-side" aria-expanded={open === k} onClick={() => setOpen(open === k ? '' : k)} title="Show the trade type, how it should go, and each condition">
+              <span className={`dirpill ${k === 'long' ? 'buy' : 'sell'}`}>{k.toUpperCase()}</span><span className={`gradepill g${g.grade}`}>Grade {g.grade}</span><span className="ai-kind">{g.play ? `${kindName(g.play.kind, k)}${g.play.forming ? ' (still forming)' : ''}` : 'No clear trade'}</span><span className="mono">{g.met}/{g.of}</span><span aria-hidden="true">{open === k ? '▾' : '▸'}</span>
+            </button>
+            {open === k && <><div className="row"><ShowGradeButton symbol={now.symbol} dir={k} tf={etf} /></div><PlayNow symbol={now.symbol} play={g.play} dir={k} entry={g.entry} record={g.play ? now.pastYear?.[k] ?? now.records?.[g.play.kind] : undefined} digits={dg(now.symbol)} /><Ticks checks={g.checks} /></>}
           </div>); })}
-        <div className="row wrap"><span>What the AI sees:</span>{(['D', '4h', '1h', '15m', '5m'] as const).map((t) => <button key={t} className={see === t ? 'on' : ''} onClick={() => setSee(see === t ? '' : t)}>{t}</button>)}</div>
-        {see && noPic && <div className="note">Pictures are drawn by the server, so they are not on this try-it site. On your own copy this shows the chart exactly as the AI sees it.</div>}
-        {see && !noPic && <img className="aipic" key={symbol + see} onError={() => setNoPic(true)} title="Press to open full size" onClick={() => setBig(`/api/chartpic?symbol=${encodeURIComponent(symbol)}&tf=${see}`)} src={`/api/chartpic?symbol=${encodeURIComponent(symbol)}&tf=${see}`} alt={`${symbol} ${see} as the AI sees it`} />}
-        {now && !now.error && now.long.blockers.length > 0 && <div className="note">Blocked right now: {now.long.blockers.join('; ')}</div>}
-        <div className="note">Worked out by plain code from finished candles, the same way every time. Reward against risk is added once there is a stop and a target. Your phone gets the best set-up of each look, from grade {sendFrom} up. Which conditions count is under Settings, Set-up checklist.</div>
-      </div>
-      {all && (
-        <div className="card">
-          <div className="row"><b>{kind ? `Best in ${kind}` : `Best across ${all.status.on ? 'every market' : 'your favourites'}`}</b><span className="spacer" />{deskKind && <button title={wide ? `Back to ${deskKind} only, the market this workspace is about` : 'Look across every kind of market for a moment'} onClick={() => setWide(!wide)}>{wide ? `${deskKind} only` : 'Every market'}</button>}</div>
-          {kind && all.inSection && <div className="mono">{all.inSection.graded} {kind} {all.inSection.graded === 1 ? 'market' : 'markets'} graded · {all.inSection.trading} trading now</div>}
-          {!kind && <div className="mono">{all.status.on ? `${all.status.markets} markets · ${all.status.graded} graded · ${all.status.ruledOut ?? 0} ruled out on trend · ${all.status.trading} trading now${all.status.passes ? '' : ` · first trip: ${all.status.doneThisPass} done`}` : 'Whole-account scan is off (Settings, Set-up checklist)'}</div>}
-          {all.status.problem && <div className="note">{all.status.problem}</div>}
-          {all.best.map((x) => (
-            <div key={x.symbol + x.direction} className="row" style={{ cursor: 'pointer' }} onClick={() => showGrade(x.symbol, x.direction, true)} onContextMenu={(e) => marketMenu(e, x.symbol)} title={x.missing.length ? `Not met: ${x.missing.join('; ')}${x.blockers.length ? `. Blocked: ${x.blockers.join('; ')}` : ''}` : 'Every condition met'}>
-              <b><MarketIcon name={x.symbol} />{x.symbol}</b><span className={`dirpill ${x.direction === 'long' ? 'buy' : 'sell'}`}>{x.direction.toUpperCase()}</span><b className="mono">{x.met} of {x.of}</b><span className="spacer" /><span className={`gradepill g${x.grade}`}>Grade {x.grade}</span>
-            </div>))}
-          {all.status.on && !all.best.length && <div className="note">{kind ? `No ${kind} market is graded and trading right now.` : 'Nothing graded yet. The first trip round every market takes a while.'}</div>}
-          <div className="note">Press a market to open it with the reasons drawn on the chart. Plain code, no AI run used.{kind ? ` This workspace is about ${kind}, so only ${kind} is listed. Change that with Market on the workspace bar.` : ' The watcher starts each look from the top of this list.'}</div>
-        </div>)}
-      {mine.length > 0 && (
-        <div className="card"><b>Levels the AI is waiting on</b>
-          {mine.map((a) => (<div key={a.id} className="ev" style={{ cursor: 'pointer' }} onClick={() => setSymbol(a.symbol)} onContextMenu={(e) => marketMenu(e, a.symbol)}><span className="cur">{a.symbol}</span><span className="ev-t"><b className="mono">{a.price}</b> {a.note}</span></div>))}
-        </div>
-      )}
-      {big && <div className="aipicbig" onClick={() => setBig('')} title="Press anywhere to close"><img src={big} alt="The chart as the AI sees it, full size" /></div>}
-      <div className="row"><b>Set-ups found</b><span className="spacer" />{setups.length > 0 && <button onClick={async () => { if (await askConfirm('Clear the set-ups list?', 'Only the list is cleared.', 'Clear', true)) { await send('POST', '/api/setups/clear', {}); setD(d ? { ...d, setups: [] } : d); } }}>Clear</button>}</div>
+        {now && !now.error && now.long.blockers.length > 0 && <div><b>Blocked right now:</b> {now.long.blockers.join('; ')}</div>}
+      </FindTrades>
+      <Fold id="found" title="Set-ups found" sum={newest ? `${setups.length} · newest ${newest.symbol}` : 'None yet'}>
+        {setups.length > 0 && <div className="row"><span className="spacer" />{setups.length > 0 && <button onClick={async () => { if (await askConfirm('Clear the set-ups list?', 'Only the list is cleared.', 'Clear', true)) { await send('POST', '/api/setups/clear', {}); setD(d ? { ...d, setups: [] } : d); } }}>Clear</button>}</div>}
       {!setups.length && <div className="note">Nothing reported yet. Only grade A and B set-ups are listed, so most looks report nothing.</div>}
       {setups.map((s) => { const n = dg(s.symbol); return (
         <div key={s.id} className="card setup" onClick={() => setSymbol(s.symbol)} onContextMenu={(e) => marketMenu(e, s.symbol)} title={`Open ${s.symbol} on the charts`}>
@@ -132,18 +104,50 @@ export function WatcherPanel() {
           {s.pic && <img className="aipic" title="Press to open full size" onClick={(e) => { e.stopPropagation(); setBig(`/api/chartpic?setup=${s.id}`); }} src={`/api/chartpic?setup=${s.id}`} alt="The entry chart as the AI saw it" />}
           <div className="mono">{formatTime(s.time, tz)}</div>
         </div>); })}
-      <AiJournalCard />
-      <TradeTypes />
-      {(d?.looks?.length ?? 0) > 0 && <div className="card">
-        <div className="row"><b>Recent looks</b></div>
+      </Fold>
+      {all && (
+        <Fold id="best" title={kind ? `Best in ${kind}` : all.status.on ? 'Best of every market' : 'Best of your favourites'} sum={top ? `${top.symbol} ${top.direction} · ${top.grade}` : 'None yet'}>
+          {deskKind && <div className="row"><button title={wide ? `Back to ${deskKind} only, the market this workspace is about` : 'Look across every kind of market for a moment'} onClick={() => setWide(!wide)}>{wide ? `${deskKind} only` : 'Every market'}</button></div>}
+          {kind && all.inSection && <div className="mono">{all.inSection.graded} {kind} {all.inSection.graded === 1 ? 'market' : 'markets'} graded · {all.inSection.trading} trading now</div>}
+          {!kind && <div className="mono">{all.status.on ? `${all.status.markets} markets · ${all.status.graded} graded · ${all.status.ruledOut ?? 0} ruled out on trend · ${all.status.trading} trading now${all.status.passes ? '' : ` · first trip: ${all.status.doneThisPass} done`}` : 'Whole-account scan is off (Settings, Set-up checklist)'}</div>}
+          {all.status.problem && <div className="note">{all.status.problem}</div>}
+          {all.best.map((x) => (
+            <div key={x.symbol + x.direction} className="row" style={{ cursor: 'pointer' }} onClick={() => showGrade(x.symbol, x.direction, true)} onContextMenu={(e) => marketMenu(e, x.symbol)} title={x.missing.length ? `Not met: ${x.missing.join('; ')}${x.blockers.length ? `. Blocked: ${x.blockers.join('; ')}` : ''}` : 'Every condition met'}>
+              <b><MarketIcon name={x.symbol} />{x.symbol}</b><span className={`dirpill ${x.direction === 'long' ? 'buy' : 'sell'}`}>{x.direction.toUpperCase()}</span><b className="mono">{x.met} of {x.of}</b><span className="spacer" /><span className={`gradepill g${x.grade}`}>Grade {x.grade}</span>
+            </div>))}
+          {all.status.on && !all.best.length && <div className="note">{kind ? `No ${kind} market is graded and trading right now.` : 'Nothing graded yet. The first trip round every market takes a while.'}</div>}
+          <div className="note">Press a market to open it with the reasons drawn on the chart. Plain code, no AI run used.{kind ? ` This workspace is about ${kind}, so only ${kind} is listed. Change that with Market on the workspace bar.` : ' The watcher starts each look from the top of this list.'}</div>
+        </Fold>)}
+      {mine.length > 0 && (
+        <Fold id="waits" title="Levels the AI is waiting on" sum={String(mine.length)}>
+          {mine.map((a) => (<div key={a.id} className="ev" style={{ cursor: 'pointer' }} onClick={() => setSymbol(a.symbol)} onContextMenu={(e) => marketMenu(e, a.symbol)}><span className="cur">{a.symbol}</span><span className="ev-t"><b className="mono">{a.price}</b> {a.note}</span></div>))}
+        </Fold>
+      )}
+      <Fold id="grade" title="How the grade is worked out" sum={`${etf} entry`}>
+        <div className="row wrap"><span>Entry chart:</span>{ENTRY_TFS.map((t) => <button key={t} className={etf === t ? 'on' : ''} title={`Grade ${symbol} for an entry on the ${t} chart`} onClick={() => setEtf(t)}>{t}</button>)}</div>
+        <div className="row wrap"><span>What the AI sees:</span>{(['D', '4h', '1h', '15m', '5m'] as const).map((t) => <button key={t} className={see === t ? 'on' : ''} onClick={() => setSee(see === t ? '' : t)}>{t}</button>)}</div>
+        {see && noPic && <div className="note">Pictures are drawn by the server, so they are not on this try-it site. On your own copy this shows the chart exactly as the AI sees it.</div>}
+        {see && !noPic && <img className="aipic" key={symbol + see} onError={() => setNoPic(true)} title="Press to open full size" onClick={() => setBig(`/api/chartpic?symbol=${encodeURIComponent(symbol)}&tf=${see}`)} src={`/api/chartpic?symbol=${encodeURIComponent(symbol)}&tf=${see}`} alt={`${symbol} ${see} as the AI sees it`} />}
+        <div className="note">Worked out by plain code from finished candles, the same way every time. Reward against risk is added once there is a stop and a target. Your phone gets the best set-up of each look, from grade {sendFrom} up. Which conditions count is under Settings, Set-up checklist.</div>
+      </Fold>
+      {(d?.looks?.length ?? 0) > 0 && <Fold id="looks" title="Recent looks" sum={formatTime(d!.looks![0].time, tz)}>
         {d!.looks!.map((l) => (
           <div key={l.id} style={{ marginTop: 8 }}>
             <div className="row wrap mono"><span>{formatTime(l.time, tz)}</span><span>{l.what}</span><span className="spacer" /><b>{l.reported.length ? 'REPORTED' : 'Nothing reported'}</b></div>
             <LookText text={l.said} />
           </div>))}
         <div className="note">Every look is listed, including the ones that found nothing, with the AI's reason.</div>
-      </div>}
-      <div className="note">Set-ups are the AI's reading of the chart, for information only. They are not financial advice and nothing is traded from them.</div>
+      </Fold>}
+      <Fold id="journal" title="The AI's own journal"><AiJournalCard /></Fold>
+      <Fold id="types" title="The trade types"><TradeTypes /></Fold>
+      <Fold id="watcher" title="Watcher settings" sum={on ? 'On' : 'Off'}>
+        <div className="row wrap"><button onClick={toggle}>{on ? 'Switch the watcher off' : 'Switch the watcher on'}</button>{!on && <button disabled={busy} onClick={runNow}>{busy ? 'The AI is busy…' : 'Look once now'}</button>}</div>
+        <div>{d ? `${d.watch.runsToday} of ${d.watch.maxPerDay} looks today` : '…'}, {hours}{d?.watch.open === false ? ' (outside those hours now)' : ''}.{d?.watch.instant ? ` ${d.watch.instantToday} of ${d.watch.instantPerDay} straight-away looks, taken the moment a market reaches the grade you are sent.` : ''}</div>
+        {symbol && !symbol.startsWith('$') && <label className="row"><input type="checkbox" checked={only === symbol} onChange={(e) => { const yes = e.target.checked; setSettings((s) => { s.ai.watchOnly = yes ? symbol : ''; }); }} /> Keep the AI watcher on {symbol} only</label>}
+        <div className="note">The AI checks your favourites top down, sets its own alerts at measured levels, and comes back when price gets there. The hours and how many looks a day are under Settings, AI agent.</div>
+      </Fold>
+      {big && <div className="aipicbig" onClick={() => setBig('')} title="Press anywhere to close"><img src={big} alt="The chart as the AI sees it, full size" /></div>}
+      <div className="note">The AI can never place a trade. Its set-ups are a reading of the chart, for information only, not financial advice.</div>
     </div>
   );
 }

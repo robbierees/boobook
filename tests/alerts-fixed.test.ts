@@ -59,6 +59,14 @@ describe('the checker', () => {
     app.setState('alerts', [{ id: 'x1', symbol: '$BHP.AX', kind: 'move', active: true, move: { pct: 2, mins: 0, dir: 'either' } }]); await watch.checkMoves(); expect(app.alerts[0].active).toBe(false);
     app.candles = async () => at(t - 100); app.setState('alerts', [{ ...app.alerts[0], active: true }]); await watch.checkMoves(); expect(app.alerts[0].active).toBe(true);
   });
+  it('a fib alert goes off at the first level price reaches and says which; a channel alert on either side', () => {
+    const now = Math.floor(Date.now() / 1000), draw = (id: string, type: string, pts: number[][]) => ({ id, owner: 'user', symbol: 'AUS200', type, createdTf: '1h', points: pts.map(([h, price]) => ({ time: now + h * H, price })) });
+    const go = (d: any, from: number, to: number) => { app.drawings = [d]; watch.onPrice('AUS200', from); app.setState('alerts', [{ id: `t${d.id}${to}`, symbol: 'AUS200', kind: 'drawing', drawingId: d.id, active: true }]); watch.onPrice('AUS200', to); return app.alerts[0]; };
+    const fib = draw('f', 'fib', [[-20, 100], [-10, 200]]);
+    expect(go(fib, 155, 151).active).toBe(true); expect(go(fib, 151, 149)).toMatchObject({ active: false, hitAt: 150 }); expect(said.at(-1)).toMatch(/touched your line at 150 \(50%\)/);
+    const ch = draw('c', 'channel', [[-20, 100], [-10, 100], [-15, 80]]);
+    expect(go(ch, 90, 95).active).toBe(true); expect(go(ch, 95, 101).hitAt).toBe(100); expect(go(ch, 90, 79).hitAt).toBe(80);
+  });
   it('a screen can never undo an alert that has gone off, or lose one it has not heard of', () => {
     app.setState('alerts', [{ id: 'a', symbol: 'X', kind: 'price', price: 1, active: false, triggeredAt: 9 }, { id: 'ai', symbol: 'X', kind: 'price', price: 2, active: true, owner: 'ai' }]);
     app.changeAlerts([{ id: 'b', symbol: 'X', kind: 'price', price: 3, active: true }, { id: 'bad', symbol: 'X', kind: 'price', price: -5 }], []);

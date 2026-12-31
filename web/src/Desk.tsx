@@ -1,5 +1,6 @@
 import { exchangeOf, isExchangeList } from '../../shared/markets';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { AddOn, AddOnType, ChartSet, Desk, Workspace } from '../../shared/types';
 import { ScreenerPanel } from './Screener';
 import { BriefsPanel, EconomyPanel, MoodPanel, SeasonsPanel, StrengthPanel } from './Insights';
@@ -152,7 +153,7 @@ function useNarrow() {
  * the others move out of the way and everything slides up (the rules are in shared/widgets.ts).
  * `charts` is the chart area, handed in by the app so there is only ever one of it.
  */
-export function DeskView({ desk, charts }: { desk: Desk; charts: React.ReactNode }) {
+export function DeskView({ desk, charts, slot }: { desk: Desk; charts: React.ReactNode; /** where its buttons go: the end of the row of workspace tabs */ slot?: HTMLElement | null }) {
   const [adding, setAdding] = useState(false);
   const [live, setLive] = useState<(AddOn & Box)[] | null>(null); // the layout while a widget is being dragged or resized
   const [held, setHeld] = useState<string | null>(null);
@@ -220,21 +221,21 @@ export function DeskView({ desk, charts }: { desk: Desk; charts: React.ReactNode
   const rename = async () => { const n = await askText('Rename this workspace', desk.name); if (n) edit(desk.id, (d) => { d.name = n.slice(0, 30); }); };
   const remove = async () => { if (await askConfirm(`Delete the workspace “${desk.name}”?`, 'Only this layout is removed. Your charts, drawings, alerts and trades are not touched.', 'Delete it', true)) { showDesk(null); setWorkspace((w) => { w.desks = (w.desks || []).filter((d) => d.id !== desk.id); }); } };
 
+  const lock = () => edit(desk.id, (d) => { d.locked = !d.locked; });
+  const bar = (<>
+    <button className={adding ? 'on' : ''} aria-expanded={adding} title="Add a widget to this workspace. Drag a widget by its title to move it, or by its bottom-right corner to resize it" onClick={() => setAdding(!adding)}>+ Add a widget</button>
+    <label className="desk-market" title="The kind of market this workspace is about. Lists on it, like the AI watcher's best set-ups, show that kind only. Any market shows everything.">
+      <select aria-label="The kind of market this workspace is about" value={deskMarket(desk) ?? ''} onChange={(e) => edit(desk.id, (d) => { d.section = e.target.value; })}>
+        <option value="">Any market</option>{SECTIONS.map((x) => <option key={x} value={x}>{x}</option>)}
+      </select>
+    </label>
+    {desk.locked && !narrow && <button className="on" title="Widgets are fixed in place. Press to move, resize or close them again." onClick={lock}>Locked</button>}
+    <button aria-haspopup="menu" aria-label="Lock, rename or delete this workspace" title="Lock, rename or delete this workspace" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right - 270, r.bottom + 4, [...(narrow ? [] : [{ label: desk.locked ? 'Unlock the layout' : 'Lock the layout so nothing moves', fn: lock }]), { label: 'Rename this workspace', fn: () => void rename() }, { label: 'Delete this workspace', fn: () => void remove() }], desk.name); }}>⋯</button>
+  </>);
+
   return (
     <div className="desk">
-      <div className="desk-bar">
-        <b className="desk-name">{desk.name}</b>
-        <button className={adding ? 'on' : ''} aria-expanded={adding} onClick={() => setAdding(!adding)}>+ Add a widget</button>
-        {!narrow && <button className={desk.locked ? 'on' : ''} aria-pressed={!!desk.locked} title={desk.locked ? 'Widgets are fixed in place. Press to move, resize or close them again.' : 'Fix every widget in place so nothing moves by accident'} onClick={() => edit(desk.id, (d) => { d.locked = !d.locked; })}>{desk.locked ? 'Locked' : 'Lock layout'}</button>}
-        <label className="desk-market" title="The kind of market this workspace is about. Lists on it, like the AI watcher's best set-ups, show that kind only. Any market shows everything.">Market
-          <select value={deskMarket(desk) ?? ''} onChange={(e) => edit(desk.id, (d) => { d.section = e.target.value; })}>
-            <option value="">Any market</option>{SECTIONS.map((x) => <option key={x} value={x}>{x}</option>)}
-          </select>
-        </label>
-        {canArrange && desk.addons.length > 0 && <span className="desk-hint">Drag a title bar to move. Drag a bottom-right corner to resize.</span>}
-        <span className="spacer" />
-        <button aria-haspopup="menu" aria-label="Rename or delete this workspace" title="Rename or delete this workspace" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.right - 270, r.bottom + 4, [{ label: 'Rename this workspace', fn: () => void rename() }, { label: 'Delete this workspace', fn: () => void remove() }], desk.name); }}>⋯</button>
-      </div>
+      {slot && !narrow ? createPortal(bar, slot) : <div className="desk-bar"><b className="desk-name">{desk.name}</b>{bar}</div>}
       {adding && (
         <div className="addon-menu">
           {ADDONS.map((a) => { const used = a.type === 'charts' && hasCharts; return (

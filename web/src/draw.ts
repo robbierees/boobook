@@ -1,4 +1,5 @@
 // Drawing shapes on the transparent layer above a chart, and working out what the mouse is over.
+import { runsOn } from '../../shared/lines';
 import type { Drawing } from '../../shared/types';
 import { sizeFor } from '../../shared/money';
 import { sizeWords } from '../../shared/tradeplan';
@@ -45,6 +46,7 @@ export function segments(d: Drawing, v: View): Seg[] {
       if (p.length < 2) return [];
       const base = extend(p[0], p[1]);
       if (p.length < 3) return [base];
+      if (!runsOn(d)) { base.x2 = p[1].x; base.y2 = p[1].y; }
       const slope = p[1].x === p[0].x ? 0 : (p[1].y - p[0].y) / (p[1].x - p[0].x);
       const off = p[2].y - (p[0].y + slope * (p[2].x - p[0].x));
       return [base, { x1: base.x1, y1: base.y1 + off, x2: base.x2, y2: base.y2 + off }];
@@ -56,8 +58,8 @@ export function segments(d: Drawing, v: View): Seg[] {
     }
     case 'fib': {
       if (p.length < 2) return [];
-      const x0 = Math.min(p[0].x, p[1].x);
-      return (d.levels ?? FIB_LEVELS).map((f) => { const y = v.y(d.points[1].price + (d.points[0].price - d.points[1].price) * f) ?? -100; return { x1: x0, y1: y, x2: v.w, y2: y }; }); // through the price, so it is right on the per-cent scale too
+      const x0 = Math.min(p[0].x, p[1].x), x1 = runsOn(d) ? v.w : Math.max(p[0].x, p[1].x);
+      return (d.levels ?? FIB_LEVELS).map((f) => { const y = v.y(d.points[1].price + (d.points[0].price - d.points[1].price) * f) ?? -100; return { x1: x0, y1: y, x2: x1, y2: y }; }); // through the price, so it is right on the per-cent scale too
     }
     case 'long': case 'short': {
       if (p.length < 3) return [];
@@ -174,12 +176,12 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
   }
   if (d.type === 'measure' && d.points.length >= 2) { paintMeasure(ctx, d, v, selected, digits); ctx.restore(); return; }
   ctx.strokeStyle = color; ctx.fillStyle = color;
-  ctx.lineWidth = (d.width || 1.5) + (selected ? 1 : 0);
+  ctx.lineWidth = (d.width || 1.25) + (selected ? 0.5 : 0);
   ctx.font = '12px Inter, Segoe UI, Boobook Sans, sans-serif';
   const dash = d.owner === 'ai' ? [6, 4] : d.dash === 'dash' ? [8, 5] : d.dash === 'dot' ? [2, 4] : [];
   const shape = shapeOf(d, v), started = !shape && TOOL[d.type] && !OWN.has(d.type) && d.points.length > 1; // still being drawn: join up the points so far
   if (started) d = { ...d, type: 'path' };
-  if (shape || started) { paintShape(ctx, shape ?? shapeOf(d, v), color, d.width || 1.5, dash, selected, v); if (selected && !d.locked) paintHandles(ctx, d, v, color); ctx.restore(); return; }
+  if (shape || started) { paintShape(ctx, shape ?? shapeOf(d, v), color, d.width || 1.25, dash, selected, v); if (selected && !d.locked) paintHandles(ctx, d, v, color); ctx.restore(); return; }
   ctx.setLineDash(dash);
   const segs = segments(d, v);
   if (d.type === 'rect' && segs.length === 4) {
@@ -191,6 +193,11 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
     ctx.globalAlpha = 0.08; ctx.beginPath();
     ctx.moveTo(segs[0].x1, segs[0].y1); ctx.lineTo(segs[0].x2, segs[0].y2); ctx.lineTo(segs[1].x2, segs[1].y2); ctx.lineTo(segs[1].x1, segs[1].y1); ctx.closePath(); ctx.fill();
     ctx.globalAlpha = 1;
+    const [s, t] = segs; ctx.save(); ctx.setLineDash([5, 5]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(s.x1, (s.y1 + t.y1) / 2); ctx.lineTo(s.x2, (s.y2 + t.y2) / 2); ctx.stroke(); ctx.restore(); // the middle of the channel
+  }
+  if (d.type === 'fib' && d.points.length === 2) { // the move it was measured from
+    const [xa, ya, xb, yb] = [v.x(d.points[0].time), v.y(d.points[0].price), v.x(d.points[1].time), v.y(d.points[1].price)];
+    if (xa !== null && ya !== null && xb !== null && yb !== null) { ctx.save(); ctx.setLineDash([6, 5]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(xa, ya); ctx.lineTo(xb, yb); ctx.stroke(); ctx.restore(); }
   }
   for (const s of segs) { ctx.beginPath(); ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); ctx.stroke(); }
   ctx.setLineDash([]);
@@ -233,7 +240,7 @@ function paintShape(ctx: CanvasRenderingContext2D, shape: Shape | null, color: s
     const col = p.color ?? color;
     if (p.fill) { ctx.globalAlpha = p.fill; ctx.fillStyle = col; ctx.fill(); }
     if (p.bare) continue;
-    ctx.globalAlpha = p.alpha ?? 1; ctx.strokeStyle = col; ctx.lineWidth = width * (p.thick ?? 1) + (selected ? 1 : 0); ctx.setLineDash(p.dash ?? dash); ctx.stroke();
+    ctx.globalAlpha = p.alpha ?? 1; ctx.strokeStyle = col; ctx.lineWidth = width * (p.thick ?? 1) + (selected ? 0.5 : 0); ctx.setLineDash(p.dash ?? dash); ctx.stroke();
   }
   ctx.globalAlpha = 1; ctx.setLineDash([]);
   for (const t of shape.tags) {

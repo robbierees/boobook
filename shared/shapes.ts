@@ -1,6 +1,7 @@
 // The shape of every drawing tool, as plain lines and labels in screen pixels. Nothing here paints: the chart paints what
 // comes back, the mouse is tested against it, and the pictures in the tools window are made from it. Written from the
 // standard published definitions and checked against the same tools on another charting site (tests/shapes.test.ts).
+import { runsOn } from './lines';
 import { TOOL } from './drawtools';
 import { profile } from './indicators/plugins/volume-profile';
 import type { Candle, Drawing, DrawingType } from './types';
@@ -73,7 +74,7 @@ const fork = (from: P, dir: P, b: P, c: P, levels: number[], v: ShapeView, legs:
 };
 
 /** The shape of a drawing on this chart, or null when the older painter in web/src/draw.ts handles it or points are missing. */
-export function shapeOf(d: Pick<Drawing, 'type' | 'points' | 'text' | 'levels' | 'width'>, v: ShapeView): Shape | null {
+export function shapeOf(d: Pick<Drawing, 'type' | 'points' | 'text' | 'levels' | 'width' | 'run'>, v: ShapeView): Shape | null {
   const tool = TOOL[d.type], digits = v.digits ?? 2; if (!tool) return null;
   if (d.points.length < (tool.n > 0 ? tool.n : 2)) return null;
   const p: P[] = []; for (const q of d.points) { const x = v.x(q.time), y = v.y(q.price); if (x === null || y === null) return null; p.push({ x, y }); }
@@ -111,11 +112,11 @@ export function shapeOf(d: Pick<Drawing, 'type' | 'points' | 'text' | 'levels' |
     case 'pitchfan': { const m = mid(b, c), h = sub(b, m), most = Math.max(...L, 0), far = (f: number) => beyond(a, sub(add(m, h, f), a), v); if (most) paths.push({ pts: [a, far(most), far(-most)], close: true, fill: 0.07, bare: true, ghost: true }); line(b, c); line(a, far(0)); for (const f of L) for (const s of f ? [1, -1] : []) line(a, far(f * s)); break; }
     // ---- fibonacci
     case 'fibext': { // price arithmetic, so it is right on the per-cent scale too
-      paths.push({ pts: [a, b, c], dash: DASH }); const x1 = Math.min(b.x, c.x), x2 = Math.max(b.x, c.x, x1 + 60);
-      for (const f of L) { const price = C.price + (B.price - A.price) * f, y = v.y(price); if (y === null) continue; line({ x: x1, y }, { x: x2 + 60, y }); tag(x1 + 4, y - 3, `${lv(f)}  ${price.toFixed(digits)}`, { at: 'left', plain: true }); } break;
+      paths.push({ pts: [a, b, c], dash: DASH }); const x1 = Math.min(b.x, c.x), x2 = runsOn(d) ? v.w : Math.max(b.x, c.x, x1 + 60) + 60;
+      for (const f of L) { const price = C.price + (B.price - A.price) * f, y = v.y(price); if (y === null) continue; line({ x: x1, y }, { x: x2, y }); tag(x1 + 4, y - 3, `${lv(f)}  ${price.toFixed(digits)}`, { at: 'left', plain: true }); } break;
     }
     case 'fibchan': {
-      const slope = b.x === a.x ? 0 : (b.y - a.y) / (b.x - a.x), off = c.y - (a.y + slope * (c.x - a.x)), of = L.length ? [Math.min(...L), Math.max(...L)] : [0, 1], at = (f: number): P[] => [{ x: a.x, y: a.y + off * f }, { x: b.x, y: b.y + off * f }];
+      const slope = b.x === a.x ? 0 : (b.y - a.y) / (b.x - a.x), off = c.y - (a.y + slope * (c.x - a.x)), of = L.length ? [Math.min(...L), Math.max(...L)] : [0, 1], far = runsOn(d) && b.x !== a.x ? beyond(b, sub(b, a), v) : b, at = (f: number): P[] => [{ x: a.x, y: a.y + off * f }, { x: far.x, y: far.y + off * f }];
       paths.push({ pts: [...at(of[0]), ...at(of[1]).reverse()], close: true, fill: 0.06, bare: true, ghost: true }); for (const f of L) { const g = at(f); line(...g); const s = g[0].x < g[1].x ? g[0] : g[1]; tag(s.x + 4, s.y - 3, lv(f), { at: 'left', plain: true }); } break;
     }
     case 'fibtime': case 'fibtimeext': { const from = d.type === 'fibtime' ? a : c, gap = b.x - a.x; paths.push({ pts: d.type === 'fibtime' ? [a, b] : [a, b, c], dash: DASH }); for (const f of L) { const x = from.x + gap * f; vert(x); if (x > 0 && x < v.w) tag(x + 4, v.h - 8, lv(f), { at: 'left', plain: true }); } break; }

@@ -54,6 +54,8 @@ export interface Drawing {
   locked?: boolean;
   /** Level lines, when they are not the tool's own. */
   levels?: number[];
+  /** Channels and fibs: carries on to the right edge, or stops at its last click. Unset = the tool's own way (shared/lines.ts). */
+  run?: boolean;
   createdTf: Tf;
   /** Timeframes this drawing shows on. Empty or missing = all timeframes. */
   showOn?: Tf[];
@@ -119,7 +121,7 @@ export interface Workspace {
   magnet?: boolean;
   /** Drawing tools on the bar beside the chart, the look each one starts with, and whether a tool stays in hand after use. */
   pins?: DrawingType[];
-  penStyle?: Partial<Record<DrawingType, { color?: string; width?: number; dash?: 'dash' | 'dot'; levels?: number[] }>>;
+  penStyle?: Partial<Record<DrawingType, { color?: string; width?: number; dash?: 'dash' | 'dot'; levels?: number[]; run?: boolean }>>;
   keepTool?: boolean;
   /** Your own drawings are hidden for now. */
   hideDrawings?: boolean;

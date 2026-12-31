@@ -4,7 +4,7 @@ import { withToday } from '../shared/today';
 import { isShareSymbol, tickerOf } from '../shared/sharelists';
 import type { Alert, Candle, Drawing, Tf } from '../shared/types';
 import { TF_SECONDS, barEnd, closedOnly } from '../shared/timeframes';
-import { lineValueAt } from '../shared/lines';
+import { linesAt, touched } from '../shared/lines';
 import { alertText, indHit, indicatorHit, moveHit, moveIn, moveSince } from '../shared/alerts';
 import { cleanParams, type IndicatorPlugin } from '../shared/indicators/api';
 import type { App } from './app';
@@ -27,11 +27,11 @@ export class AlertWatch {
   private save(updates: Map<string, Partial<Alert>>) {
     if (updates.size) this.app.setState('alerts', this.app.alerts.map((a: Alert) => (updates.has(a.id) ? { ...a, ...updates.get(a.id) } : a)));
   }
-  /** The price an alert is waiting for right now. */
-  private level(a: Alert, now: number): number | null {
-    if (a.kind === 'price') return a.price ?? null;
+  /** The prices an alert is waiting for right now: one for a price or a line, two for a channel, one for each level of a fib. */
+  private levels(a: Alert, now: number): { price: number; name?: string }[] {
+    if (a.kind === 'price') return a.price === undefined ? [] : [{ price: a.price }];
     const d = a.kind === 'drawing' ? this.app.drawings.find((x) => x.id === a.drawingId) : undefined;
-    return d ? lineValueAt(d, now, { log: !!this.app.workspace.logScale, ...(this.lines.get(d.id) || {}) }) : null;
+    return d ? linesAt(d, now, { log: !!this.app.workspace.logScale, ...(this.lines.get(d.id) || {}) }) : [];
   }
 
   onPrice(symbol: string, price: number) {
@@ -40,10 +40,10 @@ export class AlertWatch {
     const now = Math.floor(Date.now() / 1000), updates = new Map<string, Partial<Alert>>();
     for (const a of this.app.alerts) {
       if (!a.active || a.symbol !== symbol) continue;
-      const level = this.level(a, now);
-      if (level === null || !((prev < level && price >= level) || (prev > level && price <= level) || price === level)) continue;
+      const hit = touched(this.levels(a, now), prev, price); if (!hit) continue;
+      const level = hit.price;
       updates.set(a.id, { active: false, triggeredAt: now, hitAt: Number(shown(level)) });
-      this.tell(a.owner === 'ai' ? `${symbol}: AI alert` : `${symbol} alert`, `${symbol} ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${shown(level)}${a.note ? ` - ${a.note}` : ''}`, `alert:${a.id}:${a.armedAt || 0}`);
+      this.tell(a.owner === 'ai' ? `${symbol}: AI alert` : `${symbol} alert`, `${symbol} ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${shown(level)}${hit.name ? ` (${hit.name})` : ''}${a.note ? ` - ${a.note}` : ''}`, `alert:${a.id}:${a.armedAt || 0}`);
     }
     this.save(updates);
   }
@@ -81,10 +81,11 @@ export class AlertWatch {
       try {
         if (!closes.has(a.symbol)) { const c = await this.app.shares.candles(tickerOf(a.symbol), 'D'); if (c.length) closes.set(a.symbol, c[c.length - 1].close); }
         const price = closes.get(a.symbol); if (price === undefined || price === a.seen) continue;
-        const level = this.level(a, now);
-        if (level !== null && a.seen !== undefined && ((a.seen < level && price >= level) || (a.seen > level && price <= level))) {
+        const hit = a.seen === undefined ? undefined : touched(this.levels(a, now), a.seen, price);
+        if (hit) {
+          const level = hit.price;
           updates.set(a.id, { active: false, triggeredAt: now, seen: price, hitAt: Number(shown(level)) });
-          this.tell(`${tickerOf(a.symbol)} alert`, `${tickerOf(a.symbol)} ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${shown(level)} (last price ${price.toFixed(2)})${a.note ? ` - ${a.note}` : ''}`, `alert:${a.id}:${a.armedAt || 0}`);
+          this.tell(`${tickerOf(a.symbol)} alert`, `${tickerOf(a.symbol)} ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${shown(level)}${hit.name ? ` (${hit.name})` : ''} (last price ${price.toFixed(2)})${a.note ? ` - ${a.note}` : ''}`, `alert:${a.id}:${a.armedAt || 0}`);
         } else updates.set(a.id, { seen: price }); // the first look only notes where the price is
       } catch (e) { log(`share alert ${a.symbol}: ${(e as Error).message}`); }
     }

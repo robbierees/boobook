@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { DRAW_TOOLS, ICONS, START_PINS, TOOL, readLevels, toolWord } from '../shared/drawtools';
-import { lineValueAt, TOUCHABLE } from '../shared/lines';
+import { lineValueAt, linesAt, touched, TOUCHABLE } from '../shared/lines';
 import { anchoredVwap, between, regression, shapeOf, thin, type ShapeView } from '../shared/shapes';
 import { profile } from '../shared/indicators/plugins/volume-profile';
 import { hitTest, segments } from '../web/src/draw';
@@ -78,7 +78,7 @@ describe('every tool', () => {
 describe('alerts, levels and freehand', () => {
   const p = (type: DrawingType) => ({ ...at(type, []), points: [{ time: 100, price: 10 }, { time: 200, price: 20 }] });
   it('each touchable line gives a price only where it is drawn', () => {
-    for (const t of TOUCHABLE) expect(lineValueAt(p(t), 150), t).toBe(['hline', 'hray', 'cross'].includes(t) ? 10 : 15);
+    for (const t of TOUCHABLE) if (!t.startsWith('fib')) expect(lineValueAt(p(t), 150), t).toBe(['hline', 'hray', 'cross'].includes(t) ? 10 : 15);
     for (const t of ['trend', 'info', 'angle', 'arrow'] as const) expect(lineValueAt(p(t), 250), t).toBeNull();
     expect(lineValueAt(p('extended'), 0)).toBe(0); expect(lineValueAt(p('extended'), 250)).toBe(25); expect(lineValueAt(p('ray'), 250)).toBe(25); expect(lineValueAt(p('hray'), 50)).toBeNull(); expect(lineValueAt(p('rect'), 150)).toBeNull();
   });
@@ -87,3 +87,30 @@ describe('alerts, levels and freehand', () => {
   it('thins a freehand line without losing its corner', () => { const line = [...Array.from({ length: 50 }, (_, i) => ({ x: i, y: 0 })), ...Array.from({ length: 50 }, (_, i) => ({ x: 49, y: i + 1 }))]; expect(thin(line)).toEqual([0, 49, 99]); });
   it('every tool is on the list for the magnet or free of it', () => expect(TOOL.brush.free && TOOL.avwap.free && !TOOL.arrow.free).toBe(true));
 });
+
+describe('channels and fibs', () => {
+  const mk = (type: DrawingType, pts: number[][], o: Partial<Drawing> = {}) => ({ id: 'x', owner: 'user', symbol: '', createdTf: 'D', type, points: pts.map(([time, price]) => ({ time, price })), ...o }) as Drawing;
+  const V = { x: (t: number) => t, y: (p: number) => 1000 - p, w: 1000, h: 800, digits: 2 } as any;
+  it('the prices TradingView prints for a retracement and an extension', () => {
+    const got = linesAt(mk('fib', [[0, 1.68368], [10, 1.44444]]), 20).map((l) => l.price);
+    [1.44444, 1.5009, 1.53583, 1.56406, 1.59229, 1.63248, 1.68368].forEach((w, i) => expect(Math.abs(got[i] - w)).toBeLessThan(0.00002));
+    const x = linesAt(mk('fibext', [[0, 0.64], [10, 0.72606], [20, 0.69172]], { run: true }), 30).map((l) => l.price);
+    [[4, 0.74491], [6, 0.77778], [7, 0.83097], [8, 0.91704], [9, 1.00311], [10, 1.0563]].forEach(([i, w]) => expect(Math.abs(x[i] - w)).toBeLessThan(0.00006));
+  });
+  it('a channel is watched on both sides, on either scale, and drawn where it is watched', () => {
+    const d = mk('channel', [[0, 100], [100, 200], [50, 100]]); expect(linesAt(d, 200).map((l) => l.price)).toEqual([300, 250]);
+    const s = segments(d, V); expect(s).toHaveLength(2); for (const [i, l] of linesAt(d, 1050).entries()) expect(1000 - s[i].y2).toBeCloseTo(l.price);
+    const g = linesAt(mk('channel', [[0, 100], [100, 400], [0, 50]]), 200, { log: true }).map((l) => l.price); expect(g[0]).toBeCloseTo(1600); expect(g[1]).toBeCloseTo(800);
+  });
+  it('carry on right: on for channels and retracements, off for the other two, and either can be changed', () => {
+    const p = [[100, 100], [200, 200], [250, 100]];
+    for (const t of ['channel', 'fib', 'fibext', 'fibchan'] as const) for (const run of [undefined, true, false]) {
+      const d = mk(t, t === 'fib' ? p.slice(0, 2) : p, { run }), on = run ?? (t === 'channel' || t === 'fib'), far = OLD.has(t) ? Math.max(...segments(d, V).map((s) => s.x2)) : Math.max(...shapeOf(d, V)!.paths.filter((q) => !q.dash).flatMap((q) => q.pts.map((z) => z.x)));
+      expect(far >= 990, `${t} ${run}`).toBe(on); expect(linesAt(d, 900).length > 0, `${t} ${run} alert`).toBe(on);
+    }
+  });
+  it('the first line in the way is the one that counts', () => {
+    const L = [{ price: 10 }, { price: 12 }, { price: 15 }]; expect(touched(L, 9, 13)?.price).toBe(10); expect(touched(L, 16, 11)?.price).toBe(15); expect(touched(L, 10.5, 11.5)).toBeUndefined(); expect(touched(L, 11, 12)?.price).toBe(12);
+  });
+});
+const OLD = new Set<DrawingType>(['channel', 'fib']);
