@@ -352,6 +352,7 @@ export function DeskPanel() {
   const [d, setD] = useState<(Depth & { error?: string }) | null>(null);
   const [k, setK] = useState<(KeyLevels & { error?: string }) | null>(null);
   const riskPct = useStore((s) => s.riskPct);
+  const m = useMoney(symbol);
   const [stop, setStop] = useState('');
   useEffect(() => {
     if (replay) return; setD(null); setK(lastAnswer<KeyLevels>(`/api/levels?symbol=${encodeURIComponent(symbol)}`));
@@ -368,7 +369,7 @@ export function DeskPanel() {
   const sb = bids.reduce((a, x) => a + x.size, 0), sa = asks.reduce((a, x) => a + x.size, 0);
   const price = d?.bid ?? k?.price;
   const stopNum = Number(stop), dist = price !== undefined && stop && Number.isFinite(stopNum) ? Math.abs(price - stopNum) : 0;
-  const riskMoney = balance !== undefined ? (balance * riskPct) / 100 : undefined, m = useMoney(symbol), size = sizeFor(riskMoney, dist, m.rate, m.step);
+  const riskMoney = balance !== undefined ? (balance * riskPct) / 100 : undefined, size = sizeFor(riskMoney, dist, m.rate, m.step);
   return (
     <div className="list">
       <div className="card">

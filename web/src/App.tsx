@@ -263,6 +263,7 @@ export function App() {
   const [tradesDock, setTradesDock] = useState(() => { const v = localStorage.getItem('boobook-trades-dock'); return v ? v === '1' : window.innerWidth > 1100; });
   useEffect(() => { try { localStorage.setItem('boobook-trades-dock', tradesDock ? '1' : '0'); } catch { /* private browsing */ } }, [tradesDock]);
   const [sideOpen, setSideOpen] = useState(() => localStorage.getItem('cv.sideOpen') !== '0' && window.innerWidth > 1100);
+  const [slot, setSlot] = useState<HTMLElement | null>(null); // where the open workspace puts its own buttons, so it needs no row for them
   const [sideW, setSideW] = useState(() => Math.max(320, Math.min(760, Number(localStorage.getItem('cv.sideW')) || 400)));
   useEffect(() => { localStorage.setItem('cv.sideOpen', sideOpen ? '1' : '0'); localStorage.setItem('cv.sideW', String(sideW)); }, [sideOpen, sideW]);
   const dragSide = (e: React.PointerEvent) => {
@@ -326,7 +327,6 @@ export function App() {
   const phoneTab: PhoneTab = sideOpen ? (tab === 'ai' ? 'ai' : 'more') : tradesSheet ? 'trades' : page === 'markets' ? 'markets' : page || desk ? 'more' : 'charts';
   const chartUp = !page && !desk && !sideOpen && !tradesSheet; // the phone shows its chart tools only with a chart in view
   const side = (t: typeof tab) => () => { setPage(null); setTab(t); setSideOpen(true); }, open = (m: NonNullable<typeof modal>) => () => setModal(m);
-  const [slot, setSlot] = useState<HTMLElement | null>(null); // where the open workspace puts its own buttons, so it needs no row for them
   const magnetOn = ws.magnet !== false;
   const magnetButton = (where: string) => (<button className={`${where}${magnetOn ? ' on' : ''}`} aria-pressed={magnetOn} title="Magnet: the ends of your lines jump to a nearby candle's high, low, open or close, or to a support or resistance line" onClick={() => { setWorkspace((w) => { w.magnet = !magnetOn; }); toast(magnetOn ? 'Magnet off: lines go exactly where you put them' : 'Magnet on: lines snap to the candles'); }}><span className="glyph"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><path d="M5 3v9a7 7 0 0 0 14 0V3h-4.500v9a2.500 2.500 0 0 1-5 0V3zM5 7.500h4.500M14.500 7.500H19" /></svg></span>Magnet</button>);
   // support and resistance on every chart, one tap on the phone
