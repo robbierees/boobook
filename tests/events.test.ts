@@ -72,6 +72,18 @@ describe('breaks out of chart patterns', () => {
     expect(named([...pre, ...pole, 116, 119.5, 115.5, 119.4, 115.6, 119.3, 116], 'flag')).toHaveLength(0); // the rest is as wild as the move
     const wick = make([...pre, 99.5, 98, 101, 100.6, 101, 100.7, 101, 100.8]); wick[pre.length + 2] = { ...wick[pre.length + 2], high: 120 }; expect(analyse(wick, '15m').measures.filter((m) => m.type === 'flag')).toHaveLength(0); // one long wick
   });
+  it('a flag pole ends at its furthest point and does not drift: no wick beyond the tip, no pole that is half sideways', () => {
+    const rest = [118.6, 118.2, 118.5, 118, 118.3, 117.8, 118.1], pole = [99.5, 98, ...leg(98, 120, 5)], flags = (c: Candle[]) => analyse(c, '15m').measures.filter((m) => m.type === 'flag').length;
+    const poked = make([...pre, ...pole, ...rest]); expect(flags(poked)).toBe(1); const k = poked.length - 1; poked[k] = { ...poked[k], high: 122 }; expect(flags(poked)).toBe(0);
+    const even = [...pre, 99.5, 98, ...leg(98, 120, 10), ...rest], drift = [...pre, 99.5, 98, ...leg(98, 117.5, 4), ...leg(117.5, 120, 6), ...rest]; expect(flags(make(even))).toBe(1); expect(flags(make(drift))).toBe(0);
+  });
+  it('no triangle or wedge is mostly empty: price never stays away from a line for over 55% of the shape', () => {
+    let seed = 3, p = 100, seen = 0; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648), v = Array.from({ length: 9000 }, () => (p += (rnd() - 0.5) * 2 - (p - 100) * 0.005)), all = make(v);
+    for (let i = 250; i <= all.length; i += 7) { const c = all.slice(i - 250, i); for (const m of analyse(c, '15m').measures) if (m.type === 'triangle' || m.type === 'wedge') {
+      const at = m.anchors.map((a) => c.findIndex((x) => x.time === a.time)), P = m.anchors.map((a) => a.price), on = (a: number, b: number, k: number) => P[a] + ((P[b] - P[a]) * (k - at[a])) / (at[b] - at[a]), start = Math.min(at[0], at[2]); seen++;
+      for (const top of [true, false]) { let run = 0; for (let k = at[top ? 0 : 2]; k < c.length; k++) { const u = on(0, 1, k), l = on(2, 3, k); run = (top ? u - c[k].high : c[k].low - l) < 0.2 * (u - l) ? 0 : run + 1; expect(run).toBeLessThanOrEqual(0.55 * (c.length - 1 - start)); } }
+    } } expect(seen).toBeGreaterThan(5);
+  });
   it('a double bottom needs a fall before it: a pause part way up a climb is not one (USDX, 31/12/2026)', () => {
     const lows = [...leg(104, 110, 5), ...leg(110, 104, 5), ...leg(104, 109, 9)], still = Array.from({ length: 30 }, (_, i) => 90 + (i % 2));
     expect(named([...still, ...leg(91, 107, 14), ...leg(107, 104, 4), ...lows, 112], 'double-bottom')).toHaveLength(0); // climbing, a rest, climbing again

@@ -418,7 +418,9 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
       const turns = [...rh, ...rl].sort((x, y) => x.index - y.index), swaps = turns.filter((x, i) => i > 0 && rh.includes(x) !== rh.includes(turns[i - 1])).length;
       const whole = turns.length >= 5 && swaps >= 3 && Math.abs(h1.index - l1.index) <= 0.35 * spanBars && last - Math.min(h2.index, l2.index) <= 0.5 * spanBars
         && !c.slice(Math.max(h1.index, l1.index) + 1).some((x) => Math.abs(x.close - x.open) > 0.45 * gapStart); // nor one giant candle jumping from side to side
-      if (whole && okMid(rh) && okMid(rl) && spanBars >= 15 && gapStart > 0 && gapEnd > 0 && gapEnd < 0.7 * gapStart && inside) {
+      // nor a mostly empty shape: price may not stay away from either line (further than a fifth of the width) for over 55% of it
+      const empty = (top: boolean) => { let run = 0, most = 0; for (let k = (top ? h1 : l1).index; k <= last; k++) { const u = lineAt(h1, h2, k), l = lineAt(l1, l2, k); run = (top ? u - c[k].high : c[k].low - l) < 0.2 * (u - l) ? 0 : run + 1; most = Math.max(most, run); } return most > 0.55 * spanBars; };
+      if (whole && !empty(true) && !empty(false) && okMid(rh) && okMid(rl) && spanBars >= 15 && gapStart > 0 && gapEnd > 0 && gapEnd < 0.7 * gapStart && inside) {
         let type: MeasureType = 'triangle', subtype = '', direction: Measure['direction'] = 'neutral';
         if (mvH < -flat && mvL > flat) subtype = 'symmetrical';
         else if (Math.abs(mvH) <= flat && mvL > flat) { subtype = 'ascending'; direction = 'up'; }
@@ -454,6 +456,9 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
         // a pole is a straight, sharp move made by bodies, not one long wick or a slow climb; a flag is quieter than its pole
         const body = Math.abs(c[tip.index].close - c[base.index].open), path = run.reduce((t, x, i) => t + Math.abs(x.close - (i ? run[i - 1].close : x.open)), 0);
         if (body < 0.6 * pole || body < 0.65 * path || size(c.slice(tip.index + 1, last + 1)) > 0.75 * size(run)) continue;
+        // the tip is the furthest point of the pole and of the pause after it, and a long pole is still moving in its second half, not drifting
+        const beyond = Math.max(...c.slice(base.index, last + 1).map((x) => (bull ? x.high - tip.price : tip.price - x.low))), half = c[base.index + Math.floor((tip.index - base.index) / 2)];
+        if (beyond > 0.05 * pole || (tip.index - base.index >= 8 && Math.abs(c[tip.index].close - half.close) < 0.2 * pole)) continue;
         let ext = bull ? Infinity : -Infinity, extIdx = tip.index, broke = false;
         for (let k = tip.index + 1; k <= last; k++) {
           if (bull ? c[k].low < ext : c[k].high > ext) { ext = bull ? c[k].low : c[k].high; extIdx = k; }
