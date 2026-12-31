@@ -9,3 +9,6 @@ export const demo: DemoBackend | null = null;
 /** True only in the public try-it copy, where there is no bot and no real account. */
 export const IS_DEMO: boolean = false;
 export function DemoUi(): null { return null; }
+/** On the try-it site: whether this market's prices are real there, and a tag on each chart that says so. */
+export const realHere = (_symbol: string): boolean => false;
+export function PriceTag(_: { symbol: string }): null { return null; }

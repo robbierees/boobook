@@ -11,6 +11,7 @@ import { TF_SECONDS, mergeCandles, heikinAshi } from '../../shared/timeframes';
 import { formatTime, localDate, sessionsBetween } from '../../shared/sessions';
 import { magnet, SNAPS } from '../../shared/magnet';
 import { CandleTimer } from './candleTimer';
+import { PriceTag } from './backend';
 import type { BoxOut, LevelOut, MarkOut, SegmentOut } from '../../shared/indicators/api';
 import { defaultParams } from '../../shared/indicators/api';
 import type { Analysis } from '../../shared/engine';
@@ -901,6 +902,7 @@ export function ChartPane({ index }: { index: number }) {
         <button className="pane-max" aria-label="Full size" title={maxPane === index ? 'Back to all charts' : 'Make this chart full size'} onClick={() => set({ maxPane: maxPane === index ? null : index, active: index })}>{maxPane === index ? '▣ All charts' : '⤢'}</button>
         <b className="sym"><MarketIcon name={panel.symbol} />{replayActive ? `${panel.symbol} (replay)` : panel.symbol}</b> <span className="tf">{panel.tf}</span>
         {isShare && <ShareTag symbol={panel.symbol} />}
+        <PriceTag symbol={panel.symbol} />
         {!replayActive && <NoteTag symbol={panel.symbol} />}
         {last && <span key={last.close} className={`mono px ${(dayChg ?? chg) >= 0 ? 'up' : 'down'}`}>{last.close.toFixed(digits)}</span>}
         {last && dayChg !== null && <span className={`mono chg ${dayChg >= 0 ? 'up' : 'down'}`} title="Change since yesterday's close">{dayChg >= 0 ? '▲' : '▼'} {Math.abs(dayChg).toFixed(2)}%</span>}

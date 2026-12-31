@@ -3,6 +3,7 @@
 import { useState, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import { sectionOf } from '../../shared/markets';
 import { addGroup, deleteGroup, groupedList, moveGroup, putInGroup, renameGroup } from '../../shared/watchlists';
+import { PriceTag, realHere } from './backend';
 import type { PublicSettings } from './store';
 import { askConfirm, askText, openMenu, setSettings, toast, useStore } from './store';
 
@@ -14,6 +15,8 @@ export async function newCategory(symbol?: string) {
   if (n !== null) change((s) => { const made = addGroup(s, n); if (symbol) putInGroup(s, symbol, made); });
 }
 
+/** Try-it site only: your own categories, then the markets with real prices, then the practice ones. No change anywhere else. */
+const realFirst = (g: { own: boolean; symbols: string[] }) => (g.own ? 0 : realHere(g.symbols[0] || '') ? 1 : 2);
 export function ListSections({ names, current, row }: { names: string[]; current?: string; row: (name: string) => ReactNode }) {
   const symbols = useStore((s) => s.symbols), groups = useStore((s) => s.settings.listGroups) || [], listName = useStore((s) => s.settings.listName) || 'Favourites';
   const [closed, setClosed] = useState(readClosed), [over, setOver] = useState('');
@@ -31,11 +34,11 @@ export function ListSections({ names, current, row }: { names: string[]; current
       { label: 'Delete category', danger: true, fn: async () => { if (await askConfirm(`Delete the category “${name}”?`, 'Its markets stay in this list, under their usual sections.', 'Delete', true)) change((s) => deleteGroup(s, name)); } },
     ], name);
   };
-  return <>{groupedList(names, groups, (n) => sectionOf(n, symbols.find((x) => x.name === n)?.description)).map((g, i) => {
+  return <>{groupedList(names, groups, (n) => sectionOf(n, symbols.find((x) => x.name === n)?.description)).sort((a, b) => realFirst(a) - realFirst(b)).map((g, i) => {
     const id = `${listName}|${g.own ? 'own' : 'auto'}|${g.name}`, shut = closed.includes(id), to = g.own ? g.name : null;
     return <div key={id} className={`rail-group${over === id ? ' over' : ''}`} onDragOver={(e) => { if (mine(e)) { e.preventDefault(); setOver(id); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(''); }} onDrop={(e) => drop(e, to)}>
       <div className={`rail-sec${g.own ? ' own' : ''}`} onContextMenu={g.own ? (e) => menu(e, g.name, i) : undefined}>
-        <button className="rail-fold" aria-expanded={!shut} title={shut ? 'Show these markets' : 'Fold these markets away'} onClick={() => toggle(id)}>{shut ? '▸' : '▾'} {g.name} <span className="mono">{g.symbols.length}</span></button>
+        <button className="rail-fold" aria-expanded={!shut} title={shut ? 'Show these markets' : 'Fold these markets away'} onClick={() => toggle(id)}>{shut ? '▸' : '▾'} {g.name} <span className="mono">{g.symbols.length}</span></button>{!g.own && <PriceTag symbol={g.symbols[0]} />}
         {g.own && <button className="rail-more" aria-label={`Change the category ${g.name}`} title="Rename, move or delete this category" onClick={(e) => menu(e, g.name, i)}>⋯</button>}
       </div>
       {!shut && g.symbols.map((n) => <div key={n} draggable onDragStart={(e) => { e.dataTransfer.setData(TYPE, n); e.dataTransfer.effectAllowed = 'move'; }} onDrop={(e) => drop(e, to, to ? n : undefined)}>{row(n)}</div>)}

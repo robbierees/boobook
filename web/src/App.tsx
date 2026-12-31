@@ -3,7 +3,7 @@ import { onPhone } from './phone';
 import { NoticeBell, NoticePopups } from './Notices';
 import { MarketIcon } from './MarketIcon';
 import { OrdersPanel } from './Orders';
-import { DemoUi, IS_DEMO } from './backend';
+import { DemoUi, IS_DEMO, realHere } from './backend';
 import { MarketsRail } from './MarketsRail';
 import { useShareCloses } from './ShareBits';
 import { findShares, shareSymbol } from '../../shared/sharelists';
@@ -417,7 +417,7 @@ export function App() {
         <ReplayBar />
         <span className="spacer" />
         {botTrades?.balance !== undefined && <span className="balance" title={IS_DEMO ? "A pretend balance, so you can try the order ticket. Nothing here is real." : "The bot account's balance (closed trades only; open trades are not counted until they close). View only."}>{botTrades.accountKind === 'pretend' ? 'Pretend balance' : botTrades.accountKind === 'live' ? 'Balance (LIVE)' : 'Balance (demo)'} <b className="mono">{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
-        <span className={`feed ${status.mode} ${status.state}`} title={status.detail}><i />{status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${FEED_NAME[status.mode] || 'cTrader'}: ${status.state}`}</span>
+        <span className={`feed ${realHere(panel.symbol) ? 'live' : status.mode} ${status.state}`} title={realHere(panel.symbol) ? 'Real live prices from Bitstamp' : status.detail}><i />{realHere(panel.symbol) ? 'REAL PRICES' : status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${FEED_NAME[status.mode] || 'cTrader'}: ${status.state}`}</span>
         <i className="tb-sep not-phone" aria-hidden="true" />
         <NoticeBell where="not-phone" />
         <button onClick={() => setModal('settings')} title="Settings" aria-label="Settings"><span className="tb-wide">Settings</span><span className="tb-narrow" aria-hidden="true">⚙</span></button>
@@ -704,7 +704,7 @@ function OrderDialog() {
     <div className="modal-back dialog-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <div className="modal dialog" role="dialog" aria-modal="true" aria-label="Place this trade">
         <h2>{buy ? 'BUY' : 'SELL'} {symbol} <span className="mono">{live ?? ''}</span></h2>
-        <div className="order-acct">{acct === 'live' ? 'REAL MONEY ACCOUNT' : acct === 'demo' ? 'Demo account (not real money)' : acct === 'pretend' ? 'Pretend account (fake prices, nothing is sent anywhere)' : 'Checking the account…'}</div>
+        <div className="order-acct">{acct === 'live' ? 'REAL MONEY ACCOUNT' : acct === 'demo' ? 'Demo account (not real money)' : acct === 'pretend' ? 'Pretend account (nothing is sent anywhere)' : 'Checking the account…'}</div>
         {!d && <div className="scr-row"><button type="button" className={buy ? 'on' : ''} onClick={() => setF({ ...f, side: 'buy' })}>Buy</button><button type="button" className={!buy ? 'on' : ''} onClick={() => setF({ ...f, side: 'sell' })}>Sell</button></div>}
         <div className="scr-row"><button type="button" className={f.market ? 'on' : ''} title="Fill now at whatever the live price is" onClick={() => setF({ ...f, market: true })}>Now, at the market</button><button type="button" className={!f.market ? 'on' : ''} title="Wait until price reaches the entry you type" onClick={() => setF({ ...f, market: false, entry: f.entry || (live !== undefined ? String(live) : '') })}>At my price</button></div>
         {!f.market && <label className="setting">Entry<input type="number" inputMode="decimal" step="any" value={f.entry} onChange={(e) => setF({ ...f, entry: e.target.value })} /></label>}
@@ -807,9 +807,10 @@ function StatusBar({ onTrades, tradesOpen }: { onTrades?: () => void; tradesOpen
   const pos = (trades?.positions || []).filter((p) => p.kind === 'position'), mine = pos.filter((p) => p.label === 'Boobook').length;
   const clock = new Intl.DateTimeFormat('en-AU', { timeZone: tz, weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(now);
   const live = status.mode !== 'mock' && status.state === 'live';
+  const real = useStore((s) => realHere(s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol || ''));
   return (
     <div className="statusbar">
-      <span className={`sb-item sb-feed ${live ? 'live' : status.mode === 'mock' ? 'mock' : 'bad'}`}><i />{status.mode === 'mock' ? 'Fake prices' : live ? `${FEED_NAME[status.mode] || 'cTrader'} live` : `${FEED_NAME[status.mode] || 'cTrader'} ${status.state}`}{trades?.accountKind && trades.accountKind !== 'pretend' ? ` · ${trades.accountKind}` : ''}</span>
+      <span className={`sb-item sb-feed ${live || real ? 'live' : status.mode === 'mock' ? 'mock' : 'bad'}`}><i />{real ? 'Real prices · Bitstamp' : status.mode === 'mock' ? 'Fake prices' : live ? `${FEED_NAME[status.mode] || 'cTrader'} live` : `${FEED_NAME[status.mode] || 'cTrader'} ${status.state}`}{trades?.accountKind && trades.accountKind !== 'pretend' ? ` · ${trades.accountKind}` : ''}</span>
       <span className="sb-item sb-sessions" title="Which of the world's main trading sessions are open right now">{SESSIONS.map(([name, z, a, b]) => (<span key={name} className={sessionOpen(z, a, b, now) ? 'open' : ''}><i />{name}</span>))}</span>
       {IS_DEMO ? <TradesItem onTrades={onTrades} tradesOpen={tradesOpen}>Open trades <b className="mono">{mine}</b></TradesItem> : <TradesItem onTrades={onTrades} tradesOpen={tradesOpen}>Open trades <b className="mono">{pos.length - mine}</b> other · <b className="mono">{mine}</b> mine</TradesItem>}
       <span className="sb-item sb-keep">Alerts <b className="mono">{alerts}</b></span>

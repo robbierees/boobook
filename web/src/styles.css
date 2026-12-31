@@ -1373,8 +1373,8 @@ input, select, textarea { border-radius: 6px; }
 .ph-spark path { fill: none; stroke: #ffffff; stroke-width: 1.6; vector-effect: non-scaling-stroke; } .ph-spark.up path { stroke: var(--up); } .ph-spark.down path { stroke: var(--down); }
 .ph-chg { font-size: 15px; font-weight: 700; min-height: 18px; color: #ffffff; } .ph-chg.up { color: var(--up); } .ph-chg.down { color: var(--down); }
 .ph-side { display: grid; gap: 3px; min-width: 0; align-content: start; }
-.ph-facts { display: flex; align-items: center; gap: 4px 7px; font-size: 12px; color: #ffffff; white-space: nowrap; min-width: 0; } .ph-facts b, .ph-spread b { font-weight: 600; }
-.ph-more { margin-left: auto; min-height: 26px !important; min-width: 28px; padding: 0; border: 0; background: none; font-size: 20px; }
+.ph-facts { display: flex; flex-wrap: wrap; position: relative; min-height: 26px; padding-right: 28px; align-items: center; gap: 0 7px; font-size: 12px; color: #ffffff; white-space: nowrap; min-width: 0; } .ph-facts b, .ph-spread b { font-weight: 600; }
+.ph-more { position: absolute; right: 0; top: 0; min-height: 26px !important; min-width: 28px; padding: 0; border: 0; background: none; font-size: 20px; }
 .ph-deals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .ph-deal { display: grid; gap: 1px; justify-items: center; align-content: center; min-height: 48px !important; padding: 4px 2px; border-radius: 9px; min-width: 0; color: #ffffff; } .ph-deal span { font-size: 13px; font-weight: 700; } .ph-deal b { font-size: 16.5px; letter-spacing: -0.3px; }
 .ph-deal.long { border: 1.5px solid var(--up); } .ph-deal.long span { color: var(--up); } .ph-deal.short { border: 1.5px solid var(--down); } .ph-deal.short span { color: var(--down); }
@@ -1410,3 +1410,6 @@ input, select, textarea { border-radius: 6px; }
 @media (max-width: 700px) { .hist .seg button { white-space: nowrap; padding-left: 4px; padding-right: 4px; } }
 .aij-row { margin-top: 6px; } .aij-row b { display: block; }
 .aij-call { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line, #26324a); cursor: pointer; }
+/* try-it site: are this chart's prices real or practice */
+.price-tag { font-size: 12px; font-weight: 700; color: #fff; border: 1px dashed #fff; border-radius: 4px; padding: 0 6px; white-space: nowrap; }
+.price-tag.real { border: 1px solid var(--up); }
