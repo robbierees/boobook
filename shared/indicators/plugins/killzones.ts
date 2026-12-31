@@ -4,11 +4,12 @@ import { sessionsBetween } from '../../sessions';
 
 // Session boxes and kill zones: a box over each trading session, from its high to its low.
 // Sessions are the three main trading days. Kill zones are the busiest windows, in New York time.
+// Tokyo has closed at 3:30pm since 5 November 2024 (it was 3:00pm).
 // Daylight saving is handled in each city's own clock. Intraday charts only (1 hour and under).
 const SESSIONS = 'Sessions (Asia, London, New York)', KILL = 'Kill zones (New York time)';
 const ZONES: Record<string, { name: string; tz: string; open: string; close: string; key: string }[]> = {
   [SESSIONS]: [
-    { name: 'Asia', tz: 'Asia/Tokyo', open: '09:00', close: '15:00', key: 'asia' },
+    { name: 'Asia', tz: 'Asia/Tokyo', open: '09:00', close: '15:30', key: 'asia' },
     { name: 'London', tz: 'Europe/London', open: '08:00', close: '16:30', key: 'london' },
     { name: 'New York', tz: 'America/New_York', open: '09:30', close: '16:00', key: 'ny' },
   ],

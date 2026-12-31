@@ -138,7 +138,7 @@ export function zoneSessionFor(symbol: string, mode: string): { tz: string; open
   if (has('FRA40', 'CAC', 'PX1')) return { tz: 'Europe/Paris', open: '09:00', close: '17:30', tested };
   if (has('AUS200', 'AU200', 'XJO', 'AS51')) return { tz: 'Australia/Sydney', open: '10:00', close: '16:00', tested };
   if (has('UK100', 'FTSE', 'UKX')) return { tz: 'Europe/London', open: '08:00', close: '16:30', tested };
-  if (has('JPN225', 'JP225', 'NI225', 'NKY')) return { tz: 'Asia/Tokyo', open: '09:00', close: '15:00', tested };
+  if (has('JPN225', 'JP225', 'NI225', 'NKY')) return { tz: 'Asia/Tokyo', open: '09:00', close: '15:30', tested };
   if (has('HK50', 'HSI')) return { tz: 'Asia/Hong_Kong', open: '09:30', close: '16:00', tested };
   return { tz: 'America/New_York', open: '09:30', close: '16:00', tested };
 }

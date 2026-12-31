@@ -152,7 +152,7 @@ for (const D of sets) describe(`own-design indicators follow their written rules
 
   it('session boxes: each box spans the session on that city\'s own clock, from its high to its low', async () => {
     const boxes = (await run('killzones', D)).boxes!;
-    const want: Record<string, [string, string, string]> = { Asia: ['Asia/Tokyo', '09:00', '15:00'], London: ['Europe/London', '08:00', '16:30'], 'New York': ['America/New_York', '09:30', '16:00'] };
+    const want: Record<string, [string, string, string]> = { Asia: ['Asia/Tokyo', '09:00', '15:30'], London: ['Europe/London', '08:00', '16:30'], 'New York': ['America/New_York', '09:30', '16:00'] };
     for (const b of boxes) {
       const [tz, open, close] = want[b.label];
       expect(clock(b.from, tz)).toBe(open); expect(clock(b.to!, tz)).toBe(close);
