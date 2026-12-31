@@ -2,7 +2,7 @@ import type { IndicatorPlugin } from '../api';
 import { TF_SECONDS } from '../../timeframes';
 import { highest, lowest, toPoints } from '../math';
 
-/** Ichimoku cloud (Goichi Hosoda). The two cloud lines are drawn ahead of price by the base length, as the method defines. */
+/** Ichimoku cloud (Goichi Hosoda). The two cloud lines are drawn ahead of price by the base length counting the candle itself, so 25 further on for 26, as TradingView draws them. */
 const plugin: IndicatorPlugin = {
   id: 'ichimoku',
   name: 'Ichimoku cloud',
@@ -21,8 +21,8 @@ const plugin: IndicatorPlugin = {
     const mid = (n: number) => { const h = highest(hi, n), l = lowest(lo, n); return h.map((v, i) => (v + l[i]) / 2); };
     const conv = mid(cn), base = mid(bn), b = mid(sn), a = conv.map((v, i) => (v + base[i]) / 2);
     const step = TF_SECONDS[tf], last = candles.length - 1;
-    // a value worked out at candle i is drawn `bn` candles later; past the last candle the times are counted on in whole candles
-    const ahead = (v: number[]) => { const out: { time: number; value: number }[] = []; for (let i = 0; i < v.length; i++) { if (!Number.isFinite(v[i])) continue; const j = i + bn; out.push({ time: j <= last ? candles[j].time : candles[last].time + (j - last) * step, value: v[i] }); } return out; };
+    // a value worked out at candle i is drawn `bn - 1` candles later; past the last candle the times are counted on in whole candles
+    const ahead = (v: number[]) => { const out: { time: number; value: number }[] = []; for (let i = 0; i < v.length; i++) { if (!Number.isFinite(v[i])) continue; const j = i + bn - 1; out.push({ time: j <= last ? candles[j].time : candles[last].time + (j - last) * step, value: v[i] }); } return out; };
     return { lines: [
       { name: `Conversion ${cn}`, color: String(params.convColor), pane: 'main', points: toPoints(candles, conv) },
       { name: `Base ${bn}`, color: String(params.baseColor), pane: 'main', points: toPoints(candles, base) },

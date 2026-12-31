@@ -33,10 +33,11 @@ describe('extra indicators: known answers', () => {
     expect(last(x.awesome(rising))).toBeCloseTo((34 - 5) / 2, 9); // the two averages of a straight line sit 14.5 candles apart
   });
   it('trailing stops sit under a rising market', () => {
-    const s = last(x.psar(rising)), ch = last(x.chandelier(rising));
-    expect([s.dir, ch.dir]).toEqual([1, 1]);
+    const s = last(x.psar(rising)), ch = x.chandelier(rising), at = (v: number[]) => last(v);
+    expect(s.dir).toBe(1);
     expect(s.value).toBeLessThan(last(rising).low);
-    expect(ch.value).toBeLessThan(last(rising).low);
+    expect(at(ch.long)).toBeLessThan(last(rising).low);
+    const hi = Math.max(...rising.slice(-22).map((k) => k.high)), lo = Math.min(...rising.slice(-22).map((k) => k.low)); expect(hi - at(ch.long)).toBeCloseTo(at(ch.short) - lo, 9); // the same distance from each end
   });
   it('on-balance volume adds on up closes and takes away on down closes', () => {
     const c = [bar(0, 10, 11, 9, 10, 5), bar(1, 10, 12, 10, 11, 7), bar(2, 11, 11, 9, 10, 3), bar(3, 10, 10, 10, 10, 9)];

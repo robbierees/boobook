@@ -69,8 +69,8 @@ const RULES: Record<string, (c: Candle[], i: number, A: number[], extra: any) =>
   },
   'ichimoku-breakout': (c, i) => {
     const mid = (k: number, p: number) => { const w = c.slice(k - p + 1, k + 1); return (Math.max(...w.map((q) => q.high)) + Math.min(...w.map((q) => q.low))) / 2; };
-    const cloud = (k: number) => { const a = (mid(k - 26, 9) + mid(k - 26, 26)) / 2, b = mid(k - 26, 52); return [Math.max(a, b), Math.min(a, b)]; }; // drawn 26 candles ahead
-    const all = (k: number, up: boolean) => { const u = up ? 1 : -1, [t, b] = cloud(k), a = mid(k, 9), q = mid(k, 26); return u * (c[k].close - (up ? t : b)) > 0 && u * (a - q) > 0 && u * ((a + q) / 2 - mid(k, 52)) > 0 && u * (c[k].close - (up ? c[k - 26].high : c[k - 26].low)) > 0; };
+    const cloud = (k: number) => { const a = (mid(k - 25, 9) + mid(k - 25, 26)) / 2, b = mid(k - 25, 52); return [Math.max(a, b), Math.min(a, b)]; }; // drawn 26 candles ahead
+    const all = (k: number, up: boolean) => { const u = up ? 1 : -1, [t, b] = cloud(k), a = mid(k, 9), q = mid(k, 26); return u * (c[k].close - (up ? t : b)) > 0 && u * (a - q) > 0 && u * ((a + q) / 2 - mid(k, 52)) > 0 && u * (c[k].close - (up ? c[k - 25].high : c[k - 25].low)) > 0; };
     if (i < 77) return null;
     for (const up of [true, false]) { if (!all(i, up)) continue; let first = true; for (let k = i - 1; k >= 77; k--) { const [t, b] = cloud(k); if (up ? c[k].close <= t : c[k].close >= b) break; if (all(k, up)) { first = false; break; } } if (first) return [i, up, c[i].close, mid(i, 26)]; } // the first full agreement since price was last in the cloud
     return null;

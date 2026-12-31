@@ -11,8 +11,8 @@ type Db = import('node:sqlite').DatabaseSync;
 export interface Tally { n: number; won: number; /** average result as a share of the amount risked */ avg: number; weeks: number }
 export interface Recall { like: Tally; here: Tally; chance: Tally; /** better or worse than entering at random, only when the gap is bigger than luck explains */ verdict: 'better' | 'worse' | 'same' | 'few'; text: string }
 const WEEK = 'CAST((at / 86400 + 3) / 7 AS INTEGER)';
-/** Raise this when the pattern or grading rules change: every market's year is then worked out again, one market at a time. 2 = patterns made strict, 31/12/2026. */
-export const MEMORY_RULES = 3;
+/** Raise this when the pattern or grading rules change: every market's year is then worked out again, one market at a time. 2 and 3 = patterns made strict, 4 = Ichimoku cloud drawn as TradingView does, 31/12/2026. */
+export const MEMORY_RULES = 4;
 interface Part { w: number; n: number; won: number; r: number }
 
 export class MemoryDb {

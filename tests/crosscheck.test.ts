@@ -74,10 +74,10 @@ describe('our indicators agree with the trading-signals library', () => {
     const mine = (await ours('hull', { period: 20 }))[0].points.slice(-100), theirs = lib(new L.HMA(20)).value;
     for (const pt of mine) expect(pt.value).toBeCloseTo(theirs.get(pt.time)!, 6);
   });
-  it('Ichimoku: all four lines, with the cloud drawn 26 candles ahead', async () => {
+  it('Ichimoku: all four lines, with the cloud drawn 26 candles ahead counting the candle itself', async () => {
     const mine = await ours('ichimoku'), theirs = lib(new L.IchimokuCloud());
     const check = (k: number, f: string, ahead: number) => { const pts = mine[k].points.slice(-150); for (const pt of pts) { const t = theirs[f].get(pt.time - ahead * 900); if (t !== undefined) expect(pt.value).toBeCloseTo(t, 6); } expect(pts.length).toBe(150); };
-    check(0, 'conversion', 0); check(1, 'base', 0); check(2, 'spanA', 26); check(3, 'spanB', 26);
+    check(0, 'conversion', 0); check(1, 'base', 0); check(2, 'spanA', 25); check(3, 'spanB', 25);
   });
   it('Bollinger band width', async () => {
     const mine = (await ours('bb-width'))[0].points.slice(-150), theirs = lib(new L.BollingerBandsWidth(new L.BollingerBands(20, 2))).value;

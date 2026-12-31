@@ -12,8 +12,8 @@ const candles: Candle[] = Array.from({ length: 3000 }, (_, i) => { const o = p; 
 const T = textbook(candles), session = { tz: 'Australia/Sydney', open: '10:00', close: '16:00' };
 /** Which published version ours is, for the ones that have more than one. */
 const WHICH: Record<string, string[]> = {
-  'ts-accel-bands': ['upper', 'middle', 'lower'], 'ts-adxr': ['ADX and 13 back'], 'ts-alligator': ['jaw', 'teeth', 'lips'], 'ts-chande-kroll': ['low side', 'high side'], 'ts-dpo': ['close 11 back less the average'], 'ts-elder-ray': ['bullPower', 'bearPower'], 'ts-frama': ['of the middle price'], 'ts-gann-hilo': ['against the last average'], 'ts-gator': ['upper', 'lower'], 'ts-kvo': ['volume force'],
-  'ts-laguerre-rsi': ['gamma 0.5'], 'ts-mama': ['mama', 'fama'], 'ts-qqe': ['rsiMa', 'trailingStop'], 'ts-rmi': ['14, 5 back'], 'ts-rvol': ['against the 20 before it'], 'ts-rwi': ['high, best of 2 to 14', 'low, best of 2 to 14'], 'ts-smi': ['10 3 3'], 'ts-vhf': ['closes of 28, changes of 28'], 'ts-vidya': ['momentum over 14'], 'ts-waddah': ['trend', 'explosion', 'deadZone'],
+  'ts-accel-bands': ['upper', 'middle', 'lower'], 'ts-adxr': ['ADX and 13 back'], 'ts-alligator': ['jaw', 'teeth', 'lips'], 'ts-chande-kroll': ['low side', 'high side'], 'ts-dpo': ['close less the average 11 back'], 'ts-elder-ray': ['bullPower', 'bearPower'], 'ts-frama': ['of the middle price'], 'ts-gann-hilo': ['against the last average'], 'ts-gator': ['upper', 'lower'], 'ts-kvo': ['signed volume', 'signed volume signal'], 'ts-trix': ['of the logarithm, times 10,000'],
+  'ts-laguerre-rsi': ['gamma 0.5'], 'ts-mama': ['mama', 'fama'], 'ts-qqe': ['rsiMa', 'trailingStop'], 'ts-rmi': ['14, 5 back'], 'ts-rvol': ['against the 20 before it'], 'ts-rwi': ['high, best of 2 to 14', 'low, best of 2 to 14'], 'ts-smi': ['10 3 3', '10 3 3 signal 3'], 'ts-kst': ['kst', 'signal'], 'ts-vhf': ['closes of 28, changes of 28'], 'ts-vidya': ['momentum over 14'], 'ts-waddah': ['trend', 'explosion', 'deadZone'],
 };
 describe('library indicators against their published definitions', () => {
   for (const id of Object.keys(T)) it(id, async () => {

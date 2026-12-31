@@ -82,19 +82,9 @@ export function vortex(c: Candle[], p = 14): { plus: number[]; minus: number[] }
   return { plus, minus };
 }
 /** Chandelier exit: a trailing stop hung from the highest high (or lowest low) by a multiple of ATR. */
-export function chandelier(c: Candle[], p = 22, mult = 3): { value: number; dir: 1 | -1 }[] {
+export function chandelier(c: Candle[], p = 22, mult = 3): { long: number[]; short: number[] } {
   const a = atr(c, p), hh = highest(c.map((x) => x.high), p), ll = lowest(c.map((x) => x.low), p);
-  const out: { value: number; dir: 1 | -1 }[] = c.map(() => ({ value: NaN, dir: 1 }));
-  let long = NaN, short = NaN, dir: 1 | -1 = 1;
-  for (let i = 0; i < c.length; i++) {
-    if (!Number.isFinite(a[i]) || !Number.isFinite(hh[i])) continue;
-    const l = hh[i] - mult * a[i], s = ll[i] + mult * a[i], pc = c[i - 1].close;
-    long = Number.isFinite(long) && pc > long ? Math.max(l, long) : l;
-    short = Number.isFinite(short) && pc < short ? Math.min(s, short) : s;
-    if (c[i].close > short) dir = 1; else if (c[i].close < long) dir = -1;
-    out[i] = { value: dir === 1 ? long : short, dir };
-  }
-  return out;
+  return { long: hh.map((v, i) => v - mult * a[i]), short: ll.map((v, i) => v + mult * a[i]) };
 }
 export function stochRsi(v: number[], rsiLen = 14, stochLen = 14, k = 3, d = 3): { k: number[]; d: number[] } {
   const r = rsi(v, rsiLen), raw = N(v.length);

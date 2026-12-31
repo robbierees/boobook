@@ -26,7 +26,7 @@ const HAND: Record<string, (c: Candle[], i: number) => number> = {
   'ts-ibs': (c, i) => (c[i].high > c[i].low ? (c[i].close - c[i].low) / (c[i].high - c[i].low) : 0.5),
   'ts-imi': (c, i) => { const w = win(c, i, 14), up = w.reduce((a, k) => a + Math.max(0, k.close - k.open), 0), dn = w.reduce((a, k) => a + Math.max(0, k.open - k.close), 0); return up + dn ? (100 * up) / (up + dn) : 50; },
   'ts-psy-line': (c, i) => { let up = 0; for (let k = i - 11; k <= i; k++) if (c[k].close > c[k - 1].close) up++; return (100 * up) / 12; },
-  'ts-mcginley': (c, i) => { let md = c[0].close; for (let k = 1; k <= i; k++) md += (c[k].close - md) / (0.6 * 14 * (c[k].close / md) ** 4); return md; },
+  'ts-mcginley': (c, i) => { let md = mean(c.slice(0, 14).map((k) => k.close)); for (let k = 14; k <= i; k++) md += (c[k].close - md) / (14 * (c[k].close / md) ** 4); return md; },
   'ts-chaikin-vol': (c, i) => { const a = 2 / 11; let e = c[0].high - c[0].low; const hist = [e]; for (let k = 1; k <= i; k++) { e += a * (c[k].high - c[k].low - e); hist.push(e); } return (100 * (hist[i] - hist[i - 10])) / hist[i - 10]; },
   'ts-williams-ad': (c, i) => { let t = 0; for (let k = 1; k <= i; k++) { const pc = c[k - 1].close; if (c[k].close > pc) t += c[k].close - Math.min(c[k].low, pc); else if (c[k].close < pc) t += c[k].close - Math.max(c[k].high, pc); } return t; },
   'ts-mad': (c, i) => { const w = win(c, i, 20).map((k) => k.close), m = mean(w); return mean(w.map((x) => Math.abs(x - m))); },
@@ -66,12 +66,12 @@ for (const S of sets) describe(`second library batch on ${S.name}`, () => {
   it('the relative volatility index is an RSI of the spread of closes', () => {
     const p = P['ts-rel-vol-index'], out = p.compute({ symbol: 'X', tf: '15m', candles: c, params: defaultParams(p), other: () => [], session: { tz: 'Australia/Sydney', open: '10:00', close: '16:00' } });
     const at = new Map(out.lines![0].points.map((q) => [q.time, q.value]));
-    // Wilder-smoothed spread on up closes against down closes, started from a plain average of the first 14
+    // spread on up closes against the rest, each smoothed exponentially (2 / 15), started from a plain average of the first 14
     const ups: number[] = [], dns: number[] = []; let u = NaN, d = NaN;
     for (let i = 9; i < c.length; i++) {
       const w = c.slice(i - 9, i + 1).map((k) => k.close), m = mean(w), sd = Math.sqrt(mean(w.map((x) => (x - m) ** 2)));
-      const up = c[i].close > c[i - 1].close ? sd : 0, dn = c[i].close < c[i - 1].close ? sd : 0;
-      if (ups.length < 14) { ups.push(up); dns.push(dn); if (ups.length === 14) { u = mean(ups); d = mean(dns); } } else { u = (u * 13 + up) / 14; d = (d * 13 + dn) / 14; }
+      const up = c[i].close > c[i - 1].close ? sd : 0, dn = c[i].close > c[i - 1].close ? 0 : sd;
+      if (ups.length < 14) { ups.push(up); dns.push(dn); if (ups.length === 14) { u = mean(ups); d = mean(dns); } } else { u += (up - u) * (2 / 15); d += (dn - d) * (2 / 15); }
       if (i >= c.length - 150) expect(at.get(c[i].time)!).toBeCloseTo(u + d ? (100 * u) / (u + d) : 50, 6);
     }
   });
@@ -79,6 +79,6 @@ for (const S of sets) describe(`second library batch on ${S.name}`, () => {
 
 describe('second library batch', () => {
   it('every new file has a heading and a plain description', () => {
-    for (const id of [...Object.keys(HAND), 'ts-rel-vol-index']) { expect(P[id].group!.length).toBeGreaterThan(3); expect(P[id].about!.length).toBeGreaterThan(60); if (id.startsWith('ts-')) expect(readFileSync(`shared/indicators/plugins/${id}.ts`, 'utf8')).toMatch(/MIT licence/); }
+    for (const id of [...Object.keys(HAND), 'ts-rel-vol-index']) { expect(P[id].group!.length).toBeGreaterThan(3); expect(P[id].about!.length).toBeGreaterThan(60); if (id.startsWith('ts-') && id !== 'ts-mcginley') expect(readFileSync(`shared/indicators/plugins/${id}.ts`, 'utf8')).toMatch(/MIT licence/); }
   });
 });

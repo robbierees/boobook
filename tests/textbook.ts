@@ -31,7 +31,7 @@ export function textbook(c: Candle[]): Record<string, Record<string, S>> {
   out['ts-coppock'] = { value: wma(z(roc(C, 14), roc(C, 11), (a, b) => a + b), 10) };
   { const a = map(n, (i) => (i ? Math.max(H[i] - H[i - 1], 0) : N)), b = map(n, (i) => (i ? Math.max(L[i - 1] - L[i], 0) : N)); out['ts-demarker'] = { value: z(sma(a, 14), sma(b, 14), (x, y) => (x + y ? x / (x + y) : 0.5)) }; }
   out['ts-disparity'] = { value: z(C, sma(C, 14), (a, b) => (100 * (a - b)) / b), 'from an EMA': z(C, ema(C, 14), (a, b) => (100 * (a - b)) / b) };
-  out['ts-dpo'] = { 'close less the average 11 back': sub(C, back(sma(C, 20), 11)), 'close 11 back less the average': sub(back(C, 11), sma(C, 20)) };
+  out['ts-dpo'] = { 'close less the average 11 back': sub(C, back(sma(C, 21), 11)), 'close 11 back less the average': sub(back(C, 11), sma(C, 21)) };
   out['ts-elder-ray'] = { bullPower: sub(H, ema(C, 13)), bearPower: sub(L, ema(C, 13)) };
   out['ts-emv'] = { value: sma(z(diff(HL), map(n, (i) => (V[i] ? (1e8 * R[i]) / V[i] : 0)), (a, b) => a * b), 14) }; // shown times 100 million, a scale only
   out['ts-force'] = { value: ema(z(diff(C), V, (a, b) => a * b), 13) };
@@ -64,7 +64,7 @@ export function textbook(c: Candle[]): Record<string, Record<string, S>> {
   { const a = Math.exp((-Math.SQRT2 * Math.PI) / 10), b = 2 * a * Math.cos((Math.SQRT2 * Math.PI) / 10), c3 = -a * a, c1 = 1 - b - c3, v: S = []; for (let i = 0; i < n; i++) v[i] = i < 2 ? C[i] : (c1 * (C[i] + C[i - 1])) / 2 + b * v[i - 1] + c3 * v[i - 2]; const w: S = []; for (let i = 0; i < n; i++) w[i] = i < 2 ? C[i] : c1 * C[i] + b * w[i - 1] + c3 * w[i - 2]; out['ts-supersmoother'] = { value: v, 'this price only': w }; }
   { const e: S[] = [C]; for (let k = 1; k <= 6; k++) e[k] = ema(e[k - 1], 5); const b = 0.7; out['ts-t3'] = { value: map(n, (i) => -(b ** 3) * e[6][i] + (3 * b * b + 3 * b ** 3) * e[5][i] + (-6 * b * b - 3 * b - 3 * b ** 3) * e[4][i] + (1 + 3 * b + b ** 3 + 3 * b * b) * e[3][i]) }; }
   out['ts-trima'] = { value: sma(sma(C, 10), 11), 'both 11': sma(sma(C, 11), 11) };
-  { const t = ema(ema(ema(C, 15), 15), 15); out['ts-trix'] = { value: roc(t, 1), 'of the logarithm, times 10,000': diff(ema(ema(ema(C.map(Math.log), 15), 15), 15)).map((x) => 10000 * x) }; }
+  { const t = ema(ema(ema(C, 18), 18), 18); out['ts-trix'] = { value: roc(t, 1), 'of the logarithm, times 10,000': diff(ema(ema(ema(C.map(Math.log), 18), 18), 18)).map((x) => 10000 * x) }; }
   { const d = z(C, roll(C, 14, hi), (a, b) => (100 * (a - b)) / b); out['ts-ulcer'] = { value: roll(d, 14, (w) => Math.sqrt(avg(w.map((x) => x * x)))) }; }
   { const d = diff(C).map(Math.abs), q = roll(d, 28, sum), r = roll(C, 28, (w) => hi(w) - lo(w)); out['ts-vhf'] = { 'closes of 28, changes of 28': z(r, q, (a, b) => a / b), 'closes of 28, changes of 27': z(r, roll(d, 27, sum), (a, b) => a / b), 'closes of 29, changes of 28': z(roll(C, 29, (w) => hi(w) - lo(w)), q, (a, b) => a / b) }; }
   for (const k of [9, 14]) { const d = diff(C), m = z(roll(up(d), k, sum), roll(dn(d), k, sum), (a, b) => (a + b ? Math.abs(a - b) / (a + b) : 0)); let v = N; (out['ts-vidya'] ||= {})[`momentum over ${k}`] = map(n, (i) => (Number.isNaN(m[i]) ? N : (v = Number.isNaN(v) ? C[i] : v + (2 / 15) * m[i] * (C[i] - v)))); }

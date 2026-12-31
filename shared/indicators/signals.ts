@@ -21,6 +21,12 @@ export interface SignalDef {
   guides?: number[];
 }
 
+/** One of the library's lines with its signal line: an average (`avg`) of the line itself. */
+export function withSignal(main: unknown, avg: unknown) {
+  const m = main as Lib, a = avg as { add(x: number): number | null; isStable: boolean };
+  return { inputShape: m.inputShape, add(x: unknown) { const line = m.add(x as never); if (typeof line !== 'number') return null; const signal = a.add(line); return signal !== null && a.isStable ? { line, signal } : { line }; } };
+}
+
 const COLOURS = ['#4fc3f7', '#ffb74d', '#ce93d8', '#80cbc4'];
 
 export function signalPlugin(d: SignalDef): IndicatorPlugin {
