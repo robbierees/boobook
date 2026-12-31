@@ -1,6 +1,7 @@
 // Web server. Listens on 127.0.0.1 ONLY and refuses requests that come from other websites.
 // On the home PC that is the whole story. For the ONLINE copy (MYCHARTS_PUBLIC_HOST etc. set), a separate
 // HTTPS front door on the same machine passes requests in, and every request must carry the owner's sign-in.
+import { ictScan } from './ict';
 import { TradeHistory } from './history';
 import { KIND_IDS } from '../shared/playout';
 import { amendOf } from '../shared/orders';
@@ -285,6 +286,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/volatility') { try { const [own, fear] = await Promise.all([app.volatility(String(q.get('symbol'))), outside.fearIndex()]); json(res, 200, { symbol: String(q.get('symbol')), own, fear }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/money') { json(res, 200, await app.moneyInfo(String(q.get('symbol')))); return; }
     if (p === '/api/depth') { try { json(res, 200, await app.depth(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/ict' && req.method === 'GET') { // where ICT's steps have happened; `to` looks at a past moment
+      try { const sy = q.get('symbol') || undefined, to = Number(q.get('to')) || undefined; if (sy && !(await app.feed.symbols()).some((s) => s.name === sy)) { json(res, 404, { error: 'No such market' }); return; } if (to && !sy) { json(res, 400, { error: 'A past moment needs a market' }); return; } json(res, 200, await ictScan(app, sy, to)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
+    }
     if (p === '/api/levels') { try { json(res, 200, await app.levels(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/mood') { try { json(res, 200, await app.mood(String(q.get('universe') || 'favourites'), Number(q.get('limit')) || 60)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/library') { try { json(res, 200, await communityPacks(app.settings.libraryRepo, fetch, Date.now(), q.get('fresh') === '1')); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }

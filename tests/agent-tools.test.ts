@@ -23,7 +23,7 @@ beforeAll(async () => {
 
 describe('AI agent chart tools', () => {
   it('offers chart tools only', () => {
-    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_models', 'get_my_journal', 'get_news', 'get_outlook', 'get_past_losses', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'pass_on_setup', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'see_strategy_example', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
+    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'find_ict_setups', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_models', 'get_my_journal', 'get_news', 'get_outlook', 'get_past_losses', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'pass_on_setup', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'see_strategy_example', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
   });
 
   it('refuses every tool call when no run is active, and checks the one-run token', async () => {
@@ -256,6 +256,7 @@ describe('AI watcher tools', () => {
     const was = agent.referencePicture; agent.referencePicture = () => Buffer.from('png');
     const eg: any = await agent.callTool('see_strategy_example', { id: 'fvg' }); expect(Buffer.from(eg.__image, 'base64').toString()).toBe('png'); expect(eg.reference.url).toMatch(/^https:/);
     agent.referencePicture = () => null; const bare: any = await agent.callTool('see_strategy_example', { id: 'fvg' }); expect(bare.__image).toBeUndefined(); expect(bare.picture).toMatch(/no picture/); agent.referencePicture = was;
+    const ict: any = await agent.callTool('find_ict_setups', { symbol: 'EURUSD' }).catch((e: Error) => e.message); expect(typeof ict === 'string' ? ict : Array.isArray(ict.setups)).toEqual(typeof ict === 'string' ? 'The broker does not list that market.' : true); await expect(agent.callTool('find_ict_setups', { symbol: 'NOPE' })).rejects.toThrow(/does not list/);
     const fx: any = await agent.callTool('see_strategy_example', { id: 'ict-forex' }); expect(fx.reference.url).toContain('WGGDbeRpo4w'); expect((await agent.callTool('read_knowledge', { id: 'ict-forex' })).text).toContain('Judas');
     await expect(agent.callTool('see_strategy_example', { id: 'nope' })).rejects.toThrow(/No strategy/);
     // what the spread costs with this stop

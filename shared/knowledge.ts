@@ -78,11 +78,12 @@ ICT's own model (from his free 2022 Mentorship on YouTube, episodes 2, 3 and 6),
 2. On the 15-minute chart mark a clear old high (for a sell) or low (for a buy). The highs and lows of London (2 to 5am New York), New York (7 to 10am) and Asia (7 to 9pm) count.
 3. Time: 8:30 to 11am New York, noon at the latest. He teaches it on US index futures (Nasdaq and S&P).
 4. Price runs past that old high or low and takes the stops there.
-5. Structure shift: price turns quickly and CLOSES beyond the last short-term swing made before the run. A wick through it, or a slow drift, does not count.
+5. Structure shift: price turns quickly and breaks the last short-term swing made before the run, ideally with a strong candle closing beyond it. A small wick through it, or a slow drift, does not convince him.
+To look for this sequence, call find_ict_setups.
 6. The gap must sit between the extreme of the run and that broken swing. He looks for it on the 5, 4, 3, 2 then 1-minute chart. No gap there means no trade.
 7. For a sell the gap should be in the upper half (premium) of the range being traded, for a buy the lower half (discount).
 Entry: a limit order at the near edge of the gap (the third candle's high for a sell, its low for a buy). Stop: beyond candle 1 or candle 2. First target: an opposite gap or swing past the middle of the range. Last target: the old low or high on the other side.
-His dated example: Nasdaq, 3 February 2022. The 15-minute high was taken at 10:30am New York, price closed under the short-term low, and he sold the 1-minute gap at 14,792.50 on futures, with exits at 14,675 and 14,647. This app finds the same gap.
+His dated example: Nasdaq, 3 February 2022. The 15-minute high was taken at 10:30am New York, price broke the short-term low, and he sold the 1-minute gap at 14,792.50 on futures, with exits at 14,675 and 14,647. This app finds the same gap.
 What testing says (60 markets, a year of 15-minute candles, December 2026): ordinary gaps taken blindly won 32% at a target of twice the risk, no better than a random time. Sweep, shift and first gap together, on 15-minute candles, also won 32%. That is NOT a full test of his model, because he enters on 1 to 5-minute candles. So: an ordinary gap is no reason to trade; his full sequence is the one worth reading, unproven here; and keep the spread small next to the stop.
 In this app (rules checked against published references on 28/12/2026): a gap needs candle 1 and candle 3 not to overlap, the middle candle to close beyond candle 1, and the middle candle to be a real displacement candle (a big body, not mostly wick). The box runs from candle 1's wick to candle 3's wick; its halfway line is the "consequent encroachment". Once price trades back into it the gap is "tested" and weaker; a close right through ends it, and it can then be re-read the other way round as an "inversion" gap. The measuring engine reports live gaps as type "fvg" in read_measures.`),
 
