@@ -58,4 +58,11 @@ describe('trading hours with holidays', () => {
     const us: TradingHours = { tz: 'America/New_York', intervals: daily(18 * H), holidays: [closed] }; expect(marketState(us, t('2026-12-25T21:30:00Z')).open).toBe(false); expect(marketState(us, t('2026-12-23T22:30:00Z'))).toMatchObject({ open: false, changes: t('2026-12-23T23:00:00Z') });
     expect(marketState({ ...us, holidays: [{ ...closed, start: 0, end: 9 * H }] }, t('2026-12-25T07:00:00Z')).open).toBe(true); // a late open is a real open
   });
+  it('a jump in the hour after New York closes is not a break on a currency pair, but is on an index', async () => {
+    const { App } = await import('../server/app'), app = new App() as any; app.feed.stop?.();
+    const end = t('2026-12-30T22:30:00Z'), S: Record<string, number> = { '15m': 900, '1h': 3600, '4h': 14400, D: D, W: 7 * D };
+    app.closedCandles = async (_s: string, tf: string, n: number) => Array.from({ length: n }, (_, i) => { const time = Math.floor(end / S[tf]) * S[tf] - (n - i) * S[tf], v = 100 + 3 * Math.sin(i / 5), low = tf === '15m' && i >= n - 2 ? 90 : v; return { time, open: v, close: low, high: Math.max(v, low) + 0.2, low: Math.min(v, low) - 0.2, volume: 1 }; });
+    app.settings.watchlist = ['EURAUD', 'US500']; const rows = (await app.scan(true)).rows, of = (x: string) => rows.find((r: any) => r.symbol === x)!.events.filter((e: any) => e.tf === '15m' && e.time >= t('2026-12-30T22:00:00Z'));
+    expect(of('EURAUD')).toHaveLength(0); expect(of('US500').length).toBeGreaterThan(0);
+  });
 });

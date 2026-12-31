@@ -324,6 +324,14 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
     }
   }
 
+  // These shapes turn a move round, so there must be a move to turn. How far price had come from, walking back from the first swing: the lowest low
+  // before a top, the highest high before a bottom. NaN when something nearby already went beyond the pattern: then it is not the top or bottom.
+  const cameFrom = (at: number, beyond: number, span: number, top: boolean) => {
+    let far = top ? Infinity : -Infinity;
+    for (let k = at - 1; k >= 0 && k >= at - span; k--) { if (top ? c[k].high > beyond + pad : c[k].low < beyond - pad) return NaN; far = top ? Math.min(far, c[k].low) : Math.max(far, c[k].high); }
+    return far;
+  };
+
   // --- double tops / bottoms
   const doubles = (pts: Swing[], opp: Swing[], top: boolean) => {
     for (let i = pts.length - 1; i >= 1 && i >= pts.length - 4; i--) {
@@ -334,6 +342,8 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
       const mid = mids.reduce((m, o) => (top ? (o.price < m.price ? o : m) : (o.price > m.price ? o : m)), mids[0]);
       const depth = top ? Math.min(p1.price, p2.price) - mid.price : mid.price - Math.max(p1.price, p2.price);
       if (depth < 2 * A) continue;
+      const from = cameFrom(p1.index, top ? Math.max(p1.price, p2.price) : Math.min(p1.price, p2.price), Math.max(30, 3 * (p2.index - p1.index)), top);
+      if (!(top ? from <= mid.price - 0.5 * depth : from >= mid.price + 0.5 * depth)) continue; // no fall before the two lows (or rise before the two highs): a pause, not a double (USDX, 31/12/2026)
       let exceeded = false, confirmed = false;
       for (let k = p2.index + 1; k <= last; k++) {
         if (top ? c[k].close > Math.max(p1.price, p2.price) + pad : c[k].close < Math.min(p1.price, p2.price) - pad) exceeded = true;
@@ -341,7 +351,7 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
       }
       if (exceeded) continue;
       const diff = Math.abs(p1.price - p2.price) / A;
-      const reasons = [`Two swing ${top ? 'highs' : 'lows'} ${r2(diff)} ATR apart, ${p2.index - p1.index} candles between`, `${r2(depth / A)} ATR ${top ? 'dip' : 'bounce'} between them`];
+      const reasons = [`Two swing ${top ? 'highs' : 'lows'} ${r2(diff)} ATR apart, ${p2.index - p1.index} candles between`, `${r2(depth / A)} ATR ${top ? 'dip' : 'bounce'} between them`, `Price had ${top ? 'risen' : 'fallen'} ${r2(Math.abs(p1.price - from) / A)} ATR into the first one`];
       if (confirmed) reasons.push(`A candle has closed ${top ? 'below' : 'above'} the middle swing (confirmed)`); else reasons.push('Not confirmed yet: no close beyond the middle swing');
       measures.push({
         id: `${tf}:${top ? 'double-top' : 'double-bottom'}:${p1.time}:${p2.time}`, type: top ? 'double-top' : 'double-bottom', tf, direction: top ? 'down' : 'up',
@@ -365,6 +375,10 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
       if (!n1s.length || !n2s.length) continue;
       const pick = (arr: Swing[]) => arr.reduce((m, o) => (top ? (o.price < m.price ? o : m) : (o.price > m.price ? o : m)), arr[0]);
       const n1 = pick(n1s), n2 = pick(n2s);
+      const neckAt = (k: number) => n1.price + ((n2.price - n1.price) / (n2.index - n1.index)) * (k - n1.index), tall = sgn * (H.price - neckAt(H.index));
+      if (tall <= 0 || Math.abs(n1.price - n2.price) > 0.5 * tall) continue; // a neckline this steep is not one (EURAUD, 31/12/2026)
+      const from = cameFrom(L.index, H.price, Math.max(30, R.index - L.index), top);
+      if (!(sgn * (Math.min(sgn * n1.price, sgn * n2.price) * sgn - from) >= 0.5 * tall)) continue; // nothing to turn round: price had not come from beyond the neckline
       const neckNow = n1.price + ((n2.price - n1.price) / (n2.index - n1.index)) * (last - n1.index);
       let exceeded = false, confirmed = false;
       for (let k = R.index + 1; k <= last; k++) {

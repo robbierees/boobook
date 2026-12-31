@@ -58,6 +58,26 @@ describe('breaks out of chart patterns', () => {
     const tip = [...pre, ...leg(101, 120, 8), ...leg(120, 102, 8), ...leg(102, 117, 7), ...leg(117, 105, 6), ...leg(105, 114, 5), ...leg(114, 108.5, 4), 110.5, 111, 110.8];
     expect(patternBreaks(make([...tip, 114]), '15m', 1).filter((x) => x.text.startsWith('Triangle'))).toHaveLength(0);
   });
+  const named = (v: number[], what: string) => analyse(make(v), '15m').measures.filter((m) => m.type === what);
+  it('a double bottom needs a fall before it: a pause part way up a climb is not one (USDX, 31/12/2026)', () => {
+    const lows = [...leg(104, 110, 5), ...leg(110, 104, 5), ...leg(104, 109, 9)], still = Array.from({ length: 30 }, (_, i) => 90 + (i % 2));
+    expect(named([...still, ...leg(91, 107, 14), ...leg(107, 104, 4), ...lows, 112], 'double-bottom')).toHaveLength(0); // climbing, a rest, climbing again
+    const high = Array.from({ length: 30 }, (_, i) => 119 + (i % 2)), d = named([...high, ...leg(119, 104, 12), ...lows, 112], 'double-bottom'); expect(d.length).toBeGreaterThan(0); expect(d[0].reasons.join(' ')).toMatch(/fallen/);
+    expect(patternBreaks(make([...high, ...leg(119, 104, 12), ...lows, 112]), '15m', 1).map((x) => x.text)).toContain('Double bottom breakout');
+    expect(named([...high, ...leg(119, 104, 12), ...lows, 112].map((x) => 220 - x), 'double-top').length).toBeGreaterThan(0);
+    expect(named([...still, ...leg(91, 107, 14), ...leg(107, 104, 4), ...lows, 112].map((x) => 220 - x), 'double-top')).toHaveLength(0);
+  });
+  it('a head and shoulders needs a rise before it and a neckline that is not steep (EURAUD, 31/12/2026)', () => {
+    const shape = (n1: number, n2: number) => [...leg(n1 - 8, 112, 10), ...leg(112, n1, 6), ...leg(n1, 118, 7), ...leg(118, n2, 7), ...leg(n2, 112, 6), ...leg(112, 107, 5)], low = Array.from({ length: 25 }, (_, i) => 95 + (i % 2));
+    expect(named([...low, ...shape(106, 106)], 'head-shoulders').length).toBeGreaterThan(0);
+    expect(named([...low, ...shape(109, 101)], 'head-shoulders')).toHaveLength(0); // steep neckline
+    expect(named([...Array.from({ length: 25 }, (_, i) => 111 + (i % 2)), ...leg(111, 107, 4), ...leg(107, 112, 4), ...shape(106, 106).slice(10)], 'head-shoulders')).toHaveLength(0); // drifting sideways into it
+    expect(named([...low, ...shape(106, 106)].map((x) => 220 - x), 'inverse-head-shoulders').length).toBeGreaterThan(0);
+  });
+  it('knows the hour after New York closes, summer and winter', async () => {
+    const { isChangeover } = await import('../shared/sessions'), t = (x: string) => Date.parse(x) / 1000;
+    expect(isChangeover(t('2026-12-30T22:15:00Z'))).toBe(true); expect(isChangeover(t('2026-12-30T23:00:00Z'))).toBe(false); expect(isChangeover(t('2026-07-01T21:15:00Z'))).toBe(true); expect(isChangeover(t('2026-07-01T22:15:00Z'))).toBe(false);
+  });
   it('a double top needs a close under the middle low', () => {
     const top = [...pre, ...leg(101, 120, 10), ...leg(120, 110, 6), ...leg(110, 120, 6), ...leg(120, 112, 5)];
     expect(patternBreaks(make(top), '15m', 1).filter((x) => x.text.startsWith('Double'))).toHaveLength(0);

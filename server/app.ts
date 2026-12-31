@@ -28,7 +28,8 @@ import { DEFAULT_SETTINGS, DEFAULT_WORKSPACE, TFS } from '../shared/types';
 import { cleanPlan, checkPlan, localClock, losingRun, type TradingPlan, type PlanCheck, type PlanDay } from '../shared/plan';
 import { halfSize, isUnknown, NOT_OURS, type AmendChange, type OrderPlan, OWN_LABEL, canManage, isOwn, checkAmend, planOrder, type OrderCheck, type OrderRequest } from '../shared/orders';
 import { TF_SECONDS, aggregate, barEnd, closedOnly } from '../shared/timeframes';
-import { formatTime, marketOpenAt, marketState, openSpells, type MarketHoliday, type MarketState } from '../shared/sessions';
+import { ictKind } from './ict';
+import { formatTime, isChangeover, marketOpenAt, marketState, openSpells, type MarketHoliday, type MarketState } from '../shared/sessions';
 import { analyse, type Analysis } from '../shared/engine';
 import { baselineFor, scoreCall, winRate, type Outcome } from '../shared/scoring';
 import { atr as atrCalc } from '../shared/indicators/math';
@@ -606,12 +607,13 @@ export class App extends EventEmitter {
     const rows: ScanRow[] = [], daily = new Map<string, Candle[]>(), problems: string[] = [];
     for (const symbol of symbols) {
       try {
-        const trends = {} as Record<Tf, Trend>, had = {} as Record<Tf, Candle[]>; let events: ScanEvent[] = [];
+        const trends = {} as Record<Tf, Trend>, had = {} as Record<Tf, Candle[]>, currency = ictKind(symbol) === 'forex'; let events: ScanEvent[] = [];
         for (const tf of TFS5) {
           const c = await this.closedCandles(symbol, tf, tf === '15m' || tf === '1h' ? 300 : tf === '4h' ? 200 : 120);
           trends[tf] = trendOf(c); had[tf] = c;
           if (tf === 'D') daily.set(symbol, c);
-          if (tf === '15m' || tf === '1h') events = events.concat(recentEvents(c, tf));
+          if (tf === '15m' && currency) had[tf] = c.filter((x) => !isChangeover(x.time)); // a jump at the daily changeover is not a break
+          if (tf === '15m' || tf === '1h') events = events.concat(recentEvents(had[tf], tf));
         }
         events = events.concat(levelEvents(had['4h'], had['1h'], had['15m']));
         const up = TFS5.filter((t) => trends[t] === 'up').length, down = TFS5.filter((t) => trends[t] === 'down').length;

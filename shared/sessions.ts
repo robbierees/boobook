@@ -103,6 +103,8 @@ function leftover(h: TradingHours, unixSec: number, left: number): boolean {
   const p = partsOf(x.tz, unixSec - TAIL), ended = unixSec - TAIL + 86400 - (p.h * 3600 + p.min * 60 + p.s);
   return unixSec >= ended && unixSec + left - ended <= TAIL;
 }
+/** The hour after New York's 5pm close, when currency pairs have few prices and wide spreads. Jumps in it mostly undo themselves. */
+export const isChangeover = (unixSec: number): boolean => partsOf('America/New_York', unixSec).h === 17;
 export interface MarketState { open: boolean; /** when that changes next, within ten days */ changes?: number; /** why it is shut, when it is a holiday */ holiday?: string; /** open: when it opened, breaks under 15 minutes ignored */ since?: number }
 /** Is this market open now, and when does it next open or shut? From the broker's own hours and holidays. */
 export function marketState(h: TradingHours, unixSec: number): MarketState {
