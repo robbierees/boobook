@@ -354,10 +354,10 @@ export class CTraderFeed extends EventEmitter implements Feed {
     const s = this.symbolsByName.get(symbol);
     if (!s || this.state !== 'live') throw new Error(this.state === 'login-expired' ? 'LOGIN EXPIRED' : 'Feed not connected');
     await this.ensureDigits(symbol);
-    count = Math.min(count, 1000);
+    count = Math.min(count, urgent === false ? 4000 : 1000); // the history database asks for bigger pages, so it needs fewer of them
     if (tf === '2h') return this.twoHourHistory(symbol, to, count, urgent);
     const toMs = Math.min(to * 1000, Date.now() + TF_SECONDS[tf] * 1000);
-    let window = Math.min(WINDOW[tf], Math.ceil(count * TF_SECONDS[tf] * 1.6));
+    let window = Math.min(count > 1000 ? Infinity : WINDOW[tf], Math.ceil(count * TF_SECONDS[tf] * 1.6));
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         const r = await this.request(2137, { ctidTraderAccountId: this.accountId, fromTimestamp: Math.max(0, toMs - window * 1000), toTimestamp: toMs, period: PERIOD[tf], symbolId: s.id, count }, 20000, urgent);

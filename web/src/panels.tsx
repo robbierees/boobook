@@ -449,7 +449,7 @@ export function DeskPanel() {
           <div className="mono">Risk {riskMoney.toLocaleString('en-AU', { maximumFractionDigits: 2 })}{m.to ? ` ${m.to}` : ''} · stop is {f(dist)} away · size <b>{size.toLocaleString('en-AU', { maximumFractionDigits: 6 })}</b> units{size === 0 ? ' (even the smallest size risks more than this)' : ''}</div>
         ) : <div className="note">The exchange rate to your account's currency is not available right now, so no size is shown.</div>)}
         {riskMoney !== undefined && !(dist > 0) && <div className="note">Type where your stop would go to see the size.</div>}
-        <div className="note">Simple sum: money at risk ÷ distance to the stop. It assumes the market is priced in your account currency and ignores spread and slippage, so treat it as a guide.</div>
+        <div className="note">Simple sum: money at risk ÷ distance to the stop. It is worked out in your account's currency at the exchange rate now. Spread and slippage are not counted, so treat it as a guide.</div>
       </div>
     </div>
   );

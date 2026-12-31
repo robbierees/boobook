@@ -5,6 +5,8 @@ import type { AddOnType, Brief, Depth, Tf } from '../../shared/types';
 import type { EconData, MoodData, SeasonData, StrengthData } from '../../shared/insights';
 import type { HistorySays } from '../../shared/historysays';
 import { historyHead, historyUrl } from './HistorySays';
+import { happenedUrl } from './Happened';
+import { headOf, type HappenedPage } from '../../shared/happened';
 import type { Outlook } from '../../shared/engine/outlook';
 import type { ScreenResult } from '../../shared/screener';
 import type { Costs } from '../../shared/positioning';
@@ -133,6 +135,13 @@ function WatcherSmall() {
   const s = d.setups[0];
   return <div className="wg"><div className="wg-head"><b className={d.watch.on ? 'up' : ''}>{d.watch.on ? 'Watching' : 'Watcher is off'}</b><span className="mono">{d.watch.runsToday} of {d.watch.maxPerDay} looks today</span></div><Foot>{s ? `Latest set-up: ${s.symbol}${s.direction ? ` ${s.direction}` : ''}${s.grade ? `, grade ${s.grade}` : ''}.` : 'No set-up reported yet.'}</Foot></div>;
 }
+function HappenedSmall({ symbol }: { symbol: string }) {
+  const replay = useStore((x) => x.workspace.replay?.active), { d, failed } = usePoll<HappenedPage & { error?: string }>(symbol && !replay ? happenedUrl(symbol) : null, 300);
+  if (replay) return <div className="wg-note">Hidden during replay.</div>;
+  if (d?.error || d?.note) return <div className="wg-note">{d.error ?? d.note}</div>;
+  if (!d?.result) return <Wait failed={failed} what="past moments" />;
+  return <div className="wg"><div className="wg-head"><b>{d.words}</b></div><div className="wg-clip">{headOf(d.result, 2)}</div></div>;
+}
 function HistorySmall({ symbol, tf }: { symbol: string; tf: string }) {
   const replay = useStore((x) => x.workspace.replay?.active), { d, failed } = usePoll<HistorySays & { error?: string }>(symbol && !replay ? historyUrl(symbol, tf) : null, 120);
   if (replay) return <div className="wg-note">Hidden during replay.</div>;
@@ -197,6 +206,7 @@ export function compactBody(type: AddOnType, symbol: string, tf: string): React.
     case 'ai': return <AiSmall />;
     case 'watcher': return <WatcherSmall />;
     case 'history': return <HistorySmall symbol={symbol} tf={tf} />;
+    case 'happened': return <HappenedSmall symbol={symbol} />;
     case 'outlook': return <OutlookSmall symbol={symbol} tf={tf} />;
     case 'measure': return <MeasureSmall symbol={symbol} tf={tf} />;
     case 'trades': return <TradesSmall />;

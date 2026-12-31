@@ -49,7 +49,7 @@ export function sessionsBetween(from: number, to: number, tz: string, openHHMM: 
   const start = localDate(tz, from - 86400);
   // walk calendar days in the exchange timezone
   let day = Date.UTC(start.y, start.m - 1, start.d);
-  for (let i = 0; i < 4000; i++) {
+  for (let i = 0, days = Math.ceil((to - from) / 86400) + 4; i < days; i++) { // as many days as were asked for: a fixed limit once left the newest year out of a long history
     const dt = new Date(day);
     const y = dt.getUTCFullYear(), m = dt.getUTCMonth() + 1, d = dt.getUTCDate();
     const dow = dt.getUTCDay();

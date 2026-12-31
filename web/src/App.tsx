@@ -3,7 +3,7 @@ import { onPhone } from './phone';
 import { NoticeBell, NoticePopups } from './Notices';
 import { MarketIcon } from './MarketIcon';
 import { OrdersPanel } from './Orders';
-import { DemoUi, IS_DEMO, realHere } from './backend';
+import { DemoUi, IS_DEMO, realHere, useRealUp } from './backend';
 import { MarketsRail } from './MarketsRail';
 import { useShareCloses } from './ShareBits';
 import { findShares, shareSymbol } from '../../shared/sharelists';
@@ -26,6 +26,7 @@ import { TfButtons, TfMenu } from './TfBar';
 import { DrawListPanel } from './DrawList';
 import { dividers, gridFor, keepSplit, moveDivider, tracks } from '../../shared/grid';
 import { PlanLines, PlanModal } from './Plan';
+import { HappenedPanel } from './Happened';
 import { HistoryPanel } from './HistorySays';
 import { secId, AgentPanel, AlertsPanel, BacktestModal, DeskPanel, JournalModal, TrackRecordModal, IndicatorsModal, PlaybookModal, MeasurePanel, NewsPanel, OutlookPanel, ScanPanel, ScorecardPanel, SettingsModal } from './panels';
 import { send } from './api';
@@ -204,13 +205,14 @@ function SelectedBar() {
 function FeedBanner() {
   const st = useStore((s) => s.status);
   const link = useStore((s) => s.linkUp);
-  const replay = useStore((s) => s.workspace.replay?.active);
+  const replay = useStore((s) => s.workspace.replay?.active), realUp = useRealUp(), onReal = useStore((s) => realHere(s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol || ''));
   // only complain once the link has been down for a few seconds (it is briefly down while the page is still loading)
   const [downLong, setDownLong] = useState(false);
   useEffect(() => { if (link) { setDownLong(false); return; } const t = setTimeout(() => setDownLong(true), 4000); return () => clearTimeout(t); }, [link]);
   if (replay) return null;
   if (!link && !downLong) return null;
   if (!link) return <div className="banner bad">APP SERVER NOT RESPONDING - prices are frozen. {location.protocol === 'https:' ? 'Reload the page in a minute.' : 'Use the desktop shortcut to start it again.'}</div>;
+  if (onReal && !realUp) return <div className="banner bad"><b>PRICES STOPPED</b><span> - the live crypto prices have stopped arriving, so what you see is out of date. Trying again by itself.</span></div>;
   if (st.state === 'login-expired') return <div className="banner bad">LOGIN EXPIRED - {st.detail}. Charts are stopped. Switch back to fake prices in Settings.</div>;
   if (st.stale || st.state === 'down') return <div className="banner bad"><b>FEED DOWN</b><span> - no new price for more than {Math.round((Date.now() - st.lastTickAt) / 1000)} seconds while the market is open. What you see may be out of date.</span></div>;
   if (st.state === 'reconnecting' || st.state === 'connecting') return <div className="banner warn">Reconnecting to the price feed… missed candles will be filled in automatically.</div>;
@@ -258,7 +260,8 @@ export function App() {
   const [railOpen, setRailOpen] = useState(() => { if (window.innerWidth < 1000) return false; const v = localStorage.getItem('boobook-rail'); return v ? v === '1' : window.innerWidth >= 1280; });
   useEffect(() => { if (window.innerWidth < 1000) return; try { localStorage.setItem('boobook-rail', railOpen ? '1' : '0'); } catch { /* private browsing */ } }, [railOpen]);
   useEffect(() => { let was = window.innerWidth; const f = () => { const w = window.innerWidth; if (w < 1000 && was >= 1000) setRailOpen(false); was = w; }; window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); }, []); // turning a tablet upright puts the column away
-  const [analysisView, setAnalysisView] = useState<'history' | 'desk' | 'outlook' | 'measure' | 'score'>('history');
+  const realUp = useRealUp();
+  const [analysisView, setAnalysisView] = useState<'history' | 'happened' | 'desk' | 'outlook' | 'measure' | 'score'>('history');
   const [dockH, setDockH] = useState(() => clampDock(Number(localStorage.getItem('boobook-trades-dock-h')) || DOCK_H));
   useEffect(() => { try { localStorage.setItem('boobook-trades-dock-h', String(dockH)); } catch { /* private browsing */ } }, [dockH]);
   const dragDock = (e: React.PointerEvent) => {
@@ -452,7 +455,7 @@ export function App() {
         <ReplayBar />
         <span className="spacer" />
         {botTrades?.balance !== undefined && <span className="balance" title={IS_DEMO ? "A pretend balance, so you can try the order ticket. Nothing here is real." : "The bot account's balance (closed trades only; open trades are not counted until they close). View only."}>{botTrades.accountKind === 'pretend' ? 'Pretend balance' : botTrades.accountKind === 'live' ? 'Balance (LIVE)' : 'Balance (demo)'} <b className="mono">{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
-        <span className={`feed ${realHere(panel.symbol) ? 'live' : status.mode} ${status.state}`} title={realHere(panel.symbol) ? 'Real live prices from Bitstamp' : status.detail}><i />{realHere(panel.symbol) ? 'REAL PRICES' : status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${FEED_NAME[status.mode] || status.name || 'cTrader'}: ${status.state}`}</span>
+        <span className={`feed ${realHere(panel.symbol) ? (realUp ? 'live' : 'ctrader') : status.mode} ${realHere(panel.symbol) && !realUp ? 'down' : status.state}`} title={realHere(panel.symbol) ? 'Real live prices from Bitstamp' : status.detail}><i />{realHere(panel.symbol) ? (realUp ? 'REAL PRICES' : 'PRICES STOPPED') : status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${FEED_NAME[status.mode] || status.name || 'cTrader'}: ${status.state}`}</span>
         <i className="tb-sep not-phone" aria-hidden="true" />
         <NoticeBell where="not-phone" />
         <button onClick={() => setModal('settings')} title="Settings" aria-label="Settings"><span className="tb-wide">Settings</span><span className="tb-narrow" aria-hidden="true">⚙</span></button>
@@ -520,6 +523,7 @@ export function App() {
             {tab === 'analysis' && (
               <div className="subtabs">
                 <button className={analysisView === 'history' ? 'on' : ''} title="What price did after past moments like this one, with the counts" onClick={() => setAnalysisView('history')}>History</button>
+                <button className={analysisView === 'happened' ? 'on' : ''} title="Pick a gap, a big day or a news release and see where price went after it, every past time" onClick={() => setAnalysisView('happened')}>After</button>
                 <button className={analysisView === 'desk' ? 'on' : ''} title="Depth of market, key levels and a position size helper" onClick={() => setAnalysisView('desk')}>Depth</button>
                 <button className={analysisView === 'outlook' ? 'on' : ''} title="What price did next after similar moments, and when this market moves" onClick={() => setAnalysisView('outlook')}>Outlook</button>
                 <button className={analysisView === 'measure' ? 'on' : ''} title="Everything the measuring engine found on this chart" onClick={() => setAnalysisView('measure')}>Measure</button>
@@ -532,7 +536,7 @@ export function App() {
               {tab === 'news' && <NewsPanel />}
               {tab === 'alerts' && <AlertsPanel />}
               {tab === 'drawings' && <DrawListPanel onPick={phone ? () => setSideOpen(false) : undefined} />}
-              {tab === 'analysis' && (analysisView === 'history' ? <HistoryPanel /> : analysisView === 'desk' ? <DeskPanel /> : analysisView === 'outlook' ? <OutlookPanel /> : analysisView === 'measure' ? <MeasurePanel /> : <ScorecardPanel />)}
+              {tab === 'analysis' && (analysisView === 'history' ? <HistoryPanel /> : analysisView === 'happened' ? <HappenedPanel /> : analysisView === 'desk' ? <DeskPanel /> : analysisView === 'outlook' ? <OutlookPanel /> : analysisView === 'measure' ? <MeasurePanel /> : <ScorecardPanel />)}
             </div>
           </div>
         )}

@@ -56,7 +56,7 @@ export type PlanNow = { kind: 'now' | 'waits' | 'past-stop' | 'past-target'; /**
 /** What the live price means for the plan. Near the entry (a twentieth of the risk) counts as there. */
 export function planNow(side: Side, points: Point[], price: number): PlanNow {
   const [e, s, t] = points.map((p) => p.price), dir = side === 'long' ? 1 : -1, away = Math.abs(price - e), risk = Math.abs(e - s);
-  if ((price - s) * dir <= 0) return { kind: 'past-stop', away }; if ((price - t) * dir >= 0) return { kind: 'past-target', away };
+  if ((price - s) * dir <= 0) return { kind: 'past-stop', away }; if ((price - t) * dir >= 0) return { kind: 'past-target', way: dir > 0 ? 'fall' : 'rise', away };
   return away <= risk * 0.05 ? { kind: 'now', away } : { kind: 'waits', way: e > price ? 'rise' : 'fall', away };
 }
 

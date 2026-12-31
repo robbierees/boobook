@@ -134,6 +134,8 @@ describe('the whole-account checklist scan', () => {
     expect(sc.takeReady()).toBe(null);
     put(row('AAA', g('B', 5), g('C', 2)));                      // not high enough: nothing
     expect(sc.waiting()).toBe(0);
+    put({ ...row('ZZZ', g('A', 8), g('C', 1)), room: { long: 0.2 } }); // grade A with a level right in the way: not worth a paid look, only counted
+    expect(sc.waiting()).toBe(0); expect(sc.status().blockedAhead).toBe(1);
     put(row('AAA', g('A', 7), g('C', 2)));                      // just reached A
     put(row('BBB', g('C', 1), g('A', 8)));                      // a better one, the other way
     put(row('CCC', g('A', 8), g('C', 1), true));                // grade A but the market is shut: not raised

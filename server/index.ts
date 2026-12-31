@@ -32,7 +32,8 @@ import { isBigList } from '../shared/scans';
 import { SHARE_LISTS, isShareSymbol, shareName, tickerOf } from '../shared/sharelists';
 import { communityPacks } from './library';
 import { checkPlan } from '../shared/plan';
-import { nextAlertLook, Watch } from './watch';
+import { alertsWaiting, Watch } from './watch';
+import { alertReady } from '../shared/wake';
 import { lookHours, looksReleased } from '../shared/looks';
 import { lossCheck } from './pastlosses';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
@@ -41,6 +42,7 @@ import { isEntryTf } from '../shared/engine/grade';
 import { strategyScan } from './strategyscan';
 import { GradeScan } from './gradescan';
 import { CandleStore } from './candlestore';
+import { DeepHistory } from './deephistory';
 import { Memory } from './memory';
 import { MarketBook } from './marketbook';
 import { PaperBook } from './paper';
@@ -64,6 +66,7 @@ import { MyJournal } from './myjournal';
 import { DATA, ROOT, appendLine, load, log, readLines, save } from './store';
 import { alertHistory } from './alerts';
 import { newsMarks } from '../shared/newsmarks';
+import { askOf } from '../shared/happened';
 import { Auth, authConfig, FAILED_PAGE, LOGIN_PAGE, SENT_PAGE, finishPage } from './auth';
 
 const HOST = '127.0.0.1';
@@ -449,6 +452,7 @@ const server = http.createServer(async (req, res) => {
       catch (e) { json(res, 200, { error: (e as Error).message }); }
       return;
     }
+    if (p === '/api/happened') { try { json(res, 200, await app.happened(String(q.get('symbol')), askOf(q.get('kind'), q.get('dir'), q.get('size'), q.get('what')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/history-says') {
       const tf = q.get('tf'); if (!isTf(tf)) { json(res, 400, { error: 'bad timeframe' }); return; }
       try { json(res, 200, await app.historySays(String(q.get('symbol')), tf, true)); } catch (e) { json(res, 200, { error: (e as Error).message }); }
@@ -630,6 +634,7 @@ app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k o
 // The watcher (off unless switched on in Settings): the AI looks over the favourites on a timer, and straight away when one of its own alerts triggers.
 const gradeScan = new GradeScan(app);
 const candleStore = new CandleStore(app), memory = new Memory(), marketWords = new Map<string, string>(); candleStore.start(); app.remembered = (s, tf) => candleStore.read(s, tf);
+const deepHistory = new DeepHistory(app); deepHistory.start(); app.deep = deepHistory; app.pastCalendar = () => readLines('kept-calendar.jsonl');
 // the memory is brought up to date after the day's candles are in, and once soon after a start in case that was missed
 candleStore.onDone = () => memory.learn(); void memory.start();
 const nameMarkets = async () => { for (const s of await app.feed.symbols()) marketWords.set(s.name, s.description || ''); }; setTimeout(() => void nameMarkets().catch(() => undefined), 30000).unref(); setInterval(() => void nameMarkets().catch(() => undefined), 6 * 3600000).unref();
@@ -654,8 +659,20 @@ watch.publicHost = PUBLIC?.host;
 agent.notify = (title, body, key, go) => { void watch.push(title, body, key, true, go); };
 const lookHoursNow = () => lookHours(app.settings.ai.watchFrom ?? '07:00', app.settings.ai.watchTo ?? '23:00', app.settings.timezone, Math.floor(Date.now() / 1000));
 // when each market was last looked at because one of the AI's own alerts was hit
-const alertLooked = new Map<string, number>();
-let lastWatch = Date.now(), lastInstant = agent.lastInstantRun(), watchHandled = Math.floor(Date.now() / 1000);
+const alertLooked = new Map<string, number>(Object.entries(load<Record<string, number>>('alert-looked', {}))); // on disk, so a restart neither forgets a waiting alert nor looks twice
+let lastWatch = Date.now(), lastInstant = agent.lastInstantRun();
+// alerts that were touched: plain code waits for the 15-minute candle to close where the AI asked, and only then is a look spent
+let alertHit: import('../shared/types').Alert | undefined, checking = false; const alertChecked = new Map<string, number>();
+async function checkAlerts() {
+  const now = Math.floor(Date.now() / 1000), slot = Math.floor((now - 20) / 900); if (checking || alertHit) return; checking = true;
+  try {
+    for (const a of alertsWaiting(app.alerts, alertLooked, now)) {
+      const key = `${a.id}@${a.triggeredAt}`; if (alertChecked.get(key) === slot || (app.settings.ai.watchOnly && a.symbol !== app.settings.ai.watchOnly)) continue;
+      const c = await app.closedCandles(a.symbol, '15m', 4); if (alertChecked.size > 200) alertChecked.clear(); alertChecked.set(key, slot);
+      if (alertReady(a, c, now) === 'look') { alertHit = a; return; }
+    }
+  } catch (e) { log(`alert check: ${(e as Error).message}`); } finally { checking = false; }
+}
 setInterval(() => {
   const ai = app.settings.ai;
   if (!ai.watch || agent.busy() || app.workspace.replay?.active) return;
@@ -680,10 +697,11 @@ setInterval(() => {
   }
   const most = Math.max(1, ai.watchMaxPerDay), used = agent.watchRunsSince(hours.countFrom), released = looksReleased(hours, most);
   if (used >= Math.min(most, released + 2)) return; // one of the AI's own alerts may borrow up to two looks from later in the day
-  const hit = nextAlertLook(ai.watchOnly ? app.alerts.filter((a) => a.symbol === ai.watchOnly) : app.alerts, alertLooked, watchHandled, Math.floor(Date.now() / 1000));
+  void checkAlerts();
+  const hit = alertHit && alertsWaiting(app.alerts, alertLooked, Math.floor(Date.now() / 1000)).find((a) => a.id === alertHit!.id); alertHit = undefined;
   const due = Date.now() - lastWatch >= Math.max(15, ai.watchEveryMinutes) * 60000;
   if (!hit && (!due || used >= released)) return;
-  lastWatch = Date.now(); if (hit) alertLooked.set(hit.symbol, Math.floor(Date.now() / 1000));
+  lastWatch = Date.now(); if (hit) { alertLooked.set(hit.symbol, Math.floor(Date.now() / 1000)); save('alert-looked', Object.fromEntries([...alertLooked].filter(([, t]) => Date.now() / 1000 - t < 86400))); }
   agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: hit ? { symbol: hit.symbol, reason: `${hit.price}: ${hit.note || ''}` } : ai.watchOnly ? { symbol: ai.watchOnly, focus: true } : {} }).then((r) => log(`watch run${hit ? ` (alert on ${hit.symbol})` : ''}: ${r.ok ? 'started' : r.error}`));
 }, 20000).unref();
 

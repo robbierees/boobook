@@ -8,6 +8,10 @@ import { MY_SHARES, SHARE_TF_NOTE, isShareList, isShareSymbol, shareTickers, tic
 import type { Depth } from '../shared/types';
 import { correlation, lastMoveAtr, recentEvents, timeStats, trendOf, type ScanEvent, type TimeStats, type Trend } from '../shared/engine/scan';
 import { levelEvents, levelsFor } from '../shared/engine/reallevels';
+import type { Audit } from '../shared/historyaudit';
+import { askWords, bookOf, countAfter, justNow, kindsFor, tapeOf, LEADS, type Ask, type Book, type HappenedPage } from '../shared/happened';
+import { RELEASES, releaseTimes } from '../shared/releases';
+import type { HistoryStatus } from './deephistory';
 import { dayTrends, levelFact, momentsFact, monthFact, rangeFact, spotOdds, study, type Frame, type HistorySays, type Study } from '../shared/historysays';
 import { mergeCandles, withLiveBar } from '../shared/timeframes';
 import type { Urgency } from './feed/allowlist';
@@ -770,6 +774,45 @@ export class App extends EventEmitter {
   }
   /** Finished candles this server already keeps (server/candlestore.ts). Set at start-up; without it everything is asked of the broker. */
   remembered: ((symbol: string, tf: Tf) => Candle[]) | null = null;
+  /** The history database (server/deephistory.ts). Set at start-up; without it a shorter stretch is asked of the feed. */
+  deep: { state(symbol: string): { at: number; audit?: Audit } | undefined; years(symbol: string): number[]; year(symbol: string, y: number): Candle[]; daily(symbol: string): Candle[]; want(symbol: string): void; status: HistoryStatus } | null = null;
+  /** Releases the kept calendar has seen since the built-in list was made. Set at start-up. */
+  pastCalendar: () => { title: string; currency: string; time: number }[] = () => [];
+  private books = new Map<string, { at: number; book: Promise<Book | null> }>();
+  /** One market's whole history, ready to count. Big, so only the last few are held. */
+  private bookFor(symbol: string): Promise<Book | null> {
+    const kept = this.settings.feedMode !== 'mock' && this.deep ? this.deep.state(symbol) : undefined, k = `${this.settings.feedMode}|${symbol}|${kept?.at ?? 0}`, hit = this.books.get(k), now = Date.now() / 1000;
+    if (hit && now - hit.at < 600) return hit.book;
+    const build = async (): Promise<Book | null> => {
+      const info = (await this.feed.symbols()).find((s) => s.name === symbol), parts: Candle[][] = []; let daily: Candle[] = [], bad: number[] = [];
+      if (this.deep && this.settings.feedMode !== 'mock') {
+        if (!kept?.audit) { this.deep.want(symbol); return null; } if (!kept.audit.ok) return null; bad = kept.audit.bad; daily = this.deep.daily(symbol);
+        for (const y of this.deep.years(symbol)) { parts.push(this.deep.year(symbol, y)); await new Promise((r) => setTimeout(r, 0)); }
+        const end = parts.length ? parts[parts.length - 1].slice(-1)[0]?.time ?? 0 : 0, fresh = await this.closedCandles(symbol, '15m', Math.min(1000, Math.max(20, Math.ceil((now - end) / 900) + 5)), undefined, true).catch(() => []);
+        if (fresh.length && fresh[0].time <= end) { parts.push(fresh); daily = mergeCandles(daily, await this.closedCandles(symbol, 'D', 10, undefined, true).catch(() => [])); } // it must join on, or there would be a hole
+      } else { parts.push(await this.deepCandles(symbol, '15m', 20000, undefined, true)); daily = await this.closedCandles(symbol, 'D', 1000, undefined, true); }
+      return bookOf(symbol, info?.description ?? '', tapeOf(parts), daily, bad);
+    };
+    const book = build(); this.books.delete(k); this.books.set(k, { at: now, book }); while (this.books.size > 4) this.books.delete(this.books.keys().next().value!);
+    book.then((b) => { if (!b) this.books.delete(k); }, () => this.books.delete(k)); return book;
+  }
+  /** The other markets a question can start from: the ones with a history that passed its checks. */
+  private leadsFor(symbol: string, listed: string[]): string[] { return LEADS.filter((s) => s !== symbol && listed.includes(s) && (this.settings.feedMode === 'mock' || !this.deep || this.deep.state(s)?.audit?.ok)); }
+  /** "What happened after": every past time something happened on a market, and where price went next (shared/happened.ts). */
+  async happened(symbol: string, ask?: Ask): Promise<HappenedPage> {
+    const listed = (await this.feed.symbols()).map((s) => s.name), base = { symbol, at: Math.floor(Date.now() / 1000), tz: this.settings.timezone, status: this.deep && this.settings.feedMode !== 'mock' ? this.deep.status : undefined };
+    if (isShareSymbol(symbol)) return { ...base, note: 'This needs candles through the day, and free share data only has one a day. Pick the same share at your broker, or another market.' };
+    if (!listed.includes(symbol)) return { ...base, note: 'This market is not on your account.' };
+    const audit = base.status ? this.deep!.state(symbol)?.audit : undefined, b = await this.bookFor(symbol);
+    if (!b) return { ...base, audit, wait: !audit, note: audit ? 'This market\u2019s history did not pass its checks, so nothing is counted from it.' : 'This market\u2019s history is being collected now, going back to 2015. It moves to the front of the queue and takes a few minutes.' };
+    if (b.days.filter((d) => d.whole).length < 40) return { ...base, audit, note: 'There is not enough history for this market yet.' };
+    const leads = this.leadsFor(symbol, listed), cal = this.pastCalendar(), news = RELEASES.map((r) => ({ id: r.id, name: r.name, tz: r.tz, times: releaseTimes(r.id, cal, base.at) })), one = (k?: string) => news.find((n) => n.id === k);
+    const now = await this.kept(`justnow|${symbol}`, 300, async () => justNow(b, [], news, base.at)), kinds = kindsFor(b).filter((k) => k !== 'other' || leads.length), q = ask && kinds.includes(ask.kind) ? ask : now[0] ?? { kind: b.gaps ? 'gap' as const : 'day' as const, dir: 'down' as const, size: b.gaps ? 0.25 : 1 };
+    if (q.kind === 'other' && !leads.includes(q.what ?? '')) q.what = leads[0]; if (q.kind === 'news' && !one(q.what)) q.what = news[0].id;
+    const lead = q.kind === 'other' ? await this.bookFor(q.what!) : undefined; if (lead === null) return { ...base, audit, wait: true, note: `${q.what}\u2019s history is being collected first.` };
+    const found = await this.kept(`happened|${symbol}|${JSON.stringify(q)}|${b.x.t[b.x.t.length - 1]}`, 600, async () => countAfter(b, q, lead, one(q.what)));
+    return { ...base, audit, kinds, leads, now, words: askWords(q, symbol, one(q.what)?.name), result: found };
+  }
   /** Every past visit to support and resistance on one market (shared/historysays.ts). Heavy, so it is kept for an hour. */
   private historyStudy(symbol: string, frame: Frame): Promise<Study | null> {
     return this.kept(`history|${symbol}|${frame}`, 3600, async () => {

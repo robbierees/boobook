@@ -5,11 +5,12 @@ import type { Candle, Tf } from '../shared/types';
 import { TF_SECONDS } from '../shared/timeframes';
 import { trendOf } from '../shared/engine/scan';
 import { CONDITIONS, gradeBars, refsOf, trendMet, type Grade, type Ref } from '../shared/engine/grade';
+import { hasRoom, roomAhead } from '../shared/wake';
 import { NEED, gradeBlockers, gradeMarket } from './grade';
 import type { App } from './app';
 import { load, log, save, saveCache } from './store';
 
-export interface ScanRow { symbol: string; at: number; long: Grade; short: Grade; quiet?: boolean }
+export interface ScanRow { symbol: string; at: number; long: Grade; short: Grade; quiet?: boolean; /** for a direction at the sent grade: hourly candles of room before the first level in the way */ room?: { long?: number | null; short?: number | null } }
 type Trend = 'up' | 'down' | 'flat' | 'none';
 interface Kept { bucket: Partial<Record<Tf, number>>; trends: Partial<Record<Tf, Trend>>; refs: Partial<Record<Tf, Ref[]>>; h1: Candle[]; next: number; out?: boolean; /** too little history for the market book */ short?: boolean }
 type Saved = Record<string, { b: Partial<Record<Tf, number>>; t: Partial<Record<Tf, Trend>>; r?: Partial<Record<Tf, Ref[]>> }>;
@@ -139,6 +140,10 @@ export class GradeScan {
     const candles = { '15m': m15, '1h': k.h1 }, trends = { W: k.trends.W, D: k.trends.D, '4h': k.trends['4h'] };
     const ask = { noReward: true, candles, trends, refs: { W: k.refs.W || [], D: k.refs.D || [], '4h': k.refs['4h'] || [] }, blockers: [] as string[] };
     const before = this.rows.get(symbol), row: ScanRow = { symbol, at: Math.floor(now), quiet, long: await gradeMarket(this.app, symbol, { direction: 'long', ...ask }), short: await gradeMarket(this.app, symbol, { direction: 'short', ...ask }) };
+    if (this.sendable(row.long) || this.sendable(row.short)) {
+      const engine = { ...this.app.settings.engine }, all = [...ask.refs.W, ...ask.refs.D, ...ask.refs['4h'], ...refsOf(k.h1, '1h', engine), ...refsOf(m15, '15m', engine)], p = m15[m15.length - 1].close;
+      row.room = { long: roomAhead(all, k.h1, p, true), short: roomAhead(all, k.h1, p, false) };
+    }
     this.rows.set(symbol, row); this.note(symbol, before, row, now);
     try { this.paper?.see(row, m15, k.h1); } catch (e) { log(`paper: ${(e as Error).message}`); }
   }
@@ -148,18 +153,24 @@ export class GradeScan {
   /** When each symbol|direction was last handed over, so the same one is not raised again for four hours. */
   private raised = new Map<string, number>(Object.entries(load<Record<string, number>>('gradescan-raised', {}))); // kept on disk, so an update or restart does not raise the same market again
   private sendable(g: Grade) { return g.grade === 'A' || (g.grade === 'B' && this.app.settings.grade.sendFrom === 'B'); }
+  /** At the sent grade and with clear room in front of it: only then is the AI asked to look. */
+  private worth(r: ScanRow, d: 'long' | 'short') { return this.sendable(r[d]) && hasRoom(r.room?.[d]); }
+  private blockedAhead = 0; private blockedFrom = 0;
   private note(symbol: string, before: ScanRow | undefined, row: ScanRow, now: number) {
     for (const d of ['long', 'short'] as const) {
       const key = `${symbol}|${d}`, g = row[d];
-      if (row.quiet || !this.sendable(g)) { this.ready.delete(key); continue; }
-      if (before && !before.quiet && this.sendable(before[d])) continue; // it already was: only the moment it gets there counts
+      if (row.quiet || !this.worth(row, d)) {
+        if (!row.quiet && this.sendable(g) && !(before && this.sendable(before[d]))) { if (now - this.blockedFrom > 86400) { this.blockedFrom = now; this.blockedAhead = 0; } this.blockedAhead++; }
+        this.ready.delete(key); continue;
+      }
+      if (before && !before.quiet && this.worth(before, d)) continue; // it already was: only the moment it gets there counts
       if (now - (this.raised.get(key) ?? 0) < 4 * 3600) continue;
       this.ready.set(key, { symbol, direction: d, met: g.met, of: g.of, at: Math.floor(now) });
     }
   }
   /** The best market that has just reached the sent grade and is still there, or null. Taking it means it is not offered again for four hours. */
   takeReady(now = this.clock(), only?: string): { symbol: string; direction: 'long' | 'short'; met: number; of: number } | null {
-    for (const [key, r] of this.ready) { const row = this.rows.get(r.symbol); if (now - r.at > 45 * 60 || !row || row.quiet || !this.sendable(row[r.direction])) this.ready.delete(key); } // gone stale
+    for (const [key, r] of this.ready) { const row = this.rows.get(r.symbol); if (now - r.at > 45 * 60 || !row || row.quiet || !this.worth(row, r.direction)) this.ready.delete(key); } // gone stale
     const best = [...this.ready.entries()].filter(([, r]) => !only || r.symbol === only).sort((a, z) => z[1].met / z[1].of - a[1].met / a[1].of || a[1].at - z[1].at)[0];
     if (!best) return null;
     this.ready.delete(best[0]); this.raised.set(best[0], now);
@@ -181,6 +192,6 @@ export class GradeScan {
   countOf(only: (symbol: string) => boolean) { const mine = [...this.rows.values()].filter((r) => only(r.symbol)); return { graded: mine.length, trading: mine.filter((r) => !r.quiet).length }; }
   status() {
     const live = [...this.rows.values()].filter((r) => !r.quiet).length;
-    return { on: this.on, markets: this.total, ruledOut: [...this.kept.values()].filter((k) => k.out).length, graded: this.rows.size, trading: live, waitingForAi: this.ready.size, near: this.hotList().length, nearTook: this.hotTook, doneThisPass: this.done, lastPassAt: this.passAt, passes: this.passes, problem: this.problem };
+    return { on: this.on, markets: this.total, ruledOut: [...this.kept.values()].filter((k) => k.out).length, graded: this.rows.size, trading: live, waitingForAi: this.ready.size, blockedAhead: this.blockedAhead, near: this.hotList().length, nearTook: this.hotTook, doneThisPass: this.done, lastPassAt: this.passAt, passes: this.passes, problem: this.problem };
   }
 }

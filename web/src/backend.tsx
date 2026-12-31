@@ -11,4 +11,6 @@ export const IS_DEMO: boolean = false;
 export function DemoUi(): null { return null; }
 /** On the try-it site: whether this market's prices are real there, and a tag on each chart that says so. */
 export const realHere = (_symbol: string): boolean => false;
+/** On the try-it site: true while the real prices there are still arriving. */
+export const useRealUp = (): boolean => true;
 export function PriceTag(_: { symbol: string }): null { return null; }

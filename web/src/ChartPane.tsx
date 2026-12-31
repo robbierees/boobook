@@ -133,6 +133,8 @@ export function ChartPane({ index }: { index: number }) {
   const exhausted = useRef(false);
   const dirty = useRef(0);
   const stroke = useRef<{ x: number; y: number }[]>([]); // the pen line being drawn freehand, in pixels
+  const tap = useRef<{ x: number; y: number; id: string | null } | null>(null); // a finger came down here: a tap picks the drawing, a drag moves the chart
+  const maybe = useRef<{ x: number; y: number; own: { id: string; which: 'stop' | 'target'; price: number; other: number | undefined; what: string } } | null>(null); // a finger on a stop or target line, not yet known to be moving it
   const rubbing = useRef(false); // the eraser is held down
   const draft = useRef<{ type: Drawing['type'] | 'zoom'; points: Point[]; hover: Point | null } | null>(null);
   const drag = useRef<{ id: string; point: number | null; start: Point; orig: Point[] } | null>(null);
@@ -248,6 +250,7 @@ export function ChartPane({ index }: { index: number }) {
       layout: { background: { color: settings.colors.bg }, textColor: '#ffffff', fontFamily: 'Inter, Segoe UI, Boobook Sans, sans-serif', fontSize: 13, attributionLogo: false, panes: { separatorColor: '#444444' } },
       grid: { vertLines: { color: settings.colors.grid, visible: settings.showGrid }, horzLines: { color: settings.colors.grid, visible: settings.showGrid } },
       crosshair: { mode: 0 },
+      trackingMode: { exitMode: 0 }, // holding a finger still shows the crosshair; lifting it goes back to moving the chart
       rightPriceScale: { borderVisible: false },
       timeScale: {
         borderVisible: false, timeVisible: true, secondsVisible: false, rightOffset: 6,
@@ -283,8 +286,8 @@ export function ChartPane({ index }: { index: number }) {
     } } as never);
     const unregisterShot = registerChart(index, chart, () => canvasRef.current);
 
-    // inside a workspace on a touch screen the chart is one box in a long page: an up or down swipe must scroll the page, not get stuck on the chart
-    if (el.closest('.addon') && matchMedia('(pointer: coarse)').matches) chart.applyOptions({ handleScroll: { vertTouchDrag: false } });
+    // on a phone a workspace is one long page, so an up or down swipe on a chart scrolls the page. A tablet shows the whole desk at once, so there the finger moves the chart
+    if (el.closest('.addon') && matchMedia('(pointer: coarse)').matches && getComputedStyle(el).touchAction !== 'none') chart.applyOptions({ handleScroll: { vertTouchDrag: false } });
     chart.subscribeCrosshairMove((p) => {
       timer.cross(p.point && !(p.paneIndex) ? Math.round(p.point.y) : null); // the crosshair shows the time left too, on every linked chart
       const under = p.point && p.time !== undefined ? p.time as number : null;
@@ -413,7 +416,8 @@ export function ChartPane({ index }: { index: number }) {
       const L = live.current;
       const reach = e.pointerType === 'touch' ? 2.5 : 1; // fingers are less exact than a mouse
       const own = tradeDrag.current ? null : ownLineAt(x, y, reach);
-      if (own) { // pick up a stop or target line of your own trade
+      if (own && e.pointerType === 'touch') maybe.current = { x, y, own }; // picked up only if the finger goes up or down: a sideways drag that starts on the line still moves the chart
+      else if (own) { // pick up a stop or target line of your own trade
         e.stopPropagation(); e.preventDefault();
         tradeDrag.current = { ...own, orig: own.price, held: true };
         el.setPointerCapture(e.pointerId); dirty.current++;
@@ -442,6 +446,8 @@ export function ChartPane({ index }: { index: number }) {
         return;
       }
       const hit = hitTest(shown(), view(), x, y, reach);
+      // a finger covers a lot of the chart, so the first tap only picks a drawing out; once it is picked, a drag moves it. Any other drag moves the chart
+      if (e.pointerType === 'touch' && (own || (hit ? hit.id : null) !== getState().selected)) { tap.current = { x, y, id: hit ? hit.id : null }; return; }
       if (!hit) { if (getState().selected) set({ selected: null }); return; }
       set({ selected: hit.id });
       const d = L.drawings.find((z) => z.id === hit.id)!;
@@ -454,6 +460,9 @@ export function ChartPane({ index }: { index: number }) {
     };
     const move = (e: PointerEvent) => {
       const { x, y } = local(e);
+      if (tap.current && Math.hypot(x - tap.current.x, y - tap.current.y) > 10) tap.current = null;
+      const m = maybe.current;
+      if (m && Math.hypot(x - m.x, y - m.y) > 8) { maybe.current = null; if (Math.abs(y - m.y) > 1.5 * Math.abs(x - m.x)) { tradeDrag.current = { ...m.own, orig: m.own.price, held: true }; try { el.setPointerCapture(e.pointerId); } catch { /* the finger has gone */ } dirty.current++; } }
       const td = tradeDrag.current;
       if (td?.held) {
         e.stopPropagation();
@@ -486,7 +495,8 @@ export function ChartPane({ index }: { index: number }) {
       }
     };
     const up = (e: PointerEvent) => {
-      rubbing.current = false;
+      rubbing.current = false; maybe.current = null;
+      const tapped = tap.current; tap.current = null; if (tapped && e.type === 'pointerup' && getState().selected !== tapped.id) set({ selected: tapped.id });
       if (stroke.current.length) {
         try { el.releasePointerCapture(e.pointerId); } catch { /* fine */ }
         const d = draft.current, keep = thin(stroke.current); if (d && keep.length > 1) { d.points = keep.map((i) => d.points[i]); finishDraft(); } else dropDraft();
@@ -595,6 +605,13 @@ export function ChartPane({ index }: { index: number }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // the user's own waiting price alerts: a thin dotted line with a tag on the price scale. The AI's are left off so the chart stays clean
+  const bells = useStore((s) => (s.workspace.replay?.active ? '' : s.alerts.filter((a) => a.active && a.kind === 'price' && a.owner !== 'ai' && !a.planPart && a.symbol === panel.symbol && a.price !== undefined).map((a) => a.price).join()));
+  useEffect(() => {
+    const series = seriesRef.current; if (!series || !bells) return;
+    const lines = bells.split(',').map((p) => series.createPriceLine({ price: +p, color: '#ffffff', lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: 'Alert' }));
+    return () => { for (const l of lines) try { series.removePriceLine(l); } catch { /* the chart was rebuilt */ } };
+  }, [bells]);
 
   // colours / precision follow settings
   useEffect(() => {

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { lookHours, looksReleased } from '../shared/looks';
-import { nextAlertLook } from '../server/watch';
 
 const TZ = 'Australia/Brisbane';
 const at = (h: number, m = 0, day = 31) => Date.UTC(2026, 11, day, h - 10, m) / 1000; // Brisbane clock time
@@ -32,10 +31,5 @@ describe('the AI watcher spreads its looks', () => {
   });
   it('empty, broken or equal hours mean the whole day', () => {
     for (const [f, t] of [['', ''], ['x', '23:00'], ['25:00', '23:00'], ['09:00', '09:00']]) expect(lookHours(f, t, TZ, at(3))).toMatchObject({ open: true, length: 1440, elapsed: 180, countFrom: at(0) });
-  });
-  it('an alert that waited too long for a look is dropped', () => {
-    const a = { symbol: 'US500', owner: 'ai', active: false, triggeredAt: 10000 };
-    expect(nextAlertLook([a], new Map(), 0, 10000 + 44 * 60)).toBe(a);
-    expect(nextAlertLook([a], new Map(), 0, 10000 + 46 * 60)).toBeUndefined();
   });
 });

@@ -2,6 +2,7 @@
 // Read-only towards cTrader (it only uses the existing view-only trade and candle reads). Phone notifications are
 // OFF until the owner switches them on in Settings; when on, short alert texts are posted to the ntfy.sh service
 // under a private random topic name. Nothing else leaves this computer.
+import { WAKE } from '../shared/wake';
 import type { NoticeGo, NoticeSee } from '../shared/types';
 import { noticeLink, Notices } from './notices';
 import { randomBytes } from 'node:crypto';
@@ -41,8 +42,8 @@ export function backupRequest(raw: string | undefined, title: string, body: stri
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /** The next AI alert worth a look. One look a market each 15 minutes: it only reads finished 15-minute candles, so a second look sooner sees the same thing. An alert more than 45 minutes old is left: price has moved on. */
-export function nextAlertLook<T extends { symbol: string; owner?: string; active: boolean; triggeredAt?: number }>(alerts: T[], looked: Map<string, number>, since: number, now: number): T | undefined {
-  return alerts.find((a) => a.owner === 'ai' && !a.active && (a.triggeredAt ?? 0) > (looked.get(a.symbol) ?? since) && now - a.triggeredAt! <= 45 * 60 && now - (looked.get(a.symbol) ?? 0) >= 900);
+export function alertsWaiting<T extends { symbol: string; owner?: string; active: boolean; triggeredAt?: number }>(alerts: T[], looked: Map<string, number>, now: number): T[] {
+  return alerts.filter((a) => a.owner === 'ai' && !a.active && (a.triggeredAt ?? 0) > (looked.get(a.symbol) ?? 0) && now - a.triggeredAt! <= WAKE.waitHours * 3600 && now - (looked.get(a.symbol) ?? -Infinity) >= WAKE.gapSeconds);
 }
 /** Each drop-in broker keeps its own journal; pretend trades never mix with real ones. */
 const journalKey = (mode: string) => (mode === 'ctrader' ? 'journal' : mode.startsWith('own-') ? `journal-${mode}` : 'journal-practice');

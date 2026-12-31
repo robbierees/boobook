@@ -42,8 +42,8 @@ export function PlanCard({ d }: { d: Drawing }) {
   const f = (x: number) => x.toFixed(digits), put = (points: Drawing['points']) => updateDrawing(d.id, { points }), move = (part: PlanPart, v: number) => put(movePart(side, d.points, part, v, digits));
   const want = balance !== undefined ? (balance * riskPct) / 100 : undefined, size = sizeFor(want, p.risk, m.rate, m.step), lose = size ? size * p.risk * m.rate! : undefined, make = size ? size * p.reward * m.rate! : undefined, worth = size && live ? size * live * m.rate! : undefined;
   const now = live !== undefined && !replay ? planNow(side, d.points, live) : null;
-  const state = !now ? '' : now.kind === 'past-stop' ? 'Out of date: price has already passed the stop' : now.kind === 'past-target' ? 'Out of date: price has already passed the target' : now.kind === 'now' ? 'Price is at your entry now' : `Waiting: price must ${now.way} ${f(now.away)} to reach ${f(p.entry)}`;
-  const stale = now?.kind === 'past-stop' || now?.kind === 'past-target', nudge = Math.max(10 ** -digits, Number((p.risk / 20).toFixed(digits)));
+  const state = !now ? '' : now.kind === 'past-stop' ? 'Out of date: price has already passed the stop' : now.kind === 'past-target' ? `Waiting: price is beyond your target now, and must ${now.way} ${f(now.away)} to reach ${f(p.entry)}` : now.kind === 'now' ? 'Price is at your entry now' : `Waiting: price must ${now.way} ${f(now.away)} to reach ${f(p.entry)}`;
+  const stale = now?.kind === 'past-stop', nudge = Math.max(10 ** -digits, Number((p.risk / 20).toFixed(digits)));
   const shrink = (v: boolean) => { localStorage.setItem('cv.planSmall', v ? '1' : '0'); setSmall(v); };
   const stop = async (kind: 'swing' | 'usual') => {
     const c = await fetchCandles(d.symbol, d.createdTf, { count: 100 }).catch(() => null); if (!c?.length) { toast('The candles could not be read just now. Try again in a moment.'); return; }
