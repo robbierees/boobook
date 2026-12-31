@@ -35,7 +35,7 @@ export function spanWords(seconds: number): string {
 const NAMES: Partial<Record<DrawingType, string[]>> = {
   xabcd: ['X', 'A', 'B', 'C', 'D'], cypher: ['X', 'A', 'B', 'C', 'D'], abcd: ['A', 'B', 'C', 'D'], tripat: ['A', 'B', 'C', 'D'],
   hs: ['', 'Left shoulder', '', 'Head', '', 'Right shoulder', ''], drives: ['', '1', '', '2', '', '3', ''],
-  ell5: ['0', '1', '2', '3', '4', '5'], ellabc: ['0', 'A', 'B', 'C'], elltri: ['0', 'A', 'B', 'C', 'D', 'E'], ellwxy: ['0', 'W', 'X', 'Y'], ellwxyxz: ['0', 'W', 'X', 'Y', 'X', 'Z'],
+  ell5: ['', '(1)', '(2)', '(3)', '(4)', '(5)'], ellabc: ['', '(A)', '(B)', '(C)'], elltri: ['', '(A)', '(B)', '(C)', '(D)', '(E)'], ellwxy: ['', '(W)', '(X)', '(Y)'], ellwxyxz: ['', '(W)', '(X)', '(Y)', '(X)', '(Z)'],
 };
 /** The candles from one moment to another. */
 export const between = (c: Candle[], from: number, to = Infinity) => { let a = 0, b = c.length; while (a < b) { const m = (a + b) >> 1; if (c[m].time < from) a = m + 1; else b = m; } let e = a; if (to === Infinity) e = c.length; else while (e < c.length && c[e].time <= to) e++; return c.slice(a, e); };
@@ -138,8 +138,8 @@ export function shapeOf(d: Pick<Drawing, 'type' | 'points' | 'text' | 'levels' |
       paths.push({ pts: [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }], close: true, fill: 0.07 });
       for (const f of L) { const x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f; line({ x, y: a.y }, { x, y: b.y }); line({ x: a.x, y }, { x: b.x, y }); tag(Math.min(a.x, b.x) - 4, y + 4, lv(f), { at: 'right', plain: true }); tag(x, Math.max(a.y, b.y) + 15, lv(f), { at: 'mid', plain: true }); } break;
     }
-    case 'gannsq': return gann(a, b);
-    case 'gannfix': return gann(a, { x: b.x, y: a.y + Math.abs(b.x - a.x) * (b.y >= a.y ? 1 : -1) });
+    case 'gannsq': return gann(a, { x: b.x, y: a.y + Math.abs(b.x - a.x) * (b.y >= a.y ? 1 : -1) }); // as high as it is wide
+    case 'gannfix': { const r = len(sub(b, a)) * 5; return gann(a, { x: a.x + r * (b.x >= a.x ? 1 : -1), y: a.y + r * (b.y >= a.y ? 1 : -1) }); } // the two clicks set the size of one fifth
     case 'gannfan': for (const [i, j] of [[1, 8], [1, 4], [1, 3], [1, 2], [1, 1], [2, 1], [3, 1], [4, 1], [8, 1]]) { // i in time to j in price, measured by the 1 by 1 line
       const dir = { x: (b.x - a.x) * i, y: (b.y - a.y) * j }, k = 1 / Math.max(i, j), q = add(a, dir, k); paths.push({ pts: [a, beyond(a, dir, v)], thick: i === j ? 1.5 : 1 }); tag(q.x + 3, q.y - 3, `${i}/${j}`, { at: 'left', plain: true }); } break;
     // ---- patterns
@@ -153,9 +153,10 @@ export function shapeOf(d: Pick<Drawing, 'type' | 'points' | 'text' | 'levels' |
       const l = cross(p[2], p[4], p[0], p[1]) ?? p[2], r = cross(p[2], p[4], p[5], p[6]) ?? p[4], fill = (...pts: P[]) => paths.push({ pts, close: true, fill: 0.14, bare: true });
       fill(l, p[1], p[2]); fill(p[2], p[3], p[4]); fill(p[4], p[5], r); line(...p); paths.push({ pts: [l, r], dash: DASH }); corners(NAMES.hs!); break;
     }
-    case 'tripat': { // A to C and B to D, carried on to where they meet if they do so ahead
-      const x = cross(a, c, b, e), far = x && x.x > Math.max(...p.map((q) => q.x)) && x.x < Math.max(...p.map((q) => q.x)) + 4 * Math.abs(e.x - a.x) ? x : null;
-      paths.push({ pts: far ? [a, b, far] : [a, b, e, c], close: true, fill: 0.1, bare: true }); line(...p); paths.push({ pts: [a, far ?? c], dash: DASH }, { pts: [b, far ?? e], dash: DASH }); corners(NAMES.tripat!); break;
+    case 'tripat': { // A to C and B to D, from the first point to where they meet; from where they meet when they are opening out
+      const x = cross(a, c, b, e), on = (p1: P, p2: P, at: number) => (p1.x === p2.x ? p1.y : p1.y + ((p2.y - p1.y) * (at - p1.x)) / (p2.x - p1.x)), right = Math.max(c.x, e.x), left = Math.min(a.x, b.x);
+      const from = x && x.x < left ? x.x : left, to = x && x.x > right ? x.x : right, top: P[] = [{ x: from, y: on(a, c, from) }, { x: to, y: on(a, c, to) }], low: P[] = [{ x: from, y: on(b, e, from) }, { x: to, y: on(b, e, to) }];
+      paths.push({ pts: [...top, low[1], low[0]], close: true, fill: 0.1, bare: true }); line(...p); paths.push({ pts: top, dash: DOTS }, { pts: low, dash: DOTS }); corners(NAMES.tripat!); break;
     }
     case 'ell5': case 'ellabc': case 'elltri': case 'ellwxy': case 'ellwxyxz': line(...p); corners(NAMES[d.type]!); break;
     // ---- cycles
@@ -206,11 +207,11 @@ export function shapeOf(d: Pick<Drawing, 'type' | 'points' | 'text' | 'levels' |
     // ---- shapes
     case 'rotrect': { const o = wide(a, b, c); paths.push({ pts: [add(a, o), add(b, o), add(b, o, -1), add(a, o, -1)], close: true, fill: 0.13 }); break; }
     case 'circle': { const r = len(sub(b, a)); paths.push({ pts: oval(a, r, r), close: true, fill: 0.13 }); break; }
-    case 'ellipse': paths.push({ pts: oval(mid(a, b), Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2), close: true, fill: 0.13 }); break;
+    case 'ellipse': { const m = mid(a, b), o = wide(a, b, c), h = sub(b, m); paths.push({ pts: Array.from({ length: 73 }, (_, i) => { const t = (Math.PI * i) / 36; return add(add(m, h, Math.cos(t)), o, Math.sin(t)); }), close: true, fill: 0.13 }); break; }
     case 'tri': paths.push({ pts: [a, b, c], close: true, fill: 0.13 }); break;
     case 'path': line(...p); paths.push(head(p[p.length - 2], p[p.length - 1])); break;
     case 'poly': { const z = d.points[d.points.length - 1], shut = p.length > 2 && z.time === A.time && z.price === A.price; paths.push({ pts: p, ...(shut ? { close: true, fill: 0.13 } : {}) }); break; }
-    case 'arc': { const m = mid(a, b), o = wide(a, b, c), h = sub(b, m), pts = Array.from({ length: 49 }, (_, i) => { const t = (Math.PI * i) / 48; return add(add(m, h, -Math.cos(t)), o, Math.sin(t)); }); paths.push({ pts, fill: 0.1 }); break; }
+    case 'arc': { const m = mid(a, b), o = wide(a, b, c); paths.push({ pts: bez([a, add(m, o, 2), b]), fill: 0.1 }); break; } // the third click sets how high the bend is
     case 'curve': line(...bez([a, sub(add(c, c), mid(a, b)), b])); break; // the bend is where the curve is halfway
     case 'dcurve': { const q = (i: 'x' | 'y') => [(-5 * a[i] + 18 * c[i] - 9 * e[i] + 2 * b[i]) / 6, (2 * a[i] - 9 * c[i] + 18 * e[i] - 5 * b[i]) / 6], X = q('x'), Y = q('y'); line(...bez([a, { x: X[0], y: Y[0] }, { x: X[1], y: Y[1] }, b])); break; } // through both bends, a third and two thirds of the way
     case 'brush': case 'marker': { const s: P[] = [p[0]]; for (let i = 1; i < p.length - 1; i++) s.push(...bez([i === 1 ? p[0] : mid(p[i - 1], p[i]), p[i], mid(p[i], p[i + 1])], 4).slice(1)); s.push(p[p.length - 1]); paths.push({ pts: s, ...(d.type === 'marker' ? { thick: 9, alpha: 0.35 } : {}) }); break; }

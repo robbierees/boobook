@@ -53,8 +53,8 @@ export const DRAW_TOOLS: DrawTool[] = [
   ]),
   ...T('Gann', [
     { id: 'gannbox', name: 'Gann box', n: 2, levels: GRID, tip: 'A box split at the same steps of price and time' },
-    { id: 'gannsq', name: 'Gann square', n: 2, tip: 'A box in fifths with its fan and arcs' },
-    { id: 'gannfix', name: 'Gann square, fixed', n: 2, tip: 'A Gann square that always stays square on the screen' },
+    { id: 'gannsq', name: 'Gann square', n: 2, tip: 'A square in fifths, with its fan and arcs. The second click sets its width' },
+    { id: 'gannfix', name: 'Gann square, fixed', n: 2, tip: 'The two clicks set the size of one fifth, and the square is five of them' },
     { id: 'gannfan', name: 'Gann fan', n: 2, steps: ['the start', 'a point on the 1 by 1 line'], tip: 'Nine lines from one point: the 1 by 1 and lines twice, three, four and eight times as steep or as flat' },
   ]),
   ...T('Patterns', [
@@ -97,7 +97,7 @@ export const DRAW_TOOLS: DrawTool[] = [
     { id: 'rect', name: 'Box', n: 2, tip: 'Two opposite corners' },
     { id: 'rotrect', name: 'Turned box', n: 3, steps: ['the start of its middle line', 'the end of its middle line', 'how wide it is'], tip: 'A box at an angle' },
     { id: 'circle', name: 'Circle', n: 2, steps: ['the middle', 'the edge'], tip: 'A circle around a point' },
-    { id: 'ellipse', name: 'Ellipse', n: 2, tip: 'An oval inside two corners' },
+    { id: 'ellipse', name: 'Ellipse', n: 3, steps: ['one end', 'the other end', 'how wide it is'], tip: 'An oval at any angle' },
     { id: 'tri', name: 'Triangle', n: 3, tip: 'Three corners' },
     { id: 'path', name: 'Path', n: 0, tip: 'Joined lines ending in an arrow' },
     { id: 'poly', name: 'Polyline', n: 0, tip: 'Joined lines. Click the first point again to close the shape' },
