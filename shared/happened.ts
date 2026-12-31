@@ -3,6 +3,7 @@
 import { FEW, odds, quantile, type Odds } from './analytics';
 import type { Audit } from './historyaudit';
 import { sectionOf } from './markets';
+import { cashHours } from './opens';
 import { sessionsBetween, tzOffsetSeconds, zonedToUnix } from './sessions';
 import type { Candle } from './types';
 
@@ -20,17 +21,6 @@ export function tapeOf(parts: Candle[][]): Tape {
 export function at(t: Float64Array, time: number): number { let a = 0, b = t.length; while (a < b) { const m = (a + b) >> 1; if (t[m] < time) a = m + 1; else b = m; } return a; }
 
 // ---------------- the days ----------------
-/** The share market's own trading hours for an index. Everything else trades round the clock, so its day is the broker's day. */
-export function cashHours(symbol: string): { tz: string; open: string; close: (t: number) => string; name: string } | null {
-  const s = symbol.toUpperCase(), fixed = (tz: string, open: string, close: string, name: string) => ({ tz, open, close: () => close, name });
-  if (/^AUS?200/.test(s)) return fixed('Australia/Sydney', '10:00', '16:00', 'Sydney');
-  if (/^(US500|NAS100|US30|US2000|US400|US100)/.test(s)) return fixed('America/New_York', '09:30', '16:00', 'New York');
-  if (/^UK100/.test(s)) return fixed('Europe/London', '08:00', '16:30', 'London');
-  if (/^(GER|DE40|DE30|FRA40|EUSTX|EU50|SPA35|NETH25|SWI20|IT40)/.test(s)) return fixed('Europe/Berlin', '09:00', '17:30', 'Europe');
-  if (/^(JPN225|JP225)/.test(s)) return { tz: 'Asia/Tokyo', open: '09:00', close: (t) => (t < 1730732400 ? '15:00' : '15:30'), name: 'Tokyo' }; // Tokyo began closing at 3:30pm on 5 November 2024
-  if (/^HK50/.test(s)) return fixed('Asia/Hong_Kong', '09:30', '16:00', 'Hong Kong');
-  return null;
-}
 /** One trading day. `whole` is false for a half day or a holiday, which is never counted as an ordinary day. */
 export interface Sess { open: number; close: number; o: number; c: number; whole: boolean; /** the average day before it, in price */ unit: number }
 export function sessionsOf(symbol: string, x: Tape, daily: Candle[]): Sess[] {

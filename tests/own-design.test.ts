@@ -125,7 +125,7 @@ for (const D of sets) describe(`own-design indicators follow their written rules
   });
 
   it('first-hour range: the high and low of the first hour after the session opens', async () => {
-    const lv = (await run('first-hour', D)).levels!;
+    const lv = (await run('first-hour', D, { starts: 'the session in Settings' })).levels!;
     expect(lv.length).toBeGreaterThan(4);
     for (const l of lv) {
       expect(clock(l.from - 3600, D.tz)).toBe(D.open);
@@ -135,7 +135,7 @@ for (const D of sets) describe(`own-design indicators follow their written rules
   });
 
   it('opening gap: the last price of the previous session against the first price of this one', async () => {
-    const lv = (await run('gap', D)).levels!;
+    const lv = (await run('gap', D, { starts: 'the session in Settings' })).levels!;
     expect(lv.length).toBeGreaterThan(4);
     for (let n = 0; n < lv.length; n += 2) {
       const pc = lv[n], op = lv[n + 1];
@@ -146,7 +146,7 @@ for (const D of sets) describe(`own-design indicators follow their written rules
       let t = pc.from - 900; while (clock(t, D.tz) !== D.close || ['Sat', 'Sun'].includes(weekday(t, D.tz))) t -= 900;
       const prev = [...D.m15].reverse().find((k) => k.time < t)!;
       expect(pc.price).toBe(prev.close);
-      expect(op.label).toBe(`Open (gap ${first.open - prev.close >= 0 ? '+' : ''}${(first.open - prev.close).toFixed(1)})`);
+      expect(op.label).toBe(`Open (gap ${first.open >= prev.close ? '+' : ''}${((first.open / prev.close - 1) * 100).toFixed(2)}%)`);
     }
   });
 

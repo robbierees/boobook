@@ -126,7 +126,7 @@ Setup: after the first hour (or first 15-30 minutes) closes, mark its high and l
 Continuation: a close outside the range in the direction of the daily trend, ideally with a retest of the range edge that holds.
 Failure (fade): a poke outside that closes back inside points toward the other edge.
 Risk framing: wrong on a close back inside the range (for a breakout) or beyond the wick extreme (for a fade). Common objective: the range height projected from the edge, then the previous day's high/low.
-This app's "First hour range" and "Opening gap" indicators draw these levels.`),
+This app's "First hour range" and "Opening gap" indicators draw these levels at each market's own open (its exchange for share indices, London for currencies, metals and energy, midnight UTC for crypto).`),
 
   e('vwap', 'Indicators', 'VWAP (volume-weighted average price)', 'The session\'s average price weighted by volume. Above it buyers are in control for the day; below it, sellers.', `
 Uses: a trend-day filter (price holding one side of VWAP all session), a pullback reference in an intraday trend, and a mean-reversion magnet on range days.
