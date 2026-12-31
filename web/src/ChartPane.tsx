@@ -93,6 +93,7 @@ export function ChartPane({ index }: { index: number }) {
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const candlesRef = useRef<Candle[]>([]);
+  const timerRef = useRef<CandleTimer | null>(null);
   const tickAt = useRef(0); // when a live price for this chart last came in
   const indSeries = useRef(new Map<string, ISeriesApi<'Line'>>());
   const subSig = useRef('');
@@ -216,7 +217,8 @@ export function ChartPane({ index }: { index: number }) {
     });
     const series = chart.addSeries(CandlestickSeries, { upColor: settings.colors.up, downColor: settings.colors.down, borderVisible: false, wickUpColor: settings.colors.up, wickDownColor: settings.colors.down });
     chartRef.current = chart; seriesRef.current = series;
-    series.attachPrimitive(new CandleTimer(() => { const L = live.current, c = candlesRef.current; return { on: L.settings.showTimer !== false && !L.replay?.active && !isShareSymbol(L.panel.symbol) && loadedKey.current === viewKey.current, symbol: L.panel.symbol, tf: L.panel.tf, last: c[c.length - 1]?.time, tickAt: tickAt.current }; }));
+    const timer = new CandleTimer(() => { const L = live.current, c = candlesRef.current; return { on: L.settings.showTimer !== false && !L.replay?.active && !isShareSymbol(L.panel.symbol) && loadedKey.current === viewKey.current, symbol: L.panel.symbol, tf: L.panel.tf, last: c[c.length - 1]?.time, tickAt: tickAt.current }; });
+    series.attachPrimitive(timer); timerRef.current = timer;
     setMade((n) => n + 1);
     // When a trade is picked in the trades panel, stretch the price scale so its entry, stop and target are all on screen.
     series.applyOptions({ autoscaleInfoProvider: (orig: () => { priceRange: { minValue: number; maxValue: number } | null; margins?: unknown } | null) => {
@@ -235,6 +237,7 @@ export function ChartPane({ index }: { index: number }) {
     // inside a workspace on a touch screen the chart is one box in a long page: an up or down swipe must scroll the page, not get stuck on the chart
     if (el.closest('.addon') && matchMedia('(pointer: coarse)').matches) chart.applyOptions({ handleScroll: { vertTouchDrag: false } });
     chart.subscribeCrosshairMove((p) => {
+      timer.cross(p.point && !(p.paneIndex) ? Math.round(p.point.y) : null); // the crosshair shows the time left too, on every linked chart
       const under = p.point && p.time !== undefined ? p.time as number : null;
       if (under !== underRef.current) { underRef.current = under; writeOhlc(); }
       // the price box beside the mouse: the candle under it, in plain numbers
@@ -254,6 +257,7 @@ export function ChartPane({ index }: { index: number }) {
           tip.style.top = `${p.point.y + 16 + h > size.height ? Math.max(0, p.point.y - 16 - h) : p.point.y + 16}px`;
         }
       }
+      if (!p.point && getState().crosshair?.from === index) { set({ crosshair: null }); return; } // the mouse has left: the linked charts let go of the crosshair too
       if (!p.sourceEvent) return; // only publish movements made by the mouse on THIS chart
       if (p.time !== undefined && p.point) {
         const price = series.coordinateToPrice(p.point.y);
@@ -653,12 +657,12 @@ export function ChartPane({ index }: { index: number }) {
     // a chart that is not on screen (a phone shows one at a time) has no size, and the chart library throws if asked to place a crosshair on it
     if (!wrapRef.current?.offsetParent) return;
     try {
-      if (!crosshair || !linkCrosshair) { if (!crosshair || crosshair.from !== index) chart.clearCrosshairPosition(); return; }
+      if (!crosshair || !linkCrosshair) { if (!crosshair || crosshair.from !== index) { chart.clearCrosshairPosition(); timerRef.current?.cross(null); } return; }
       if (crosshair.from === index) return;
       const c = candlesRef.current; if (!c.length) return;
       let lo = 0, hi = c.length - 1;
       while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m].time <= crosshair.time) lo = m; else hi = m - 1; }
-      if (c[lo].time > crosshair.time) { chart.clearCrosshairPosition(); return; }
+      if (c[lo].time > crosshair.time) { chart.clearCrosshairPosition(); timerRef.current?.cross(null); return; }
       chart.setCrosshairPosition(crosshair.price, c[lo].time as UTCTimestamp, series);
     } catch { /* a linked crosshair is a nicety: never let it take the screen down */ }
   }, [crosshair, linkCrosshair]);

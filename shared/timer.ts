@@ -14,6 +14,15 @@ export function candleCloses(last: number, tf: Tf, now: number, symbol: string):
   return tf === 'W' && now < friday && sectionOf(symbol) !== 'Crypto' ? friday : end;
 }
 
+/**
+ * Where the countdown goes for a crosshair at `cross` (pixels from the top): straight under its price, or above it at the foot of
+ * the chart. Nowhere when it would sit on top of the current price or that price's own countdown, which is then right beside it anyway.
+ */
+export function crossLabel(cross: number, price: number, height: number): number | undefined {
+  const at = cross + 32 > height ? cross - 20 : cross + 20;
+  return at > price - 20 && at < price + 40 ? undefined : at;
+}
+
 /** 4:07, 2:31:09 or 3d 14h: short enough for the price scale. */
 export function timeLeft(seconds: number): string {
   const s = Math.max(0, Math.ceil(seconds)), two = (n: number) => String(n).padStart(2, '0');

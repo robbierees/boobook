@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { candleCloses, timeLeft } from '../shared/timer';
+import { candleCloses, crossLabel, timeLeft } from '../shared/timer';
 import type { Tf } from '../shared/types';
 
 const at = (s: string) => Date.parse(`2026-${s}:00Z`) / 1000, iso = (t: number) => new Date(t * 1000).toISOString().slice(5, 16);
@@ -16,6 +16,11 @@ describe('time left on the candle', () => {
   });
   it('starts again the moment a candle closes', () => {
     expect(candleCloses(at('12-31T01:45'), '15m', at('12-31T02:00'), 'AUS200') - at('12-31T02:00')).toBe(900);
+  });
+  it('sits under the crosshair, above it at the foot of the chart, and never on the current price', () => {
+    expect(crossLabel(100, 300, 500)).toBe(120); expect(crossLabel(490, 300, 500)).toBe(470);
+    expect([270, 280, 300, 319].map((c) => crossLabel(c, 300, 500))).toEqual([undefined, undefined, undefined, undefined]);
+    expect(crossLabel(260, 300, 500)).toBe(280); expect(crossLabel(320, 300, 500)).toBe(340);
   });
   it('is written short', () => {
     expect([0, 7, 247, 3599.2, 3600, 9069, 86399, 86400, 309600].map(timeLeft)).toEqual(['0:00', '0:07', '4:07', '1:00:00', '1:00:00', '2:31:09', '23:59:59', '1d 0h', '3d 14h']);
