@@ -10,6 +10,7 @@ import type { Candle, Drawing, Point, Tf } from '../../shared/types';
 import { TF_SECONDS, mergeCandles, heikinAshi } from '../../shared/timeframes';
 import { formatTime, localDate, sessionsBetween } from '../../shared/sessions';
 import { magnet, SNAPS } from '../../shared/magnet';
+import { CandleTimer } from './candleTimer';
 import type { BoxOut, LevelOut, MarkOut, SegmentOut } from '../../shared/indicators/api';
 import { defaultParams } from '../../shared/indicators/api';
 import type { Analysis } from '../../shared/engine';
@@ -91,6 +92,7 @@ export function ChartPane({ index }: { index: number }) {
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const candlesRef = useRef<Candle[]>([]);
+  const tickAt = useRef(0); // when a live price for this chart last came in
   const indSeries = useRef(new Map<string, ISeriesApi<'Line'>>());
   const subSig = useRef('');
   const levelsRef = useRef<LevelOut[]>([]);
@@ -212,7 +214,9 @@ export function ChartPane({ index }: { index: number }) {
       localization: { timeFormatter: (time: number) => formatTime(time, tz()) + ' Bris' },
     });
     const series = chart.addSeries(CandlestickSeries, { upColor: settings.colors.up, downColor: settings.colors.down, borderVisible: false, wickUpColor: settings.colors.up, wickDownColor: settings.colors.down });
-    chartRef.current = chart; seriesRef.current = series; setMade((n) => n + 1);
+    chartRef.current = chart; seriesRef.current = series;
+    series.attachPrimitive(new CandleTimer(() => { const L = live.current, c = candlesRef.current; return { on: L.settings.showTimer !== false && !L.replay?.active && !isShareSymbol(L.panel.symbol) && loadedKey.current === viewKey.current, symbol: L.panel.symbol, tf: L.panel.tf, last: c[c.length - 1]?.time, tickAt: tickAt.current }; }));
+    setMade((n) => n + 1);
     // When a trade is picked in the trades panel, stretch the price scale so its entry, stop and target are all on screen.
     series.applyOptions({ autoscaleInfoProvider: (orig: () => { priceRange: { minValue: number; maxValue: number } | null; margins?: unknown } | null) => {
       const base = orig(), L = live.current;
@@ -495,7 +499,7 @@ export function ChartPane({ index }: { index: number }) {
     const key = `${panel.symbol}|${panel.tf}|${replayActive}`;
     const fresh = viewKey.current !== key;
     if (fresh) {
-      viewKey.current = key; exhausted.current = false; otherRef.current.clear(); measuresRef.current = null;
+      viewKey.current = key; tickAt.current = 0; exhausted.current = false; otherRef.current.clear(); measuresRef.current = null;
       // a new market or timeframe: take the old one's indicator lines, boxes and levels off at once, so they are never
       // left sitting on the new chart at the wrong prices while the new ones are worked out
       levelsRef.current = []; boxesRef.current = []; segmentsRef.current = []; marksRef.current = [];
@@ -546,6 +550,7 @@ export function ChartPane({ index }: { index: number }) {
   useEffect(() => onMessage((m) => {
     if (m.t !== 'bar' || m.symbol !== panel.symbol || m.tf !== panel.tf || live.current.replay?.active) return;
     const c = candlesRef.current, bar = m.bar as Candle, series = seriesRef.current;
+    tickAt.current = Date.now();
     if (!series || !c.length || bar.time < c[c.length - 1].time) return;
     const isNew = bar.time !== c[c.length - 1].time; // a candle we did not have yet: today's candle arriving, or a new one starting
     if (isNew) c.push(bar); else c[c.length - 1] = bar;

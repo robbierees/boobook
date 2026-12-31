@@ -163,6 +163,8 @@ export interface Settings {
   libraryRepo: string;
   sessionOpen: string; // HH:MM in sessionTimezone
   sessionClose: string;
+  /** The countdown to the candle's close, under the price on each chart. */
+  showTimer: boolean;
   showSession: boolean;
   /** fill the trade journal in from the account's own trades */ journalAuto: boolean;
   /** the past-losses check counts only trades opened since this moment (seconds); 0 = all of them */ lossesFrom: number;
@@ -238,6 +240,7 @@ export const DEFAULT_SETTINGS: Settings = {
   libraryRepo: '',
   sessionOpen: '10:00',
   sessionClose: '16:00',
+  showTimer: true,
   showSession: false,
   journalAuto: true, lossesFrom: 0,
   staleSeconds: 30,
