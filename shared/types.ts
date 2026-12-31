@@ -90,7 +90,7 @@ export interface PanelState {
 export interface Theme { primary: string; highlight: string; up: string; down: string; tint: string; accent: string }
 
 /** One add-on (a tile) in a custom workspace. `w` is its width in twelfths of the screen, `h` its height in quarters. */
-export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'screener' | 'strength' | 'seasons' | 'mood' | 'economy' | 'briefs' | 'news' | 'alerts' | 'drawings' | 'ai' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher'
+export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'screener' | 'strength' | 'seasons' | 'mood' | 'economy' | 'briefs' | 'news' | 'alerts' | 'drawings' | 'ai' | 'history' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher'
   | 'best' | 'checklist' | 'aipic' | 'looks' | 'sessions' | 'levels' | 'range' | 'plan' | 'size' | 'minichart' | 'movers' | 'journal' | 'notes' | 'corr' | 'vol' | 'costs' | 'cot' | 'earnings' | 'anns' | 'tracker' | 'paper';
 /**
  * One widget on a screen. `x`, `y`, `w`, `h` are cells on a grid 12 columns wide with 12 rows to a screen height (see shared/widgets.ts);

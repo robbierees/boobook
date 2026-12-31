@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { fitPanels, type AddOn, type AddOnType, type ChartSet, type Desk, type Workspace } from '../../shared/types';
 import { DrawListPanel } from './DrawList';
+import { HistoryPanel } from './HistorySays';
 import { ScreenerPanel } from './Screener';
 import { BriefsPanel, EconomyPanel, MoodPanel, SeasonsPanel, StrengthPanel } from './Insights';
 import { AgentPanel, AlertsPanel, DeskPanel, MarketsPanel, MeasurePanel, NewsPanel, OutlookPanel, ScanPanel, ScorecardPanel, WatchlistPanel } from './panels';
@@ -41,6 +42,7 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'watcher', name: 'AI watcher', about: 'The AI looks over your favourites by itself and lists the set-ups it finds.', w: 4, h: 3 },
   { type: 'drawings', name: 'My drawings', about: 'Everything drawn on the market on the chart: hide, lock, name or delete.', w: 4, h: 2 },
   { type: 'alerts', name: 'Alerts', about: 'Your price, line and indicator alerts.', w: 4, h: 2 },
+  { type: 'history', name: 'What history says', about: 'What price did after past moments like this one: at this support or resistance, at this hour, in this month. Always with the counts.', w: 4, h: 3 },
   { type: 'outlook', name: 'Outlook', about: 'What price did next after similar moments.', w: 4, h: 3 },
   { type: 'measure', name: 'Measure', about: 'Everything the measuring engine found on the selected chart.', w: 4, h: 3 },
   { type: 'scores', name: 'AI scores', about: 'How the AI\'s past calls turned out.', w: 4, h: 2 },
@@ -129,6 +131,7 @@ function body(type: AddOnType, charts: React.ReactNode) {
     case 'alerts': return <AlertsPanel />;
     case 'drawings': return <DrawListPanel />;
     case 'ai': return <AgentPanel />;
+    case 'history': return <HistoryPanel />;
     case 'outlook': return <OutlookPanel />;
     case 'measure': return <MeasurePanel />;
     case 'scores': return <ScorecardPanel />;

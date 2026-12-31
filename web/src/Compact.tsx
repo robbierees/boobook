@@ -3,6 +3,8 @@
 import { MarketIcon } from './MarketIcon';
 import type { AddOnType, Brief, Depth, Tf } from '../../shared/types';
 import type { EconData, MoodData, SeasonData, StrengthData } from '../../shared/insights';
+import type { HistorySays } from '../../shared/historysays';
+import { historyHead, historyUrl } from './HistorySays';
 import type { Outlook } from '../../shared/engine/outlook';
 import type { ScreenResult } from '../../shared/screener';
 import type { Costs } from '../../shared/positioning';
@@ -131,6 +133,14 @@ function WatcherSmall() {
   const s = d.setups[0];
   return <div className="wg"><div className="wg-head"><b className={d.watch.on ? 'up' : ''}>{d.watch.on ? 'Watching' : 'Watcher is off'}</b><span className="mono">{d.watch.runsToday} of {d.watch.maxPerDay} looks today</span></div><Foot>{s ? `Latest set-up: ${s.symbol}${s.direction ? ` ${s.direction}` : ''}${s.grade ? `, grade ${s.grade}` : ''}.` : 'No set-up reported yet.'}</Foot></div>;
 }
+function HistorySmall({ symbol, tf }: { symbol: string; tf: string }) {
+  const replay = useStore((x) => x.workspace.replay?.active), { d, failed } = usePoll<HistorySays & { error?: string }>(symbol && !replay ? historyUrl(symbol, tf) : null, 120);
+  if (replay) return <div className="wg-note">Hidden during replay.</div>;
+  if (d?.error || d?.note) return <div className="wg-note">{d.error ?? d.note}</div>;
+  if (!d) return <Wait failed={failed} what="past moments" />;
+  const f = d.facts.find((x) => x.favours) ?? d.facts[0]; if (!f) return <div className="wg-note">Not enough history to say anything.</div>;
+  return <div className="wg"><div className="wg-head"><b>{symbol} {tf}</b></div><div className="wg-clip"><b>{historyHead(d)}</b> {f.title}. {f.bar ? `${f.bar.goodName} ${f.bar.good} of ${f.n}${f.bar.usualPct !== undefined ? `, usual ${f.bar.usualPct}%` : ''}.` : f.text}</div></div>;
+}
 function OutlookSmall({ symbol, tf }: { symbol: string; tf: string }) {
   const { d, failed } = usePoll<{ outlook: Outlook | null; error?: string }>(symbol ? `/api/outlook?symbol=${encodeURIComponent(symbol)}&tf=${tf}` : null, 300);
   if (d?.error) return <div className="wg-note">{d.error}</div>;
@@ -186,6 +196,7 @@ export function compactBody(type: AddOnType, symbol: string, tf: string): React.
     case 'alerts': return <AlertsSmall />;
     case 'ai': return <AiSmall />;
     case 'watcher': return <WatcherSmall />;
+    case 'history': return <HistorySmall symbol={symbol} tf={tf} />;
     case 'outlook': return <OutlookSmall symbol={symbol} tf={tf} />;
     case 'measure': return <MeasureSmall symbol={symbol} tf={tf} />;
     case 'trades': return <TradesSmall />;

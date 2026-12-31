@@ -23,7 +23,7 @@ beforeAll(async () => {
 
 describe('AI agent chart tools', () => {
   it('offers chart tools only', () => {
-    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'find_ict_setups', 'find_strategy_signals', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_models', 'get_my_journal', 'get_news', 'get_outlook', 'get_past_losses', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'pass_on_setup', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'see_strategy_example', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
+    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'find_ict_setups', 'find_strategy_signals', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_history_says', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_models', 'get_my_journal', 'get_news', 'get_outlook', 'get_past_losses', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'pass_on_setup', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'see_strategy_example', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
   });
 
   it('refuses every tool call when no run is active, and checks the one-run token', async () => {
@@ -164,6 +164,22 @@ describe('AI agent chart tools', () => {
     expect(await agent.callTool('get_past_losses', { direction: 'long' })).toEqual({ note: 'Past trades are hidden during replay.' }); expect((await agent.callTool('grade_setup', { direction: 'long' })).past_losses).toBeUndefined(); agent.losses = null;
   }, 60000);
 
+  it('gives a screen the lines first and the rest later, and the AI always the whole answer', async () => {
+    const real = app.analytics.bind(app); let free = () => {}; const gate = new Promise<void>((r) => { free = r; }); app.analytics = (async (s: string) => { await gate; return real(s); }) as never;
+    try {
+      const first = await app.historySays('US500', '4h', true); expect(first.more).toBe(true); expect(first.facts.length).toBeGreaterThan(0); expect(first.facts.every((f: any) => f.level)).toBe(true);
+      const ai = app.historySays('US500', '4h'); free(); const all = await ai; expect(all.more).toBeUndefined(); expect(all.facts.slice(0, first.facts.length).map((f: any) => f.title.split(',')[0])).toEqual(first.facts.map((f: any) => f.title.split(',')[0]));
+      expect((await app.historySays('US500', '4h', true)).more).toBeUndefined();
+    } finally { app.analytics = real as never; free(); }
+  }, 60000);
+
+  it('reads what history says, sends a fact that leans against the trade with the set-up, and hides it in replay', async () => {
+    agent.run = fakeRun(); const h = await agent.callTool('get_history_says', { timeframe: '1h' });
+    expect(h.facts.length).toBeGreaterThan(0); for (const f of h.facts) { expect(f.cases).toBeGreaterThanOrEqual(0); expect(['up', 'down', 'neither way']).toContain(f.leans); expect(f.finding).not.toMatch(/undefined|NaN/); expect(String(f.against_usual ?? '')).not.toMatch(/undefined|NaN/); }
+    await expect(agent.callTool('get_history_says', { timeframe: '7x' })).rejects.toThrow(/Unknown timeframe/);
+    agent.run = fakeRun({ mode: 'replay', cursor: Math.floor(Date.now() / 1000) - 86400 }); expect(Object.keys(await agent.callTool('get_history_says', { timeframe: '1h' }))).toEqual(['note']);
+  }, 60000);
+
   it('reads the models with the check behind each figure, and never in replay', async () => {
     agent.run = fakeRun(); const at = (await agent.callTool('get_models', {})).price, up = await agent.callTool('get_models', { level: at * 1.05, days: 5 }), down = await agent.callTool('get_models', { level: at * 0.95, days: 5 });
     expect(up.finish_above_level.chance_pct).toBeLessThan(50); expect(down.finish_above_level.chance_pct).toBeGreaterThan(50); expect(up.finish_above_level.check).toMatch(/unseen days/);
@@ -267,7 +283,9 @@ describe('AI watcher tools', () => {
     const png = Buffer.from(pic.__image, 'base64');
     expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])); expect(png.readUInt32BE(16)).toBe(1200); expect(png.length).toBeGreaterThan(5000);
     expect(pic.shows.join(' ')).toMatch(/entry .*stop .*target|target .*entry .*stop/); expect(pic.shows.length).toBeGreaterThan(3);
+    const real = app.historySays; app.historySays = (async () => ({ symbol: 'x', tf: '15m', at: 0, facts: [{ id: 'support', title: 'Daily support 1', text: '', compare: '30% turned back. Any ordinary price: 50%.', verdict: 'less', trust: 'ok', n: 120, favours: 'down' }] })) as never;
     const ok: any = await agent.callTool('report_setup', { direction: 'long', timeframe: '1h', quality: 1, title: 'Retest of the range high', summary: 'W, D and 4h agree.', entry: px, invalidation: px - 20, target: px + 50 });
+    app.historySays = real; expect(ok.past_losses_sent_with_it.join(' ')).toMatch(/History leans against this long\. Daily support 1: 30% turned back/);
     expect([ok.grade, ok.conditions_met]).toEqual(['A', '1 of 1']);
     await expect(agent.callTool('report_setup', { direction: 'long', timeframe: '1h', title: 'Again', summary: 'S', entry: px, invalidation: px - 20, target: px + 60 })).rejects.toThrow(/last 4 hours/);
     expect(agent.listSetups()).toHaveLength(0); expect(sent).toHaveLength(0); // held until the run ends

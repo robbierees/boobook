@@ -1,13 +1,23 @@
 // Exchange session times with daylight saving handled by the system's timezone database.
 
-function partsIn(tz: string, ms: number) {
-  const f = new Intl.DateTimeFormat('en-CA', {
-    timeZone: tz, hourCycle: 'h23', weekday: 'short',
-    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
-  });
-  const p: Record<string, string> = {};
-  for (const x of f.formatToParts(new Date(ms))) p[x.type] = x.value;
-  return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour, min: +p.minute, s: +p.second, weekday: p.weekday };
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], QUARTER = 900_000, clocks = new Map<string, { f: Intl.DateTimeFormat; off: Map<number, number> }>();
+/** Clock time in a zone. Asking the system is slow and one market-hours answer needs thousands, so the offset is kept for each quarter hour (clocks only ever change on one). */
+export function partsIn(tz: string, ms: number) {
+  let c = clocks.get(tz);
+  if (!c) {
+    c = { f: new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }), off: new Map() };
+    clocks.set(tz, c);
+  }
+  const block = Math.floor(ms / QUARTER); let off = c.off.get(block);
+  if (off === undefined) {
+    const p: Record<string, string> = {}; for (const x of c.f.formatToParts(new Date(block * QUARTER))) p[x.type] = x.value;
+    off = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - block * QUARTER;
+    if (c.off.size > 20_000) c.off.clear(); c.off.set(block, off);
+  }
+  const d = new Date(ms + off);
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), h: d.getUTCHours(), min: d.getUTCMinutes(), s: d.getUTCSeconds(), weekday: DAYS[d.getUTCDay()] };
 }
 
 /** Offset (seconds) of `tz` from UTC at the given instant. Sydney is +36000 in winter, +39600 in summer. */

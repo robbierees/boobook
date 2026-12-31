@@ -7,7 +7,8 @@ import { SharePrices } from './shares';
 import { MY_SHARES, SHARE_TF_NOTE, isShareList, isShareSymbol, shareTickers, tickerOf } from '../shared/sharelists';
 import type { Depth } from '../shared/types';
 import { correlation, lastMoveAtr, recentEvents, timeStats, trendOf, type ScanEvent, type TimeStats, type Trend } from '../shared/engine/scan';
-import { levelEvents } from '../shared/engine/reallevels';
+import { levelEvents, levelsFor } from '../shared/engine/reallevels';
+import { dayTrends, levelFact, momentsFact, monthFact, rangeFact, spotOdds, study, type Frame, type HistorySays, type Study } from '../shared/historysays';
 import { mergeCandles, withLiveBar } from '../shared/timeframes';
 import type { Urgency } from './feed/allowlist';
 import { dotsOf, edge, elapsedOf, excursion, handling, levelOdds, marketTz, openRisk, rangeLeft, sameClock, splitDays, unusual, type AccountAnalytics, type MarketAnalytics, type OpenRisk, type TradeDot, type TradeSet } from '../shared/analytics';
@@ -535,7 +536,7 @@ export class App extends EventEmitter {
     if (hit && Date.now() / 1000 - hit.at < keepSecs) return Promise.resolve(hit.data as T);
     let busy = this.insightBusy.get(k) as Promise<T> | undefined;
     if (!busy) {
-      busy = build().then((data) => { if (this.insightCache.size > 60) this.insightCache.clear(); this.insightCache.set(k, { at: Date.now() / 1000, data }); return data; }).finally(() => this.insightBusy.delete(k));
+      busy = build().then((data) => { this.insightCache.delete(k); while (this.insightCache.size >= 90) this.insightCache.delete(this.insightCache.keys().next().value!); /* the oldest goes, never everything at once */ this.insightCache.set(k, { at: Date.now() / 1000, data }); return data; }).finally(() => this.insightBusy.delete(k));
       this.insightBusy.set(k, busy);
     }
     return busy;
@@ -738,7 +739,11 @@ export class App extends EventEmitter {
 
   /** A long history, fetched once in six hours and topped up with the newest candles each time. */
   async longHistory(symbol: string, tf: Tf, want: number): Promise<Candle[]> {
-    const old = await this.kept(`long|${symbol}|${tf}`, 6 * 3600, () => this.deepCandles(symbol, tf, want, undefined, true));
+    const old = await this.kept(`long|${symbol}|${tf}|${want}`, 6 * 3600, async () => {
+      const saved = this.settings.feedMode === 'ctrader' ? this.remembered?.(symbol, tf) ?? [] : []; // already on this server: no need to ask the broker again
+      if (saved.length >= want * 0.8) { const fresh = await this.closedCandles(symbol, tf, 200, undefined, true); if (fresh.length && fresh[0].time <= saved[saved.length - 1].time) return mergeCandles(saved.slice(-want), fresh); } // it must join on, or there would be a hole
+      return this.deepCandles(symbol, tf, want, undefined, true);
+    });
     return mergeCandles(old, await this.closedCandles(symbol, tf, tf === '15m' ? 120 : 60, undefined, true)).slice(-want);
   }
   /** The Analytics page for one market (shared/analytics.ts has the sums). Finished candles only. */
@@ -763,6 +768,38 @@ export class App extends EventEmitter {
       return p ? { profile: p } : { profile: null, note: 'This market has fewer than 100 days of history, which is too little for the deeper figures.' };
     });
   }
+  /** Finished candles this server already keeps (server/candlestore.ts). Set at start-up; without it everything is asked of the broker. */
+  remembered: ((symbol: string, tf: Tf) => Candle[]) | null = null;
+  /** Every past visit to support and resistance on one market (shared/historysays.ts). Heavy, so it is kept for an hour. */
+  private historyStudy(symbol: string, frame: Frame): Promise<Study | null> {
+    return this.kept(`history|${symbol}|${frame}`, 3600, async () => {
+      const day = frame === 'daily', [W, D, h4, h1] = await Promise.all([this.longHistory(symbol, 'W', 1000), day ? this.longHistory(symbol, 'D', 3000) : this.longHistory(symbol, 'D', 760), day ? [] : this.longHistory(symbol, '4h', 2200), day ? [] : this.longHistory(symbol, '1h', 7000)]);
+      return study(frame, { W, D, h4, h1 }, () => new Promise((r) => setTimeout(r, 0)));
+    });
+  }
+  /** Where price is now against the chart's own lines: the same rule and the same stretch of candles as the lines you see. */
+  private async standing(symbol: string, frame: Frame) {
+    const day = frame === 'daily', [W, D, h4, h1, m] = await Promise.all([this.closedCandles(symbol, 'W', 208, undefined, true), this.closedCandles(symbol, 'D', 400, undefined, true), day ? [] : this.closedCandles(symbol, '4h', 200, undefined, true), day ? [] : this.closedCandles(symbol, '1h', 300, undefined, true), isShareSymbol(symbol) ? [] : this.candles(symbol, '1m', Math.ceil(Date.now() / 1000) + 60, 2, false, true)]);
+    const price = m[m.length - 1]?.close ?? D[D.length - 1]?.close, r = atrCalc(D, 14);
+    return { price, unit: r[r.length - 1], trend: dayTrends(D).pop() ?? 'flat' as const, lines: price === undefined ? [] : levelsFor(day ? 86400 : 3600, price, { W, D, h4, h1 }) };
+  }
+  /** "What history says" about the market and timeframe on the screen: up to five facts, each with its count and what is usual. Finished candles only. */
+  async historySays(symbol: string, tf: Tf, /** a screen: answer with what is ready, and say `more` when the rest is still coming */ early = false): Promise<HistorySays> {
+    const frame: Frame = TF_SECONDS[tf] >= 86400 || isShareSymbol(symbol) ? 'daily' : 'intraday', now = Math.floor(Date.now() / 1000), tz = this.settings.timezone, digits = (await this.feed.symbols()).find((s) => s.name === symbol)?.digits ?? 2;
+    const whole = this.kept(`says|${symbol}|${tf}`, 60, async () => {
+      const [s, at] = await Promise.all([this.historyStudy(symbol, frame), this.standing(symbol, frame)]);
+      return this.historyFacts(symbol, tf, frame, s, at, now, tz, digits, await Promise.all([this.outlook(symbol, tf).catch(() => null), frame === 'intraday' ? this.analytics(symbol).catch(() => null) : null, frame === 'daily' ? this.seasonsFor(symbol).catch(() => null) : null]));
+    });
+    if (!early) return whole;
+    const lines = Promise.all([this.historyStudy(symbol, frame), this.standing(symbol, frame)]).then(async ([s, at]) => { await new Promise((r) => setTimeout(r, 1500)); const h = this.historyFacts(symbol, tf, frame, s, at, now, tz, digits, [null, null, null]); return h.note ? h : { ...h, more: true }; });
+    return Promise.race([whole, lines]).finally(() => { whole.catch(() => undefined); lines.catch(() => undefined); });
+  }
+  private historyFacts(symbol: string, tf: Tf, frame: Frame, s: Study | null, at: Awaited<ReturnType<App['standing']>>, now: number, tz: string, digits: number, [look, day, year]: [Outlook | null, MarketAnalytics | null, Awaited<ReturnType<App['seasonsFor']>> | null]): HistorySays {
+      if (!s || !(at.unit > 0) || at.price === undefined) return { symbol, tf, at: now, facts: [], note: 'There is not enough history for this market yet.' };
+      const facts = at.lines.map((l) => ({ l, d: Math.abs(l.price - at.price!) })).sort((a, b) => a.d - b.d).filter((x, i, all) => all.findIndex((y) => (y.l.price <= at.price!) === (x.l.price <= at.price!)) === i).map(({ l }) => levelFact(s, l, at.price!, at.unit, at.trend, now, digits, tz));
+      if (look) facts.push(momentsFact(look)); if (day?.range) facts.push(...rangeFact(day.range, digits)); if (year) facts.push(...monthFact(year, now, tz));
+      return { symbol, tf, at: now, price: at.price, frame, since: s.since, facts };
+  }
   /** What is at risk across every open trade, with the last 60 days of each market to see which ones move together. */
   async openRisk(): Promise<{ risk: OpenRisk; bad: BadDay | null; balance?: number; currency?: string }> {
     const t = await this.trades(), { daily, prices } = await this.riskHistory(t), atrs = Object.fromEntries(Object.entries(daily).map(([s, c]) => [s, c.length > 20 ? atrOf(c, 14) : undefined]));
@@ -781,9 +818,10 @@ export class App extends EventEmitter {
       if (k.days.length > 1) { atrNow = k.days[k.days.length - 1].atr; trip = tripOdds(k.days, Math.max(3600, elapsedOf(k.days, 3600)), x.side, gap, aim, spread, x.hold, 250, k.shut); }
       if (!trip) note = 'There is not enough history for this market yet.';
     }
+    const spot = isShareSymbol(x.symbol) ? null : await Promise.all([this.historyStudy(x.symbol, 'intraday'), this.standing(x.symbol, 'intraday'), this.feed.symbols()]).then(([s, at, all]) => s && spotOdds(s, at.lines, at.trend, at.unit, { side: x.side, entry: x.entry, stop: gap, target: aim }, all.find((q) => q.name === x.symbol)?.digits ?? 2, this.settings.timezone)).catch(() => null);
     let what: WhatIf | undefined;
     if (x.size && x.size > 0) { const t = await this.trades(), h = await this.riskHistory(t, x.symbol), rate = (await this.feed.moneyRate(x.symbol).catch(() => null))?.rate; what = whatIf(t.positions, { symbol: x.symbol, side: x.side, size: x.size, entry: x.entry, stop: x.stop, rate }, h.prices, h.daily, t.balance); }
-    return { trip, what, spread, atr: atrNow, note, ...(shut ? { shut } : {}) };
+    return { trip, ...(spot ? { spot } : {}), what, spread, atr: atrNow, note, ...(shut ? { shut } : {}) };
   }
   /** Prices and the last year of days for every market with an open trade (and one more). */
   private async riskHistory(t: BotTrades, extra?: string) {
@@ -823,7 +861,8 @@ export class App extends EventEmitter {
 
   /** What price did after similar past moments (see shared/engine/outlook). Closed candles only, as of `asOf` in replay. */
   async outlook(symbol: string, tf: Tf, asOf?: number): Promise<Outlook | null> {
-    return outlook(await this.closedCandles(symbol, tf, tf === 'D' || tf === 'W' ? 400 : 1500, asOf), tf);
+    if (!asOf && (tf === '15m' || tf === '1h' || tf === '4h')) return outlook(await this.longHistory(symbol, tf, 1500), tf);
+    return outlook(await this.closedCandles(symbol, tf, tf === 'D' || tf === 'W' ? 400 : 1500, asOf, !asOf), tf);
   }
 
   async measure(symbol: string, tf: Tf, asOf?: number): Promise<Analysis> {

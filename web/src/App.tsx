@@ -26,6 +26,7 @@ import { TfButtons, TfMenu } from './TfBar';
 import { DrawListPanel } from './DrawList';
 import { dividers, gridFor, keepSplit, moveDivider, tracks } from '../../shared/grid';
 import { PlanLines, PlanModal } from './Plan';
+import { HistoryPanel } from './HistorySays';
 import { secId, AgentPanel, AlertsPanel, BacktestModal, DeskPanel, JournalModal, TrackRecordModal, IndicatorsModal, PlaybookModal, MeasurePanel, NewsPanel, OutlookPanel, ScanPanel, ScorecardPanel, SettingsModal } from './panels';
 import { send } from './api';
 import { ChartTypes, StylePic, styleNow } from './ChartTypes';
@@ -257,7 +258,7 @@ export function App() {
   const [railOpen, setRailOpen] = useState(() => { if (window.innerWidth < 1000) return false; const v = localStorage.getItem('boobook-rail'); return v ? v === '1' : window.innerWidth >= 1280; });
   useEffect(() => { if (window.innerWidth < 1000) return; try { localStorage.setItem('boobook-rail', railOpen ? '1' : '0'); } catch { /* private browsing */ } }, [railOpen]);
   useEffect(() => { let was = window.innerWidth; const f = () => { const w = window.innerWidth; if (w < 1000 && was >= 1000) setRailOpen(false); was = w; }; window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); }, []); // turning a tablet upright puts the column away
-  const [analysisView, setAnalysisView] = useState<'desk' | 'outlook' | 'measure' | 'score'>('desk');
+  const [analysisView, setAnalysisView] = useState<'history' | 'desk' | 'outlook' | 'measure' | 'score'>('history');
   const [dockH, setDockH] = useState(() => clampDock(Number(localStorage.getItem('boobook-trades-dock-h')) || DOCK_H));
   useEffect(() => { try { localStorage.setItem('boobook-trades-dock-h', String(dockH)); } catch { /* private browsing */ } }, [dockH]);
   const dragDock = (e: React.PointerEvent) => {
@@ -357,7 +358,7 @@ export function App() {
       { label: 'Alerts', about: 'Prices and lines you are waiting on', fn: side('alerts') },
       { label: 'News', about: 'Headlines and the calendar', fn: side('news') },
       { label: 'Scan', about: 'Your list, checked quickly', fn: side('scan') },
-      { label: 'Analysis', about: 'Depth, outlook and measuring', fn: side('analysis') },
+      { label: 'Analysis', about: 'What history says, depth, outlook and measuring', fn: side('analysis') },
       { label: 'Screener', about: 'Find markets by your own rules', fn: open('screener') },
       { label: 'Read-outs', about: 'Currency strength and seasons', fn: open('insights') },
       { label: 'Compare', about: 'Several markets on one chart', fn: open('compare') },
@@ -518,6 +519,7 @@ export function App() {
             )}
             {tab === 'analysis' && (
               <div className="subtabs">
+                <button className={analysisView === 'history' ? 'on' : ''} title="What price did after past moments like this one, with the counts" onClick={() => setAnalysisView('history')}>History</button>
                 <button className={analysisView === 'desk' ? 'on' : ''} title="Depth of market, key levels and a position size helper" onClick={() => setAnalysisView('desk')}>Depth</button>
                 <button className={analysisView === 'outlook' ? 'on' : ''} title="What price did next after similar moments, and when this market moves" onClick={() => setAnalysisView('outlook')}>Outlook</button>
                 <button className={analysisView === 'measure' ? 'on' : ''} title="Everything the measuring engine found on this chart" onClick={() => setAnalysisView('measure')}>Measure</button>
@@ -530,7 +532,7 @@ export function App() {
               {tab === 'news' && <NewsPanel />}
               {tab === 'alerts' && <AlertsPanel />}
               {tab === 'drawings' && <DrawListPanel onPick={phone ? () => setSideOpen(false) : undefined} />}
-              {tab === 'analysis' && (analysisView === 'desk' ? <DeskPanel /> : analysisView === 'outlook' ? <OutlookPanel /> : analysisView === 'measure' ? <MeasurePanel /> : <ScorecardPanel />)}
+              {tab === 'analysis' && (analysisView === 'history' ? <HistoryPanel /> : analysisView === 'desk' ? <DeskPanel /> : analysisView === 'outlook' ? <OutlookPanel /> : analysisView === 'measure' ? <MeasurePanel /> : <ScorecardPanel />)}
             </div>
           </div>
         )}

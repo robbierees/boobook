@@ -449,6 +449,11 @@ const server = http.createServer(async (req, res) => {
       catch (e) { json(res, 200, { error: (e as Error).message }); }
       return;
     }
+    if (p === '/api/history-says') {
+      const tf = q.get('tf'); if (!isTf(tf)) { json(res, 400, { error: 'bad timeframe' }); return; }
+      try { json(res, 200, await app.historySays(String(q.get('symbol')), tf, true)); } catch (e) { json(res, 200, { error: (e as Error).message }); }
+      return;
+    }
     if (p === '/api/measure') {
       const tf = q.get('tf');
       if (!isTf(tf)) { json(res, 400, { error: 'bad timeframe' }); return; }
@@ -624,7 +629,7 @@ app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k o
 
 // The watcher (off unless switched on in Settings): the AI looks over the favourites on a timer, and straight away when one of its own alerts triggers.
 const gradeScan = new GradeScan(app);
-const candleStore = new CandleStore(app), memory = new Memory(), marketWords = new Map<string, string>(); candleStore.start();
+const candleStore = new CandleStore(app), memory = new Memory(), marketWords = new Map<string, string>(); candleStore.start(); app.remembered = (s, tf) => candleStore.read(s, tf);
 // the memory is brought up to date after the day's candles are in, and once soon after a start in case that was missed
 candleStore.onDone = () => memory.learn(); void memory.start();
 const nameMarkets = async () => { for (const s of await app.feed.symbols()) marketWords.set(s.name, s.description || ''); }; setTimeout(() => void nameMarkets().catch(() => undefined), 30000).unref(); setInterval(() => void nameMarkets().catch(() => undefined), 6 * 3600000).unref();

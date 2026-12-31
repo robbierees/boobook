@@ -39,6 +39,7 @@ export function TicketCheck({ order, currency }: { order: { symbol: string; side
   return <div className="tc"><b>Before you send</b>
     {w && <AccountLines w={w} c={currency} />}
     {t?.tight !== undefined && <div className="warnline">This stop is inside an ordinary hour’s movement ({t.tight.toFixed(digits)}), so normal noise can hit it.</div>}
+    {d.spot && <div className={d.spot.verdict === 'less' ? 'warnline' : ''}><b>What history says.</b> {d.spot.text}</div>}
     {(t || d.note) && <details><summary>How trades like this have gone before</summary>
       {t ? <Trip t={t} digits={digits} /> : <div>{d.note}</div>}
       {t?.cost !== undefined && <div>The spread takes about <b>${Math.max(1, Math.round(t.cost * 100))}</b> of every $100 risked. To break even you need to win about <b>{t.need}%</b> of trades like this.</div>}

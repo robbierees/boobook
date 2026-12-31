@@ -1623,3 +1623,11 @@ button.on, button.on:hover:not(:disabled), .toolbar-v button.on, .toolbar-v butt
 
 /* currency strength always fits its box: headings wrap, the bar column gives way first */
 .insight table.bt-t.str-t { width: 100%; min-width: 0; } .insight table.bt-t.str-t :is(th, td) { padding-left: 4px; padding-right: 4px; } .insight table.bt-t.str-t th { white-space: normal; line-height: 1.25; vertical-align: bottom; } .insight table.bt-t.str-t td.str-bar { width: 45%; min-width: 70px; }
+/* What history says */
+.hs { gap: 0; } .hs-top { padding: 4px 0 10px; } .hs-top b { font-size: 15px; } .hs-top p { margin: 4px 0 0; font-size: 16px; line-height: 1.4; font-weight: 600; text-wrap: pretty; }
+.hs-fact { padding: 12px 0; border-top: 1px solid var(--edge); display: flex; flex-direction: column; gap: 7px; } .hs-fact h3 { margin: 0; font-size: 14px; font-weight: 700; display: flex; gap: 8px; align-items: baseline; justify-content: space-between; } .hs-fact h3 em { font-style: normal; font-size: 12px; font-weight: 700; white-space: nowrap; } .hs-fact p { margin: 0; line-height: 1.45; text-wrap: pretty; }
+.hs-up { color: var(--up); } .hs-down { color: var(--down); }
+.hs-bar { position: relative; display: flex; gap: 2px; height: 10px; margin-top: 3px; } .hs-bar i { display: block; min-width: 1px; } .hs-bar i:first-child { border-radius: 3px 0 0 3px; } .hs-bar i:nth-last-of-type(1) { border-radius: 0 3px 3px 0; }
+.hs-bar .g, .hs-key .g { background: #4c8dff; } .hs-bar .n, .hs-key .n { background: #46526e; } .hs-bar .b, .hs-key .b { background: #8a5a2b; } .hs-bar u { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px #000; }
+.hs-key { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: 12px; } .hs-key span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; } .hs-key i { width: 9px; height: 9px; border-radius: 2px; } .hs-key u { width: 2px; height: 11px; background: #fff; }
+.hs-how { border-top: 1px solid var(--edge); padding: 10px 0; } .hs-how summary { cursor: pointer; } .hs-how div { padding-top: 8px; line-height: 1.5; }
