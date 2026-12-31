@@ -12,5 +12,5 @@
     "resolveJsonModule": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["shared", "server", "web/src", "tests"]
+  "include": ["shared", "server", "web/src", "tests", "brokers"]
 }

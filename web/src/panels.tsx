@@ -26,7 +26,7 @@ import type { TimeStats } from '../../shared/engine/scan';
 import { DEFAULT_RULE, SETUPS, type BacktestResult, type BacktestRule, type BtStats } from '../../shared/engine/backtest';
 import { SECTIONS, sectionOf } from '../../shared/markets';
 import type { Analysis } from '../../shared/engine';
-import type { IndicatorInstance } from '../../shared/types';
+import type { FeedMode, IndicatorInstance } from '../../shared/types';
 import { defaultParams } from '../../shared/indicators/api';
 import { formatTime } from '../../shared/sessions';
 import { get, send } from './api';
@@ -860,7 +860,7 @@ const GROUPS: [string, string[]][] = [
 export const secId = (t: string) => `set-${t.toLowerCase().replace(/[^a-z]+/g, '-')}`;
 /** Every timezone the browser knows, Australian ones first. The one in use is always in the list. */
 const zones = (now: string) => { const all = [...new Set([now, ...((Intl as any).supportedValuesOf?.('timeZone') as string[] || []), 'UTC'])].filter(Boolean); return [...all.filter((z) => z.startsWith('Australia/')), ...all.filter((z) => !z.startsWith('Australia/')).sort()]; };
-export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed: (mode: 'mock' | 'ctrader' | 'oanda' | 'crypto', confirm?: string) => void }) {
+export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed: (mode: FeedMode, confirm?: string) => void }) {
   const s = useStore((x) => x.settings);
   const status = useStore((x) => x.status);
   const read = (path: string) => path.split('.').reduce((o: any, k) => o?.[k], s);
@@ -872,10 +872,10 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
         <div className="set-cols">
         <nav className="set-nav" aria-label="Settings sections">{['Connections', 'Price feed', ...GROUPS.map(([t]) => t)].map((t) => <button key={t} onClick={() => document.getElementById(secId(t))?.scrollIntoView({ block: 'start' })}>{t}</button>)}</nav>
         <div>
-        <div id={secId('Connections')}><Connections /></div>
+        <div id={secId('Connections')}><Connections onFeed={onFeed} /></div>
         <div className="card" id={secId('Price feed')}>
-          <b>Price feed: {status.mode === 'mock' ? 'FAKE PRICES (safe practice mode)' : `${status.mode === 'oanda' ? 'OANDA' : status.mode === 'crypto' ? 'Free crypto prices' : 'cTrader'} (${status.state})`}</b>
-          <div className="note">Real prices come from one broker at a time. cTrader only reads prices and trades unless you switch Trading on below, and it never renews a login token. OANDA is the same: it only reads unless Trading is switched on.</div>
+          <b>Price feed: {status.mode === 'mock' ? 'FAKE PRICES (safe practice mode)' : `${status.mode === 'oanda' ? 'OANDA' : status.mode === 'crypto' ? 'Free crypto prices' : status.name || 'cTrader'} (${status.state})`}</b>
+          <div className="note">Real prices come from one broker at a time. cTrader only reads prices and trades unless you switch Trading on below, and it never renews a login token. OANDA is the same: it only reads unless Trading is switched on. Any other broker connects from its own card under Connections, above.</div>
           {status.mode !== 'mock' && status.state !== 'live' && status.detail && <div className="note"><b>{status.detail}</b></div>}
           <div className="row">
             <button disabled={status.mode === 'mock'} onClick={() => onFeed('mock')}>Use fake prices</button>

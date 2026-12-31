@@ -31,6 +31,7 @@ Do it in this order, and tell me in plain words what you are doing:
    - Zip copy: copy my "data" folder into the new folder. Then carry my changed files across one at a time,
      merging them into the new versions instead of replacing the new files with my old ones.
    Add-ons I made (my own files in shared/indicators/plugins) are separate files: just carry them across.
+   Broker connections of mine are in data/brokers, so they come along with my data folder. Leave them as they are.
 
 5. REBUILD.   npm install --no-fund --no-audit     then     npm run build
 

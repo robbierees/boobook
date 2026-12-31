@@ -21,6 +21,9 @@ import { ShareDetailSource } from './sharedetails';
 import { Keepsake } from './keepsake';
 import { Outside } from './outside';
 import { runCheckup } from './checkup';
+import { brokerList, findBrokers, forgetBrokerKeys, saveBrokerKeys } from './brokers';
+import { checkBroker, checkOrders } from './brokercheck';
+import type { BrokerCheck } from '../shared/brokers';
 import { BACKUP_PARTS, readBackup, settingsForBackup, settingsFromBackup, type Backup } from '../shared/backup';
 import { HOLDINGS_MAX, cleanHolding, holdingRows, type Holding } from '../shared/holdings';
 import { BigScan } from './bigscan';
@@ -145,6 +148,8 @@ function json(res: http.ServerResponse, code: number, body: unknown) {
   res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
   res.end(JSON.stringify(body));
 }
+/** the latest check of each drop-in broker, so the screen can follow it step by step */
+const brokerChecks = new Map<string, BrokerCheck>();
 function readBody(req: http.IncomingMessage): Promise<any> {
   return new Promise((resolve, reject) => {
     let n = 0; const chunks: Buffer[] = [];
@@ -474,11 +479,28 @@ const server = http.createServer(async (req, res) => {
       json(res, 200, err ? { ok: false, error: err } : { ok: true, ...setupStatus(app.settings.tokenFile) });
       return;
     }
+    if (p === '/api/brokers' && req.method === 'GET') { json(res, 200, { brokers: await brokerList(), checks: Object.fromEntries(brokerChecks) }); return; }
+    if (p === '/api/brokers/keys' && req.method === 'POST') { // like the other keys: saved privately, never echoed back or logged
+      const b = (await readBody(req)) as any, id = String(b?.id || '');
+      try { if (b?.forget === true) forgetBrokerKeys(id); else { const err = await saveBrokerKeys(id, b?.keys || {}); if (err) { json(res, 200, { ok: false, error: err }); return; } } json(res, 200, { ok: true, brokers: await brokerList() }); } catch (e) { json(res, 200, { ok: false, error: (e as Error).message }); }
+      return;
+    }
+    if (p === '/api/brokers/check' && req.method === 'POST') {
+      const b = (await readBody(req)) as any, id = String(b?.id || ''), orders = b?.orders === true;
+      if (!findBrokers().some((x) => x.id === id)) { json(res, 200, { ok: false, error: 'There is no broker file with that name.' }); return; }
+      if ([...brokerChecks.values()].some((c) => c.running)) { json(res, 200, { ok: false, error: 'A check is already running. Wait for it to finish.' }); return; }
+      if (orders && b?.confirm !== 'place test trades on my demo account') { json(res, 200, { ok: false, error: 'confirmation required' }); return; }
+      const run = orders ? checkOrders : checkBroker; brokerChecks.set(id, { id, kind: orders ? 'orders' : 'read', running: true, at: Math.floor(Date.now() / 1000), items: [] });
+      void run(id, { onStep: (c) => brokerChecks.set(id, { ...c, items: [...c.items] }), tradingOn: () => !!app.settings.trading.enabled }).then((c) => { brokerChecks.set(id, c); log(`broker ${id} ${c.kind} check: ${c.verdict}`); }, (e) => { brokerChecks.set(id, { id, kind: orders ? 'orders' : 'read', running: false, at: Math.floor(Date.now() / 1000), items: [], verdict: 'fail', summary: (e as Error).message }); });
+      json(res, 200, { ok: true }); return;
+    }
     if (p === '/api/feed' && req.method === 'POST') {
       const body = await readBody(req);
-      if (body.mode !== 'mock' && body.mode !== 'ctrader' && body.mode !== 'oanda' && body.mode !== 'crypto') { json(res, 400, { error: 'bad mode' }); return; }
+      const own = typeof body.mode === 'string' && body.mode.startsWith('own-') && findBrokers().some((b) => `own-${b.id}` === body.mode);
+      if (!own && body.mode !== 'mock' && body.mode !== 'ctrader' && body.mode !== 'oanda' && body.mode !== 'crypto') { json(res, 400, { error: 'bad mode' }); return; }
       if (body.mode === 'ctrader' && body.confirm !== 'I understand this connects to cTrader') { json(res, 400, { error: 'confirmation required' }); return; }
       if (body.mode === 'oanda' && body.confirm !== 'I understand this connects to OANDA') { json(res, 400, { error: 'confirmation required' }); return; }
+      if (own && body.confirm !== 'I understand this connects to my broker') { json(res, 400, { error: 'confirmation required' }); return; }
       app.useFeed(body.mode);
       broadcast({ t: 'state', key: 'settings', value: publicSettings() });
       broadcast({ t: 'state', key: 'workspace', value: app.workspace }); // charts may have been moved to a market the new source has

@@ -451,7 +451,7 @@ export function App() {
         <ReplayBar />
         <span className="spacer" />
         {botTrades?.balance !== undefined && <span className="balance" title={IS_DEMO ? "A pretend balance, so you can try the order ticket. Nothing here is real." : "The bot account's balance (closed trades only; open trades are not counted until they close). View only."}>{botTrades.accountKind === 'pretend' ? 'Pretend balance' : botTrades.accountKind === 'live' ? 'Balance (LIVE)' : 'Balance (demo)'} <b className="mono">{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
-        <span className={`feed ${realHere(panel.symbol) ? 'live' : status.mode} ${status.state}`} title={realHere(panel.symbol) ? 'Real live prices from Bitstamp' : status.detail}><i />{realHere(panel.symbol) ? 'REAL PRICES' : status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${FEED_NAME[status.mode] || 'cTrader'}: ${status.state}`}</span>
+        <span className={`feed ${realHere(panel.symbol) ? 'live' : status.mode} ${status.state}`} title={realHere(panel.symbol) ? 'Real live prices from Bitstamp' : status.detail}><i />{realHere(panel.symbol) ? 'REAL PRICES' : status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${FEED_NAME[status.mode] || status.name || 'cTrader'}: ${status.state}`}</span>
         <i className="tb-sep not-phone" aria-hidden="true" />
         <NoticeBell where="not-phone" />
         <button onClick={() => setModal('settings')} title="Settings" aria-label="Settings"><span className="tb-wide">Settings</span><span className="tb-narrow" aria-hidden="true">⚙</span></button>
@@ -849,7 +849,7 @@ function StatusBar({ onTrades, tradesOpen }: { onTrades?: () => void; tradesOpen
   const real = useStore((s) => realHere(s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol || ''));
   return (
     <div className="statusbar">
-      <span className={`sb-item sb-feed ${live || real ? 'live' : status.mode === 'mock' ? 'mock' : 'bad'}`}><i />{real ? 'Real prices · Bitstamp' : status.mode === 'mock' ? 'Fake prices' : live ? `${FEED_NAME[status.mode] || 'cTrader'} live` : `${FEED_NAME[status.mode] || 'cTrader'} ${status.state}`}{trades?.accountKind && trades.accountKind !== 'pretend' ? ` · ${trades.accountKind}` : ''}</span>
+      <span className={`sb-item sb-feed ${live || real ? 'live' : status.mode === 'mock' ? 'mock' : 'bad'}`}><i />{real ? 'Real prices · Bitstamp' : status.mode === 'mock' ? 'Fake prices' : live ? `${FEED_NAME[status.mode] || status.name || 'cTrader'} live` : `${FEED_NAME[status.mode] || status.name || 'cTrader'} ${status.state}`}{trades?.accountKind && trades.accountKind !== 'pretend' ? ` · ${trades.accountKind}` : ''}</span>
       <span className="sb-item sb-sessions" title="Which of the world's main trading sessions are open right now">{SESSIONS.map(([name, z, a, b]) => (<span key={name} className={sessionOpen(z, a, b, now) ? 'open' : ''}><i />{name}</span>))}</span>
       {IS_DEMO ? <TradesItem onTrades={onTrades} tradesOpen={tradesOpen}>Open trades <b className="mono">{mine}</b></TradesItem> : <TradesItem onTrades={onTrades} tradesOpen={tradesOpen}>Open trades <b className="mono">{pos.length - mine}</b> other · <b className="mono">{mine}</b> mine</TradesItem>}
       <span className="sb-item sb-keep">Alerts <b className="mono">{alerts}</b></span>

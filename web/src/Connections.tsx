@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import type { FeedMode } from '../../shared/types';
 import { get, send } from './api';
 import { toast } from './store';
+import { OwnBrokers } from './OwnBrokers';
 
 interface Setup {
   own: boolean; broker: { clientId: boolean; clientSecret: boolean; accessToken: boolean; account: boolean }; brokerReady: boolean; env: 'demo' | 'live'; ai: boolean;
@@ -10,7 +12,7 @@ const BLANK = { clientId: '', clientSecret: '', accessToken: '', account: '', ai
 const CTRADER_KEYS = ['clientId', 'clientSecret', 'accessToken', 'account', 'aiKey'] as const;
 
 /** Your own broker and AI keys. What you type is saved in a private file on the computer running Boobook and never shown again. */
-export function Connections() {
+export function Connections({ onFeed }: { onFeed: (mode: FeedMode, confirm?: string) => void }) {
   const [s, setS] = useState<Setup | null>(null);
   const [f, setF] = useState(BLANK);
   const [env, setEnv] = useState<'demo' | 'live'>('demo');
@@ -58,5 +60,6 @@ export function Connections() {
         </div>
         <div className="row"><button className="primary" onClick={() => save({ oandaToken: f.oandaToken, oandaAccount: f.oandaAccount, oandaEnv: oEnv }, 'Saved. Now press "Connect to OANDA" below for real prices.')}>Save OANDA details</button></div>
       </div>)}
+    <OwnBrokers onFeed={onFeed} />
   </>);
 }

@@ -44,6 +44,8 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export function nextAlertLook<T extends { symbol: string; owner?: string; active: boolean; triggeredAt?: number }>(alerts: T[], looked: Map<string, number>, since: number, now: number): T | undefined {
   return alerts.find((a) => a.owner === 'ai' && !a.active && (a.triggeredAt ?? 0) > (looked.get(a.symbol) ?? since) && now - a.triggeredAt! <= 45 * 60 && now - (looked.get(a.symbol) ?? 0) >= 900);
 }
+/** Each drop-in broker keeps its own journal; pretend trades never mix with real ones. */
+const journalKey = (mode: string) => (mode === 'ctrader' ? 'journal' : mode.startsWith('own-') ? `journal-${mode}` : 'journal-practice');
 export class Watch {
   private files = new Map<string, JournalFile>();
   private syncing = false;
@@ -69,11 +71,11 @@ export class Watch {
 
   // ---------- journal ----------
   private file(): JournalFile {
-    const key = this.app.settings.feedMode === 'ctrader' ? 'journal' : 'journal-practice';
+    const key = journalKey(this.app.settings.feedMode);
     if (!this.files.has(key)) this.files.set(key, load<JournalFile>(key, { entries: [], seen: [] }));
     return this.files.get(key)!;
   }
-  journal() { const f = this.file(); const entries = [...f.entries].sort((a, b) => (b.exitTime ?? b.entryTime) - (a.exitTime ?? a.entryTime)); return { entries: entries.slice(0, 300), ...breakdown(f.entries), practice: this.app.settings.feedMode !== 'ctrader' }; }
+  journal() { const f = this.file(); const entries = [...f.entries].sort((a, b) => (b.exitTime ?? b.entryTime) - (a.exitTime ?? a.entryTime)); return { entries: entries.slice(0, 300), ...breakdown(f.entries), practice: journalKey(this.app.settings.feedMode) === 'journal-practice' }; }
 
   private async context(symbol: string, t: number): Promise<JournalEntry['ctx']> {
     try {
@@ -123,7 +125,7 @@ export class Watch {
         }
         seen.add(d.id); changed = true;
       }
-      if (changed) { f.seen = [...seen].slice(-5000); f.entries = f.entries.slice(-2000); save(this.app.settings.feedMode === 'ctrader' ? 'journal' : 'journal-practice', f); }
+      if (changed) { f.seen = [...seen].slice(-5000); f.entries = f.entries.slice(-2000); save(journalKey(this.app.settings.feedMode), f); }
     } catch (e) { log(`journal: ${(e as Error).message}`); } finally { this.syncing = false; }
   }
 

@@ -3,7 +3,7 @@
 export type CheckState = 'ok' | 'warn' | 'bad';
 export interface CheckItem { id: string; name: string; state: CheckState; detail: string; fix?: string; ms: number }
 export interface CheckDeps {
-  feed: () => { mode: string; state: string; detail?: string; stale: boolean; marketOpen: boolean };
+  feed: () => { mode: string; name?: string; state: string; detail?: string; stale: boolean; marketOpen: boolean };
   symbols: () => Promise<number>;
   /** candles for the default market on the 1h timeframe: how many came back */
   candles: () => Promise<number>;
@@ -27,7 +27,7 @@ const FEED_NAMES: Record<string, string> = { mock: 'practice prices (made up)', 
 export async function runCheckup(d: CheckDeps): Promise<{ at: number; items: CheckItem[]; summary: string }> {
   const items = await Promise.all([
     one('feed', 'Price feed', () => {
-      const s = d.feed(), name = FEED_NAMES[s.mode] || s.mode;
+      const s = d.feed(), name = FEED_NAMES[s.mode] || s.name || s.mode;
       if (s.state === 'login-expired') return { state: 'bad', detail: `${name}: the login has expired.`, fix: 'Open Connections and enter a fresh access token from your broker. Boobook never renews a token by itself.' };
       if (s.state === 'down' || s.stale) return { state: 'bad', detail: `${name}: no new price is arriving${s.detail ? ` (${s.detail})` : ''}.`, fix: 'Check the server\'s internet connection, then your broker\'s status page. Boobook reconnects by itself when prices return.' };
       if (s.state !== 'live') return { state: 'warn', detail: `${name}: ${s.state}${s.detail ? ` (${s.detail})` : ''}.`, fix: 'Give it a minute. If it stays like this, open Connections and check the details.' };

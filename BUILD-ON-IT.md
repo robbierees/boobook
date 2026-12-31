@@ -211,41 +211,41 @@ Both paths call the same `callTool` in `server/agent.ts`, so a tool you add ther
 
 - **free crypto prices** with no account at all (`server/feed/crypto.ts`, Binance's public market data, view only). It is also the smallest example of a price source: about 170 lines, one allow-list of four read-only addresses, candles over REST and live candles over a WebSocket.
 
-**Any other broker** (for example Capital.com, Interactive Brokers, IG, Alpaca, Binance, or a MetaTrader bridge) needs an adapter: one file that translates between Boobook and that broker. Boobook was built for this. Everything the app needs from a broker is one short contract, `server/feed/types.ts`:
+- **Bitstamp**: real crypto prices with no account, as a drop-in file (`brokers/bitstamp.ts`). It is the smallest complete example of a broker file.
 
-| The adapter must provide | Used for |
-|---|---|
-| `start()` / `stop()` | connecting and disconnecting |
-| `symbols()` | the market list and search |
-| `history(symbol, timeframe, to, count)` | candles on the charts. Timeframes are the ones in `TFS`; if your broker has no 2-hour or monthly candles, build them with `aggregate` in `shared/timeframes.ts` |
-| `subscribe` / `unsubscribe`, and it emits `tick` and `bar` | live prices and the forming candle |
-| `status()` | the Live / FEED DOWN light |
-| `quote`, `depth`, `trades` | spread, depth ladder, balance and open trades (view only) |
-| `moneyRate` | what a price move of 1.0 on one unit is worth in the account's currency (`shared/money.ts` has the sums). Return `null` if you cannot work it out: sizes are then not shown and orders are refused, rather than guessed |
-| `volumeRules`, `placeOrder`, `amendOwn`, `closeOwn` | orders. `amendOwn` also switches a trailing stop on or off, and `closeOwn` can close part of a trade. **Optional:** leave them throwing "not supported" and you have a view-only connection, which is the right way to start |
+**Any other broker** with an API (for example Capital.com, Interactive Brokers, IG, Alpaca, Binance, or a MetaTrader bridge) is **one file**. You drop it into the `data/brokers` folder and it appears in Settings, Connections by itself, with boxes for its keys, a Connect button and a check. No other file is touched, and updates to Boobook never touch yours.
+
+**What the file says:** the broker's address, the keys it needs, the exact list of requests it may send, and short functions for markets, candles, prices and (if you want them) the account and orders. `brokers/mybroker.example.ts` is a complete one to copy, orders included. `server/feed/broker.ts` describes every part.
+
+**What Boobook does for every broker, so the file does not have to:** live moving candles, timeframes the broker does not have, reconnecting, speed limits, signing in again when a session ends, turning profit and loss into your own money, and keeping orders locked.
 
 Steps:
 
-1. Start from **`server/feed/oanda.ts`**. It is a real broker connection in about 370 lines, orders included, written to be copied: one allow-list of requests, one gate every request passes through, view-only, with its tests in `tests/oanda.test.ts`. (`server/feed/mock.ts` is the same contract with made-up prices.) Save your copy as, for example, `server/feed/capital.ts`.
-2. Replace the made-up prices with calls to your broker, following **the broker's own official documentation**. Do not guess message names or fields.
-3. Add your broker's name to `feedMode` in `shared/types.ts` and to `mode` in `server/feed/types.ts`, create it in `useFeed` in `server/app.ts`, and allow it in the `/api/feed` address in `server/index.ts`.
-4. Keys: add the names your broker needs to `server/setup.ts` so they are saved in the private keys file, and add their boxes to `web/src/Connections.tsx`. Add a connect button beside the others in the settings screen (`web/src/panels.tsx`). Search the code for `oanda` to see every place the OANDA connection touched: there are only a handful.
-5. Write tests the way `tests/oanda.test.ts` does, using recorded example answers from the broker's documentation, not a live account.
-6. Try it on the broker's **demo or practice account** first with Trading off. Then add orders the way `oanda.ts` does: a second allow-list that only opens while `this.trading` is on, a tag on every order so `isOwn` can recognise it, and change/close refused for anything without the tag. Test every order method against recorded answers before one real practice order.
+1. Give your AI the message below. It writes `data/brokers/<name>.ts` from the broker's own official API pages.
+2. Open **Settings, Connections**. Press **Look for new files** if it is not there yet. Type your **demo** account's details into its boxes. Never paste them into a chat.
+3. Press **Check this connection**. It tests the connection, the market list, every timeframe, candle times, going back in time, bid and ask, live prices, the account, sizes, reconnecting, and that orders cannot get out while they are locked. You get a plain pass or fail and what to fix. It never places an order.
+4. If something fails, copy that line to your AI, let it fix the file, and check again. No restart is needed: press **Connect** again to use the new version.
+5. Press **Connect**.
+6. **Orders, only if you want them:** switch **Trading** on, then press **Test orders on my demo account**. It places one waiting order and one real demo trade of the smallest size, moves a stop, cancels and closes, and checks the broker shows exactly what was asked. It refuses to run on a live account. Orders stay locked until this passes, and lock again if the file is changed.
 
-**Your connection is yours.** Boobook gives you the contract, a worked example and the safety pattern. A connection you or your AI build, and any orders it sends, are your responsibility: see LICENSE.md and DISCLAIMER.md.
+**The limits of the check.** It proves the connection behaves on the day and the market you tested. It cannot promise every market, every order type or every bad moment. Start small.
 
-Keep the same safety shape as the cTrader adapter: an explicit list of the requests you allow, everything else refused, a rate limit that respects the broker's rules, orders refused unless trading is switched on, and keys never logged.
+**Files from other people.** A broker file is a small program that is given your broker's keys. Boobook refuses one that reaches outside its own checked list of requests, and never lets one move money in or out, but that guards against mistakes, not against somebody determined to do harm. Read it, or have your AI read it, before typing any keys.
+
+**Your connection is yours.** Boobook gives you the contract, worked examples and the safety pattern. A connection you or your AI build, and any orders it sends, are your responsibility: see LICENSE.md and DISCLAIMER.md.
+
+A broker that does not use web requests at all (a special socket protocol, for example) needs the longer way: a full adapter that follows `server/feed/types.ts`, with `server/feed/oanda.ts` and `tests/oanda.test.ts` as the example.
 
 A message for your AI coding assistant:
 
 ```
-Read BUILD-ON-IT.md (Recipe 6 and the safety lines), server/feed/types.ts, and server/feed/oanda.ts with tests/oanda.test.ts as the worked example.
-Build a new price feed for <broker name> as server/feed/<name>.ts that follows the Feed contract.
-Start VIEW-ONLY: symbols, candle history, live prices and status. Make every order method refuse.
-Use only the broker's official API documentation at <link>. Do not guess endpoints or field names.
-Never ask me for my keys: tell me which ones I need and where to type them in Boobook.
-Test against recorded example responses, then tell me how to try it on a demo account.
+Read AGENTS.md, BUILD-ON-IT.md (Recipe 6 and the safety lines), brokers/README.md, brokers/mybroker.example.ts and the comments at the top of server/feed/broker.ts.
+Connect <broker name> to Boobook by writing ONE file: data/brokers/<name>.ts. Do not change any other file.
+Use only the broker's official API documentation at <link>. Do not guess an address or a field name: if the documentation does not say, tell me.
+Start VIEW-ONLY: leave out everything under ORDERS. Candle times must be when a candle starts, in UTC.
+Never ask me for my keys. Tell me which ones I need, where the broker gives them out, and that I type them in Boobook under Settings, Connections.
+Then tell me to press "Check this connection" and read you anything that fails.
+Only when that passes and I ask for it, add orders. I will run the order test on a demo account myself.
 ```
 
 ### Other data services (research tools, signal services, anything with a login)

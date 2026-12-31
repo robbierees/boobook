@@ -626,6 +626,7 @@ export function ChartPane({ index }: { index: number }) {
       loadedKey.current = key; putCandles(seen); setLast(seen[seen.length - 1]); setErr('');
       chart.priceScale('right').applyOptions({ autoScale: true }); showEnd(); setTimeout(() => { if (fromMemory) showEnd(); }, 350); setVer((v) => v + 1);
     }
+    if (fresh && !seen) setLast(null); // nor may the old market's last price stay in the heading under the new name while a slow broker answers
     setCatching(!!seen);
     let cancelled = false;
     fetchCandles(panel.symbol, panel.tf, { count: 600, asof: replayActive ? cursor : undefined, live: true })

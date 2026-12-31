@@ -23,7 +23,7 @@ import { EventEmitter } from 'node:events';
 import { openProfitOf } from '../shared/money';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { PlaybookEntry, Alert, BotTrades, Candle, Drawing, FeedStatus, Settings, Tf, Workspace } from '../shared/types';
+import type { PlaybookEntry, Alert, BotTrades, Candle, Drawing, FeedMode, FeedStatus, Settings, Tf, Workspace } from '../shared/types';
 import { DEFAULT_SETTINGS, DEFAULT_WORKSPACE, TFS } from '../shared/types';
 import { cleanPlan, checkPlan, localClock, losingRun, type TradingPlan, type PlanCheck, type PlanDay } from '../shared/plan';
 import { halfSize, isUnknown, NOT_OURS, type AmendChange, type OrderPlan, OWN_LABEL, canManage, isOwn, checkAmend, planOrder, type OrderCheck, type OrderRequest } from '../shared/orders';
@@ -36,6 +36,7 @@ import { atr as atrCalc } from '../shared/indicators/math';
 import { MockFeed } from './feed/mock';
 import { CTraderFeed } from './feed/ctrader';
 import { OandaFeed } from './feed/oanda';
+import { ownFeed, ownStarters } from './brokers';
 import { CryptoFeed, CRYPTO_STARTERS } from './feed/crypto';
 import { SCREEN_CANDLES, screenOne, type ScreenResult, type ScreenRow } from '../shared/screener';
 import { SECTIONS, sectionOf, exchangeOf, isExchangeList } from '../shared/markets';
@@ -148,12 +149,29 @@ export class App extends EventEmitter {
     save('workspace', this.workspace);
   }
 
-  useFeed(mode: 'mock' | 'ctrader' | 'oanda' | 'crypto') {
+  /** A drop-in broker has its own names for markets. Charts on one it does not have move to one it does, and go back when you leave it. */
+  private async pointAtOwn(feed: Feed) {
+    const list = (await feed.symbols()).map((s) => s.name), has = new Set(list); if (this.feed !== feed || !list.length) return;
+    const first = ownStarters(feed).filter((s) => has.has(s)), before = this.workspace.panels.map((p) => p.symbol); if (!first.length) first.push(list[0]);
+    if (before.every((s) => has.has(s))) return;
+    const add = first.slice(0, 5).filter((s) => !this.settings.watchlist.includes(s));
+    save('before-broker', { panels: before, add }); for (const p of this.workspace.panels) if (!has.has(p.symbol)) p.symbol = first[0];
+    if (add.length) this.settings.watchlist = [...add, ...this.settings.watchlist]; save('workspace', this.workspace); save('settings', this.settings); this.emit('state', 'settings', this.settings); this.emit('state', 'workspace', this.workspace);
+  }
+  private backFromOwn() {
+    const was = load<{ panels: string[]; add: string[] } | null>('before-broker', null); if (!was) return;
+    this.workspace.panels.forEach((p, i) => { p.symbol = was.panels[i] || was.panels[0] || p.symbol; }); this.settings.watchlist = this.settings.watchlist.filter((s) => !was.add.includes(s));
+    save('before-broker', null); save('workspace', this.workspace);
+  }
+
+  useFeed(mode: FeedMode) {
+    if (!mode.startsWith('own-') || (this.feed && this.settings.feedMode !== mode)) this.backFromOwn(); // also after a restart that came back on practice prices
     if (this.feed) { this.feed.removeAllListeners(); this.feed.stop(); }
     this.histCache.clear(); this.recent.clear(); this.recentBusy.clear(); this.tradesCache = null;
     // OANDA details always live in this copy's own keys file, never in a file borrowed from another program
-    this.feed = mode === 'ctrader' ? new CTraderFeed(this.settings.tokenFile || KEYS_FILE) : mode === 'oanda' ? new OandaFeed(KEYS_FILE) : mode === 'crypto' ? new CryptoFeed() : new MockFeed();
+    this.feed = mode === 'ctrader' ? new CTraderFeed(this.settings.tokenFile || KEYS_FILE) : mode === 'oanda' ? new OandaFeed(KEYS_FILE) : mode === 'crypto' ? new CryptoFeed() : mode.startsWith('own-') ? ownFeed(mode.slice(4)) : new MockFeed();
     if (mode === 'crypto') this.pointAtCrypto(); else this.pointAwayFromCrypto();
+    if (mode.startsWith('own-')) { const feed = this.feed; let done = false; feed.on('status', () => { if (done || feed.status().state !== 'live') return; done = true; this.pointAtOwn(feed).catch((e) => log(`moving charts failed: ${(e as Error).message}`)); }); }
     this.feed.trading = !!this.settings.trading?.enabled;
     this.liveBars.clear(); this.tickAt.clear(); this.made.clear();
     this.feed.on('tick', (symbol: string) => { this.tickAt.set(symbol, Date.now()); });
@@ -244,7 +262,7 @@ export class App extends EventEmitter {
     const cfg = this.settings.trading;
     this.feed.trading = !!cfg.enabled;
     if (!cfg.enabled) return { ok: false, error: 'Trading from the chart is switched off. Turn it on in Settings first.' };
-    if (this.feed.viewOnly) return { ok: false, error: 'This broker connection is view-only for now, so orders cannot be sent from Boobook.' };
+    if (this.feed.viewOnly) return { ok: false, error: 'This broker connection is view-only for now, so orders cannot be sent from Boobook.' + (this.settings.feedMode.startsWith('own-') ? ' If it can place orders, run its order test on a demo account first, in Settings, Connections.' : '') };
     if (this.workspace.replay?.active) return { ok: false, error: 'Orders cannot be placed during replay.' };
     if (this.ordersToday() >= 20) return { ok: false, error: 'Twenty orders have already been sent from Boobook today. That is the daily limit.' };
     const clean: OrderRequest = { symbol: String(req.symbol), side: req.side, volume: Number(req.volume), entry: Number(req.entry), stopLoss: Number(req.stopLoss), takeProfit: Number(req.takeProfit), ...(req.market === true ? { market: true } : {}), ...(req.type === 'market' || req.type === 'limit' || req.type === 'stop' ? { type: req.type } : {}) };

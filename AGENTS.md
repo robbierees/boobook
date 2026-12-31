@@ -69,6 +69,10 @@ Boobook's own AI panel uses Claude Code by default. If the person uses a differe
 
 If the person has no broker account yet, switch on **Free crypto prices (no broker)** in Settings so they see real live prices straight away (`server/feed/crypto.ts`, view only, Binance public market data, not reachable from every country).
 
+## Connecting another broker
+
+Write **one file**, `data/brokers/<name>.ts`, and change nothing else. Read `brokers/README.md`, copy `brokers/mybroker.example.ts`, and follow `BUILD-ON-IT.md`, Recipe 6. Use only the broker's official API pages; if they do not say something, tell the person instead of guessing. Start view-only. You may create that one file in `data/brokers`, but never open `data/broker-keys.json` or anything else in `data`. The person types their keys into Settings, Connections and presses **Check this connection** themselves. Never run the order test, switch Trading on or edit `data/broker-passed.json` for them.
+
 ## Changing or extending Boobook
 
 The person owns their copy and may change it for their own use (see `LICENSE.md`). If they ask you to add or change something, read **`BUILD-ON-IT.md`** first. It maps the code, gives the recipes (new indicator, add-on, theme, strategy, AI tool) and lists the safety lines you must not cross. In short: make small changes, run `npm run typecheck` and `npm test` after every change, rebuild with `npm run build`, never weaken the order and key protections, and never commit or upload the `data` folder.

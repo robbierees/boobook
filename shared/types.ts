@@ -196,7 +196,7 @@ export interface WatchSetup { /** warnings from the user's own past losses, when
   pic?: boolean }
 
 export interface Settings {
-  feedMode: 'mock' | 'ctrader' | 'oanda' | 'crypto';
+  feedMode: FeedMode;
   defaultSymbol: string;
   watchlist: string[];
   /** The name of the list in `watchlist`, and your other named lists waiting to be switched to. */
@@ -351,8 +351,11 @@ export interface BotTrades { positions: BotPosition[]; deals: BotDeal[]; at: num
 export interface DepthLevel { price: number; size: number }
 export interface Depth { symbol: string; bids: DepthLevel[]; asks: DepthLevel[]; bid?: number; ask?: number; at: number; note?: string }
 
+/** Where prices come from. `own-…` is a file in the brokers folder. */
+export type FeedMode = 'mock' | 'ctrader' | 'oanda' | 'crypto' | `own-${string}`;
 export interface FeedStatus {
-  mode: 'mock' | 'ctrader' | 'oanda' | 'crypto';
+  mode: FeedMode;
+  /** the name of a drop-in broker connection */ name?: string;
   state: 'connecting' | 'live' | 'reconnecting' | 'down' | 'login-expired' | 'stopped';
   detail?: string;
   lastTickAt: number; // ms epoch

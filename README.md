@@ -69,7 +69,7 @@ By hand: download the ZIP again (or get the new zip you were sent), then copy yo
 
 **No broker yet? Try free crypto prices first.** In **Settings**, press **Free crypto prices (no broker)**. Boobook then shows real, live Bitcoin, Ethereum and several hundred other crypto markets from Binance's public price data. No account, no key, nothing to sign up for. It is view only: there is no account behind it, so there is nothing to trade. (Binance's public data is not reachable from every country. If Boobook says it is not available from your region, use a broker instead.)
 
-Out of the box Boobook talks to **cTrader** accounts (Pepperstone, IC Markets, FxPro and other cTrader brokers) and to **OANDA** (section 2b). **Using a different broker?** Boobook is built so a new broker is one adapter file: see **BUILD-ON-IT.md**, Recipe 6, which includes a message to give your AI assistant. Until then it runs on fake prices.
+Out of the box Boobook talks to **cTrader** accounts (Pepperstone, IC Markets, FxPro and other cTrader brokers) and to **OANDA** (section 2b). **Using a different broker?** Any broker with an API can be added with **one file**, which your AI can write: see **BUILD-ON-IT.md**, Recipe 6, for the message to give it. Drop the file into `data/brokers` and the broker appears in Settings by itself. **Check this connection** then tests it and gives a plain pass or fail, and a separate test on a demo account has to pass before it can place any order. Until then Boobook runs on fake prices.
 
 For cTrader: You need four things, all from your own cTrader login:
 

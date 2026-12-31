@@ -1,12 +1,12 @@
 import type { EventEmitter } from 'node:events';
 import type { AmendChange, OrderPlan, VolumeRules } from '../../shared/orders';
-import type { BotTrades, Candle, Depth, FeedStatus, SymbolInfo, Tf } from '../../shared/types';
+import type { BotTrades, Candle, Depth, FeedMode, FeedStatus, SymbolInfo, Tf } from '../../shared/types';
 
 /** Events: 'bar' (symbol, tf, candle), 'tick' (symbol, price), 'status' (), 'reconnected' (), 'trades-changed' () */
 export interface Feed extends EventEmitter {
-  mode: 'mock' | 'ctrader' | 'oanda' | 'crypto';
+  mode: FeedMode;
   /** True for a connection that only reads: the app then never offers to send, change or close an order. */
-  viewOnly?: boolean;
+  readonly viewOnly?: boolean;
   start(): Promise<void>;
   stop(): void;
   status(): FeedStatus;
