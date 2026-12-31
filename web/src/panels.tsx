@@ -474,9 +474,9 @@ function TimeOfDay({ symbol }: { symbol: string }) {
           {t.byHour.filter((h) => h.n > 0).map((h) => (<div key={h.hour} className="hbar"><span>{String(h.hour).padStart(2, '0')}:00</span><i style={{ width: `${Math.round((h.avgRange / max) * 130)}px` }} /><span>{h.avgRange.toFixed(digits)} · {h.highPct}% / {h.lowPct}%</span></div>))}
           {t.firstHour && (
             <div className="card">
-              <b>First hour of the cash session ({t.firstHour.sessions} days)</b>
+              <b>The first hour after {t.firstHour.when} ({t.firstHour.sessions} days)</b>
               <div className="mono">later broke above only {t.firstHour.upOnlyPct}% · below only {t.firstHour.downOnlyPct}% · both {t.firstHour.bothPct}% · neither {t.firstHour.neitherPct}%</div>
-              <div className="mono">when it broke out, the first break still held at the close {t.firstHour.firstBreakHeldPct}% of the time</div>
+              <div className="mono">when it broke out, the first break still held when that session ended {t.firstHour.firstBreakHeldPct}% of the time</div>
             </div>
           )}
           <div className="card"><b>By weekday (average daily range)</b>{t.byWeekday.map((d) => (<div key={d.day} className="hbar"><span>{d.day}</span><i style={{ width: `${Math.round((d.avgRange / maxW) * 130)}px` }} /><span>{d.avgRange.toFixed(digits)} · up {d.upPct}% of {d.n}</span></div>))}</div>

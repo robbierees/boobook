@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
-import { opensOf, cashHours, OWN_OPEN } from '../shared/opens';
+import { opensOf, openWords, cashHours, OWN_OPEN } from '../shared/opens';
 import { CASH_START } from '../shared/sessions';
+import { timeStats } from '../shared/engine/scan';
 import hour from '../shared/indicators/plugins/first-hour';
 import gap from '../shared/indicators/plugins/gap';
 import { defaultParams } from '../shared/indicators/api';
@@ -51,3 +52,14 @@ it('no candle from the future: cutting the chart short never changes a line alre
   const c = bars('2026-12-14T00:00', '2026-12-22T12:00', weekend);
   for (const p of [hour, gap]) for (const s of ['US500', 'AUDUSD', 'AUS200', 'ABC.SE']) { const all = run(p, s, c); for (const cut of [200, 333, 420]) { const part = run(p, s, c.slice(0, cut)); expect(part.map((l) => [l.price, l.from, l.label])).toEqual(all.slice(0, part.length).map((l) => [l.price, l.from, l.label])); } }
 });
+it('first-hour figures: counted from the market\'s own open, finished whole sessions only', () => {
+  // US500, July: New York opens at 13:30 UTC and shuts at 20:00. The hour from 13:30 runs 99 to 101.
+  const day = (d: number, after: (h: number) => [number, number, number], from = 0, to = 24) => { const o = []; for (let t = u('2026-07-01T00:00') + d * 86400 + from * 3600, e = t + (to - from) * 3600; t < e; t += 900) { const h = ((t % 86400) / 3600), [high, low, close] = h >= 14.5 && h < 20 ? after(h) : h >= 13.5 && h < 14.5 ? [101, 99, 100] : [150, 50, 100]; o.push({ time: t, open: 100, high, low, close, volume: 1 }); } return o; };
+  const quiet = (): [number, number, number] => [100.5, 99.5, 100], upHeld = (h: number): [number, number, number] => h >= 16 ? [103, 100, 102] : quiet(), upFailed = (h: number): [number, number, number] => h === 16 ? [103, 100, 102] : quiet(), downThenUp = (h: number): [number, number, number] => h === 16 ? [100, 97, 98] : h === 17 ? [103, 100, 102] : quiet(), oneCandle = (h: number): [number, number, number] => h === 16 ? [103, 97, 100] : quiet();
+  // Wed 1 to Fri 10 July; the 4th and 5th are a weekend. The 9th stops at 17:00 UTC (a half day) and the 10th has not finished.
+  const m15 = [...day(0, upHeld), ...day(1, upFailed), ...day(2, downThenUp), ...day(5, oneCandle), ...day(6, quiet), ...day(7, upHeld), ...day(8, upHeld, 0, 17), ...day(9, upHeld, 0, 18)];
+  const h1 = Array.from({ length: 220 }, (_, i) => ({ time: u('2026-07-01T00:00') + i * 3600, open: 1, high: 2, low: 0, close: 1, volume: 1 }));
+  expect(timeStats(h1, h1, 'UTC', 'US500', m15)!.firstHour).toEqual({ when: 'New York opens', sessions: 6, upOnlyPct: 50, downOnlyPct: 0, bothPct: 33, neitherPct: 17, firstBreakHeldPct: 50 });
+  expect(timeStats(h1, h1, 'UTC', 'US500', [])!.firstHour).toBe(null);
+});
+it('says in words what opens', () => { expect(['AUS200', 'HK50', 'GER40', 'AUDUSD', 'XAUUSD', 'BTCUSD', 'Cocoa', 'BHP.AU', 'SAP.DE'].map(openWords)).toEqual(['Sydney opens', 'Hong Kong opens', 'Europe’s exchanges open', 'London opens', 'London opens', 'the new day begins (midnight UTC)', 'it opens', 'Sydney opens', 'it opens']); });

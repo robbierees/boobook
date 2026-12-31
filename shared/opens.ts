@@ -47,15 +47,24 @@ function onClock(h: CashHours, from: number, to: number, everyDay = false): Sess
     const d = localDate(h.tz, s.open), [hh, mm] = then.split(':').map(Number); return { open: s.open, close: zonedToUnix(h.tz, d.y, d.m, d.d, hh, mm) };
   });
 }
+function roundTheClock(symbol: string): 'crypto' | 'london' | null {
+  if (exchangeOf(symbol)) return null; const kind = sectionOf(symbol);
+  return kind === 'Crypto' ? 'crypto' : kind === 'Forex' || kind === 'Metals' || kind === 'Energy' || /^(USD|EUR|JPY|GBP|AUD|CAD|CHF|NZD|D)X/i.test(symbol) ? 'london' : null;
+}
+/** What opens, to follow "the first hour after". */
+export function openWords(symbol: string): string {
+  const own = cashHours(symbol) ?? moreHours(symbol), kind = own ? null : roundTheClock(symbol);
+  return own ? `${own.name === 'Europe' ? 'Europe’s exchanges open' : `${own.name} opens`}` : kind === 'crypto' ? 'the new day begins (midnight UTC)' : kind === 'london' ? 'London opens' : 'it opens';
+}
 /** Every open of this market across these candles (`step` seconds each). `gap`: only opens that follow a close, so a price can jump there. */
-export function opensOf(symbol: string, src: Bar[], step: number, use: 'hour' | 'gap', which: unknown, cash: { tz: string; open: string; close: string }): { open: number; close?: number }[] {
+export function opensOf(symbol: string, src: Bar[], step: number, use: 'hour' | 'gap', which: unknown = OWN_OPEN, cash = { tz: 'Australia/Sydney', open: '10:00', close: '16:00' }): { open: number; close?: number }[] {
   if (!src.length) return [];
   const from = src[0].time - (use === 'gap' ? 4 * 86400 : 0), to = src[src.length - 1].time + step;
   if (which === CASH_START) return sessionsBetween(from, to, cash.tz, cash.open, cash.close);
   const own = cashHours(symbol) ?? moreHours(symbol); if (own) return onClock(own, from, to);
   if (use === 'gap') return afterShut(src, step);
-  const kind = exchangeOf(symbol) ? '' : sectionOf(symbol);
-  if (kind === 'Crypto') return sessionsBetween(from, to, 'UTC', '00:00', '24:00', true);
-  if (kind === 'Forex' || kind === 'Metals' || kind === 'Energy' || /^(USD|EUR|JPY|GBP|AUD|CAD|CHF|NZD|D)X/i.test(symbol)) return sessionsBetween(from, to, 'Europe/London', '08:00', '16:30');
+  const kind = roundTheClock(symbol);
+  if (kind === 'crypto') return sessionsBetween(from, to, 'UTC', '00:00', '24:00', true);
+  if (kind === 'london') return sessionsBetween(from, to, 'Europe/London', '08:00', '16:30');
   return afterShut(src, step);
 }

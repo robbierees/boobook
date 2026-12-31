@@ -38,7 +38,7 @@ describe('scan helpers', () => {
       const big = hr === 1 ? 10 : 2; // 01:00 UTC = 11:00 Sydney in June
       h1.push({ time: t, open: 100, high: 100 + big, low: 99, close: 100 + big / 2, volume: 1 });
     }
-    const s = timeStats(h1, mk(100, (i) => 100 + i, 86400), 'Australia/Brisbane', { tz: 'Australia/Sydney', open: '10:00', close: '16:00' })!;
+    const s = timeStats(h1, mk(100, (i) => 100 + i, 86400), 'Australia/Brisbane', 'AUS200', h1.flatMap((c) => [0, 1, 2, 3].map((q) => ({ ...c, time: c.time + q * 900 }))))!;
     expect(s.byHour).toHaveLength(24);
     expect(s.byHour[11].avgRange).toBeGreaterThan(s.byHour[10].avgRange); // 11:00 Brisbane is the busy hour
     expect(s.firstHour!.sessions).toBeGreaterThan(30);

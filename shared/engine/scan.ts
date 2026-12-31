@@ -3,7 +3,8 @@ import type { Candle, Tf } from '../types';
 import { TF_SECONDS } from '../timeframes';
 import { atr as atrCalc, ema } from '../indicators/math';
 import { analyse, findSwings, DEFAULT_ENGINE } from './index';
-import { localDate, sessionsBetween } from '../sessions';
+import { localDate } from '../sessions';
+import { openWords, opensOf } from '../opens';
 import { marksOf, type EventFacts } from '../events';
 
 export type Trend = 'up' | 'down' | 'flat';
@@ -108,10 +109,10 @@ export interface TimeStats {
   days: number;
   byHour: { hour: number; avgRange: number; highPct: number; lowPct: number; n: number }[]; // hour in the display time zone
   byWeekday: { day: string; avgRange: number; upPct: number; n: number }[];
-  firstHour: { sessions: number; upOnlyPct: number; downOnlyPct: number; bothPct: number; neitherPct: number; firstBreakHeldPct: number } | null;
+  firstHour: { /** what opened, in words: "New York opens" */ when: string; sessions: number; upOnlyPct: number; downOnlyPct: number; bothPct: number; neitherPct: number; firstBreakHeldPct: number } | null;
 }
-/** When does this market move? From 1-hour candles (hours shown in `tz`), daily candles, and the cash session's first hour. */
-export function timeStats(h1: Candle[], daily: Candle[], tz: string, sess: { tz: string; open: string; close: string }): TimeStats | null {
+/** When does this market move? From 1-hour candles (hours shown in `tz`), daily candles, and what the first hour after its own open leads to, from 15-minute candles (an exchange can open on the half hour). */
+export function timeStats(h1: Candle[], daily: Candle[], tz: string, symbol: string, m15: Candle[]): TimeStats | null {
   if (h1.length < 200) return null;
   const hours = Array.from({ length: 24 }, (_, hour) => ({ hour, sum: 0, n: 0, hi: 0, lo: 0 }));
   const days = new Map<string, Candle[]>();
@@ -133,19 +134,18 @@ export function timeStats(h1: Candle[], daily: Candle[], tz: string, sess: { tz:
   const wd = NAMES.map((day) => ({ day, sum: 0, up: 0, n: 0 }));
   for (const c of daily) { const w = wd[new Date((c.time + 43200) * 1000).getUTCDay()]; w.sum += c.high - c.low; w.n++; if (c.close > c.open) w.up++; }
   const byWeekday = wd.filter((w) => w.n >= 5).map((w) => ({ day: w.day, avgRange: w.sum / w.n, upPct: Math.round((w.up / w.n) * 100), n: w.n }));
-  // first hour of the cash session, then the rest of that session
-  let n = 0, up = 0, down = 0, both = 0, neither = 0, held = 0, broke = 0;
-  for (const s of sessionsBetween(h1[0].time, h1[h1.length - 1].time, sess.tz, sess.open, sess.close)) {
-    const first = h1.filter((c) => c.time >= s.open && c.time < s.open + 3600), rest = h1.filter((c) => c.time >= s.open + 3600 && c.time < s.close);
-    if (!first.length || rest.length < 3) continue;
-    const fh = Math.max(...first.map((c) => c.high)), fl = Math.min(...first.map((c) => c.low));
-    let firstBreak: 'up' | 'down' | null = null, u = false, d = false;
-    for (const c of rest) { if (c.high > fh) { u = true; firstBreak ??= 'up'; } if (c.low < fl) { d = true; firstBreak ??= c.high > fh ? firstBreak : 'down'; } }
-    n++; if (u && d) both++; else if (u) up++; else if (d) down++; else neither++;
-    if (firstBreak) { broke++; const end = rest[rest.length - 1].close; if (firstBreak === 'up' ? end > fh : end < fl) held++; }
+  // the first hour after this market opens, then the rest of that session. Only sessions seen from their first candle to their close count.
+  let n = 0, up = 0, down = 0, both = 0, neither = 0, held = 0, broke = 0; const end = m15.length ? m15[m15.length - 1].time + 900 : 0;
+  for (const s of opensOf(symbol, m15, 900, 'hour')) {
+    if (s.close === undefined || s.close > end) continue; // still running
+    const first = m15.filter((c) => c.time >= s.open && c.time < s.open + 3600), rest = m15.filter((c) => c.time >= s.open + 3600 && c.time < s.close!);
+    if (first[0]?.time !== s.open || first.length < 3 || rest.length < 4 || rest[rest.length - 1].time + 900 < s.close - 3600) continue; // a holiday or a half day
+    const fh = Math.max(...first.map((c) => c.high)), fl = Math.min(...first.map((c) => c.low)), hit = rest.find((c) => c.high > fh || c.low < fl);
+    const u = rest.some((c) => c.high > fh), d = rest.some((c) => c.low < fl); n++; if (u && d) both++; else if (u) up++; else if (d) down++; else neither++;
+    if (hit && !(hit.high > fh && hit.low < fl)) { broke++; const last = rest[rest.length - 1].close; if (hit.high > fh ? last > fh : last < fl) held++; } // one candle through both sides cannot say which came first
   }
   const pct = (x: number, of: number) => (of ? Math.round((x / of) * 100) : 0);
-  return { days: full, byHour, byWeekday, firstHour: n >= 5 ? { sessions: n, upOnlyPct: pct(up, n), downOnlyPct: pct(down, n), bothPct: pct(both, n), neitherPct: pct(neither, n), firstBreakHeldPct: pct(held, broke) } : null };
+  return { days: full, byHour, byWeekday, firstHour: n >= 5 ? { when: openWords(symbol), sessions: n, upOnlyPct: pct(up, n), downOnlyPct: pct(down, n), bothPct: pct(both, n), neitherPct: pct(neither, n), firstBreakHeldPct: pct(held, broke) } : null };
 }
 function offsetOf(tz: string, t: number): number {
   const p = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t * 1000));

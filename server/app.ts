@@ -881,10 +881,10 @@ export class App extends EventEmitter {
     return c.length && c[0].time <= e.time + 2 * step ? excursion(c, step, { side: e.side as 'long' | 'short', entry: a.entry, stop: a.stop!, from: e.time, to, exit: a.exit! }) : null;
   }
 
-  /** When this market moves: by hour, by weekday, and what the first hour of the cash session tends to lead to. */
+  /** When this market moves: by hour, by weekday, and what the first hour after its own open tends to lead to. */
   async timeStats(symbol: string): Promise<TimeStats | null> {
-    const s = this.settings;
-    return timeStats(await this.deepCandles(symbol, '1h', 3000), await this.closedCandles(symbol, 'D', 400), s.timezone, { tz: s.sessionTimezone, open: s.sessionOpen, close: s.sessionClose });
+    const [h1, d, m15] = await Promise.all([this.longHistory(symbol, '1h', 3000), this.closedCandles(symbol, 'D', 400, undefined, true), this.longHistory(symbol, '15m', 9000)]);
+    return timeStats(h1, d, this.settings.timezone, symbol, m15);
   }
 
   /** A long run of closed candles, fetched in pages (the broker gives at most 1000 at a time). */
