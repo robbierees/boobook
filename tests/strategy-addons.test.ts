@@ -15,6 +15,9 @@ import type { Candle } from '../shared/types';
 //     what the file gives: the same signals, at the same candles, with the same entry and stop.
 // Run on made-up candles always, and on real prices when the temporary scratch-real folder is there.
 const mods = import.meta.glob('../shared/strategies/plugins/*.ts', { eager: true }) as Record<string, { default: StrategyPlugin }>;
+/** The trading day turns at 5pm New York: move the clock on seven hours and read the New York date. */
+const nyFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }), nyCache = new Map<number, number>();
+const nyDay = (t: number) => { const h = Math.floor(t / 3600); if (!nyCache.has(h)) nyCache.set(h, Date.parse(nyFmt.format((h + 7) * 3600000)) / 86400000); return nyCache.get(h)!; };
 const PLUGS = Object.entries(mods).map(([file, m]) => ({ file: file.split('/').pop()!.replace('.ts', ''), p: m.default }));
 for (const { p } of PLUGS) registerStrategy(p);
 
@@ -48,15 +51,15 @@ const RULES: Record<string, (c: Candle[], i: number, A: number[], extra: any) =>
     return c[i].close > c[i - 1].high ? [i, true, c[i].close, c[i - 1].low] : c[i].close < c[i - 1].low ? [i, false, c[i].close, c[i - 1].high] : null;
   },
   'prev-day-breakout': (c, i, A, x) => {
-    const day = (k: number) => Math.floor((c[k].time - 22 * 3600) / 86400), today = day(i);
+    const day = (k: number) => nyDay(c[k].time), today = day(i);
     const before = x.days as Map<number, { hi: number; lo: number }>, y = before.get(x.order[x.order.indexOf(today) - 1]);
     if (!y || !Number.isFinite(A[i])) return null;
     for (let k = i - 1; k >= 0 && day(k) === today; k--) if (Number.isFinite(A[k]) && (c[k].close > y.hi || c[k].close < y.lo)) return null; // not the first break today
     return c[i].close > y.hi ? [i, true, c[i].close, c[i].close - 1.5 * A[i]] : c[i].close < y.lo ? [i, false, c[i].close, c[i].close + 1.5 * A[i]] : null;
   },
   'squeeze-breakout': (c, i, A, x) => {
-    if (i < 6 || x.sq.on[i]) return null;
-    for (let k = i - 6; k < i; k++) if (!x.sq.on[k]) return null; // six squeezed candles in a row, straight before this one
+    if (i < 5 || x.sq.on[i]) return null;
+    for (let k = i - 5; k < i; k++) if (!x.sq.on[k]) return null; // five squeezed candles in a row, straight before this one
     const m = x.sq.mom[i]; if (!Number.isFinite(m) || m === 0 || !Number.isFinite(A[i])) return null;
     return [i, m > 0, c[i].close, m > 0 ? c[i].close - 2 * A[i] : c[i].close + 2 * A[i]];
   },
@@ -65,11 +68,12 @@ const RULES: Record<string, (c: Candle[], i: number, A: number[], extra: any) =>
     return d.plus[i] > d.minus[i] && d.plus[i - 1] <= d.minus[i - 1] ? [i, true, c[i].close, c[i].close - 2 * A[i]] : d.minus[i] > d.plus[i] && d.minus[i - 1] <= d.plus[i - 1] ? [i, false, c[i].close, c[i].close + 2 * A[i]] : null;
   },
   'ichimoku-breakout': (c, i) => {
-    if (i < 79) return null;
     const mid = (k: number, p: number) => { const w = c.slice(k - p + 1, k + 1); return (Math.max(...w.map((q) => q.high)) + Math.min(...w.map((q) => q.low))) / 2; };
     const cloud = (k: number) => { const a = (mid(k - 26, 9) + mid(k - 26, 26)) / 2, b = mid(k - 26, 52); return [Math.max(a, b), Math.min(a, b)]; }; // drawn 26 candles ahead
-    const [top, bot] = cloud(i), [top1, bot1] = cloud(i - 1), conv = mid(i, 9), base = mid(i, 26);
-    return c[i].close > top && c[i - 1].close <= top1 && conv > base ? [i, true, c[i].close, base] : c[i].close < bot && c[i - 1].close >= bot1 && conv < base ? [i, false, c[i].close, base] : null;
+    const all = (k: number, up: boolean) => { const u = up ? 1 : -1, [t, b] = cloud(k), a = mid(k, 9), q = mid(k, 26); return u * (c[k].close - (up ? t : b)) > 0 && u * (a - q) > 0 && u * ((a + q) / 2 - mid(k, 52)) > 0 && u * (c[k].close - (up ? c[k - 26].high : c[k - 26].low)) > 0; };
+    if (i < 77) return null;
+    for (const up of [true, false]) { if (!all(i, up)) continue; let first = true; for (let k = i - 1; k >= 77; k--) { const [t, b] = cloud(k); if (up ? c[k].close <= t : c[k].close >= b) break; if (all(k, up)) { first = false; break; } } if (first) return [i, up, c[i].close, mid(i, 26)]; } // the first full agreement since price was last in the cloud
+    return null;
   },
   'golden-cross': (c, i, A) => {
     if (i < 200 || !Number.isFinite(A[i])) return null;
@@ -77,11 +81,11 @@ const RULES: Record<string, (c: Candle[], i: number, A: number[], extra: any) =>
     const f = avg(i, 50), s = avg(i, 200), f1 = avg(i - 1, 50), s1 = avg(i - 1, 200);
     return f > s && f1 <= s1 ? [i, true, c[i].close, c[i].close - 3 * A[i]] : f < s && f1 >= s1 ? [i, false, c[i].close, c[i].close + 3 * A[i]] : null;
   },
-  'turtle-soup': (c, i) => {
+  'turtle-soup': (c, i, A) => {
     if (i < 20) return null; const w = c.slice(i - 20, i);
     const lo = Math.min(...w.map((q) => q.low)), hi = Math.max(...w.map((q) => q.high));
     const loAge = 20 - w.map((q) => q.low).lastIndexOf(lo), hiAge = 20 - w.map((q) => q.high).lastIndexOf(hi); // candles since the earlier extreme was last made
-    return c[i].low < lo && loAge >= 4 && c[i].close > lo ? [i, true, c[i].close, c[i].low] : c[i].high > hi && hiAge >= 4 && c[i].close < hi ? [i, false, c[i].close, c[i].high] : null;
+    return c[i].low < lo && loAge >= 4 && c[i].close > lo ? [i, true, c[i].close, c[i].low - 0.05 * A[i]] : c[i].high > hi && hiAge >= 4 && c[i].close < hi ? [i, false, c[i].close, c[i].high + 0.05 * A[i]] : null;
   },
   'psar-flip': (c, i, _A, x) => {
     const s = x.sar; if (i < 1 || !Number.isFinite(s[i]) || !Number.isFinite(s[i - 1])) return null;
@@ -95,7 +99,8 @@ const RULES: Record<string, (c: Candle[], i: number, A: number[], extra: any) =>
     if (a.close > a.open && b.close < b.open && b.open >= a.close && b.close <= a.open && Math.max(a.high, b.high) === hi) return [i, false, b.close, hi];
     return null;
   },
-  'keltner-breakout': (c, i, A, x) => {
+  'keltner-breakout': (c, i, _A, x) => {
+    const A = x.a10;
     const e = x.ema20; if (i < 21 || !Number.isFinite(e[i - 1]) || !Number.isFinite(A[i - 1])) return null;
     return c[i].close > e[i] + 2 * A[i] && c[i - 1].close <= e[i - 1] + 2 * A[i - 1] ? [i, true, c[i].close, e[i]] : c[i].close < e[i] - 2 * A[i] && c[i - 1].close >= e[i - 1] - 2 * A[i - 1] ? [i, false, c[i].close, e[i]] : null;
   },
@@ -114,7 +119,7 @@ function extras(c: Candle[]) {
     const m = e.add(k.close); ema20.push(m == null ? null : Number(m)); const s = ps.add(k); sar.push(s == null ? null : Number(s));
   }
   const days = new Map<number, { hi: number; lo: number }>();
-  for (const k of c) { const d = Math.floor((k.time - 22 * 3600) / 86400), x = days.get(d) || { hi: -Infinity, lo: Infinity }; x.hi = Math.max(x.hi, k.high); x.lo = Math.min(x.lo, k.low); days.set(d, x); }
+  for (const k of c) { const d = nyDay(k.time), x = days.get(d) || { hi: -Infinity, lo: Infinity }; x.hi = Math.max(x.hi, k.high); x.lo = Math.min(x.lo, k.low); days.set(d, x); }
   // The library's numbers must agree with ours once the different start-up has washed out. The rules then read ours,
   // so a tie that differs in the fifteenth decimal place cannot flip a signal.
   const mine = adx(c, 14), myEma = ema(c.map((k) => k.close), 20), mySar = psar(c, 0.02, 0.2), from = Math.min(600, Math.floor(c.length / 2));
@@ -126,7 +131,7 @@ function extras(c: Candle[]) {
   // Wilder's rule (and TradingView's) is that when the move up equals the move down, neither counts. The library counts
   // both, so on prices with such ties its ADX drifts from ours; there the ADX is only compared on tie-free data.
   let ties = 0; for (let i = 1; i < c.length; i++) { const up = c[i].high - c[i - 1].high; if (up > 0 && up === c[i - 1].low - c[i].low) ties++; }
-  return { ties, worst, dx: mine, ema20: myEma, sar: mySar.map((x) => x.value), sq: squeeze(c, 20, 2, 1.5), days, order: [...days.keys()] };
+  return { ties, worst, dx: mine, ema20: myEma, sar: mySar.map((x) => x.value), sq: squeeze(c, 20, 2, 1.5, true), days, order: [...days.keys()], a10: atrCalc(c, 10) };
 }
 
 describe('strategy add-on files', () => {

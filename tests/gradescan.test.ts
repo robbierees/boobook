@@ -17,7 +17,7 @@ beforeAll(async () => {
   agent = new Agent(app, 0, () => {});
   const real = app.closedCandles.bind(app);
   app.closedCandles = (s: string, tf: string, n: number, asOf?: number) => { calls.push(`${s}|${tf}`); return real(s, tf, n, asOf); };
-  clock = Date.now() / 1000;
+  clock = Math.floor(Date.now() / 900000) * 900 + 400; // well inside a candle: in the first three minutes the scan rightly asks again for a late one
   scan = new GradeScan(app, 0, async () => {}, () => clock, 2);
 });
 
@@ -50,10 +50,24 @@ describe('the whole-account checklist scan', () => {
     await scan.pass();
     expect(calls).toHaveLength(0); // no new candle has closed: nothing is asked for at all
     const before = Math.floor(clock / 3600); calls = []; clock += 900; await scan.pass(); // one 15-minute candle later
-    if (Math.floor(clock / 3600) === before) { expect(calls.every((c) => c.endsWith('|15m'))).toBe(true); expect(calls).toHaveLength(live()); }
+    if (Math.floor(clock / 3600) === before) { expect(calls.every((c) => c.endsWith('|15m'))).toBe(true); expect(new Set(calls).size, 'no market is asked for twice').toBe(calls.length); expect(calls).toHaveLength(live()); }
     expect(calls.length).toBeLessThanOrEqual(scan.status().markets * 5);
     clock = Date.now() / 1000;
   });
+
+  it('grades the closest markets first when a 15-minute candle closes, and asks again when the broker is late with it', async () => {
+    (scan as any).kept.clear(); (scan as any).rows.clear(); clock = Math.floor(Date.now() / 900000) * 900 + 20; await scan.pass();
+    const hot: string[] = scan.hotList(), fav = app.settings.watchlist.filter((s: string) => hot.includes(s)); expect(hot.slice(0, fav.length)).toEqual(fav);
+    const met = hot.slice(fav.length).map((s) => { const r = (scan as any).rows.get(s); return Math.max(r.long.met, r.short.met); });
+    expect([...met].sort((a, b) => b - a)).toEqual(met); expect(met.every((m) => m >= 6)).toBe(true);
+    calls = []; clock += 900; await scan.pass(); const order = [...new Set(calls.map((c) => c.split('|')[0]))];
+    if (hot.length > 2) expect(hot).toContain(order[order.length > 1 ? 1 : 0]);
+    // the newest candle is missing: the market is not marked as done, so the next trip asks again
+    const s = hot[0], k = (scan as any).kept.get(s), was = app.closedCandles; k.bucket['15m'] = 0; k.next = 0;
+    app.closedCandles = async (...a: any[]) => { const c = await was(...a), end = Math.floor(clock / 900) * 900 - 1800; return a[1] === '15m' ? c.filter((x: any) => x.time <= end) : c; };
+    try { await (scan as any).one(s); } finally { app.closedCandles = was; }
+    if (!k.out) expect(k.bucket['15m']).toBeUndefined(); clock = Date.now() / 1000;
+  }, 120000);
 
   it('remembers the weekly, daily and 4-hour results across a restart', async () => {
     (scan as any).kept.clear(); await scan.pass(); // a clean trip at the real time (earlier tests wound the clock forward and back)

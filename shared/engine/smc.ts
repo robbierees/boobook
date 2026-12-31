@@ -71,9 +71,9 @@ export function findFvgs(c: Candle[], atrs: number[], swings: Swing[], minAtr = 
 }
 
 /**
- * Order blocks. A displacement leg closes beyond a confirmed swing (break of structure) and contains at least one
- * big-bodied candle; the block is the last opposite candle (or run of them) before that leg. Known at the close of
- * the breaking candle.
+ * Order blocks, as the published guides mark them: price closes beyond the last confirmed swing, and the block is the last
+ * opposite candle at the START of that move (not the last small pullback on the way, which is the usual mistake). One candle,
+ * its high to its low. The move, from the block's far edge to the breaking close, is at least 1 ATR. Known at the close of the breaking candle.
  */
 export function findOrderBlocks(c: Candle[], atrs: number[], swings: Swing[], minDisplacementAtr = 1, keepDead = false): SmcZone[] {
   const out: SmcZone[] = [];
@@ -87,21 +87,18 @@ export function findOrderBlocks(c: Candle[], atrs: number[], swings: Swing[], mi
       const breaks = up ? c[j].close > sw.price && c[j - 1].close <= sw.price : c[j].close < sw.price && c[j - 1].close >= sw.price;
       if (!breaks) continue;
       const opposite = (k: number) => (up ? c[k].close < c[k].open : c[k].close > c[k].open);
+      let turn = sw.index + 1; // where the move began: the lowest low (highest high) between the swing and the break
+      for (let k = sw.index + 1; k < j; k++) if (up ? c[k].low <= c[turn].low : c[k].high >= c[turn].high) turn = k;
       let b = -1;
-      for (let k = j - 1; k >= Math.max(0, j - 10) && k >= sw.index; k--) { if (opposite(k)) { b = k; break; } }
+      for (let k = turn; k > sw.index && k >= turn - 5; k--) { if (opposite(k)) { b = k; break; } }
       if (b < 0 || used.has(b)) continue;
-      let first = b; // a run of opposite candles is one zone (at most 3)
-      while (first > 0 && b - first < 2 && opposite(first - 1)) first--;
-      let top = -Infinity, bottom = Infinity;
-      for (let k = first; k <= b; k++) { top = Math.max(top, c[k].high); bottom = Math.min(bottom, c[k].low); }
-      const displacement = up ? c[j].close - top : bottom - c[j].close;
-      if (displacement < minDisplacementAtr * A) continue;
-      let bigBody = false, hasGap = false; // the leg must contain a genuine displacement candle
+      const first = b, top = c[b].high, bottom = c[b].low;
+      const displacement = up ? c[j].close - top : bottom - c[j].close, leg = up ? c[j].close - bottom : top - c[j].close;
+      if (displacement <= 0 || leg < minDisplacementAtr * A) continue; // the move has to leave the block behind, and be worth calling a move
+      let hasGap = false;
       for (let k = b + 1; k <= j; k++) {
-        if ((up ? c[k].close > c[k].open : c[k].close < c[k].open) && body(c[k]) >= (atrs[k] || A)) bigBody = true;
         if (k >= b + 2 && (up ? c[k].low > c[k - 2].high : c[k].high < c[k - 2].low)) hasGap = true;
       }
-      if (!bigBody) continue;
       // did the block first run a nearby swing (take the stops resting there) before the move?
       const swept = swings.some((s) => s.kind === (up ? 'low' : 'high') && s.confirmedIndex <= b && s.index < first && first - s.index <= 40
         && (up ? bottom < s.price && c[b].close > bottom : top > s.price && c[b].close < top));

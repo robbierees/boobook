@@ -40,6 +40,8 @@ function usSummer(time: number): boolean {
 }
 /** Seconds from the start of a trading day (5pm New York) to midnight UTC: 2 hours in the US winter, 3 in its summer. */
 const rollShift = (time: number) => (usSummer(time) ? 3 : 2) * 3600;
+/** Which trading day a candle belongs to. The day turns at 5pm New York, summer and winter. */
+export const tradingDay = (time: number) => Math.floor((time + rollShift(time)) / 86400);
 const monthStart = (y: number, m: number) => { const t = Date.UTC(y, m, 1) / 1000; return t - rollShift(t - 7200); };
 
 /** When a candle that starts at `time` is finished. Months differ in length, so they are worked out from the calendar; never early. */

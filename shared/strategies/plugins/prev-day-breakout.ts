@@ -1,8 +1,5 @@
 import type { StrategyPlugin, StrategySignal } from '../api';
-import { DAY_ANCHOR, TF_SECONDS } from '../../timeframes';
-
-/** Which trading day a candle belongs to (the broker's day, which rolls over at 22:00 UTC). */
-export const tradingDay = (time: number) => Math.floor((time - DAY_ANCHOR) / 86400);
+import { TF_SECONDS, tradingDay } from '../../timeframes';
 
 // Break of yesterday's high or low, on an intraday chart.
 const plugin: StrategyPlugin = {

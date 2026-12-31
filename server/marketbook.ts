@@ -39,6 +39,8 @@ export class MarketBook {
     (this.spreads[symbol] ??= []).push(+pct.toPrecision(4)); if (this.spreads[symbol].length > 30) this.spreads[symbol].shift(); this.dirty++;
     if (this.keep) { const at = new Date(this.clock() * 1000).toISOString(); appendText(`spread-${at.slice(0, 7)}.csv`, `${at.slice(0, 13)},${symbol},${+pct.toPrecision(4)}\n`); }
   }
+  /** The usual gap between buying and selling, as a per cent of the price. */
+  usualSpread(symbol: string): number | undefined { const s = this.spreads[symbol]; return s && s.length >= 3 ? [...s].sort((a, b) => a - b)[s.length >> 1] : undefined; }
   remember() { if (!this.keep || !this.dirty) return; this.dirty = 0; try { saveCache('marketbook', [...this.base.values()]); saveCache('spreads', this.spreads); } catch (e) { log(`marketbook: ${(e as Error).message}`); } }
 
   /** Reads markets directly. Only for a short list, or where no whole-account scan is running. */

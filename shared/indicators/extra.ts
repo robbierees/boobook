@@ -156,8 +156,8 @@ export function waveTrend(c: Candle[], channel = 10, average = 21): { wt1: numbe
 }
 function stdev(v: number[], p: number): number[] { const m = sma(v, p), out = N(v.length); for (let i = p - 1; i < v.length; i++) { let s = 0; for (let k = i - p + 1; k <= i; k++) s += (v[k] - m[i]) ** 2; out[i] = Math.sqrt(s / p); } return out; }
 /** Squeeze momentum (LazyBear's method): `on` = Bollinger bands inside the Keltner channel (the market is coiling). */
-export function squeeze(c: Candle[], p = 20, bbMult = 2, kcMult = 1.5): { mom: number[]; on: boolean[] } {
-  const cl = closes(c), basis = sma(cl, p), sd = stdev(cl, p), range = sma(c.map((_, i) => tr(c, i)), p);
+export function squeeze(c: Candle[], p = 20, bbMult = 2, kcMult = 1.5, wilder = false): { mom: number[]; on: boolean[] } {
+  const cl = closes(c), basis = sma(cl, p), sd = stdev(cl, p), range = wilder ? atr(c, p) : sma(c.map((_, i) => tr(c, i)), p); // wilder: Wilder's ATR, as the published TTM squeeze charts use
   const hh = highest(c.map((x) => x.high), p), ll = lowest(c.map((x) => x.low), p);
   const src = cl.map((x, i) => x - ((hh[i] + ll[i]) / 2 + basis[i]) / 2), mom = N(c.length), on = c.map(() => false);
   for (let i = 0; i < c.length; i++) {

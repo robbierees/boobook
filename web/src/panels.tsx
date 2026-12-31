@@ -1,3 +1,5 @@
+import { STRATEGY_REFS } from '../../shared/references';
+import { RefNote } from './RefNote';
 import { IndicatorAlert, MoveAlert } from './AlertForms';
 import { EditStops, TradeActions, describe } from './TradeActions';
 import { Connections } from './Connections';
@@ -982,6 +984,7 @@ export function BacktestModal({ onClose }: { onClose: () => void }) {
         <div className="card">
           <label className="bt-f">Setup<select value={rule.setup} onChange={(e) => setRule({ ...rule, setup: e.target.value as BacktestRule['setup'] })}>{[...new Set(SETUPS.map((s) => s.group || 'Built in'))].map((g) => <optgroup key={g} label={g}>{SETUPS.filter((s) => (s.group || 'Built in') === g).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>)}</select></label>
           <div className="note">{SETUPS.find((s) => s.id === rule.setup)?.rule}{SETUPS.find((s) => s.id === rule.setup)?.about ? <><br />{SETUPS.find((s) => s.id === rule.setup)!.about}</> : null}</div>
+          {STRATEGY_REFS[rule.setup] && <RefNote key={rule.setup} r={STRATEGY_REFS[rule.setup]} picture={rule.setup} />}
           <div className="row wrap">
             <label className="bt-f">Direction<select value={rule.direction} onChange={(e) => setRule({ ...rule, direction: e.target.value as BacktestRule['direction'] })}><option value="both">Buys and sells</option><option value="long">Buys only</option><option value="short">Sells only</option></select></label>
             {num('targetR', 'Target (× risk)', 0.5, 0.5)}

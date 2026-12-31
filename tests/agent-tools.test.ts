@@ -23,7 +23,7 @@ beforeAll(async () => {
 
 describe('AI agent chart tools', () => {
   it('offers chart tools only', () => {
-    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_models', 'get_my_journal', 'get_news', 'get_outlook', 'get_past_losses', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'pass_on_setup', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
+    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_models', 'get_my_journal', 'get_news', 'get_outlook', 'get_past_losses', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'pass_on_setup', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'see_strategy_example', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
   });
 
   it('refuses every tool call when no run is active, and checks the one-run token', async () => {
@@ -252,6 +252,14 @@ describe('AI watcher tools', () => {
     Object.assign(app.settings.grade, { trendHigh: false, trendMid: false, structure: false, value: false, reference: false, confluence: false, trigger: false, session: false, reward: true });
     await expect(agent.callTool('report_setup', { direction: 'long', timeframe: '1h', quality: 100, title: 'Weak', summary: 'S', entry: px, invalidation: px - 20, target: px + 20 })).rejects.toThrow(/grades it C \(0 of 1\)/);
     expect(agent.listSetups()).toHaveLength(0);
+    // the documented example of a strategy comes back as a picture with its source, and without the picture when this copy has none
+    const was = agent.referencePicture; agent.referencePicture = () => Buffer.from('png');
+    const eg: any = await agent.callTool('see_strategy_example', { id: 'fvg' }); expect(Buffer.from(eg.__image, 'base64').toString()).toBe('png'); expect(eg.reference.url).toMatch(/^https:/);
+    agent.referencePicture = () => null; const bare: any = await agent.callTool('see_strategy_example', { id: 'fvg' }); expect(bare.__image).toBeUndefined(); expect(bare.picture).toMatch(/no picture/); agent.referencePicture = was;
+    const fx: any = await agent.callTool('see_strategy_example', { id: 'ict-forex' }); expect(fx.reference.url).toContain('WGGDbeRpo4w'); expect((await agent.callTool('read_knowledge', { id: 'ict-forex' })).text).toContain('Judas');
+    await expect(agent.callTool('see_strategy_example', { id: 'nope' })).rejects.toThrow(/No strategy/);
+    // what the spread costs with this stop
+    const book = agent.marketBook; agent.marketBook = { usualSpread: () => 0.1 } as any; const dear: any = await agent.callTool('grade_setup', { direction: 'long', entry: px, invalidation: px * 0.998, target: px * 1.01 }); expect(dear.cost).toMatch(/is 50% of the amount at risk.*too dear/); agent.marketBook = book;
     // the AI has to LOOK at the 15-minute chart before it may report: a real picture comes back
     await expect(agent.callTool('report_setup', { direction: 'long', title: 'Blind', summary: 'S', entry: px, invalidation: px - 20, target: px + 50 })).rejects.toThrow(/Look first: call see_chart on the 15m/);
     const pic: any = await agent.callTool('see_chart', { timeframe: '15m', entry: px, invalidation: px - 20, target: px + 50 });

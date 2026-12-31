@@ -34,6 +34,8 @@ import { lossCheck } from './pastlosses';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
 import { GradeScan } from './gradescan';
+import { CandleStore } from './candlestore';
+import { Memory } from './memory';
 import { MarketBook } from './marketbook';
 import { PaperBook } from './paper';
 import { AiJournal } from './aijournal';
@@ -485,6 +487,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/briefs' && req.method === 'GET') { json(res, 200, { briefs: agent.listBriefs(), problem: agent.briefProblem, busy: agent.busy(), on: { day: !!app.settings.ai.brief, week: !!app.settings.ai.weekReview, time: app.settings.ai.briefTime }, runsToday: app.runsToday(), maxPerDay: app.settings.ai.maxRunsPerDay }); return; }
     if (p === '/api/briefs' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, await agent.start({ prompt: '', analyse: false, allowMore: false, brief: b?.kind === 'week' ? 'week' : 'day' })); return; }
     if (p === '/api/setups' && req.method === 'GET') { const lh = lookHoursNow(); json(res, 200, { setups: agent.listSetups(), looks: agent.looks.slice(0, 8), watch: { on: !!app.settings.ai.watch, from: app.settings.ai.watchFrom ?? '07:00', to: app.settings.ai.watchTo ?? '23:00', open: lh.open, runsToday: agent.watchRunsSince(lh.countFrom), maxPerDay: app.settings.ai.watchMaxPerDay, instant: app.settings.ai.watchInstant !== false && app.settings.grade.allMarkets, instantToday: agent.instantRunsSince(lh.countFrom), instantPerDay: app.settings.ai.watchInstantPerDay ?? 8, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
+    if (p === '/api/memory' && req.method === 'GET') { json(res, 200, { candles: candleStore.state, memory: memory.view() }); return; }
     if (p === '/api/aijournal' && req.method === 'GET') { json(res, 200, aiJournal.view()); return; }
     if (p === '/api/paper' && req.method === 'GET') { const want = String(url.searchParams.get('section') || ''); json(res, 200, paper.view((SECTIONS as readonly string[]).includes(want) ? want : '')); return; }
     if (p === '/api/gradescan' && req.method === 'GET') {
@@ -493,6 +496,11 @@ const server = http.createServer(async (req, res) => {
       let only: ((symbol: string) => boolean) | undefined;
       if (section) { const descr = new Map((await app.feed.symbols()).map((s) => [s.name, s.description || ''])); only = (n) => sectionOf(n, descr.get(n)) === section; }
       json(res, 200, { status: gradeScan.status(), section, inSection: only ? gradeScan.countOf(only) : null, best: (await gradeScan.best(12, only)).map((x) => ({ symbol: x.symbol, at: x.at, direction: x.grade.direction, grade: x.grade.grade, met: x.grade.met, of: x.grade.of, missing: x.grade.missing, blockers: x.grade.blockers })) }); return;
+    }
+    if (p === '/api/refpic' && req.method === 'GET') { // the published example of a strategy, drawn from real prices
+      const png = referencePicture(String(url.searchParams.get('id') || ''));
+      if (!png) { json(res, 404, { error: 'No picture for that strategy' }); return; }
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=3600' }); res.end(png); return;
     }
     if (p === '/api/chartpic' && req.method === 'GET') { // what the AI sees: one timeframe as a picture, or the picture kept with a reported set-up
       try {
@@ -511,7 +519,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/grade' && req.method === 'GET') { // the checklist for one market, both directions, worked out by code (no AI)
       const sym = String(url.searchParams.get('symbol') || '');
       if (!sym || sym.startsWith('$')) { json(res, 400, { error: 'symbol is required (a broker market)' }); return; }
-      try { const candles = await gradeCandles(app, sym, undefined, true), blockers = await gradeBlockers(app, sym, Math.floor(Date.now() / 1000)); json(res, 200, { symbol: sym, at: Math.floor(Date.now() / 1000), long: await gradeMarket(app, sym, { direction: 'long', noReward: true, candles, blockers }), short: await gradeMarket(app, sym, { direction: 'short', noReward: true, candles, blockers }), bars: gradeBars(CONDITIONS.length - 1), conditions: CONDITIONS, records: Object.fromEntries(KIND_IDS.map((k) => [k, paper.record(k)])) }); }
+      try { const candles = await gradeCandles(app, sym, undefined, true), blockers = await gradeBlockers(app, sym, Math.floor(Date.now() / 1000)); const long = await gradeMarket(app, sym, { direction: 'long', noReward: true, candles, blockers }), short = await gradeMarket(app, sym, { direction: 'short', noReward: true, candles, blockers }); json(res, 200, { symbol: sym, at: Math.floor(Date.now() / 1000), long, short, pastYear: { long: pastYear(sym, 'long', long.play?.kind), short: pastYear(sym, 'short', short.play?.kind) }, bars: gradeBars(CONDITIONS.length - 1), conditions: CONDITIONS, records: Object.fromEntries(KIND_IDS.map((k) => [k, paper.record(k)])) }); }
       catch (e) { json(res, 400, { error: (e as Error).message }); }
       return;
     }
@@ -572,6 +580,15 @@ app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k o
 
 // The watcher (off unless switched on in Settings): the AI looks over the favourites on a timer, and straight away when one of its own alerts triggers.
 const gradeScan = new GradeScan(app);
+const candleStore = new CandleStore(app), memory = new Memory(), marketWords = new Map<string, string>(); candleStore.start();
+// the memory is brought up to date after the day's candles are in, and once soon after a start in case that was missed
+candleStore.onDone = () => memory.learn(); void memory.start();
+const nameMarkets = async () => { for (const s of await app.feed.symbols()) marketWords.set(s.name, s.description || ''); }; setTimeout(() => void nameMarkets().catch(() => undefined), 30000).unref(); setInterval(() => void nameMarkets().catch(() => undefined), 6 * 3600000).unref();
+const pastYear = (symbol: string, direction: 'long' | 'short', kind?: string) => { try { return kind ? memory.recall(symbol, sectionOf(symbol, marketWords.get(symbol)), direction, kind)?.text : undefined; } catch (e) { log(`memory: ${(e as Error).message}`); return undefined; } };
+agent.pastYear = pastYear;
+/** The pictures stay with this copy of the app; without them the words and the link still show. */
+const referencePicture = (id: string): Buffer | null => { try { return /^[a-z0-9-]{1,40}$/.test(id) ? fs.readFileSync(path.join(ROOT, 'server', 'refpics', `${id}.png`)) : null; } catch { return null; } };
+agent.referencePicture = referencePicture;
 const marketBook = new MarketBook(app); gradeScan.book = marketBook; agent.marketBook = marketBook;
 const paper = new PaperBook(app), aiJournal = new AiJournal(app); agent.ownJournal = aiJournal;
 gradeScan.paper = paper; agent.paperForAi = () => paper.forAi(); agent.kindRecord = (kind) => paper.record(kind); agent.losses = (symbol, side) => lossCheck(app, symbol, side, watch.journal().entries, myJournal.list().entries, paper.all()); agent.tradeModels = () => tradeModels(app, myJournal.list().entries, paper.all());

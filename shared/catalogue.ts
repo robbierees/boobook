@@ -3,6 +3,7 @@
 // add-on file is available to it with no extra wiring.
 import type { IndicatorOutput, IndicatorPlugin } from './indicators/api';
 import { IND_INFO } from './indicators/info';
+import { STRATEGY_REFS, type Reference } from './references';
 
 export interface CatalogueItem {
   kind: 'indicator' | 'strategy';
@@ -11,6 +12,8 @@ export interface CatalogueItem {
   settings?: { key: string; label: string; default: number | string | boolean; options?: string[]; min?: number; max?: number }[];
   /** Strategies: the exact rule. */
   rule?: string;
+  /** Strategies: the published page the rule came from, and how ours did on its example. */
+  reference?: Reference;
 }
 
 export function indicatorCard(p: IndicatorPlugin): CatalogueItem {
@@ -20,7 +23,7 @@ export function indicatorCard(p: IndicatorPlugin): CatalogueItem {
   };
 }
 export function strategyCard(s: { id: string; name: string; rule: string; group?: string; about?: string }): CatalogueItem {
-  return { kind: 'strategy', id: s.id, name: s.name, group: s.group || 'Built in', about: s.about || '', rule: s.rule };
+  return { kind: 'strategy', id: s.id, name: s.name, group: s.group || 'Built in', about: s.about || '', rule: s.rule, ...(STRATEGY_REFS[s.id] ? { reference: STRATEGY_REFS[s.id] } : {}) };
 }
 
 /** Find items by words in the id, name, heading or description. Every word must be there. No words = everything. */

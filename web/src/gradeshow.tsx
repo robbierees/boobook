@@ -12,7 +12,7 @@ import { getState, set, setSymbol, setTf, useStore } from './store';
 
 type Dir = 'long' | 'short';
 interface Side { grade: 'A' | 'B' | 'C'; met: number; of: number; checks: { id?: string; met: boolean; detail: string }[]; play: Play | null; marks?: GradeMark[]; blockers: string[] }
-export interface GradeShow { symbol: string; dir: Dir; side: Side | null; error?: string }
+export interface GradeShow { symbol: string; dir: Dir; side: Side | null; /** how ones like it went over the past year */ past?: string; error?: string }
 
 const shownPanels = () => { const w = getState().workspace; return w.panels.slice(0, w.layout); };
 let timer = 0;
@@ -20,8 +20,8 @@ async function refresh() {
   const on = getState().gradeShow; if (!on) { window.clearInterval(timer); return; }
   if (!shownPanels().some((p) => p.symbol === on.symbol)) { hideGrade(); return; } // moved on to another market
   try {
-    const g = await get<{ long: Side; short: Side; error?: string }>(`/api/grade?symbol=${encodeURIComponent(on.symbol)}`), cur = getState().gradeShow;
-    if (cur?.symbol === on.symbol && cur.dir === on.dir) set({ gradeShow: { ...cur, side: g[on.dir] || null, error: g.error } });
+    const g = await get<{ long: Side; short: Side; pastYear?: { long?: string; short?: string }; error?: string }>(`/api/grade?symbol=${encodeURIComponent(on.symbol)}`), cur = getState().gradeShow;
+    if (cur?.symbol === on.symbol && cur.dir === on.dir) set({ gradeShow: { ...cur, side: g[on.dir] || null, past: g.pastYear?.[on.dir], error: g.error } });
   } catch (e) { const cur = getState().gradeShow; if (cur?.symbol === on.symbol && cur.dir === on.dir) set({ gradeShow: { ...cur, error: cur.side ? undefined : String((e as Error).message || e) } }); }
 }
 export function hideGrade() { window.clearInterval(timer); set({ gradeShow: null }); }
@@ -57,6 +57,7 @@ export function GradeBar({ digits }: { digits: number }) {
       {said && <div><b>Happened:</b> {said.steps[0].text}</div>}
       {p && turn && <div><b>Turned {s.dir === 'long' ? 'up' : 'down'} yet?</b> {turn.text}</div>}
       {said && <div><b>Wrong if:</b> {said.fail.replace(/\. .*$/, '.')}</div>}
+      {p && s.past && <div><b>Past year:</b> {s.past}</div>}
       {g && g.blockers.length > 0 && <div><b>Blocked:</b> {g.blockers.join('; ')}</div>}
     </div>
   );

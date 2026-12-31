@@ -13,7 +13,7 @@ import { marketMenu, askConfirm, setSettings, setSymbol, toast, useStore } from 
 
 interface Check { id?: string; name: string; met: boolean; detail: string }
 interface Side { grade: 'A' | 'B' | 'C'; met: number; of: number; checks: Check[]; blockers: string[]; entry: number; play: Play | null }
-interface Now { symbol: string; long: Side; short: Side; records?: Record<string, string>; error?: string }
+interface Now { symbol: string; long: Side; short: Side; records?: Record<string, string>; pastYear?: { long?: string; short?: string }; error?: string }
 
 /** The checklist as ticks and crosses. Text stays white; only the mark carries colour. */
 function Ticks({ checks }: { checks: Check[] }) {
@@ -87,7 +87,7 @@ export function WatcherPanel() {
               <span className={`dirpill ${k === 'long' ? 'buy' : 'sell'}`}>{k.toUpperCase()}</span><b className="mono">{g.met} of {g.of}</b><span className="spacer" /><span className={`gradepill g${g.grade}`}>Grade {g.grade}</span>
             </div>
             <div className="row"><span>{g.play ? `${kindName(g.play.kind, k)}${g.play.forming ? ' (still forming)' : ''}` : 'No clear trade here'}</span><span className="spacer" /><ShowGradeButton symbol={now.symbol} dir={k} /></div>
-            {open === k && <><PlayNow symbol={now.symbol} play={g.play} dir={k} entry={g.entry} record={g.play ? now.records?.[g.play.kind] : undefined} digits={dg(now.symbol)} /><Ticks checks={g.checks} /></>}
+            {open === k && <><PlayNow symbol={now.symbol} play={g.play} dir={k} entry={g.entry} record={g.play ? now.pastYear?.[k] ?? now.records?.[g.play.kind] : undefined} digits={dg(now.symbol)} /><Ticks checks={g.checks} /></>}
           </div>); })}
         <div className="row wrap"><span>What the AI sees:</span>{(['4h', '1h', '15m'] as const).map((t) => <button key={t} className={see === t ? 'on' : ''} onClick={() => setSee(see === t ? '' : t)}>{t}</button>)}</div>
         {see && noPic && <div className="note">Pictures are drawn by the server, so they are not on this try-it site. On your own copy this shows the chart exactly as the AI sees it.</div>}

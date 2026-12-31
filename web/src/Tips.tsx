@@ -1,5 +1,7 @@
 // Fifteen questions the big trading firms put to maths. Thirteen are worked out live here (shared/models.ts), in plain words
 // first with the picture and the method behind it; two cannot be done from a broker's prices and say why.
+import { MODEL_REFS } from '../../shared/references';
+import { RefNote } from './RefNote';
 import { useState, type ReactNode } from 'react';
 import { chanceAbove, growthAt, kelly, type MarketModels, type Proof, type TradeModels, type Tree, type WideModels } from '../../shared/models';
 import { Plot, Section, Waiting, useLive } from './analyticsKit';
@@ -28,7 +30,7 @@ function Map({ t, open }: { t: Tree; open: Set<string> }) {
 }
 function Card({ ask, answer, tip, model, how, wide, children }: { ask: string; answer?: ReactNode; tip: string; model: string; how?: ReactNode; wide?: boolean; children?: ReactNode }) {
   return <div className={wide ? 'wide' : ''}><h3>{ask}</h3>{answer && <p className="an-say">{answer}</p>}{children}<p>{tip}</p>
-    <details className="an-foot"><summary>{model}</summary><div>{how}</div></details></div>;
+    <details className="an-foot"><summary>{model}</summary><div>{how}{MODEL_REFS[model] && <RefNote r={MODEL_REFS[model]} />}</div></details></div>;
 }
 const Num = ({ label, value, set, step = 1 }: { label: string; value: string; set: (v: string) => void; step?: number }) => <label className="an-num">{label}<input type="number" inputMode="decimal" step={step} value={value} onChange={(e) => set(e.target.value)} /></label>;
 

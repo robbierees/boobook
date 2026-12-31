@@ -63,7 +63,7 @@ describe('order blocks', () => {
     expect(sw.some((s) => s.kind === 'high' && s.price === 105)).toBe(true);
     const ob = findOrderBlocks(c, ones(c.length), sw);
     expect(ob).toHaveLength(1);
-    expect(ob[0]).toMatchObject({ kind: 'order-block', direction: 'up', top: 101, bottom: 98.8, startIndex: 15, confirmedIndex: 18, tested: false, inverted: false }); // candles 15 and 16 are both down: one zone
+    expect(ob[0]).toMatchObject({ kind: 'order-block', direction: 'up', top: 100.6, bottom: 98.8, startIndex: 16, confirmedIndex: 18, tested: false, inverted: false }); // one candle, the last down one at the turn, as published guides mark it
     expect(findOrderBlocks(c.slice(0, 18), ones(18), findSwings(c.slice(0, 18), '15m', 3))).toHaveLength(0); // before the break closed: nothing
   });
   it('flips the block to a breaker once price closes right through it, and drops it if price closes back', () => {

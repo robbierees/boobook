@@ -73,6 +73,17 @@ Definition: in an up-move, the low of candle 3 is above the high of candle 1; th
 How it is used: after a strong move that breaks structure, a return into the gap is watched as an area for the move to resume. The midpoint of the gap is a common reference.
 Stronger when: the gap formed during a break of structure, sits inside a higher-timeframe zone, and has not been revisited yet.
 Invalidation: a close right through the far side of the gap.
+ICT's own model (from his free 2022 Mentorship on YouTube, episodes 2, 3 and 6), in order. If a step is missing there is no trade:
+1. Direction: decide whether the weekly candle is likely to grow up or down, then find on the daily chart the old high or low price is heading for.
+2. On the 15-minute chart mark a clear old high (for a sell) or low (for a buy). The highs and lows of London (2 to 5am New York), New York (7 to 10am) and Asia (7 to 9pm) count.
+3. Time: 8:30 to 11am New York, noon at the latest. He teaches it on US index futures (Nasdaq and S&P).
+4. Price runs past that old high or low and takes the stops there.
+5. Structure shift: price turns quickly and CLOSES beyond the last short-term swing made before the run. A wick through it, or a slow drift, does not count.
+6. The gap must sit between the extreme of the run and that broken swing. He looks for it on the 5, 4, 3, 2 then 1-minute chart. No gap there means no trade.
+7. For a sell the gap should be in the upper half (premium) of the range being traded, for a buy the lower half (discount).
+Entry: a limit order at the near edge of the gap (the third candle's high for a sell, its low for a buy). Stop: beyond candle 1 or candle 2. First target: an opposite gap or swing past the middle of the range. Last target: the old low or high on the other side.
+His dated example: Nasdaq, 3 February 2022. The 15-minute high was taken at 10:30am New York, price closed under the short-term low, and he sold the 1-minute gap at 14,792.50 on futures, with exits at 14,675 and 14,647. This app finds the same gap.
+What testing says (60 markets, a year of 15-minute candles, December 2026): ordinary gaps taken blindly won 32% at a target of twice the risk, no better than a random time. Sweep, shift and first gap together, on 15-minute candles, also won 32%. That is NOT a full test of his model, because he enters on 1 to 5-minute candles. So: an ordinary gap is no reason to trade; his full sequence is the one worth reading, unproven here; and keep the spread small next to the stop.
 In this app (rules checked against published references on 28/12/2026): a gap needs candle 1 and candle 3 not to overlap, the middle candle to close beyond candle 1, and the middle candle to be a real displacement candle (a big body, not mostly wick). The box runs from candle 1's wick to candle 3's wick; its halfway line is the "consequent encroachment". Once price trades back into it the gap is "tested" and weaker; a close right through ends it, and it can then be re-read the other way round as an "inversion" gap. The measuring engine reports live gaps as type "fvg" in read_measures.`),
 
   e('order-block', 'Smart-money concepts (ICT)', 'Order block', 'The last opposite-coloured candle before a strong move that breaks structure. Price often reacts when it returns there.', `
@@ -87,6 +98,20 @@ Take the most recent significant swing low and swing high. Above the 50% line is
 In an uptrend the method only looks for longs after a pullback into discount; in a downtrend, shorts after a rally into premium.
 Optimal trade entry: the 62% to 79% retracement band of the leg, especially where it overlaps an order block or fair value gap.
 Invalidation: beyond the start of the leg (the 100% level).`),
+
+  e('ict-forex', 'Smart-money concepts (ICT)', 'ICT forex day model (Asian range, Judas swing, London and New York)', 'How ICT himself trades currency pairs: a false move at the London open, then the real move of the day. Clock times are New York.', `
+From his own videos: London Killzone, Judas Swing, Asian Range, New York Killzone, When To Avoid The London Session, and his live GBPUSD trade. To see that trade, call see_strategy_example with the id ict-forex.
+Pairs: he uses the ones with the US dollar in them, mainly EURUSD and GBPUSD in London.
+1. Direction first, from the daily and weekly charts. Everything below is only taken that way. No clear direction, no trade.
+2. Asian range: the high and low from 7pm to midnight New York. He wants it tight. Over 40 pips he is wary or stays out.
+3. Mark the opening price at midnight New York.
+4. Judas swing, midnight to 5am: when bearish, price first dips under the Asian range, then runs above its high and above the midnight price. That run is the false move and he sells into it. When bullish it is the mirror: a pop above, then a drop under the range low and the midnight price, and he buys there.
+5. London window 2am to 5am, New York window 7am to 9am. New York usually continues London's move: price pulls back 62% to 79% of the London leg (70.5% is the middle) and goes again. He avoids new trades from 5am to 7am.
+6. Stop: about 35 to 40 pips from a limit order at the range edge, or beyond the high or low just made. He takes part of the profit early, and aims for 50 to 75 pips in a week, not a day.
+He stays out of London: the day after a range more than twice the five-day average; in the same direction after three daily closes in a row that way; after a wild Fed day; on jobs-report Friday; before a holiday; when several big news items are due for the pair; and when price has already trended since 8pm.
+His dated live trade: GBPUSD, 21 February 2025. The Asian high at 1.26745 was taken at 2am, price dropped hard through the earlier low, and he sold as it came back into the 1-minute gap left at 2am (this app's finder: 1.26608 to 1.26681). Target: the older 5-minute gap at 1.26454 to 1.26483, which was reached.
+Also checked: AUDUSD, 27 October 2017. Low at 8:30am, high after it, and the pull-back into the 62% zone at 10am before the rally.
+What testing says (28 pairs, one year to December 2026, taken by code every time with a 35-pip stop and a 70-pip target): no better than the same trade at an ordinary time, with or without his filters. London made the day's high or low on 22% of days, and chance alone gives 21%. The code took direction from a simple daily trend, which is not his reading of the chart. So the time of day or the false move is never a reason by itself: say what the bigger charts show, and pass if it is not clear.`),
 
   e('sessions', 'Timing', 'Sessions and time of day', 'Markets behave differently by session. Opens bring volume and direction; the middle of a session is often quiet.', `
 For AUS200: the ASX cash session is 10:00-16:00 Sydney time. The first hour often sets the day's range edges; a break of the first-hour range is a classic intraday signal. Overnight, the index mostly follows US markets.

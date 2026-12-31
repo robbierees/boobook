@@ -1,0 +1,58 @@
+// The built-in strategies against their own written rules, worked out again in the plainest way: candle by candle, every average summed from
+// scratch, indicators from the second library (trading-signals). Same candles, same side, same entry, same stop, or it fails.
+import * as L from 'trading-signals';
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_RULE, SETUPS, signals } from '../shared/engine/backtest';
+import { atr as atrCalc } from '../shared/indicators/math';
+import { gaussian, seeded } from '../shared/models';
+import type { Candle } from '../shared/types';
+
+const rnd = seeded(21), c: Candle[] = []; { let p = 5000; for (let t = Date.UTC(2026, 1, 2) / 1000; c.length < 7000; t += 900) { if ([0, 6].includes(new Date(t * 1000).getUTCDay())) continue; const o = p; p += (gaussian(rnd) + 0.12 * Math.sin(c.length / 250)) * 6 * (1 + Math.abs(Math.sin(c.length / 40))); c.push({ time: t, open: o, high: Math.max(o, p) + rnd() * 5, low: Math.min(o, p) - rnd() * 5, close: p, volume: 10 }); } }
+type Sig = [number, boolean, number]; const A = atrCalc(c, 14), N20 = atrCalc(c, 20), cl = c.map((x) => x.close), n = c.length, from = 600; // the first few hundred candles are the averages settling
+const run = (ind: { add(v: any): any }, v: (x: Candle) => any) => c.map((x) => { const r = ind.add(v(x)); return r == null ? NaN : Number(r); }), close = (x: Candle) => x.close;
+const top = (i: number, k = 20) => Math.max(...c.slice(i - k, i).map((x) => x.high)), low = (i: number, k = 20) => Math.min(...c.slice(i - k, i).map((x) => x.low)), avg = (i: number, k: number) => cl.slice(i - k + 1, i + 1).reduce((a, b) => a + b, 0) / k;
+const clock = (t: number, tz: string) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(t * 1000).map((x) => [x.type, x.value])); return { day: `${p.year}-${p.month}-${p.day}`, m: Number(p.hour) * 60 + Number(p.minute) }; };
+/** First close outside a morning range, once a day. */
+const range = (tz: string, a: number, b: number, end: number, stop: (hi: number, lo: number, long: boolean) => number) => () => { const days = new Map<string, { i: number; m: number }[]>(); c.forEach((x, i) => { const k = clock(x.time, tz); (days.get(k.day) ?? days.set(k.day, []).get(k.day)!).push({ i, m: k.m }); }); const out: Sig[] = []; for (const d of days.values()) { const box = d.filter((x) => x.m >= a && x.m < b); if (!box.length) continue; const hi = Math.max(...box.map((x) => c[x.i].high)), lo = Math.min(...box.map((x) => c[x.i].low)), hit = d.find((x) => x.m >= b && x.m < end && (cl[x.i] > hi || cl[x.i] < lo)); if (hit) out.push([hit.i, cl[hit.i] > hi, stop(hi, lo, cl[hit.i] > hi)]); } return out; };
+const each = (f: (i: number) => [boolean, number] | null | undefined | false) => () => { const out: Sig[] = []; for (let i = from; i < n; i++) { const s = f(i); if (s) out.push([i, ...s]); } return out; };
+/** Turning points: higher (lower) than the three candles either side, and only known three candles later. */
+const turn = (i: number, high: boolean) => { for (let k = i - 4; k >= 3; k--) { const v = high ? c[k].high : c[k].low, near = [-3, -2, -1, 1, 2, 3].map((d) => (high ? c[k + d].high : c[k + d].low)); if (near.every((x) => (high ? x < v : x > v))) return v; } return NaN; };
+const e = (k: number) => run(new L.EMA(k), close), e9 = e(9), e12 = e(12), e20 = e(20), e21 = e(21), e26 = e(26), e50 = e(50), r2 = run(new L.RSI(2), close), r14 = run(new L.RSI(14), close), macd = e12.map((x, i) => x - e26[i]), sig = (() => { const s = new L.EMA(9); return macd.map((x) => { const v = Number.isFinite(x) ? s.add(x) : null; return v == null ? NaN : Number(v); }); })();
+const RULES: Record<string, () => Sig[]> = {
+  // each level is a turning point five candles wide, at most 100 candles old, and gone the first time any candle passes it
+  sweep: () => { const out: Sig[] = []; for (const long of [true, false]) { const v = (x: Candle) => (long ? x.low : -x.high), end = (x: Candle) => (long ? x.high : -x.low), C = (i: number) => (long ? cl[i] : -cl[i]);
+    const levels: { at: number; p: number; gone: number }[] = []; for (let k = 5; k < n - 5; k++) if ([-5, -4, -3, -2, -1, 1, 2, 3, 4, 5].every((d) => v(c[k + d]) > v(c[k]))) { let g = k + 6; while (g < n && v(c[g]) >= v(c[k])) g++; levels.push({ at: k, p: v(c[k]), gone: g }); }
+    const byCandle = new Map<number, number>(); for (const q of levels) if (q.gone - q.at <= 100 && q.gone < n && C(q.gone) > q.p) byCandle.set(q.gone, Math.min(byCandle.get(q.gone) ?? Infinity, q.p));
+    // each sweep has five candles to be confirmed by a close beyond its other end; a close back beyond the level, or a newer sweep, ends the wait
+    for (const [s0, p0] of byCandle) { let far = v(c[s0]); for (let k = s0 + 1; k <= Math.min(n - 1, s0 + 5); k++) { far = Math.min(far, v(c[k])); if (C(k) <= p0) break; if (C(k) > end(c[s0])) { out.push([k, long, long ? far - 0.25 * A[k] : -far + 0.25 * A[k]]); break; } if (byCandle.has(k)) break; } } } return out.sort((a, b) => a[0] - b[0] || Number(b[1]) - Number(a[1])); },
+  break: each((i) => { const at = (high: boolean) => { for (let k = i - 4; k >= 3; k--) { const v = (j: number) => (high ? c[j].high : -c[j].low); if ([-3, -2, -1, 1, 2, 3].every((d) => v(k + d) < v(k))) return k; } return -1; }, h = at(true), l = at(false), first = (k: number, up: boolean) => { for (let j = k + 4; j < i; j++) if (up ? cl[j] > c[k].high : cl[j] < c[k].low) return false; return true; };
+    return cl[i] > c[h].high && cl[i - 1] <= c[h].high && first(h, true) && c[l].low < cl[i] ? [true, c[l].low - 0.25 * A[i]] : cl[i] < c[l].low && cl[i - 1] >= c[l].low && first(l, false) && c[h].high > cl[i] && [false, c[h].high + 0.25 * A[i]]; }),
+  // look back from the close to where the dip began: the first touch after a candle that was clear of the 20, with no close beyond the 50 on the way
+  'ema-pullback': each((i) => { const long = e20[i] > e50[i], u = long ? 1 : -1, near = (k: number) => (long ? c[k].low - e20[k] : e20[k] - c[k].high), C = (k: number) => u * (cl[k] - e20[k]); if (C(i) <= 0 || near(i) > 0) return null;
+    let b = i; for (;; b--) { if (u * (e20[b] - e50[b]) <= 0 || u * (cl[b] - e50[b]) < 0) return null; if (near(b - 1) > 0) break; if (C(b - 1) > 0) return null; }
+    const part = c.slice(b, i + 1); return [long, long ? Math.min(...part.map((x) => x.low)) - 0.25 * A[i] : Math.max(...part.map((x) => x.high)) + 0.25 * A[i]]; }),
+  'donchian-breakout': each((i) => (cl[i] > top(i) && cl[i - 1] <= top(i - 1) ? [true, cl[i] - 2 * N20[i]] : cl[i] < low(i) && cl[i - 1] >= low(i - 1) && [false, cl[i] + 2 * N20[i]])),
+  'donchian-pullback': () => { const out: Sig[] = []; for (let i = from; i < n; i++) { // look back for the breakout this would belong to
+    let b = -1, long = false; for (let k = i - 1; k >= i - 30; k--) { if (cl[k] > top(k)) { b = k; long = true; break; } if (cl[k] < low(k)) { b = k; break; } } if (b < 0 || cl[i] > top(i) || cl[i] < low(i)) continue; const mid = (k: number) => (top(k + 1) + low(k + 1)) / 2, ready = (k: number) => { const t = c.slice(b + 1, k + 1).some((x, j) => (long ? x.low <= mid(b + 1 + j) : x.high >= mid(b + 1 + j))); return t && (long ? cl[k] > mid(k) && cl[k] > c[k].open : cl[k] < mid(k) && cl[k] < c[k].open); };
+    let first = -1; for (let k = b + 1; k <= i && first < 0; k++) if (ready(k)) first = k; if (first === i) { const part = c.slice(b + 1, i + 1); out.push([i, long, long ? Math.min(...part.map((x) => x.low)) - 0.25 * A[i] : Math.max(...part.map((x) => x.high)) + 0.25 * A[i]]); } } return out; },
+  'london-breakout': range('Europe/London', 0, 480, 720, (h, l) => (h + l) / 2),
+  'ny-opening-range': range('America/New_York', 570, 600, 720, (h, l, long) => (long ? l : h)),
+  'connors-rsi2': each((i) => (cl[i] > avg(i, 200) && r2[i] < 10 && r2[i - 1] >= 10 ? [true, cl[i] - 2 * A[i]] : cl[i] < avg(i, 200) && r2[i] > 90 && r2[i - 1] <= 90 && [false, cl[i] + 2 * A[i]])),
+  'bb-rsi': each((i) => { const band = (k: number) => { const m = avg(k, 20), sd = Math.sqrt(cl.slice(k - 19, k + 1).reduce((a, x) => a + (x - m) ** 2, 0) / 20); return [m - 2 * sd, m + 2 * sd]; }, out = (k: number, long: boolean) => (long ? cl[k] < band(k)[0] && r14[k] < 30 : cl[k] > band(k)[1] && r14[k] > 70), back = (k: number, long: boolean) => (long ? cl[k] >= band(k)[0] && r14[k] >= 30 : cl[k] <= band(k)[1] && r14[k] <= 70);
+    for (const long of [true, false]) { if (!back(i, long)) continue; let k = i - 1; while (k >= i - 5 && !back(k, long) && !out(k, long)) k--; if (k < i - 5 || !out(k, long)) continue; let b = k; for (let j = k - 1; j > 20; j--) { if (out(j, long)) b = j; else if (back(j, long) || out(j, !long) || b - j >= 5) break; } const part = c.slice(b, i + 1); return [long, long ? Math.min(...part.map((x) => x.low)) - A[i] : Math.max(...part.map((x) => x.high)) + A[i]]; } return null; }),
+  'macd-cross': each((i) => (macd[i] > sig[i] && macd[i - 1] <= sig[i - 1] && macd[i] < 0 ? [true, cl[i] - 2 * A[i]] : macd[i] < sig[i] && macd[i - 1] >= sig[i - 1] && macd[i] > 0 && [false, cl[i] + 2 * A[i]])),
+  'ma-cross': each((i) => (e9[i] > e21[i] && e9[i - 1] <= e21[i - 1] ? [true, cl[i] - 2 * A[i]] : e9[i] < e21[i] && e9[i - 1] >= e21[i - 1] && [false, cl[i] + 2 * A[i]])),
+  // Supertrend from its definition: bands 3 ATR(10) either side of the candle's middle, each only allowed to tighten until price closes through it
+  'supertrend-flip': () => { const a10 = atrCalc(c, 10), out: Sig[] = []; let up = NaN, dn = NaN, side = 0; for (let i = 10; i < n; i++) { const m = (c[i].high + c[i].low) / 2, u = m + 3 * a10[i], d = m - 3 * a10[i]; if (!Number.isFinite(a10[i])) continue; const pu = up, pd = dn; up = !(u >= pu) || cl[i - 1] > pu ? u : pu; dn = !(d <= pd) || cl[i - 1] < pd ? d : pd; const was = side; side = side === 1 ? (cl[i] < dn ? -1 : 1) : side === -1 ? (cl[i] > up ? 1 : -1) : cl[i] > m ? 1 : -1; if (was && side !== was && i >= from) out.push([i, side === 1, side === 1 ? dn : up]); } return out; },
+  // the trading day turns at 5pm New York, and yesterday's range uses its high, its low and its LAST close
+  'dual-thrust': () => { const day = (t: number) => clock(t + 7 * 3600, 'America/New_York').day, days: number[][] = []; let was = ''; c.forEach((x, i) => { const d = day(x.time); if (d !== was) { days.push([]); was = d; } days[days.length - 1].push(i); }); const out: Sig[] = [];
+    for (let d = 1; d < days.length; d++) { const y = days[d - 1], H = Math.max(...y.map((i) => c[i].high)), Lo = Math.min(...y.map((i) => c[i].low)), last = cl[y[y.length - 1]], half = Math.max(H - last, last - Lo) / 2, o = c[days[d][0]].open, i = days[d].find((k) => Math.abs(cl[k] - o) > half); if (i !== undefined) out.push([i, cl[i] > o, cl[i] > o ? cl[i] - 2 * A[i] : cl[i] + 2 * A[i]]); } return out; },
+};
+describe('built-in strategies give exactly the signals their written rules give', () => {
+  it('every built-in one is checked here, or (the two zones) in the order block and gap tests', () => { expect(SETUPS.map((s) => s.id).filter((id) => !RULES[id])).toEqual(['order-block', 'fvg']); });
+  for (const [id, rule] of Object.entries(RULES)) it(id, () => {
+    const got = signals(c, '15m', { ...DEFAULT_RULE, setup: id }, A).filter((s) => s.index >= from), want = rule().filter((s) => s[0] >= from);
+    expect(got.length, 'it fires').toBeGreaterThan(5); expect(got.map((s) => [s.index, s.long])).toEqual(want.map((s) => [s[0], s[1]]));
+    got.forEach((s, k) => { expect(s.entry).toBe(cl[s.index]); expect(Math.abs(s.stop - want[k][2]), `stop at candle ${s.index}`).toBeLessThan(0.01); });
+  });
+});

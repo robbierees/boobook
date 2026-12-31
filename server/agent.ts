@@ -1,6 +1,7 @@
 // AI agent panel, server side. Runs the user's installed Claude Code in headless mode
 // (`claude -p`) with ALL built-in tools switched off and only the chart tools below available.
 // The agent has no shell, file, web or ict-bot access.
+import { EXTRA_REFS } from '../shared/references';
 import type { TrackEntry } from '../shared/drilltrack';
 import { SETUPS } from '../shared/engine/backtest';
 import { INDICATORS, catalogue, loadAddons } from './addons';
@@ -102,6 +103,7 @@ const TOOL_DEFS = [
   { name: 'rank_setups', description: 'The best set-ups right now by the fixed checklist, best first, both directions. With the whole-account scan on it covers every market the broker lists (the app grades them all in the background); otherwise the favourites (reward is left out because there is no stop or target yet). Start a watch run with this, and use it when the user asks where the best set-up is right now. Not available in replay.', inputSchema: { type: 'object', properties: {} } },
   { name: 'report_setup', description: 'Tell the user about ONE set-up on the market being looked at that is ready now. The app grades it itself with the fixed checklist (see grade_setup): grade C, or anything blocked by news or the trading plan, is refused. The entry is always a 15-minute chart entry (direction comes from the 4-hour and 1-hour charts), so give the entry, invalidation and target from measured 15-minute prices. It goes in their Set-ups list with its grade; only the best set-up of the run, and only if it reaches the grade the user chose, is sent to their phone. Information only, never an instruction to trade.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, title: { type: 'string' }, summary: { type: 'string' }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction', 'title', 'summary', 'invalidation'] } },
   { name: 'pass_on_setup', description: 'Write in your own journal that you looked at the market being looked at in this direction and decided NOT to report it, and why. Watch runs only. Code follows what price does next and shows you the result before later looks, so you can find out whether turning it down was right. Give the entry, invalidation and target too if you had chosen them.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, reason: { type: 'string', enum: AI_REASONS, description: AI_REASONS.map((r) => `${r} = ${PASS_REASONS[r].toLowerCase()}`).join('; ') }, note: { type: 'string', description: 'One sentence: what you saw that decided it' }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction', 'reason', 'note'] } },
+  { name: 'see_strategy_example', description: 'LOOK at the documented example of a strategy: a picture of the published, dated chart drawn from real prices, with the lines the rule uses and where our rule entered. Also gives the source page, how ours compared with it and where ours differs. Use it before you name a set-up as one of these strategies, and compare the picture with see_chart. Give the strategy id from list_library, or ict-forex for ICT\'s own forex trade.', input_schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
   { name: 'list_library', description: 'The library of indicators and strategies in this app (well over a hundred). Each item has an id, a name, a heading and a plain line on what it is; indicators list their settings, strategies give their exact rule. Give search words to narrow it (for example "volume", "breakout", "trend strength"), or kind to see only indicators or only strategies. With no search you get the short list (id, name, heading); search or ask for one id to get the full cards. Use it to find the right tool for a question before calling read_indicator or run_backtest.', inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['indicator', 'strategy'] }, search: { type: 'string' }, id: { type: 'string' } } } },
   { name: 'read_indicator', description: 'Work out ANY indicator from the library on the market being looked at and read its numbers, whether or not it is on the user\'s chart (it does not change their screen). Returns the last few values of each line, and its latest levels, zones, marks and drawn lines. Finished candles only. plugin is an id from list_library; settings are optional and use the keys list_library shows. Use it to check a condition with real numbers (is RSI under 30, is price above the 200 average, where is the nearest fair value gap) instead of guessing.', inputSchema: { type: 'object', properties: { plugin: { type: 'string' }, timeframe: { type: 'string', enum: TFS }, settings: { type: 'object' }, last: { type: 'integer', minimum: 1, maximum: 50 } }, required: ['plugin', 'timeframe'] } },
   { name: 'toggle_indicator', description: 'Turn an indicator on or off. Call with no arguments to list the available indicators.', inputSchema: { type: 'object', properties: { plugin: { type: 'string' }, on: { type: 'boolean' } } } },
@@ -134,6 +136,7 @@ How you work:
 - When the user types a question, answer THAT question directly, like a normal chat: a few short sentences. Only do the full top-down analysis when asked to analyse. You may answer general questions about markets, charting terms and how to use this app from your own knowledge; say when you are not sure.
 - Write like a chat message: short paragraphs and simple bullet points, with bold for the key point. Never use tables or headings.
 - For an analysis, finish with a short plain-English summary: the picture on each timeframe from the top down, what you drew and why, and what would prove each idea wrong (its invalidation level). Write for a non-programmer. Australian spelling. No trade advice.
+- Past year: trade_type.past_year from grade_setup is the app's memory of every similar set-up over the past year against entering at random. It carries more weight than the paper record. If it says worse than random, say so and lean towards passing; if it says no better, never call the set-up high-probability because of its type.
 - Paper record: when the context holds paper_record_of_past_graded_setups, it is the app's own record of earlier A and B set-ups scored by code (fixed stop and target, no real orders). Use it to weigh a new set-up: say when the record for that kind of set-up is weak or strong and how many it rests on. A group marked small sample proves nothing. It is a record of the past, never a promise.`;
 
 const r1 = (v: number) => Number(v.toPrecision(4)); // sensible for indices and for 5-decimal currencies alike
@@ -152,6 +155,8 @@ const WATCH_PROMPT = `
 This is a WATCH RUN. Nobody is at the screen; you are looking over the user's favourite markets by yourself to find high-probability set-ups.
 - Start with list_alerts, rank_setups and get_calendar. rank_setups lists the best-graded markets by the user's fixed checklist (every market on the broker account when the whole-account scan is on, otherwise the favourites); work from the top of that list and take at most three markets.
 - For each, call watch_market, then read the measured structures top down and get_key_levels. You can SEE the chart: see_chart gives a picture of any timeframe with the measured trend lines, zones, channels, gaps, blocks and patterns drawn on it. Look before you judge, the way a trader does, and say what you see. Direction comes from the 4-hour and 1-hour charts; the entry is made on the 15-minute chart. Choose the entry, the invalidation and the target from measured 15-minute prices only, then call grade_setup. The grade is worked out by code, not by you: report what it says.
+- YOUR JUDGEMENT IS THE JOB. The checklist and the strategies only find candidates. On a year of past candles, taking every grade A, or every signal of any strategy here, did no better than a coin toss after costs. So never report something because it scores well. Read the chart as an experienced trader would and ask: which way is this market really going, is this the obvious level everyone can see, how did price arrive at it (tired or charging), what did it do when it touched it, who is trapped, is there clear room to the target, what is the news and the time of day, and is the spread small next to the stop? Report only the one you would pick over all the others, and say in plain words what you saw that the checklist cannot see. The grade is a count of conditions, not a probability: never give a per cent chance.
+- When a set-up matches a strategy in the library, call see_strategy_example and compare: does this chart really look like the documented one? If not, do not give it that name.
 - Then LOOK: see_chart on 4h and 1h for direction, then on 15m with your entry, invalidation and target. If price is cutting through the reference point instead of respecting it, the candles are a mess, or there is no clear room to the target, it is not a set-up: drop it, whatever its grade.
 - Then name the set-up: check it against the strategy library (list_knowledge, read_knowledge), the user's own playbook entries first. Say in the title which set-up it is (for example a liquidity sweep into an order block, a trend pullback, a breakout and retest). Use the trade_type that grade_setup gives: the user sees that name, with example pictures and steps, beside your words, so your title must not contradict it. If the type is none or still forming, or it matches none of the library, it is not a set-up yet: do not report it, whatever its grade.
 - Grade A or B and nothing blocking it: report_setup with the same prices. Only the best set-up of this run reaches the user's phone, so report the best one first and do not pad the list.
@@ -224,6 +229,10 @@ export class Agent {
   listSetups() { return this.setups; }
   /** Set by the server: how a trade type has gone in the paper trades so far. */
   kindRecord: ((kind: KindId) => string) | null = null;
+  /** Set by the server: how set-ups like this went over the past year, from the memory. */
+  /** The published example of a strategy as a picture, when this copy of the app has it. */
+  referencePicture: ((id: string) => Buffer | null) | null = null;
+  pastYear: ((symbol: string, direction: 'long' | 'short', kind?: string) => string | undefined) | null = null;
   /** The trade type in words for the AI: what it is, how it should go, and what means it failed. */
   private playWords(p: Play | null, d: 'long' | 'short', at: { stop?: number; target?: number }) {
     if (!p) return { type: 'none: no trigger and no reference point where price is now' };
@@ -774,11 +783,13 @@ export class Agent {
         const g = await gradeMarket(app, run.symbol, { direction: args.direction, entry: num(args.entry), invalidation: num(args.invalidation), target: num(args.target), asOf: run.cursor });
         if (run.watch) (run.graded ??= new Map()).set(`${run.symbol}|${args.direction}`, { entry: num(args.entry), stop: num(args.invalidation), target: num(args.target) });
         const past = replay ? undefined : await this.losses?.(run.symbol, args.direction).catch(() => undefined);
+        const entryAt = num(args.entry) ?? g.entry, stopAt = num(args.invalidation), usual = replay ? undefined : this.marketBook?.usualSpread?.(run.symbol), costShare = usual !== undefined && entryAt && stopAt && entryAt !== stopAt ? (usual * entryAt) / Math.abs(entryAt - stopAt) : undefined;
         const bars = gradeBars(g.of), sendFrom = app.settings.grade.sendFrom === 'B' ? 'B' : 'A';
         return {
           direction: g.direction, grade: g.grade, conditions_met: `${g.met} of ${g.of}`, grade_a_needs: bars.a, grade_b_needs: bars.b, entry_used: g.entry, reward_to_risk: g.rr,
+          ...(costShare !== undefined ? { cost: `The usual spread is ${costShare < 1 ? 'under 1' : Math.round(costShare)}% of the amount at risk with this stop${costShare > 20 ? '. That is too dear: do not report it.' : costShare > 10 ? '. That is a lot: it needs a clearly better chart than usual.' : '.'} Commission, if the broker charges it, is on top.` } : {}),
           checklist: g.checks.map((c) => ({ condition: c.name, met: c.met, found: c.detail, rule: CONDITIONS.find((x) => x.id === c.id)!.rule })),
-          trade_type: { ...this.playWords(g.play, args.direction, { stop: num(args.invalidation), target: num(args.target) }), ...(g.play && !replay && this.kindRecord ? { paper_record: this.kindRecord(g.play.kind) } : {}) },
+          trade_type: { ...this.playWords(g.play, args.direction, { stop: num(args.invalidation), target: num(args.target) }), ...(g.play && !replay && this.kindRecord ? { paper_record: this.kindRecord(g.play.kind) } : {}), ...(!replay && this.pastYear?.(run.symbol, args.direction, g.play?.kind) ? { past_year: this.pastYear(run.symbol, args.direction, g.play?.kind) } : {}) },
           blocked_by: g.blockers, phone_message_needs_grade: sendFrom,
           ...(past ? { past_losses: { warnings: past.warnings, how_similar_trades_went: past.groups.map((x) => x.text), losing_trades_in_a_row_now: past.run } } : {}),
           note: 'Worked out by code from finished candles. The grade counts how many of the user\'s conditions line up. It is not a forecast and not advice.',
@@ -824,7 +835,7 @@ export class Agent {
         const careful = (await this.losses?.(run.symbol, args.direction).catch(() => undefined))?.warnings ?? [];
         const said = modelLines(await marketModels(app, run.symbol).catch(() => null), args.direction, g.entry, num(args.target));
         const s: WatchSetup = {
-          ...(g.play ? { play: g.play, ...(this.kindRecord ? { record: this.kindRecord(g.play.kind) } : {}) } : {}), ...(said.length ? { models: said } : {}),
+          ...(g.play ? { play: g.play, record: this.pastYear?.(run.symbol, args.direction, g.play.kind) ?? this.kindRecord?.(g.play.kind) } : {}), ...(said.length ? { models: said } : {}),
           id: crypto.randomUUID(), time: now, symbol: run.symbol, direction: args.direction, tf: '15m', quality: Math.round((100 * g.met) / g.of), title, summary,
           entry: g.entry, invalidation: inv, target: num(args.target), grade: g.grade, met: g.met, of: g.of, rr: g.rr ?? undefined, checks: g.checks.map((c) => ({ name: c.name, met: c.met, detail: c.detail })), ...(careful.length ? { careful } : {}),
         };
@@ -857,8 +868,15 @@ export class Agent {
         app.setState('workspace', ws);
         return { ok: true, layout: ws.layout, panels: ws.panels.slice(0, ws.layout).map((p, i) => ({ panel: i + 1, timeframe: p.tf })) };
       }
+      case 'see_strategy_example': {
+        if (replay) throw new Error('Not available in replay: the example has dates on it.');
+        const id = String(args.id || ''), extra = EXTRA_REFS[id], one = extra ? { name: extra.name, rule: extra.rule, reference: { source: extra.source, url: extra.url, match: extra.match, checked: extra.checked, differs: extra.differs } } : (await catalogue()).find((x) => x.kind === 'strategy' && x.id === id);
+        if (!one) throw new Error('No strategy has that id. Use list_library to find it.');
+        const png = this.referencePicture?.(id);
+        return { ...(png ? { __image: png.toString('base64') } : { picture: 'This copy of the app has no picture for it. Open the source page instead.' }), id, name: one.name, rule: one.rule, reference: one.reference ?? 'Added by the user: no reference recorded.' };
+      }
       case 'list_library': {
-        const all = await catalogue();
+        const all = (await catalogue()).map((x) => (replay && x.reference ? { ...x, reference: undefined } : x));
         if (args.id) { const one = all.filter((x) => x.id === String(args.id)); if (!one.length) throw new Error('Nothing in the library has that id.'); return { items: one }; }
         const found = searchCatalogue(all, String(args.search || ''), args.kind === 'indicator' || args.kind === 'strategy' ? args.kind : undefined);
         const counts = { indicators: all.filter((x) => x.kind === 'indicator').length, strategies: all.filter((x) => x.kind === 'strategy').length };

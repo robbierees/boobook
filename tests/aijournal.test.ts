@@ -87,7 +87,7 @@ describe('the AI writing in it', () => {
   });
   it('writes down what it reports as picked', async () => {
     j = agent.ownJournal = new AiJournal(app, undefined, 'aij-3');
-    const px = (await app.closedCandles(sym, '15m', 5)).pop().close, s = dir === 'long' ? 1 : -1;
+    const px = (await app.closedCandles(sym, '15m', 5)).pop().close, s = (dir === 'long' ? 1 : -1) * px * 0.001; // in proportion, so it works for a currency pair too
     run({ asked: { symbol: sym, direction: dir }, pending: [{ id: 'x', time: 1, symbol: sym, direction: dir, title: 'Retest', summary: 'Clean.', entry: px, invalidation: px - s, target: px + 3 * s, grade: 'B', met: 6, of: 8, checks: [] }] });
     agent.ended(agent.run, 'Reported.'); agent.flushSetups(agent.run); await settle();
     expect(j.all()).toMatchObject([{ picked: true, note: 'Retest. Clean.', own: { entry: px } }]); expect(j.view().groups[0]).toMatchObject({ key: 'picked', all: 1, open: 1 });
