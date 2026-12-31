@@ -42,7 +42,7 @@ export function StrengthPanel() {
       {d?.note && <div className="note">{d.note}</div>}
       {rows.length > 0 && (<>
         <table className="bt-t str-t">
-          <thead><tr><th>Currency</th><th className="str-bar-h">Weaker ◂ last 5 candles ▸ stronger</th>{d!.windows.map((w) => <th key={w} title={`Average move against the other majors over the last ${w} finished ${tf} candle${w > 1 ? 's' : ''}, in per cent`}>{w} {w > 1 ? 'candles' : 'candle'}</th>)}</tr></thead>
+          <thead><tr><th>Currency</th><th className="str-bar-h" title="The bar is the last 5 finished candles">Weak ◂ ▸ Strong</th>{d!.windows.map((w) => <th key={w} title={`Average move against the other majors over the last ${w} finished ${tf} candle${w > 1 ? 's' : ''}, in per cent`}>Last {w}</th>)}</tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.currency}><td><b>{r.currency}</b></td>
               <td className="str-bar"><i className={r.scores[1] >= 0 ? 'up' : 'down'} style={{ width: `${(50 * Math.abs(r.scores[1])) / max}%`, [r.scores[1] >= 0 ? 'left' : 'right']: '50%' }} /></td>

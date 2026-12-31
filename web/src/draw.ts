@@ -139,6 +139,9 @@ export function hitTest(list: Drawing[], v: View, px: number, py: number, reach 
   return null;
 }
 
+/** Where to draw a level line so its top edge falls exactly on a row of the screen: sharp, and no thicker than asked. For drawing only, never for reading a price. */
+export const crisp = (y: number, width: number): number => { const r = (typeof window !== 'undefined' && window.devicePixelRatio) || 1; return Math.round((y - width / 2) * r) / r + width / 2; };
+
 export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View, color: string, selected: boolean, digits: number, riskMoney?: number, money: { rate?: number; step?: number; to?: string; lot?: number; balance?: number } = {}) {
   ctx.save();
   const plan = planOf(d);
@@ -149,8 +152,8 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
       ctx.font = '700 15px Inter, Segoe UI, Boobook Sans, sans-serif';
       ctx.globalAlpha = 0.2; ctx.fillStyle = GREEN; ctx.fillRect(e.x1, Math.min(e.y1, tg.y1), w, Math.abs(tg.y1 - e.y1));
       ctx.fillStyle = RED; ctx.fillRect(e.x1, Math.min(e.y1, st.y1), w, Math.abs(st.y1 - e.y1)); ctx.globalAlpha = 1;
-      ctx.lineWidth = selected ? 3 : 2;
-      for (const [g, c] of [[tg, GREEN], [st, RED], [e, '#ffffff']] as const) { ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); ctx.stroke(); }
+      ctx.lineWidth = selected ? 2 : 1.5;
+      for (const [g, c] of [[tg, GREEN], [st, RED], [e, '#ffffff']] as const) { const y = crisp(g.y1, ctx.lineWidth); ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(g.x1, y); ctx.lineTo(g.x2, y); ctx.stroke(); }
       const tags: { text: string; y: number; c: string }[] = [], tag = (text: string, y: number, above: boolean, c: string) => { tags.push({ text, c, y: above ? y - 9 : y + 20 }); };
       const paintTag = (text: string, ty: number, c: string) => {
         const tw = ctx.measureText(text).width, x = Math.max(12, Math.min(e.x1 + 12, v.w - tw - TAB - 10));
@@ -199,11 +202,13 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
     const [xa, ya, xb, yb] = [v.x(d.points[0].time), v.y(d.points[0].price), v.x(d.points[1].time), v.y(d.points[1].price)];
     if (xa !== null && ya !== null && xb !== null && yb !== null) { ctx.save(); ctx.setLineDash([6, 5]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(xa, ya); ctx.lineTo(xb, yb); ctx.stroke(); ctx.restore(); }
   }
-  for (const s of segs) { ctx.beginPath(); ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); ctx.stroke(); }
+  for (const s of segs) { const flat = s.y1 === s.y2 ? crisp(s.y1, ctx.lineWidth) : null; ctx.beginPath(); ctx.moveTo(s.x1, flat ?? s.y1); ctx.lineTo(s.x2, flat ?? s.y2); ctx.stroke(); }
   ctx.setLineDash([]);
   ctx.fillStyle = '#ffffff';
   if (d.type === 'fib' && d.points.length === 2) {
+    let wrote = NaN; // where levels are squashed together, only the ones with room get their words
     segs.forEach((s, i) => {
+      if (Math.abs(s.y1 - wrote) < 13) return; wrote = s.y1;
       const price = d.points[1].price + (d.points[0].price - d.points[1].price) * (d.levels ?? FIB_LEVELS)[i];
       ctx.fillText(`${((d.levels ?? FIB_LEVELS)[i] * 100).toFixed(1)}%  ${price.toFixed(digits)}`, s.x1 + 4, s.y1 - 3);
     });
@@ -213,7 +218,7 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
     if (d.type === 'text') { ctx.font = `${d.width ? words(d.width) : 13}px Inter, Segoe UI, Boobook Sans, sans-serif`; ctx.fillStyle = color; ctx.fillText(d.text || '', p0x, p0y); }
     const label = d.label ? `${d.owner === 'ai' ? 'AI: ' : ''}${d.label}${d.score !== undefined ? ` (${d.score})` : ''}` : d.type === 'hline' ? d.points[0].price.toFixed(digits) : '';
     if (label && d.type !== 'text') {
-      const lx = Math.max(4, Math.min(p0x, v.w - ctx.measureText(label).width - 6)), ly = Math.max(14, p0y - 5);
+      const lx = Math.max(4, Math.min(p0x, v.w - ctx.measureText(label).width - 6)), ly = d.type === 'hline' && !d.label && p0y < v.h - 20 ? p0y + 15 : Math.max(14, p0y - 5); // a bare price goes under its line: level names sit above theirs
       ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(lx - 2, ly - 12, ctx.measureText(label).width + 4, 15);
       ctx.fillStyle = '#ffffff'; ctx.fillText(label, lx, ly);
     }

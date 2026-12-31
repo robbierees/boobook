@@ -7,10 +7,10 @@ import { levelsFor } from '../../engine/reallevels';
 /** Your own thickness setting, kept to something sensible. */
 const thickness = (x: unknown) => Math.max(0.5, Math.min(3, Number(x) || 1));
 const LOOK = {
-  W: { key: 'colorW', color: '#ff7a1a', width: 2, name: 'Weekly' },
-  D: { key: 'color', color: '#ffd166', width: 1.75, name: 'Daily' },
-  '4h': { key: 'color4h', color: '#22d3ee', width: 1.5, name: '4h' },
-  '1h': { key: 'color1h', color: '#c084fc', width: 1.25, name: '1h' },
+  W: { key: 'colorW', color: '#ff7a1a', width: 1.67, name: 'Weekly' },
+  D: { key: 'color', color: '#ffd166', width: 1.33, name: 'Daily' },
+  '4h': { key: 'color4h', color: '#22d3ee', width: 1.15, name: '4h' },
+  '1h': { key: 'color1h', color: '#c084fc', width: 1, name: '1h' },
 };
 const plugin: IndicatorPlugin = {
   id: 'support-resistance',

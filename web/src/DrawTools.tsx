@@ -1,3 +1,4 @@
+import { DrawListPanel } from './DrawList';
 // The drawing tools: the picture of each one, the "All tools" window, and the bar that says what to click next.
 import { useState } from 'react';
 import { DRAW_GROUPS, DRAW_TOOLS, ICONS, START_PINS, TOOL, toolMatches, type DrawTool } from '../../shared/drawtools';
@@ -65,6 +66,8 @@ export function DrawToolsModal({ onClose }: { onClose: () => void }) {
         {DRAW_GROUPS.map((g) => { const items = hits.filter((t) => t.group === g); return items.length ? <div key={g} className="dt-group"><h3>{g}</h3><div className="dt-grid">{items.map(row)}</div>
           {g === 'Words and marks' && !find && <div className="dt-icons" role="group" aria-label="Pictures for the Icon tool">{ICONS.map((x) => <button key={x} className={x === icon ? 'on' : ''} aria-label={`Icon ${x}`} onClick={() => { set({ icon: x }); take('icon'); }}>{x}</button>)}</div>}</div> : null; })}
         {!hits.length && <div className="note">No tool matches that. Try a shorter word.</div>}
+        <h3>Already drawn</h3>
+        <DrawListPanel onPick={onClose} />
       </div>
     </div>
   );

@@ -18,6 +18,7 @@ import { CITIES, cityClock, span, weekMinute, zoneClocks, type Face } from '../.
 import { fetchCandles, get } from './api';
 import { lastAnswer } from './remember';
 import { useMoney } from './money';
+import { useStory } from './StoryLine';
 import { PlanLines } from './Plan';
 import { AnnsWidget, TrackerWidget } from './Mining';
 import { marketMenu, setSymbol, useStore } from './store';
@@ -163,7 +164,7 @@ function SessionsWidget({ face }: WidgetProps) {
 
 // ---- Key levels and the day's range ----
 interface Levels { symbol: string; price: number; atrDaily: number; rangeToday: number; usedPct: number; levels: { name: string; price: number; away?: number; awayAtr?: number }[]; error?: string }
-const useLevels = (symbol: string) => usePoll<Levels>(symbol ? `/api/levels?symbol=${encodeURIComponent(symbol)}` : null, 60);
+export const useLevels = (symbol: string) => usePoll<Levels>(symbol ? `/api/levels?symbol=${encodeURIComponent(symbol)}` : null, 60);
 function LevelsWidget({ face, symbol }: WidgetProps) {
   const digits = useDigits(symbol), live = useStore((s) => s.prices[symbol]);
   const { d, failed } = useLevels(symbol);
@@ -193,6 +194,7 @@ function RangeWidget({ face, symbol }: WidgetProps) {
     <div className="wg">
       <div className="wg-head"><b className="wg-big mono">{used}%</b><span>of an average day used</span></div>
       <div className="wg-bar" role="img" aria-label={`${used} per cent of an average day's range used`}><i style={{ width: `${Math.min(100, used)}%` }} className={used >= 100 ? 'full' : ''} /></div>
+      {face === 'small' && <div className="wg-foot">{px(d.rangeToday, digits)} of {px(d.atrDaily, digits)}</div>}
       {face !== 'small' && <div className="wg-foot">{symbol} has moved {px(d.rangeToday, digits)} today. An average day is {px(d.atrDaily, digits)}.{used >= 100 ? ' It has already moved as far as an average day. That does not stop it going further: Analytics shows how often it has.' : ''}</div>}
     </div>
   );
@@ -248,14 +250,14 @@ const MINI_TFS: Tf[] = ['15m', '1h', '4h', 'D'];
 function MiniChartWidget({ a, face, symbol, save }: WidgetProps) {
   const tf = ((MINI_TFS as string[]).includes(a.opt?.tf || '') ? a.opt!.tf : '1h') as Tf;
   const colors = useStore((s) => s.settings.colors), live = useStore((s) => s.prices[symbol]), digits = useDigits(symbol);
-  const replay = useStore((s) => s.workspace.replay?.active);
-  const [c, setC] = useState<Candle[] | null>(null);
+  const replay = useStore((s) => s.workspace.replay?.active), day = useStore((s) => s.prevClose[symbol]);
+  const [c, setC] = useState<Candle[] | null>(null), story = useStory(symbol, tf, c);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     setC(null); setFailed(false);
     if (!symbol || replay) return;
     let on = true;
-    const load = () => fetchCandles(symbol, tf, { count: 90 }).then((x) => { if (on) { setC(x); setFailed(false); } }).catch(() => { if (on) setFailed(true); });
+    const load = () => fetchCandles(symbol, tf, { count: 200 }).then((x) => { if (on) { setC(x); setFailed(false); } }).catch(() => { if (on) setFailed(true); });
     load(); const t = window.setInterval(load, 60000);
     return () => { on = false; window.clearInterval(t); };
   }, [symbol, tf, replay]);
@@ -263,13 +265,14 @@ function MiniChartWidget({ a, face, symbol, save }: WidgetProps) {
   const bars = c.slice(-80), last = bars[bars.length - 1], close = live ?? last.close;
   const hi = Math.max(...bars.map((b) => b.high), close), lo = Math.min(...bars.map((b) => b.low), close), pad = (hi - lo) * 0.05 || 1;
   const W = 400, H = 200, step = W / bars.length, y = (p: number) => H - ((p - (lo - pad)) / (hi - lo + 2 * pad)) * H;
-  const first = bars[0].open, pct = first ? ((close - first) / first) * 100 : 0;
+  const first = day || bars[0].open, pct = first ? ((close - first) / first) * 100 : 0;
   return (
     <div className="wg wg-mini">
       <div className="wg-head">
-        <b className="mono">{px(close, digits)}</b><span className={`mono ${pct >= 0 ? 'up' : 'down'}`} title={`Change over the ${bars.length} candles shown`}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</span><span className="spacer" />
+        <b className="mono">{px(close, digits)}</b><span className={`mono ${pct >= 0 ? 'up' : 'down'}`} title={day ? 'Change since the last daily close' : `Change over the ${bars.length} candles shown`}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</span><span className="spacer" />
         {face !== 'small' && <span className="wg-tabs">{MINI_TFS.map((t) => <button key={t} className={t === tf ? 'on' : ''} onClick={() => save((x) => { x.opt = { ...x.opt, tf: t }; })}>{t}</button>)}</span>}
       </div>
+      {story && (face !== 'small' || a.h > 3) && <div className="wg-clip two" title={story.text}><b className={story.way === 'flat' ? '' : story.way}>{story.head}.</b> {story.parts.join('. ')}.</div>}
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${symbol} ${tf}: last ${bars.length} candles, now ${px(close, digits)}`} onClick={() => setSymbol(symbol)}>
         {bars.map((b, i) => { const up = b.close >= b.open, col = up ? colors.up : colors.down, x = i * step + step / 2, top = y(Math.max(b.open, b.close)), h = Math.max(1, Math.abs(y(b.open) - y(b.close)));
           return <g key={b.time}><line x1={x} x2={x} y1={y(b.high)} y2={y(b.low)} stroke={col} strokeWidth={1} vectorEffect="non-scaling-stroke" /><rect x={x - step * 0.35} width={step * 0.7} y={top} height={h} fill={col} /></g>; })}
@@ -303,11 +306,12 @@ function MoversWidget({ a, face, save }: WidgetProps) {
 
 // ---- My journal stats ----
 function JournalWidget({ face }: WidgetProps) {
+  const risk = useStore((s) => s.riskPct) || 1;
   const { d, failed } = usePoll<{ stats: JournalStats }>('/api/myjournal', 120);
   if (!d?.stats) return <Wait failed={failed} what="your journal" />;
   const s = d.stats, o = s.overall;
   if (!o.trades) return <div className="wg-note">No finished trades in your journal yet. Add them under Tools, My journal, and the numbers show here.</div>;
-  const r = (n: number | null) => (n === null ? '–' : `${n >= 0 ? '+' : ''}${n.toFixed(2)}R`);
+  const r = (n: number | null) => (n === null ? '–' : `${n >= 0 ? '+' : ''}${(n * risk).toFixed(2)}%`); // of the balance, at the risk you normally take
   const list = (title: string, rows: JournalStats['bySetup']) => rows.length > 0 && (<><span className="lab">{title}</span>{rows.slice(0, face === 'large' ? 6 : 3).map((b) => (
     <div key={b.name} className="wg-row"><span>{b.name}</span><span className="spacer" /><span className="mono">{b.trades} trades</span><span className="mono">{b.winPct === null ? '–' : b.trades < 30 ? `won ${b.wins}` : `${Math.round(b.winPct)}%`}</span><b className={`mono ${(b.totalR ?? 0) >= 0 ? 'up' : 'down'}`}>{r(b.totalR)}</b></div>))}</>);
   return (
@@ -316,6 +320,7 @@ function JournalWidget({ face }: WidgetProps) {
       {face !== 'small' && <div className="wg-row"><span>Average trade</span><span className="spacer" /><b className="mono">{r(o.avgR)}</b></div>}
       {face !== 'small' && list('By set-up', s.bySetup)}
       {face === 'large' && list('By market', s.bySymbol)}
+      {face !== 'small' && <div className="wg-foot">Per cent of your balance if each trade risked {risk}%, the risk set in your size helper.</div>}
     </div>
   );
 }

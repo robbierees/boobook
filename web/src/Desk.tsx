@@ -1,7 +1,8 @@
 import { exchangeOf, isExchangeList } from '../../shared/markets';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { AddOn, AddOnType, ChartSet, Desk, Workspace } from '../../shared/types';
+import { fitPanels, type AddOn, type AddOnType, type ChartSet, type Desk, type Workspace } from '../../shared/types';
+import { DrawListPanel } from './DrawList';
 import { ScreenerPanel } from './Screener';
 import { BriefsPanel, EconomyPanel, MoodPanel, SeasonsPanel, StrengthPanel } from './Insights';
 import { AgentPanel, AlertsPanel, DeskPanel, MarketsPanel, MeasurePanel, NewsPanel, OutlookPanel, ScanPanel, ScorecardPanel, WatchlistPanel } from './panels';
@@ -18,7 +19,7 @@ import { SECTIONS } from '../../shared/markets';
 /** Every add-on a workspace can hold. To offer a new one, add a line here and a case in `render` below. */
 /** `w` is columns out of 12. `h` is quarter-screens (the older unit, still used by packs); `rows`, when given, is the exact height in twelfths of a screen. */
 export const ADDONS: { type: AddOnType; name: string; about: string; w: number; h: number; rows?: number }[] = [
-  { type: 'charts', name: 'Charts', about: 'Your 1, 2 or 4 charts with all drawing tools. One per workspace.', w: 8, h: 4 },
+  { type: 'charts', name: 'Charts', about: 'Your 1 to 8 charts with all drawing tools. One per workspace.', w: 8, h: 4 },
   { type: 'favourites', name: 'Favourites', about: 'Your favourite markets with live prices.', w: 3, h: 2 },
   { type: 'markets', name: 'All markets', about: 'Everything your broker offers, by section.', w: 3, h: 2 },
   { type: 'heat', name: 'Heat map', about: 'Favourites as coloured tiles with the trend on five timeframes.', w: 6, h: 2 },
@@ -38,6 +39,7 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'news', name: 'News and calendar (full)', about: 'The whole news tab: calendar and all headlines.', w: 4, h: 3 },
   { type: 'ai', name: 'AI chat', about: 'Ask the AI and run Analyse.', w: 4, h: 4 },
   { type: 'watcher', name: 'AI watcher', about: 'The AI looks over your favourites by itself and lists the set-ups it finds.', w: 4, h: 3 },
+  { type: 'drawings', name: 'My drawings', about: 'Everything drawn on the market on the chart: hide, lock, name or delete.', w: 4, h: 2 },
   { type: 'alerts', name: 'Alerts', about: 'Your price, line and indicator alerts.', w: 4, h: 2 },
   { type: 'outlook', name: 'Outlook', about: 'What price did next after similar moments.', w: 4, h: 3 },
   { type: 'measure', name: 'Measure', about: 'Everything the measuring engine found on the selected chart.', w: 4, h: 3 },
@@ -91,7 +93,7 @@ export function showDesk(id: string | null) {
     if (from) from.charts = chartsOf(w); else w.home = chartsOf(w);
     const to = id ? w.desks?.find((d) => d.id === id) : null;
     const next = to ? to.charts : w.home;
-    if (next && next.panels?.length === 4) { w.layout = next.layout; w.panels = structuredClone(next.panels); w.split = next.split; }
+    if (next && next.panels?.length >= 4) { w.layout = next.layout; w.panels = structuredClone(next.panels); w.split = next.split; fitPanels(w); }
     w.desk = to ? to.id : null;
   });
   set({ maxPane: null, selected: null });
@@ -125,6 +127,7 @@ function body(type: AddOnType, charts: React.ReactNode) {
     case 'briefs': return <BriefsPanel />;
     case 'news': return <NewsPanel />;
     case 'alerts': return <AlertsPanel />;
+    case 'drawings': return <DrawListPanel />;
     case 'ai': return <AgentPanel />;
     case 'outlook': return <OutlookPanel />;
     case 'measure': return <MeasurePanel />;
@@ -225,6 +228,7 @@ export function DeskView({ desk, charts, slot }: { desk: Desk; charts: React.Rea
   const bar = (<>
     <button className={adding ? 'on' : ''} aria-expanded={adding} title="Add a widget to this workspace. Drag a widget by its title to move it, or by its bottom-right corner to resize it" onClick={() => setAdding(!adding)}>+ Add a widget</button>
     <label className="desk-market" title="The kind of market this workspace is about. Lists on it, like the AI watcher's best set-ups, show that kind only. Any market shows everything.">
+      <span>Market</span>
       <select aria-label="The kind of market this workspace is about" value={deskMarket(desk) ?? ''} onChange={(e) => edit(desk.id, (d) => { d.section = e.target.value; })}>
         <option value="">Any market</option>{SECTIONS.map((x) => <option key={x} value={x}>{x}</option>)}
       </select>
@@ -245,10 +249,10 @@ export function DeskView({ desk, charts, slot }: { desk: Desk; charts: React.Rea
       {!desk.addons.length && !adding && <div className="desk-empty"><b>This workspace is empty.</b><span>Press “Add a widget” to put charts, a checklist, key levels, the AI or anything else here.</span></div>}
       <div className={`desk-grid${held ? ' dragging' : ''}`} ref={grid}>
         {order.map((a) => {
-          const big = max === a.id, face: Face = big ? 'large' : narrow ? 'medium' : faceOf(a.w, a.h), follows = FOLLOWS_MARKET.includes(a.type), symbol = a.symbol || chartSymbol;
+          const big = max === a.id, face: Face = big ? 'large' : narrow ? 'medium' : faceOf(a.w, a.h, a.type), follows = FOLLOWS_MARKET.includes(a.type), symbol = a.symbol || chartSymbol;
           const save = (fn: (x: AddOn) => void) => change(a.id, fn);
           return (
-            <div key={a.id} data-widget={a.id} className={`addon t-${a.type} face-${face}${a.min ? ' min' : ''}${big ? ' max' : ''}${held === a.id ? ' held' : ''}${!big && (narrow ? gridW : (gridW / COLS) * a.w) < 330 ? ' slim' : ''}`} style={{ gridColumn: `${a.x + 1} / span ${a.w}`, gridRow: `${a.y + 1} / span ${a.h}` }}>
+            <div key={a.id} data-widget={a.id} data-wide={a.w > 4 || undefined} className={`addon t-${a.type} face-${face}${a.min ? ' min' : ''}${big ? ' max' : ''}${held === a.id ? ' held' : ''}${!big && (narrow ? (gridW > 640 && a.w <= 4 ? gridW / 2 : gridW) : (gridW / COLS) * a.w) < 330 ? ' slim' : ''}`} style={{ gridColumn: `${a.x + 1} / span ${a.w}`, gridRow: `${a.y + 1} / span ${a.h}` }}>
               <div className={`addon-head${canArrange ? ' grab' : ''}`} onPointerDown={(e) => grab(e, a, 'move')} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('button')) setMax(big ? null : a.id); }}>
                 <b>{nameOf(a.type)}</b>
                 {follows && <button className="addon-market" title={a.symbol ? `Pinned to ${a.symbol}. Press to change.` : 'Follows the chart. Press to pin it to one market.'} onClick={(e) => pickMarket(e, a)}>{symbol || 'No market'}{a.symbol ? ' · pinned' : ''}</button>}

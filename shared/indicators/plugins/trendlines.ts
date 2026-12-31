@@ -41,12 +41,12 @@ export function carryDown(c: Candle[], a: { time: number; price: number }, b: { 
 }
 
 const LOOK: Record<string, { key: string; color: string; width: number; name: string }> = {
-  W: { key: 'colorW', color: '#ff7a1a', width: 2, name: 'Weekly' },
-  D: { key: 'colorD', color: '#ffd166', width: 1.75, name: 'Daily' },
-  '4h': { key: 'color4h', color: '#22d3ee', width: 1.5, name: '4h' },
-  '1h': { key: 'color1h', color: '#c084fc', width: 1.25, name: '1h' },
+  W: { key: 'colorW', color: '#ff7a1a', width: 1.67, name: 'Weekly' },
+  D: { key: 'colorD', color: '#ffd166', width: 1.33, name: 'Daily' },
+  '4h': { key: 'color4h', color: '#22d3ee', width: 1.15, name: '4h' },
+  '1h': { key: 'color1h', color: '#c084fc', width: 1, name: '1h' },
 };
-const OTHER = { key: '', color: '#ffffff', width: 1.25, name: '' };
+const OTHER = { key: '', color: '#ffffff', width: 1, name: '' };
 
 interface Line { tf: Tf; side?: string; touches: number; rising: boolean; dashed: boolean; anchors: { time: number; price: number }[]; /** the line itself, one point per candle of its own timeframe */ pts: { time: number; price: number }[]; /** where it is now */ now: number }
 

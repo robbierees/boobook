@@ -2,16 +2,19 @@
 // live price, and once a minute indicator rules, per cent moves and shares. Screens only sound what is found here, so nothing fires twice.
 import { withToday } from '../shared/today';
 import { isShareSymbol, tickerOf } from '../shared/sharelists';
-import type { Alert, Candle, Drawing, Tf } from '../shared/types';
+import type { Alert, AlertHit, Candle, Drawing, Tf } from '../shared/types';
 import { TF_SECONDS, barEnd, closedOnly } from '../shared/timeframes';
 import { linesAt, touched } from '../shared/lines';
 import { alertText, indHit, indicatorHit, moveHit, moveIn, moveSince } from '../shared/alerts';
 import { cleanParams, type IndicatorPlugin } from '../shared/indicators/api';
 import type { App } from './app';
-import { log } from './store';
+import { appendLine, log, readLines } from './store';
 
 const GRACE = 20; // seconds after a candle ends before it is read: the broker needs a moment to finish it
 const CATCH_UP = 40; // candles looked at after a break, at most
+const HISTORY = 'alert-history.jsonl';
+/** The last alerts that went off, newest first. */
+export const alertHistory = (): AlertHit[] => readLines<AlertHit>(HISTORY).slice(-200).reverse();
 const shown = (n: number) => String(Number(n.toPrecision(7)));
 
 export class AlertWatch {
@@ -27,6 +30,19 @@ export class AlertWatch {
   private save(updates: Map<string, Partial<Alert>>) {
     if (updates.size) this.app.setState('alerts', this.app.alerts.map((a: Alert) => (updates.has(a.id) ? { ...a, ...updates.get(a.id) } : a)));
   }
+  /** One alert has gone off: tell the owner, write it down, and stop it, unless it is one that goes off again. */
+  private fire(updates: Map<string, Partial<Alert>>, a: Alert, patch: Partial<Alert> & { triggeredAt: number }, title: string, body: string, key: string) {
+    updates.set(a.id, { ...patch, active: !!a.again });
+    appendLine(HISTORY, { id: a.id, time: patch.triggeredAt, symbol: a.symbol, text: body, ...(patch.hitAt !== undefined ? { price: patch.hitAt } : {}), ...(a.owner ? { owner: a.owner } : {}) } satisfies AlertHit);
+    this.tell(title, body, a.again ? `${key}:${patch.triggeredAt}` : key);
+  }
+  /** Past its end, or one that goes off again and has only just done so. */
+  private quiet(a: Alert, now: number) { return (a.until !== undefined && now >= a.until) || (!!a.again && a.triggeredAt !== undefined && now - a.triggeredAt < a.again * 60); }
+  /** Alerts that reached their end without going off again are switched off, and say so in the list. */
+  expire(now = Math.floor(Date.now() / 1000)) {
+    const updates = new Map<string, Partial<Alert>>(); for (const a of this.app.alerts) if (a.active && a.until !== undefined && now >= a.until) updates.set(a.id, { active: false, expired: true });
+    this.save(updates);
+  }
   /** The prices an alert is waiting for right now: one for a price or a line, two for a channel, one for each level of a fib. */
   private levels(a: Alert, now: number): { price: number; name?: string }[] {
     if (a.kind === 'price') return a.price === undefined ? [] : [{ price: a.price }];
@@ -39,11 +55,10 @@ export class AlertWatch {
     if (prev === undefined || !(price > 0)) return;
     const now = Math.floor(Date.now() / 1000), updates = new Map<string, Partial<Alert>>();
     for (const a of this.app.alerts) {
-      if (!a.active || a.symbol !== symbol) continue;
+      if (!a.active || a.symbol !== symbol || this.quiet(a, now)) continue;
       const hit = touched(this.levels(a, now), prev, price); if (!hit) continue;
       const level = hit.price;
-      updates.set(a.id, { active: false, triggeredAt: now, hitAt: Number(shown(level)) });
-      this.tell(a.owner === 'ai' ? `${symbol}: AI alert` : `${symbol} alert`, `${symbol} ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${shown(level)}${hit.name ? ` (${hit.name})` : ''}${a.note ? ` - ${a.note}` : ''}`, `alert:${a.id}:${a.armedAt || 0}`);
+      this.fire(updates, a, { triggeredAt: now, hitAt: Number(shown(level)) }, a.owner === 'ai' ? `${symbol}: AI alert` : `${symbol} alert`, `${symbol} ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${shown(level)}${hit.name ? ` (${hit.name})` : ''}${a.note ? ` - ${a.note}` : ''}`, `alert:${a.id}:${a.armedAt || 0}`);
     }
     this.save(updates);
   }
@@ -81,11 +96,10 @@ export class AlertWatch {
       try {
         if (!closes.has(a.symbol)) { const c = await this.app.shares.candles(tickerOf(a.symbol), 'D'); if (c.length) closes.set(a.symbol, c[c.length - 1].close); }
         const price = closes.get(a.symbol); if (price === undefined || price === a.seen) continue;
-        const hit = a.seen === undefined ? undefined : touched(this.levels(a, now), a.seen, price);
+        const hit = a.seen === undefined || this.quiet(a, now) ? undefined : touched(this.levels(a, now), a.seen, price);
         if (hit) {
           const level = hit.price;
-          updates.set(a.id, { active: false, triggeredAt: now, seen: price, hitAt: Number(shown(level)) });
-          this.tell(`${tickerOf(a.symbol)} alert`, `${tickerOf(a.symbol)} ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${shown(level)}${hit.name ? ` (${hit.name})` : ''} (last price ${price.toFixed(2)})${a.note ? ` - ${a.note}` : ''}`, `alert:${a.id}:${a.armedAt || 0}`);
+          this.fire(updates, a, { triggeredAt: now, seen: price, hitAt: Number(shown(level)) }, `${tickerOf(a.symbol)} alert`, `${tickerOf(a.symbol)} ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${shown(level)}${hit.name ? ` (${hit.name})` : ''} (last price ${price.toFixed(2)})${a.note ? ` - ${a.note}` : ''}`, `alert:${a.id}:${a.armedAt || 0}`);
         } else updates.set(a.id, { seen: price }); // the first look only notes where the price is
       } catch (e) { log(`share alert ${a.symbol}: ${(e as Error).message}`); }
     }
@@ -99,13 +113,12 @@ export class AlertWatch {
       try {
         const c = closedOnly(await this.app.closedCandles(a.symbol, a.tf!, a.ind ? 640 : 240), a.tf!, Date.now() / 1000 - GRACE);
         const bar = c[c.length - 1]; if (!bar || bar.time === a.lastBar) continue;
-        updates.set(a.id, { lastBar: bar.time }); if (a.lastBar === undefined) continue; // the first look only notes where we are, so an old cross never fires
+        updates.set(a.id, { lastBar: bar.time }); if (a.lastBar === undefined || this.quiet(a, Math.floor(Date.now() / 1000))) continue; // the first look only notes where we are, so an old cross never fires
         const from = Math.max(c.length - CATCH_UP, c.findIndex((x) => x.time > a.lastBar!));
         const test = a.ind ? await this.rule(a, c) : (k: number) => indicatorHit(a.cond!, c.slice(0, k + 1).map((x) => x.close), a.value);
         for (let k = from; k < c.length; k++) {
           if (!test(k)) continue;
-          updates.set(a.id, { active: false, triggeredAt: Math.min(Math.floor(Date.now() / 1000), barEnd(c[k].time, a.tf!)), lastBar: bar.time });
-          this.tell(`${a.symbol} alert`, `${a.symbol} ${alertText(a)}${k < c.length - 1 ? ` (${c.length - 1 - k} candle${c.length - 1 - k === 1 ? '' : 's'} ago)` : ''}`, `alert:${a.id}:${c[k].time}`);
+          this.fire(updates, a, { triggeredAt: Math.min(Math.floor(Date.now() / 1000), barEnd(c[k].time, a.tf!)), lastBar: bar.time }, `${a.symbol} alert`, `${a.symbol} ${alertText(a)}${k < c.length - 1 ? ` (${c.length - 1 - k} candle${c.length - 1 - k === 1 ? '' : 's'} ago)` : ''}`, `alert:${a.id}:${c[k].time}`);
           break;
         }
       } catch (e) { log(`indicator alert ${a.symbol}: ${(e as Error).message}`); }
@@ -130,7 +143,7 @@ export class AlertWatch {
   async checkMoves() {
     const updates = new Map<string, Partial<Alert>>(), got = new Map<string, Promise<Candle[]>>(), now = Math.floor(Date.now() / 1000);
     const read = (symbol: string, tf: Tf, need: number) => { const key = `${symbol}|${tf}|${need}`; if (!got.has(key)) got.set(key, tf === 'D' && !isShareSymbol(symbol) ? this.app.closedCandles(symbol, tf, need) : this.app.candles(symbol, tf, now + 10 * 86400, need)); return got.get(key)!; };
-    for (const a of this.app.alerts.filter((x: Alert) => x.active && x.kind === 'move' && x.move && x.move.pct > 0)) {
+    for (const a of this.app.alerts.filter((x: Alert) => x.active && x.kind === 'move' && x.move && x.move.pct > 0 && !this.quiet(x, now))) {
       try {
         const m = a.move!, share = isShareSymbol(a.symbol), days = m.mins ? [] : await read(a.symbol, 'D', 12); // enough days to reach back over a long holiday
         const mins = share ? days.slice(-1) : await read(a.symbol, '1m', m.mins + 5), last = mins[mins.length - 1];
@@ -139,8 +152,7 @@ export class AlertWatch {
         if (!m.mins && (!ref || (a.lastBar !== undefined && ref.time <= a.lastBar))) continue;
         const hit = (m.mins ? moveIn(mins, m.mins, a.lastBar) : moveSince(ref!.close, share ? days.slice(-1).map((x) => ({ ...x, high: x.close, low: x.close })) : mins.slice(-3))).find((v) => moveHit(m, v.pct));
         if (!hit) continue;
-        updates.set(a.id, { active: false, triggeredAt: now, lastBar: m.mins ? last.time : ref!.time });
-        this.tell(`${a.symbol} alert`, `${a.symbol} ${hit.pct >= 0 ? 'rose' : 'fell'} ${Math.abs(hit.pct).toFixed(2)}% (${hit.from} to ${hit.to}). Your alert: ${alertText(a)}.`, `alert:${a.id}:${m.mins ? last.time : ref!.time}`);
+        this.fire(updates, a, { triggeredAt: now, lastBar: m.mins ? last.time : ref!.time }, `${a.symbol} alert`, `${a.symbol} ${hit.pct >= 0 ? 'rose' : 'fell'} ${Math.abs(hit.pct).toFixed(2)}% (${hit.from} to ${hit.to}). Your alert: ${alertText(a)}.`, `alert:${a.id}:${m.mins ? last.time : ref!.time}`);
       } catch (e) { log(`move alert ${a.symbol}: ${(e as Error).message}`); }
     }
     this.save(updates);
@@ -148,6 +160,7 @@ export class AlertWatch {
 
   /** Everything that is looked at once a minute. One part failing never stops the others. */
   async tick() {
+    this.expire();
     this.syncSubs();
     for (const f of [() => this.syncLines(), () => this.checkIndicators(), () => this.checkMoves(), () => this.checkShares()]) await f().catch((e) => log(`alerts: ${(e as Error).message}`));
   }

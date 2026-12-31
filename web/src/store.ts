@@ -53,6 +53,9 @@ export interface State {
   agent: { busy: boolean; log: AgentMsg[]; runsToday: number };
   toasts: { id: number; text: string }[];
   notices: Notice[]; noticeSeen: number; popups: Notice[];
+  /** A drawing picked in the list, for its chart to bring into view. */
+  goTo: { id: string; symbol: string; n: number } | null;
+  newsMarks: NewsMark[];
   dialog: DialogReq | null;
   /** The buy/sell plan drawing whose order box is open. */
   orderFor: string | null;
@@ -73,7 +76,7 @@ export interface State {
   aiNotes: string[]; // previous day's close for each favourite
 }
 
-let state = { dayRange: {}, notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', icon: '⭐', drafted: 0, selected: null, focusTrade: null, pastTrade: null, fired: null, gradeShow: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
+let state = { goTo: null, newsMarks: [], dayRange: {}, notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', icon: '⭐', drafted: 0, selected: null, focusTrade: null, pastTrade: null, fired: null, gradeShow: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
 const subs = new Set<() => void>();
 export const getState = () => state;
 export function set(patch: Partial<State>) { state = { ...state, ...patch }; for (const s of subs) s(); }
@@ -247,6 +250,8 @@ function commitDrawings(next: Drawing[], track = true) {
 }
 /** Swaps every drawing whose id starts with `prefix` for these, as one step. */
 export function replaceDrawings(prefix: string, next: Drawing[]) { commitDrawings([...state.drawings.filter((d) => !d.id.startsWith(prefix)), ...next]); }
+/** Several drawings changed at once, as one undo step. */
+export const setDrawings = (next: Drawing[]) => commitDrawings(next);
 export function addDrawing(d: Drawing) { commitDrawings([...state.drawings, d]); }
 export function updateDrawing(id: string, patch: Partial<Drawing>, track = true) {
   commitDrawings(state.drawings.map((d) => (d.id === id ? { ...d, ...patch } : d)), track);
@@ -293,7 +298,8 @@ export function redo() {
 // ---- alerts
 /** Shows the change at once and sends the server only what is different, straight away. */
 export function setAlerts(next: Alert[]) {
-  const old = state.alerts, put = next.filter((a) => !old.includes(a)), drop = old.filter((a) => !next.some((b) => b.id === a.id)).map((a) => a.id);
+  const old = state.alerts; next = next.map((a) => (old.some((x) => x.id === a.id) || a.owner || a.planPart ? a : { ...a, ...newAlertWay() })); // a new one goes off and ends the way you last chose
+  const put = next.filter((a) => !old.includes(a)), drop = old.filter((a) => !next.some((b) => b.id === a.id)).map((a) => a.id);
   set({ alerts: next });
   if (put.length || drop.length) void send<{ alerts?: Alert[] }>('POST', '/api/alerts', { put, drop }).then((r) => { if (r.alerts) set({ alerts: r.alerts }); }).catch(() => toast('The alert could not be saved: the server is not answering. Try again in a moment.'));
 }
@@ -312,7 +318,11 @@ export function addPriceAlert(symbol: string, price: number, note?: string): boo
   setAlerts([...state.alerts, { id: `a-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, symbol, kind: 'price', price, active: true, ...(dir ? { dir } : {}), ...(note ? { note } : {}) }]);
   toast(`Alert set: ${symbol} ${dir === 'up' ? 'rises to' : dir === 'down' ? 'falls to' : 'reaches'} ${price}`); return true;
 }
-export const rearm = (id: string) => setAlerts(state.alerts.map((x) => (x.id === id ? { ...x, active: true, triggeredAt: undefined, hitAt: undefined, armedAt: Date.now(), seen: undefined } : x)));
+export const rearm = (id: string) => setAlerts(state.alerts.map((x) => (x.id === id ? { ...x, active: true, triggeredAt: undefined, hitAt: undefined, armedAt: Date.now(), seen: undefined, expired: undefined, ...(x.until !== undefined && x.until * 1000 <= Date.now() ? { until: undefined } : {}) } : x)));
+/** How new alerts behave: once or again and again, and when they end. Kept on this device. */
+export function alertWay(): { again: string; ends: string } { try { const v = JSON.parse(localStorage.getItem('boobook-alert-way') || '{}'); return { again: String(v.again || ''), ends: String(v.ends || '') }; } catch { return { again: '', ends: '' }; } }
+export function keepAlertWay(v: { again: string; ends: string }) { try { localStorage.setItem('boobook-alert-way', JSON.stringify(v)); } catch { /* private browsing */ } }
+function newAlertWay(): Partial<Alert> { const v = alertWay(), until = endOf(v.ends, state.settings.timezone); return { ...(Number(v.again) > 0 ? { again: Number(v.again) } : {}), ...(until ? { until } : {}) }; }
 export function setPlaybook(next: PlaybookEntry[]) { set({ playbook: next }); persist('playbook'); }
 export function setPlan(next: TradingPlan) { set({ plan: next }); persist('plan'); }
 export function setAiNotes(next: string[]) { set({ aiNotes: next }); persist('aiNotes'); }
@@ -336,7 +346,8 @@ export function beep() {
 
 export { lineValueAt } from '../../shared/lines';
 import { lineValueAt } from '../../shared/lines';
-import { alertText } from '../../shared/alerts';
+import { alertText, endOf } from '../../shared/alerts';
+import type { NewsMark } from '../../shared/newsmarks';
 
 // ---- replay
 export function startReplay(cursor: number) { setWorkspace((w) => { w.replay = { active: true, cursor }; }); set({ feedEpoch: state.feedEpoch + 1, selected: null }); }
@@ -374,6 +385,7 @@ let calTimer = 0;
 /** This week's economic calendar, for the news warning on charts. */
 export function loadCalendar() {
   get<{ calendar?: State['calendar'] }>('/api/news').then((d) => set({ calendar: d.calendar || [] })).catch(() => undefined);
+  get<{ list?: NewsMark[] }>('/api/newsmarks').then((d) => set({ newsMarks: d.list || [] })).catch(() => undefined);
   if (!calTimer) calTimer = window.setInterval(loadCalendar, 10 * 60 * 1000);
 }
 
@@ -397,7 +409,7 @@ export async function boot() {
       else {
         if (m.key === 'alerts') for (const a of m.value as Alert[]) { // on the try-it site there is no server to send a notice, so it is made here
           const old = state.alerts.find((x) => x.id === a.id);
-          if (IS_DEMO && a.triggeredAt && old?.active && !a.active) { const say = (a.kind === 'price' || a.kind === 'drawing' ? `ALERT ${a.symbol}: price ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${a.hitAt ?? a.price ?? ''}${a.note ? ` - ${a.note}` : ''}` : `ALERT ${a.symbol} ${alertText(a)}`); addNotice({ id: `${a.id}-${a.triggeredAt}`, time: Date.now(), title: `${a.symbol} alert`, body: say.replace(/^ALERT /, ''), urgent: true }); }
+          if (IS_DEMO && a.triggeredAt && old?.active && a.triggeredAt !== old.triggeredAt) { const say = (a.kind === 'price' || a.kind === 'drawing' ? `ALERT ${a.symbol}: price ${a.kind === 'price' ? 'reached' : 'touched your line at'} ${a.hitAt ?? a.price ?? ''}${a.note ? ` - ${a.note}` : ''}` : `ALERT ${a.symbol} ${alertText(a)}`); addNotice({ id: `${a.id}-${a.triggeredAt}`, time: Date.now(), title: `${a.symbol} alert`, body: say.replace(/^ALERT /, ''), urgent: true }); }
         }
         set({ [m.key]: m.value } as any);
       }

@@ -125,25 +125,29 @@ export function findDivergences(swings: Swing[], osc: number[], maxApart = 60): 
 }
 
 export interface TdCount { index: number; phase: 'setup' | 'countdown'; side: 'buy' | 'sell'; count: number }
-/** TD Sequential: a setup counts 9 closes in a row beyond the close 4 candles earlier; a countdown then counts 13 closes beyond the low/high 2 earlier. */
+/**
+ * TD Sequential: a setup counts 9 closes in a row beyond the close 4 candles earlier; a countdown then counts 13 closes at or beyond the low/high 2 earlier.
+ * The setup's ninth candle may itself be the countdown's first, and the 13 waits until its low (high) is at or beyond the close of the countdown's eighth candle.
+ */
 export function tdSequential(c: Candle[]): TdCount[] {
   const out: TdCount[] = [];
-  let buy = 0, sell = 0, cd: { side: 'buy' | 'sell'; n: number } | null = null;
+  let buy = 0, sell = 0, cd: { side: 'buy' | 'sell'; n: number; eighth: number } | null = null;
   for (let i = 4; i < c.length; i++) {
     buy = c[i].close < c[i - 4].close ? buy + 1 : 0;
     sell = c[i].close > c[i - 4].close ? sell + 1 : 0;
     if (buy >= 1 && buy <= 9) out.push({ index: i, phase: 'setup', side: 'buy', count: buy });
     if (sell >= 1 && sell <= 9) out.push({ index: i, phase: 'setup', side: 'sell', count: sell });
+    // a finished setup starts a new countdown, and cancels one the other way
+    if (buy === 9) cd = { side: 'buy', n: 0, eighth: 0 };
+    if (sell === 9) cd = { side: 'sell', n: 0, eighth: 0 };
     if (cd) {
-      // an opposite finished setup cancels the countdown
-      if ((cd.side === 'buy' && sell === 9) || (cd.side === 'sell' && buy === 9)) cd = null;
-      else if (cd.side === 'buy' ? c[i].close <= c[i - 2].low : c[i].close >= c[i - 2].high) {
-        cd.n++; out.push({ index: i, phase: 'countdown', side: cd.side, count: cd.n });
+      const down = cd.side === 'buy', ready = cd.n < 12 || (down ? c[i].low <= cd.eighth : c[i].high >= cd.eighth);
+      if (ready && (down ? c[i].close <= c[i - 2].low : c[i].close >= c[i - 2].high)) {
+        cd.n++; if (cd.n === 8) cd.eighth = c[i].close;
+        out.push({ index: i, phase: 'countdown', side: cd.side, count: cd.n });
         if (cd.n === 13) cd = null;
       }
     }
-    if (buy === 9) cd = { side: 'buy', n: 0 };
-    if (sell === 9) cd = { side: 'sell', n: 0 };
   }
   return out;
 }

@@ -5,6 +5,9 @@ import { IndicatorAlert, MoveAlert } from './AlertForms';
 import { EditStops, TradeActions, describe } from './TradeActions';
 import { Connections } from './Connections';
 import { isShareSymbol } from '../../shared/sharelists';
+import { AGAIN, ENDS, againWords, endOf } from '../../shared/alerts';
+import { fitPanels, type Alert, type AlertHit } from '../../shared/types';
+import { Fold } from './Fold';
 import { deleteList, newList, renameList, switchList } from '../../shared/watchlists';
 import { ListSections, newCategory } from './ListSections';
 import { MarketIcon } from './MarketIcon';
@@ -32,7 +35,7 @@ import { useMoney } from './money';
 import { sizeFor } from '../../shared/money';
 import { PLUGINS } from './plugins';
 import { IND_GROUPS, IND_INFO } from '../../shared/indicators/info';
-import { askConfirm, askText, marketMenu, openSettings, setRiskPct, runAgent, set, addPriceAlert, rearm, setAlerts, setAiNotes, setPlaybook, setSettings, setSymbol, setTemplates, setWorkspace, toast, useStore, type PublicSettings } from './store';
+import { alertWay, keepAlertWay, getState, askConfirm, askText, marketMenu, openSettings, setRiskPct, runAgent, set, addPriceAlert, rearm, setAlerts, setAiNotes, setPlaybook, setSettings, setSymbol, setTemplates, setWorkspace, toast, useStore, type PublicSettings } from './store';
 
 // ---------------- AI agent ----------------
 export function AgentPanel() {
@@ -125,7 +128,7 @@ export function WatchlistPanel() {
       )} />
       <button disabled={list.includes(current)} onClick={() => setSettings((s) => { s.watchlist = [...s.watchlist, current]; })}>★ Add {current} to {listName}</button>
       <button onClick={() => void newCategory()}>＋ New category</button>
-      <div className="note">Use the search box at the top left to find any symbol on your account, then add it here. Keep several named lists (say “ASX miners”, “Forex majors”, “Ideas”) and switch between them at the top: the list on screen is the one the price strip, the screener and the AI watcher use. Shares can go in a list too. Break a list into your own categories with “New category”, then drag markets onto it, or press ⋯ beside one. Anything not in a category sits under its usual section (indices, forex, metals and so on). Every favourite shows its live price and its change since the previous day's close.</div>
+      {list.length < 3 && <div className="note">Find any market with the search box at the top left, then add it here.</div>}
     </div>
   );
 }
@@ -176,6 +179,31 @@ export function MarketsPanel({ onPick }: { onPick?: () => void } = {}) {
 }
 
 // ---------------- Alerts ----------------
+/** Two choices every alert has. */
+function WayPick({ again, ends, onAgain, onEnds, now }: { again: string; ends: string; onAgain: (v: string) => void; onEnds: (v: string) => void; now?: string }) {
+  return (<div className="alert-way">
+    <label>Goes off<select value={again} onChange={(e) => onAgain(e.target.value)}>{AGAIN.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
+    <label>Ends<select value={ends} onChange={(e) => onEnds(e.target.value)}>{now && <option value="now">{now}</option>}{ENDS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
+  </div>);
+}
+function NewAlertWay() {
+  const [v, setV] = useState(alertWay), put = (x: typeof v) => { setV(x); keepAlertWay(x); };
+  return <Fold id="alert-way" title="How new alerts behave" sum={`${v.again ? 'Every time' : 'Once'}${v.ends ? `, ${ENDS.find((x) => x[0] === v.ends)?.[1].toLowerCase()}` : ''}`}><WayPick again={v.again} ends={v.ends} onAgain={(again) => put({ ...v, again })} onEnds={(ends) => put({ ...v, ends })} /></Fold>;
+}
+function AlertWayRow({ a, tz }: { a: Alert; tz: string }) {
+  const put = (patch: Partial<Alert>) => setAlerts(getState().alerts.map((x) => (x.id === a.id ? { ...x, ...patch } : x)));
+  return <WayPick again={a.again ? String(a.again) : ''} ends={a.until ? 'now' : ''} now={a.until ? formatTime(a.until, tz) : undefined} onAgain={(v) => put({ again: Number(v) || undefined })} onEnds={(v) => { if (v !== 'now') put({ until: endOf(v, tz), expired: undefined }); }} />;
+}
+/** What has gone off, newest first, kept by the server even after the alert itself is deleted. */
+function AlertHistory() {
+  const hits = useStore((s) => s.alerts.map((a) => a.triggeredAt || 0).join()), tz = useStore((s) => s.settings.timezone), [list, setList] = useState<AlertHit[]>([]), [n, setN] = useState(20);
+  useEffect(() => { let live = true; get<{ list?: AlertHit[] }>('/api/alerts/history').then((d) => { if (live) setList(d.list || []); }).catch(() => undefined); return () => { live = false; }; }, [hits]);
+  return (<Fold id="alert-history" title="What has gone off" sum={list.length ? formatTime(list[0].time, tz) : 'Nothing yet'}>
+    {!list.length && <div className="note">Each alert that goes off is written down here, even if you delete it later.</div>}
+    {list.slice(0, n).map((h, i) => <div key={`${h.id}${h.time}${i}`} className="alert-hit"><button className="linkish" title={`Put ${h.symbol} on the chart`} onClick={() => setSymbol(h.symbol)}><MarketIcon name={h.symbol} /><b>{h.symbol}</b></button><span className="mono">{formatTime(h.time, tz)}</span><span>{h.owner === 'ai' ? 'AI alert: ' : ''}{h.text.replace(`${h.symbol} `, '')}</span></div>)}
+    {list.length > n && <button onClick={() => setN(n + 40)}>Show more</button>}
+  </Fold>);
+}
 export function AlertsPanel() {
   const alerts = useStore((s) => s.alerts);
   const symbol = useStore((s) => s.workspace.panels[s.active].symbol);
@@ -183,7 +211,7 @@ export function AlertsPanel() {
   const tz = useStore((s) => s.settings.timezone);
   const [level, setLevel] = useState('');
   const tfNow = useStore((s) => s.workspace.panels[s.active].tf);
-  const share = isShareSymbol(symbol);
+  const share = isShareSymbol(symbol), [open, setOpen] = useState('');
   return (
     <div className="list">
       {share && <div className="note">{symbol.slice(1)} is a share on free daily prices. Its alerts are checked by the app's server against the latest daily close, so they work with this screen closed and go to your phone when phone notifications are on. A price alert can be up to half an hour behind the market.</div>}
@@ -195,19 +223,23 @@ export function AlertsPanel() {
           if (addPriceAlert(symbol, p)) setLevel('');
         }}>Add price alert</button>
       </div>
-      <MoveAlert symbol={symbol} share={share} />
-      <IndicatorAlert symbol={symbol} share={share} tfNow={tfNow} />
-      <div className="note">Now: {price ?? '…'}. For a line alert, click one of your lines on the chart and press “Alert on touch”. Alerts are checked by the app's server even with this screen closed. They sound while Boobook is open, and with phone notifications on they also reach your phone.</div>
       {alerts.map((a) => (
         <div key={a.id} className="row alert-row">
           {a.owner === 'ai' && <span className="who my" title="Set by the AI watcher">AI</span>}<b><MarketIcon name={a.symbol} />{a.symbol}</b>
           <span className="alert-what">{a.kind === 'price' ? `${a.dir === 'up' ? 'rises to' : a.dir === 'down' ? 'falls to' : 'reaches'} ${a.price}${a.owner === 'ai' && a.note ? `: ${a.note}` : ''}` : a.kind === 'indicator' || a.kind === 'move' ? alertText(a) : `line: ${a.note || ''}`}</span>
-          <span>{a.active ? 'waiting' : a.triggeredAt ? `hit ${formatTime(a.triggeredAt, tz)}` : 'off'}</span>
+          <span>{a.active ? 'waiting' : a.expired ? 'ended' : a.triggeredAt ? `hit ${formatTime(a.triggeredAt, tz)}` : 'off'}{a.active && a.again ? `, ${againWords(a.again)}` : ''}{a.active && a.again && a.triggeredAt ? `, last hit ${formatTime(a.triggeredAt, tz)}` : ''}{a.active && a.until ? `, until ${formatTime(a.until, tz)}` : ''}</span>
           {!a.active && <button onClick={() => rearm(a.id)}>Re-arm</button>}
+          {a.owner !== 'ai' && <button aria-expanded={open === a.id} title="Once or every time, and when it ends" onClick={() => setOpen(open === a.id ? '' : a.id)}>Change</button>}
           <button onClick={() => setAlerts(alerts.filter((x) => x.id !== a.id))}>Delete</button>
+          {open === a.id && <AlertWayRow a={a} tz={tz} />}
         </div>
       ))}
       {!alerts.length && <div className="note">No alerts yet.</div>}
+      <Fold id="alert-move" title="Add a per cent move alert"><MoveAlert symbol={symbol} share={share} /></Fold>
+      <Fold id="alert-ind" title="Add an indicator alert"><IndicatorAlert symbol={symbol} share={share} tfNow={tfNow} /></Fold>
+      <NewAlertWay />
+      <AlertHistory />
+      <div className="note">Now: {price ?? '…'}. For a line alert, click one of your lines on the chart and press “Alert on touch”. Alerts are checked by the app's server even with this screen closed. They sound while Boobook is open, and with phone notifications on they also reach your phone.</div>
     </div>
   );
 }
@@ -551,6 +583,7 @@ export function ScorecardPanel() {
   useEffect(load, []);
   if (!d) return <div className="note">Working out results…</div>;
   if (d.error) return <div className="err">Could not load the scorecard.</div>;
+  if (!d.rows.length) return <div className="note">No AI calls yet, so there is no score. Press Analyse on the AI tab: each level the AI draws is then followed for {d.rules.horizonBars} candles and scored against random levels.</div>;
   const pct = (x: { rate: number | null }) => (x.rate === null ? 'n/a' : `${Math.round(x.rate * 100)}%`);
   const block = (name: string, g: any) => (
     <div className="card">
@@ -669,7 +702,7 @@ export function IndicatorsModal({ onClose }: { onClose: () => void }) {
             </div>
             {Object.entries(templates).map(([n, t]) => (
               <div key={n} className="ind-row"><div className="ind-row-head"><b>{n}</b><span className="mono">{t.indicators.filter((x) => x.visible).length} indicators · {t.layout} chart{t.layout === 1 ? '' : 's'}</span><span className="spacer" />
-                <button onClick={() => { setWorkspace((w) => { w.indicators = structuredClone(t.indicators); w.layout = t.layout; t.tfs.forEach((tf, k) => { if (w.panels[k]) w.panels[k].tf = tf; }); }); toast(`Set-up “${n}” applied`); }}>Use</button>
+                <button onClick={() => { setWorkspace((w) => { w.indicators = structuredClone(t.indicators); w.layout = t.layout; fitPanels(w); t.tfs.forEach((tf, k) => { if (w.panels[k]) w.panels[k].tf = tf; }); }); toast(`Set-up “${n}” applied`); }}>Use</button>
                 <button className="danger" aria-label={`Delete ${n}`} title="Delete" onClick={() => { const next = { ...templates }; delete next[n]; setTemplates(next); }}>✕</button>
               </div></div>
             ))}

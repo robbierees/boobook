@@ -27,7 +27,7 @@ import type { PlaybookEntry, Alert, BotTrades, Candle, Drawing, FeedStatus, Sett
 import { DEFAULT_SETTINGS, DEFAULT_WORKSPACE, TFS } from '../shared/types';
 import { cleanPlan, checkPlan, localClock, losingRun, type TradingPlan, type PlanCheck, type PlanDay } from '../shared/plan';
 import { halfSize, isUnknown, NOT_OURS, type AmendChange, type OrderPlan, OWN_LABEL, canManage, isOwn, checkAmend, planOrder, type OrderCheck, type OrderRequest } from '../shared/orders';
-import { TF_SECONDS, aggregate, barEnd, closedOnly } from '../shared/timeframes';
+import { TF_SECONDS, aggregate, barEnd, baseOf, bucketStart, closedOnly, isAnyTf, isMade } from '../shared/timeframes';
 import { ictKind } from './ict';
 import { formatTime, isChangeover, marketOpenAt, marketState, openSpells, type MarketHoliday, type MarketState } from '../shared/sessions';
 import { analyse, type Analysis } from '../shared/engine';
@@ -155,11 +155,11 @@ export class App extends EventEmitter {
     this.feed = mode === 'ctrader' ? new CTraderFeed(this.settings.tokenFile || KEYS_FILE) : mode === 'oanda' ? new OandaFeed(KEYS_FILE) : mode === 'crypto' ? new CryptoFeed() : new MockFeed();
     if (mode === 'crypto') this.pointAtCrypto(); else this.pointAwayFromCrypto();
     this.feed.trading = !!this.settings.trading?.enabled;
-    this.liveBars.clear(); this.tickAt.clear();
+    this.liveBars.clear(); this.tickAt.clear(); this.made.clear();
     this.feed.on('tick', (symbol: string) => { this.tickAt.set(symbol, Date.now()); });
-    this.feed.on('bar', (symbol: string, tf: Tf, bar: Candle) => { this.liveBars.set(`${symbol}|${tf}`, { bar, at: Date.now() }); this.emit('bar', symbol, tf, bar); });
+    this.feed.on('bar', (symbol: string, tf: Tf, bar: Candle) => { this.liveBars.set(`${symbol}|${tf}`, { bar, at: Date.now() }); this.emit('bar', symbol, tf, bar); this.carryMade(symbol, tf, bar); });
     this.feed.on('status', () => this.emit('status', this.status()));
-    this.feed.on('reconnected', () => { this.histCache.clear(); this.recent.clear(); this.recentBusy.clear(); this.tradesCache = null; this.emit('reconnected'); });
+    this.feed.on('reconnected', () => { this.histCache.clear(); this.made.clear(); this.recent.clear(); this.recentBusy.clear(); this.tradesCache = null; this.emit('reconnected'); });
     this.feed.on('trades-changed', () => { this.tradesCache = null; this.emit('trades'); });
     this.settings.feedMode = mode;
     save('settings', this.settings);
@@ -419,6 +419,7 @@ export class App extends EventEmitter {
   }
   async candles(symbol: string, tf: Tf, to: number, count: number, waitLive = false, urgent: Urgency = false, /** a chart: keep what comes back for the next time */ keep = !!urgent): Promise<Candle[]> {
     if (isShareSymbol(symbol)) return this.shareCandles(symbol, tf, to, count);
+    if (isMade(tf)) return this.madeCandles(symbol, tf, to, count, waitLive, urgent, keep);
     if (count > 1000) { // the broker gives at most 1000 candles a request: fetch the newest 1000, then the ones before them
       const recent = await this.candles(symbol, tf, to, 1000, waitLive, urgent, keep);
       if (recent.length < 500) return recent;
@@ -469,6 +470,30 @@ export class App extends EventEmitter {
     }
     return closed.slice(-count);
   }
+
+  /**
+   * Your own timeframes (3m, 45m, 3h and so on): built from the broker's smaller candles, the live one included. The newest smaller ones are
+   * kept so a live price can carry on the candle that is forming.
+   */
+  private made = new Map<string, Candle[]>();
+  private async madeCandles(symbol: string, tf: Tf, to: number, count: number, waitLive: boolean, urgent: Urgency, keep: boolean): Promise<Candle[]> {
+    const base = baseOf(tf), each = TF_SECONDS[tf] / TF_SECONDS[base], end = Math.max(to, barEnd(bucketStart(to - 1, tf), tf)), need = Math.min(4000, (count + 1) * each);
+    const small = await this.candles(symbol, base, end, need, waitLive, urgent, keep), out = aggregate(small, tf);
+    if (end > Date.now() / 1000 && small.length) { const k = `${symbol}|${tf}`; this.made.delete(k); this.made.set(k, small.slice(-each - 1)); while (this.made.size > 60) this.made.delete(this.made.keys().next().value!); }
+    if (out.length > 1 && small.length >= Math.min(need, 1000) * 0.9) out.shift(); // its first smaller candles may be missing
+    return out.slice(-count);
+  }
+  /** A live smaller candle also moves every one of your own timeframes built from it. */
+  private carryMade(symbol: string, base: Tf, bar: Candle) {
+    for (const [k, had] of this.made) {
+      const cut = k.lastIndexOf('|'), tf = k.slice(cut + 1) as Tf; if (k.slice(0, cut) !== symbol || baseOf(tf) !== base) continue;
+      const next = mergeCandles(had, [bar]).slice(-(TF_SECONDS[tf] / TF_SECONDS[base]) - 1); this.made.set(k, next);
+      const big = aggregate(next, tf).pop()!; this.liveBars.set(k, { bar: big, at: Date.now() }); this.emit('bar', symbol, tf, big);
+    }
+  }
+  /** A screen starts or stops watching a chart. The broker is only ever asked for its own timeframes. */
+  watchBars(symbol: string, tf: Tf) { this.feed.subscribe(symbol, baseOf(tf)); }
+  unwatchBars(symbol: string, tf: Tf) { this.feed.unsubscribe(symbol, baseOf(tf)); }
 
   /** Closed candles for the measuring engine, respecting replay. */
   async closedCandles(symbol: string, tf: Tf, count: number, asOf?: number, /** someone is waiting: ahead of the background scan */ urgent = false): Promise<Candle[]> {
@@ -864,7 +889,7 @@ export function atrOf(candles: Candle[], period: number): number {
   return a[a.length - 1];
 }
 
-export const isTf = (x: unknown): x is Tf => typeof x === 'string' && (TFS as string[]).includes(x);
+export const isTf = isAnyTf;
 
 export interface ScanRow { symbol: string; trends: Record<Tf, Trend>; agree: number; agreeDirection: Trend; events: ScanEvent[]; todayMoveAtr: number | null }
 export interface ScanData { at: number; rows: ScanRow[]; corr: { symbols: string[]; matrix: (number | null)[][] }; problems: string[] }

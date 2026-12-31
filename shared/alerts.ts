@@ -130,6 +130,19 @@ export function indText(r: IndRule): string {
   }
 }
 /** Any alert that is checked by the server, in plain words. */
+/** How often an alert may go off: minutes of rest, and the words for it. '' = once. */
+export const AGAIN: [string, string][] = [['', 'Once, then it stops'], ['1', 'Every time, at most once a minute'], ['15', 'Every time, at most every 15 minutes'], ['60', 'Every time, at most once an hour'], ['1440', 'Every time, at most once a day']];
+export const ENDS: [string, string][] = [['', 'No end'], ['day', 'End of today'], ['week', 'End of Friday'], ['30', 'In 30 days']];
+/** When an alert set now ends (Unix seconds): midnight tonight, midnight after Friday, or so many days. Days are the owner's own. */
+export function endOf(what: string, tz: string, now = Date.now()): number | undefined {
+  if (what === '30') return Math.floor(now / 1000) + 30 * 86400; if (what !== 'day' && what !== 'week') return undefined;
+  const at = (ms: number) => new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(ms).reduce((o, p) => ({ ...o, [p.type]: p.value }), {} as Record<string, string>);
+  const p = at(now), day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday), gone = Number(p.hour) * 3600 + Number(p.minute) * 60 + Number(p.second), ahead = what === 'day' ? 1 : ((5 - day + 7) % 7) + 1;
+  let end = Math.floor(now / 1000) - gone + ahead * 86400; const h = Number(at(end * 1000).hour); if (h) end += (h > 12 ? 24 - h : -h) * 3600; // the clocks changed on the way
+  return end;
+}
+export const againWords = (mins: number | undefined) => (!mins ? '' : mins >= 1440 ? 'repeats, once a day at most' : mins >= 60 ? 'repeats, once an hour at most' : mins === 1 ? 'repeats' : `repeats, every ${mins} min at most`);
+
 export function alertText(a: { tf?: string; cond?: IndicatorCond; value?: number; ind?: IndRule; move?: MoveRule }): string {
   return a.move ? moveText(a.move) : `${a.tf}: ${a.ind ? indText(a.ind) : a.cond ? condText(a.cond, a.value) : 'indicator'}`;
 }

@@ -1,7 +1,8 @@
 import type { ListGroup, NamedList } from './watchlists';
 // Shared types used by the server, the browser app and the tests.
 
-export type Tf = '1m' | '5m' | '15m' | '30m' | '1h' | '2h' | '4h' | 'D' | 'W' | 'M';
+/** The timeframes brokers give, and any other number of minutes or hours, which Boobook builds itself (shared/timeframes.ts). */
+export type Tf = `${number}m` | `${number}h` | 'D' | 'W' | 'M';
 export const TFS: Tf[] = ['1m', '5m', '15m', '30m', '1h', '2h', '4h', 'D', 'W', 'M'];
 /** How the candles are drawn. Only the look changes: every price, indicator and measurement still uses the real candles. */
 export type ChartStyle = 'candles' | 'heikin' | 'bars' | 'line' | 'hollow' | 'volume' | 'highlow' | 'columns' | 'markers' | 'step' | 'area' | 'hlc' | 'baseline' | 'renko' | 'linebreak' | 'kagi' | 'pnf' | 'range';
@@ -57,6 +58,10 @@ export interface Drawing {
   /** Channels and fibs: carries on to the right edge, or stops at its last click. Unset = the tool's own way (shared/lines.ts). */
   run?: boolean;
   createdTf: Tf;
+  /** Your own name for it, in the drawings list. */
+  name?: string;
+  /** Switched off in the drawings list: kept, and any alert on it still works, but not shown. */
+  hidden?: boolean;
   /** Timeframes this drawing shows on. Empty or missing = all timeframes. */
   showOn?: Tf[];
   // AI extras
@@ -85,7 +90,7 @@ export interface PanelState {
 export interface Theme { primary: string; highlight: string; up: string; down: string; tint: string; accent: string }
 
 /** One add-on (a tile) in a custom workspace. `w` is its width in twelfths of the screen, `h` its height in quarters. */
-export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'screener' | 'strength' | 'seasons' | 'mood' | 'economy' | 'briefs' | 'news' | 'alerts' | 'ai' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher'
+export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'screener' | 'strength' | 'seasons' | 'mood' | 'economy' | 'briefs' | 'news' | 'alerts' | 'drawings' | 'ai' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher'
   | 'best' | 'checklist' | 'aipic' | 'looks' | 'sessions' | 'levels' | 'range' | 'plan' | 'size' | 'minichart' | 'movers' | 'journal' | 'notes' | 'corr' | 'vol' | 'costs' | 'cot' | 'earnings' | 'anns' | 'tracker' | 'paper';
 /**
  * One widget on a screen. `x`, `y`, `w`, `h` are cells on a grid 12 columns wide with 12 rows to a screen height (see shared/widgets.ts);
@@ -94,7 +99,12 @@ export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' |
  */
 export interface AddOn { id: string; type: AddOnType; w: number; h: number; x?: number; y?: number; symbol?: string; /** folded to its title bar: the height to go back to when opened */ min?: number; opt?: Record<string, string>; text?: string }
 /** The charts a workspace was showing, kept so each workspace has its own. */
-export interface ChartSet { layout: 1 | 2 | 4; panels: PanelState[]; split?: { x: number; y: number } }
+export interface ChartSet { layout: Layout; panels: PanelState[]; split?: Split }
+/** How many charts show at once. */
+export type Layout = 1 | 2 | 4 | 6 | 8;
+export const LAYOUTS: Layout[] = [1, 2, 4, 6, 8];
+/** Where the dividers sit, as shares of the width and height. `cols` and `rows` are for three or more across or down. */
+export interface Split { x: number; y: number; cols?: number[]; rows?: number[] }
 /** A custom workspace: a named screen built from add-ons. */
 export interface Desk { id: string; name: string; addons: AddOn[]; charts?: ChartSet; /** the kind of market this workspace is about ('' = any); lists on it show that kind only. Unset = guessed from the name */ section?: string; /** widgets cannot be moved, resized or closed while this is on */ locked?: boolean }
 
@@ -103,8 +113,14 @@ export interface Workspace {
   desks?: Desk[];
   desk?: string | null;
   home?: ChartSet;
-  layout: 1 | 2 | 4;
-  panels: PanelState[]; // always 4 entries; the first `layout` are shown
+  layout: Layout;
+  panels: PanelState[]; // at least 4 entries, more once 6 or 8 charts have been used; the first `layout` are shown
+  /** The timeframe buttons along the top, when they have been changed. Includes your own, such as 45m. */
+  tfBar?: Tf[];
+  /** Big economic announcements marked along the bottom of the charts. On unless switched off. */
+  newsMarks?: boolean;
+  /** The line under each chart's title saying what the chart is doing. On unless switched off. */
+  story?: boolean;
   linkSymbol: boolean;
   /** Show smoothed Heikin Ashi candles instead of the real ones (display only). */
   heikin?: boolean; // from before chartStyle existed; still read
@@ -130,7 +146,7 @@ export interface Workspace {
   showAiLayer: boolean;
   showBotTrades: boolean;
   /** Where the dividers between charts sit, as a share of the width / height (0.5 = middle). */
-  split?: { x: number; y: number };
+  split?: Split;
   replay: { active: boolean; cursor: number } | null; // cursor = Unix seconds, data visible strictly before it
 }
 
@@ -160,7 +176,15 @@ export interface Alert {
   owner?: 'ai';
   active: boolean;
   triggeredAt?: number;
+  /** Goes off again and again, at most once in this many minutes. Unset = once, then it stops. */
+  again?: number;
+  /** Stops by itself at this moment (Unix seconds). */
+  until?: number;
+  /** It reached `until` without going off. */
+  expired?: boolean;
 }
+/** One line of the alert history: what went off, when, and at what price. */
+export interface AlertHit { id: string; time: number; symbol: string; text: string; price?: number; owner?: 'ai' }
 
 /** A set-up the AI watcher reported. Information only: nothing is ever traded from it. */
 export interface WatchSetup { /** warnings from the user's own past losses, when it was reported */ careful?: string[]; id: string; time: number; symbol: string; direction: 'long' | 'short'; tf: string; quality: number; title: string; summary: string; entry?: number; invalidation?: number; target?: number;
@@ -347,3 +371,9 @@ export interface Brief { id: string; kind: 'day' | 'week'; time: number; text: s
 export interface Notice { id: string; time: number; title: string; body: string; /** stays on screen until closed */ urgent?: boolean; /** what a tap opens: a set-up with its plan */ go?: NoticeGo; /** or the chart events it is about, with what to draw for each */ see?: NoticeSee[] }
 export interface NoticeSee { symbol: string; tf: Tf; title: string; marks: { type: DrawingType; points: Point[]; label?: string; color?: string; text?: string }[] }
 export interface NoticeGo { /** the entry chart; left out = 15-minute */ tf?: Tf; symbol: string; side: 'long' | 'short'; entry: number; stop: number; target?: number }
+/** Gives a set of charts enough panels for its layout. New ones show the same market on timeframes that are not up yet. */
+export function fitPanels(w: { layout: Layout; panels: PanelState[] }): void {
+  const symbol = w.panels[0]?.symbol ?? 'AUS200';
+  for (const tf of ['4h', '30m', '5m', '1m', '2h', 'M'] as Tf[]) { if (w.panels.length >= w.layout) return; if (!w.panels.some((p) => p.tf === tf)) w.panels.push({ symbol, tf }); }
+  while (w.panels.length < w.layout) w.panels.push({ symbol, tf: '15m' });
+}

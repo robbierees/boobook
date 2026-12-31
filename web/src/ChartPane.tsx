@@ -7,16 +7,17 @@ import { useEffect, useRef, useState, useMemo } from 'react';
 import { noteFor, saveNote } from './notes';
 import { NoteTag, ShareTag } from './ShareBits';
 import { isShareSymbol, shareName, tickerOf } from '../../shared/sharelists';
-import { CandlestickSeries, LineSeries, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type Logical, type UTCTimestamp } from 'lightweight-charts';
+import { CandlestickSeries, LineSeries, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type LineWidth, type Logical, type UTCTimestamp } from 'lightweight-charts';
 import { bricksFor, brickWords, boxFor, isBrick } from '../../shared/charttypes';
 import { addSkin, candleItem, ownStyle, type SkinLook, type SkinSeries } from './skins';
 import type { Candle, Drawing, Point, Tf } from '../../shared/types';
-import { TF_SECONDS, closedOnly, mergeCandles, heikinAshi } from '../../shared/timeframes';
+import { TF_SECONDS, closedOnly, mergeCandles, heikinAshi, showsOn } from '../../shared/timeframes';
 import { formatTime, localDate, sessionsBetween } from '../../shared/sessions';
 import { magnet, SNAPS, snapTo } from '../../shared/magnet';
 import { RUNS, runsOn, TOUCHABLE } from '../../shared/lines';
 import { TOOL, toolWord } from '../../shared/drawtools';
 import { thin } from '../../shared/shapes';
+import { flags, type Flag } from '../../shared/newsmarks';
 import { CandleTimer } from './candleTimer';
 import { PriceTag } from './backend';
 import type { BoxOut, LevelOut, MarkOut, SegmentOut } from '../../shared/indicators/api';
@@ -30,14 +31,16 @@ import { moneyNow, useMoney } from './money';
 import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
 import { PLUGINS } from './plugins';
 import { currenciesFor } from '../../shared/markets';
-import { hitTest, paintDrawing, spread, type View } from './draw';
+import { StoryLine } from './StoryLine';
+import { storyOf, type Story } from '../../shared/story';
+import { crisp, hitTest, paintDrawing, spread, type View } from './draw';
 import { registerChart } from './shots';
 import { addDrawing, getState, set, setWorkspace, snapshotDrawings, updateDrawing, useStore, askText, askConfirm, keepAiDrawing, lineValueAt, openMenu, removeDrawing, runAgent, setAlerts, addPriceAlert, setSettings, toast, type MenuItem } from './store';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export function visibleDrawings(all: Drawing[], symbol: string, tf: Tf, showAi: boolean, replay: boolean): Drawing[] {
-  return all.filter((d) => d.symbol === symbol && (!d.showOn?.length || d.showOn.includes(tf)) && (d.owner !== 'ai' || (showAi && !!d.replay === replay)));
+  return all.filter((d) => d.symbol === symbol && !d.hidden && showsOn(d.showOn, tf) && (d.owner !== 'ai' || (showAi && !!d.replay === replay)));
 }
 
 // The higher-timeframe candles an indicator asks for are the same for every chart of one market, so the charts share
@@ -59,6 +62,9 @@ export function ChartPane({ index }: { index: number }) {
   const allIndicators = useStore((s) => s.workspace.indicators);
   const cleanMode = useStore((s) => s.clean);
   const focusTrade = useStore((s) => s.focusTrade);
+  const [story, setStory] = useState<Story | null>(null), storyOn = useStore((s) => s.workspace.story !== false && !s.clean);
+  const goTo = useStore((s) => s.goTo), newsMarks = useStore((s) => s.newsMarks), newsOn = useStore((s) => s.workspace.newsMarks), flagsRef = useRef<Flag[]>([]), went = useRef(0);
+  useEffect(() => { dirty.current++; }, [newsMarks, newsOn]);
   const pastTrade = useStore((s) => s.pastTrade), fired = useStore((s) => s.fired);
   const gradeShow = useStore((s) => (s.gradeShow?.symbol === panel.symbol && !s.workspace.replay?.active ? s.gradeShow : null));
   // the words go above one chart only: the fastest one showing this market
@@ -99,7 +105,7 @@ export function ChartPane({ index }: { index: number }) {
     let i = c.length - 1;
     if (underRef.current !== null) { let lo = 0, hi = c.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m].time <= underRef.current) lo = m; else hi = m - 1; } i = lo; }
     const k = c[i], n = (x: number) => x.toFixed(live.current.digits);
-    el.innerHTML = `<i>O</i>${n(k.open)}<i>H</i>${n(k.high)}<i>L</i>${n(k.low)}<i>C</i>${n(k.close)}`; // numbers only
+    el.innerHTML = `<span></span><span><i>O</i>${n(k.open)}<i>H</i>${n(k.high)}<i>L</i>${n(k.low)}<i>C</i>${n(k.close)}</span>`; // numbers only
   }
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
@@ -271,6 +277,7 @@ export function ChartPane({ index }: { index: number }) {
       for (const d of L.drawings) if ((d.type === 'long' || d.type === 'short') && d.owner === 'user' && d.symbol === L.panel.symbol && d.createdTf === L.panel.tf) { const at = (drag.current?.id === d.id ? drag.current.orig : d.points).map((x) => x.price); if (Math.max(...at) <= hi + room && Math.min(...at) >= lo - room) lv.push(...at); }
       if (L.fired && L.fired.symbol === L.panel.symbol && L.fired.tf === L.panel.tf && !L.replay?.active) for (const y of [L.fired.entry, L.fired.stop]) if (y <= hi + room && y >= lo - room) lv.push(y);
       if (L.gradeShow?.side) for (const m of marksFor(L.gradeShow.side.marks, L.panel.tf)) if (m.kind !== 'break' && m.top <= hi + room && m.bottom >= lo - room) lv.push(m.top, m.bottom);
+      const found = getState().goTo; if (found && found.id === L.selected) { const d = L.drawings.find((x) => x.id === found.id && x.symbol === L.panel.symbol); for (const q of d && drag.current?.id !== d.id ? d.points : []) if (q.price <= hi + room * 2 && q.price >= lo - room * 2) lv.push(q.price); } // one picked in the list is kept in view
       if (!lv.length) return base;
       return { ...base, priceRange: { minValue: Math.min(base.priceRange.minValue, ...lv), maxValue: Math.max(base.priceRange.maxValue, ...lv) } };
     } } as never);
@@ -288,7 +295,13 @@ export function ChartPane({ index }: { index: number }) {
         const L = live.current, c = p.sourceEvent && p.point && p.time !== undefined && L.hoverBox && L.tool === 'cursor' && !el.style.cursor && !matchMedia('(pointer: coarse)').matches ? candlesRef.current : null; // not over a plan or a trade line: the box would cover its figures
         let i = -1;
         if (c) { let lo = 0, hi = c.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m].time <= (p.time as number)) lo = m; else hi = m - 1; } if (c.length && c[lo].time === p.time) i = lo; }
-        if (!c || i < 0 || !p.point) tip.style.display = 'none';
+        // a news flag says what came out, on touch screens too
+        const h0 = chart.paneSize(0).height, flag = p.sourceEvent && p.point && !p.paneIndex && p.point.y > h0 - 22 ? flagsRef.current.find((f) => Math.abs(f.x - p.point!.x) <= Math.max(10, f.w / 2)) : undefined;
+        if (flag && p.point) {
+          tip.textContent = flag.events.slice(0, 6).map((e) => `${formatTime(e.time, tz())}  ${e.currency}\n${e.title}${e.forecast ? `\nForecast ${e.forecast}` : ''}${e.previous ? `${e.forecast ? '   ' : '\n'}Previous ${e.previous}` : ''}`).join('\n\n');
+          tip.style.borderColor = '#ffb020'; tip.style.display = 'block';
+          tip.style.left = `${Math.max(0, Math.min(p.point.x + 12, chart.paneSize(0).width - tip.offsetWidth))}px`; tip.style.top = `${Math.max(0, h0 - 26 - tip.offsetHeight)}px`;
+        } else if (!c || i < 0 || !p.point) tip.style.display = 'none';
         else {
           const k = c[i], prev = i > 0 ? c[i - 1].close : k.open, ch = k.close - prev, n = (x: number) => x.toFixed(L.digits);
           tip.textContent = `${formatTime(k.time, tz())}\nO ${n(k.open)}   H ${n(k.high)}\nL ${n(k.low)}   C ${n(k.close)}\n${ch >= 0 ? '+' : ''}${n(ch)}  (${ch >= 0 ? '+' : ''}${prev ? ((ch / prev) * 100).toFixed(2) : '0.00'}%)   range ${n(k.high - k.low)}`;
@@ -600,7 +613,7 @@ export function ChartPane({ index }: { index: number }) {
       viewKey.current = key; tickAt.current = 0; exhausted.current = false; otherRef.current.clear(); measuresRef.current = null;
       // a new market or timeframe: take the old one's indicator lines, boxes and levels off at once, so they are never
       // left sitting on the new chart at the wrong prices while the new ones are worked out
-      levelsRef.current = []; boxesRef.current = []; segmentsRef.current = []; marksRef.current = [];
+      setStory(null); levelsRef.current = []; boxesRef.current = []; segmentsRef.current = []; marksRef.current = [];
       for (const sr of indSeries.current.values()) sr.setData([]);
       putCandles([]); // and the old market's candles, so the new name never sits above the old market's prices
       dirty.current++;
@@ -654,6 +667,18 @@ export function ChartPane({ index }: { index: number }) {
     }, 600); // after a newly opened market has settled at its latest candle
     return () => clearTimeout(t);
   }, [pastTrade, active, panel.symbol, panel.tf, ver]);
+  // a drawing picked in the list: bring it into view, once
+  useEffect(() => {
+    if (!goTo || !active || goTo.symbol !== panel.symbol || went.current === goTo.n || loadedKey.current !== viewKey.current || !candlesRef.current.length) return;
+    const chart = chartRef.current, c = candlesRef.current, d = getState().drawings.find((x) => x.id === goTo.id); if (!chart || !d) return;
+    went.current = goTo.n;
+    const at = (time: number) => { let i = c.findIndex((x) => x.time > time); if (i < 0) i = c.length; return Math.max(0, i - 1); }, times = d.points.map((p) => p.time), a = at(Math.min(...times)), b = at(Math.max(...times));
+    const r = chart.timeScale().getVisibleLogicalRange(), long = TOOL[d.type].n === 1 && d.type !== 'vline' && d.type !== 'text'; // a level runs on to today: the newest candles are the place to see it
+    if (long) chart.timeScale().scrollToRealTime();
+    else if (!r || a < r.from || b > r.to) { const room = Math.max(35, b - a); chart.timeScale().setVisibleLogicalRange({ from: a - room, to: b + room }); }
+    chart.priceScale('right').applyOptions({ autoScale: true });
+    if (Math.max(...times) < c[0].time) toast('It was drawn further back than this chart has loaded. Scroll left to reach it');
+  }, [goTo, active, panel.symbol, panel.tf, ver]);
 
   const firedSeen = useRef('');
   useEffect(() => { // a strategy's signal: zoom in until its candle, entry and stop are easy to see, once its candles are there
@@ -731,6 +756,8 @@ export function ChartPane({ index }: { index: number }) {
         marks.push(...(out.marks || []));
       }
       levelsRef.current = levels;
+      const real = rawRef.current, end = real[real.length - 1];
+      setStory(end ? storyOf(closedOnly(real, panel.tf, replayActive && cursor ? cursor : Date.now() / 1000), panel.tf, end.close, levels.filter((l) => l.label && / (support|resistance)$/.test(l.label) && (l.to === undefined || l.to > end.time)).map((l) => ({ price: l.price, name: l.label })), live.current.digits, live.current.settings.timezone) : null);
       boxesRef.current = boxes;
       segmentsRef.current = segments;
       marksRef.current = marks;
@@ -740,7 +767,7 @@ export function ChartPane({ index }: { index: number }) {
       for (const [k, w] of wanted) {
         let s = indSeries.current.get(k);
         if (!s) {
-          s = chart.addSeries(LineSeries, { color: w.color, lineWidth: 2, lineStyle: w.dashed ? 2 : 0, priceLineVisible: false, lastValueVisible: w.pane > 0, crosshairMarkerVisible: false, title: w.pane > 0 ? w.title : '' }, w.pane);
+          s = chart.addSeries(LineSeries, { color: w.color, lineWidth: 1.5 as LineWidth, lineStyle: w.dashed ? 2 : 0, priceLineVisible: false, lastValueVisible: w.pane > 0, crosshairMarkerVisible: false, title: w.pane > 0 ? w.title : '' }, w.pane);
           if (w.pane > 0) for (const g of w.guides || []) s.createPriceLine({ price: g, color: '#888888', lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: '' });
           indSeries.current.set(k, s);
         } else s.applyOptions({ color: w.color });
@@ -838,10 +865,10 @@ export function ChartPane({ index }: { index: number }) {
       if (xa === null || ya === null || xb === null || yb === null || xb === xa) continue;
       const slope = (yb - ya) / (xb - xa), xe = g.extend ? v.w : xb, ye = ya + slope * (xe - xa);
       if (ended !== xa) run = null; ended = xb; if (!run && xe > 4) { const x = Math.max(4, xa); run = { x, y: ya + slope * (x - xa), slope }; }
-      ctx.strokeStyle = g.color; ctx.lineWidth = g.width ?? 2;
+      ctx.strokeStyle = g.color; ctx.lineWidth = g.width ?? 1.25;
       if (g.dashed) { ctx.setLineDash([9, 6]); ctx.lineDashOffset = xa * Math.hypot(1, slope); } // carried on from piece to piece, so many short pieces still read as one dashed line
       ctx.beginPath(); ctx.moveTo(xa, ya); ctx.lineTo(xe, ye); ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0;
-      ctx.fillStyle = g.color; if (!g.noDots) for (const [x, y] of [[xa, ya], [xb, yb]]) { ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill(); }
+      ctx.fillStyle = g.color; if (!g.noDots) for (const [x, y] of [[xa, ya], [xb, yb]]) { ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill(); }
       if (g.label && run && !tagsWanted.some((q) => q.text === g.label && Math.abs(q.y - run!.y) < 1)) tagsWanted.push({ ...run, text: g.label }); // once, even when the same line is saved twice
     }
     // indicator marks (candlestick patterns, counts): an arrow on the candle, with its text when there is room
@@ -882,7 +909,7 @@ export function ChartPane({ index }: { index: number }) {
       const x1 = Math.max(0, v.x(lv.from) ?? 0), x2 = Math.min(v.w, lv.to !== undefined ? v.x(lv.to) ?? v.w : v.w);
       if (x2 < 0 || x1 > v.w || x2 <= x1) continue;
       ctx.strokeStyle = lv.color; ctx.lineWidth = lv.width ?? (lv.solid ? 1.5 : 1); ctx.setLineDash(lv.solid ? [] : [2, 3]);
-      ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke(); ctx.setLineDash([]);
+      const yl = crisp(y, ctx.lineWidth); ctx.beginPath(); ctx.moveTo(x1, yl); ctx.lineTo(x2, yl); ctx.stroke(); ctx.setLineDash([]);
       const current = lv.to === undefined || lv.to > c[c.length - 1].time; // only the newest of each level gets a text label, older ones stay as plain lines
       if (current && lv.label) levelLabels.push({ y, x1, x2: Math.min(x2, v.w), txt: `${lv.label} ${lv.price.toFixed(L.digits)}` });
     }
@@ -945,8 +972,8 @@ export function ChartPane({ index }: { index: number }) {
       const hl = (price: number, from: number, color: string, dash: number[], text: string) => {
         const y = v.y(price); if (y === null) return;
         const x1 = Math.max(0, v.x(from) ?? 0); if (x1 > v.w) return;
-        ctx.strokeStyle = color; ctx.lineWidth = thick ? 3 : 1.5; ctx.setLineDash(dash);
-        ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(v.w, y); ctx.stroke(); ctx.setLineDash([]);
+        ctx.strokeStyle = color; ctx.lineWidth = thick ? 2 : 1.25; ctx.setLineDash(dash);
+        const yl = crisp(y, ctx.lineWidth); ctx.beginPath(); ctx.moveTo(x1, yl); ctx.lineTo(v.w, yl); ctx.stroke(); ctx.setLineDash([]);
         if (y > -4 && y < v.h + 18) tradeTags.push({ text, y });
       };
       const tradeTags: { text: string; y: number }[] = []; // painted after all the lines, moved apart where they would cover each other
@@ -981,7 +1008,7 @@ export function ChartPane({ index }: { index: number }) {
         const x = v.x(d.time), y = v.y(d.price); if (x === null || y === null || x < 0 || x > v.w) continue;
         const up = d.side === 'buy' ? 1 : -1; // buys point up from below the price, sells point down from above
         ctx.fillStyle = d.side === 'buy' ? BUY : SELL; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(x, y + up * 3); ctx.lineTo(x - 6, y + up * 14); ctx.lineTo(x + 6, y + up * 14); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x, y + up * 3); ctx.lineTo(x - 5, y + up * 12); ctx.lineTo(x + 5, y + up * 12); ctx.closePath(); ctx.fill(); ctx.stroke();
         if (d.positionId === L.focusTrade) ctx.fillStyle = '#ffffff', ctx.fillText(d.closing ? 'exit' : 'entry', x - 12, y + up * 14 + (up > 0 ? 12 : -4));
       }
     }
@@ -994,7 +1021,7 @@ export function ChartPane({ index }: { index: number }) {
         ctx.fillStyle = up > 0 ? '#4ade80' : '#ff7b7b'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y + up * 3); ctx.lineTo(x - 7, y + up * 16); ctx.lineTo(x + 7, y + up * 16); ctx.closePath(); ctx.fill(); ctx.stroke();
         const w = ctx.measureText(words).width, tx = Math.max(4, Math.min(x - w / 2, v.w - w - 6)), ty = y + (up > 0 ? 31 : -21); ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(tx - 3, ty - 12, w + 6, 16); ctx.fillStyle = '#ffffff'; ctx.fillText(words, tx, ty);
       };
-      if (xo !== null && xc !== null && ye !== null && yx !== null) { ctx.strokeStyle = tint; ctx.lineWidth = 2.5; ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.moveTo(xo, ye); ctx.lineTo(xc, yx); ctx.stroke(); ctx.setLineDash([]); }
+      if (xo !== null && xc !== null && ye !== null && yx !== null) { ctx.strokeStyle = tint; ctx.lineWidth = 1.5; ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.moveTo(xo, ye); ctx.lineTo(xc, yx); ctx.stroke(); ctx.setLineDash([]); }
       if (xo !== null && ye !== null) arrow(xo, ye, buy ? 1 : -1, `${buy ? 'Bought' : 'Sold'} ${past.entry.toFixed(L.digits)}`);
       if (xc !== null && yx !== null) arrow(xc, yx, buy ? -1 : 1, `Closed ${past.exit.toFixed(L.digits)}${past.pct !== undefined ? `  ${past.pct > 0 ? '+' : ''}${past.pct.toFixed(2)}%` : ''}`);
     }
@@ -1004,11 +1031,25 @@ export function ChartPane({ index }: { index: number }) {
       const x = v.x(fd.time), k = candlesRef.current.find((q) => q.time === fd.time), ye = v.y(fd.entry), ys = v.y(fd.stop), from = Math.max(0, x ?? 0);
       const tip = k ? v.y(fd.long ? k.low : k.high) : null, clear = tip === null ? null : fd.long ? tip + 34 : tip - 24; // the words for the stop stay clear of the arrow
       const line = (y: number | null, col: string, words: string) => {
-        if (y === null) return; ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.moveTo(from, y); ctx.lineTo(v.w, y); ctx.stroke(); ctx.setLineDash([]);
+        if (y === null) return; ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.moveTo(from, crisp(y, 1.5)); ctx.lineTo(v.w, crisp(y, 1.5)); ctx.stroke(); ctx.setLineDash([]);
         const w = ctx.measureText(words).width, tx = Math.max(4, Math.min(from + 8, v.w - w - 8)), stop = col === '#ff7b7b', usual = y + ((ye ?? 0) <= (ys ?? 0) === stop ? 16 : -7), ty = stop && clear !== null ? (fd.long ? Math.max(usual, clear) : Math.min(usual, clear)) : usual; ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(tx - 3, ty - 12, w + 6, 16); ctx.fillStyle = '#ffffff'; ctx.fillText(words, tx, ty);
       };
       if (k && x !== null) { const up = fd.long ? 1 : -1, y = v.y(fd.long ? k.low : k.high); if (y !== null) { ctx.fillStyle = fd.long ? '#4ade80' : '#ff7b7b'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y + up * 4); ctx.lineTo(x - 8, y + up * 19); ctx.lineTo(x + 8, y + up * 19); ctx.closePath(); ctx.fill(); ctx.stroke(); } }
       line(ye, '#4ade80', `${fd.name}: ${fd.long ? 'buy' : 'sell'} ${fd.entry.toFixed(L.digits)}`); line(ys, '#ff7b7b', `Wrong at ${fd.stop.toFixed(L.digits)}`);
+    }
+    // big announcements: a small flag along the bottom, under the candle each one came out in
+    flagsRef.current = [];
+    if (!cleanRef.current && !L.replay?.active && getState().workspace.newsMarks !== false && L.panel.tf !== 'W' && L.panel.tf !== 'M' && !isBrick(styleRef.current)) {
+      const ccy = currenciesFor(L.panel.symbol), last = c[c.length - 1].time;
+      const at = (time: number) => { if (time < c[0].time) return null; if (time >= last + tfSec) return v.x(time); let lo = 0, hi = c.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m].time <= time) lo = m; else hi = m - 1; } return v.x(c[lo].time); };
+      ctx.font = '600 12px Inter, Segoe UI, Boobook Sans, sans-serif';
+      flagsRef.current = flags(getState().newsMarks.filter((e) => ccy.includes(e.currency)), at, v.w, (t) => ctx.measureText(t).width);
+      for (const f of flagsRef.current) {
+        const x = Math.max(1, Math.min(f.x - f.w / 2, v.w - f.w - 1));
+        ctx.fillStyle = 'rgba(0,0,0,0.88)'; ctx.strokeStyle = '#ffb020'; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x, v.h - 19, f.w, 17, 4); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffffff'; ctx.fillText(f.label, x + 6, v.h - 6);
+      }
+      ctx.font = '600 13px Inter, Segoe UI, Boobook Sans, sans-serif';
     }
     if (L.gradeShow) paintGrade(ctx, L.gradeShow, v, c[c.length - 1].time, L.digits); // what a checklist grade was based on
     // drawings
@@ -1057,6 +1098,7 @@ export function ChartPane({ index }: { index: number }) {
         {guard && <span className={`guard${guard.mins <= 15 ? ' soon' : ''}`} title="A high-impact economic release for this market's currency. Prices can jump around it.">⚠ {guard.currency} {guard.title} {guard.mins > 0 ? `in ${guard.mins >= 60 ? `${Math.floor(guard.mins / 60)} h ${guard.mins % 60} min` : `${guard.mins} min`}` : guard.mins === 0 ? 'now' : `${-guard.mins} min ago`}</span>}
       </div>
       {gradeHere && <GradeBar digits={digits} />}
+      {story && storyOn && !gradeHere && <StoryLine s={story} />}
       <div className="pane-chart" data-mark={replayActive ? panel.tf : `${panel.symbol} · ${panel.tf}`} ref={wrapRef} style={{ cursor: tool === 'cursor' ? undefined : 'crosshair' }}>
         <canvas ref={canvasRef} className="overlay" />
         <div ref={tipRef} className="hover-box" aria-hidden="true" />

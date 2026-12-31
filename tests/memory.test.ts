@@ -11,7 +11,7 @@ const flat = (n: number) => Array.from({ length: n }, (_, i) => bar(i, 100, 100.
 function world(seed = 5, days = 200) {
   const rnd = seeded(seed), m: Candle[] = []; let p = 100; for (let i = 0; i < days * 96; i++) { const o = p; p *= Math.exp((rnd() - 0.5) * 0.004); m.push(bar(i, o, Math.max(o, p) * 1.0004, Math.min(o, p) * 0.9996, p)); }
   const roll = (key: (t: number) => number) => { const out: Candle[] = []; for (const x of m) { const t = key(x.time), z = out[out.length - 1]; if (!z || z.time !== t) out.push({ ...x, time: t }); else { z.high = Math.max(z.high, x.high); z.low = Math.min(z.low, x.low); z.close = x.close; z.volume += x.volume; } } return out; };
-  return { '15m': m, '1h': roll((t) => t - (t % 3600)), '4h': roll((t) => t - (t % 14400)), D: roll((t) => t - (t % 86400)), W: roll((t) => t - ((t + 3 * 86400) % (7 * 86400))) } as Record<Tf, Candle[]>;
+  return { '15m': m, '1h': roll((t) => t - (t % 3600)), '4h': roll((t) => t - (t % 14400)), D: roll((t) => t - (t % 86400)), W: roll((t) => t - ((t + 3 * 86400) % (7 * 86400))) } as unknown as Record<Tf, Candle[]>;
 }
 
 describe('what the app learns from', () => {

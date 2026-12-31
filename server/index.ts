@@ -59,6 +59,8 @@ import { Agent } from './agent';
 import { economy } from './economy';
 import { MyJournal } from './myjournal';
 import { DATA, ROOT, appendLine, load, log, readLines, save } from './store';
+import { alertHistory } from './alerts';
+import { newsMarks } from '../shared/newsmarks';
 import { Auth, authConfig, FAILED_PAGE, LOGIN_PAGE, SENT_PAGE, finishPage } from './auth';
 
 const HOST = '127.0.0.1';
@@ -229,6 +231,8 @@ const server = http.createServer(async (req, res) => {
       json(res, 200, { online: !!PUBLIC, settings: publicSettings(), workspace: app.workspace, drawings: app.drawings, alerts: app.alerts, templates: app.templates, playbook: app.playbook, plan: app.plan, aiNotes: app.aiNotes, status: app.status(), symbols: await app.feed.symbols(), runsToday: app.runsToday(), agentBusy: agent.busy() });
       return;
     }
+    if (p === '/api/alerts/history' && req.method === 'GET') { json(res, 200, { list: alertHistory() }); return; }
+    if (p === '/api/newsmarks') { json(res, 200, { list: newsMarks(readLines('kept-calendar.jsonl'), (await app.news.load()).calendar) }); return; }
     if (p === '/api/quotes') { json(res, 200, app.latestQuotes(String(q.get('symbols') || '').split(','))); return; }
     if (p === '/api/symbols') { json(res, 200, await app.feed.symbols()); return; }
     if (p === '/api/candles') {
@@ -583,18 +587,18 @@ server.on('upgrade', (req, socket, head) => {
       if (m.t === 'subs' && Array.isArray(m.list)) {
         const next = new Set<string>();
         for (const s of m.list.slice(0, 48)) if (typeof s.symbol === 'string' && isTf(s.tf)) next.add(`${s.symbol}|${s.tf}`);
-        for (const k of next) if (!c.subs!.has(k)) { const [sy, tf] = k.split('|'); if (!isShareSymbol(sy)) app.feed.subscribe(sy, tf as Tf); }
-        for (const k of c.subs!) if (!next.has(k)) { const [sy, tf] = k.split('|'); if (!isShareSymbol(sy)) app.feed.unsubscribe(sy, tf as Tf); }
+        for (const k of next) if (!c.subs!.has(k)) { const [sy, tf] = k.split('|'); if (!isShareSymbol(sy)) app.watchBars(sy, tf as Tf); }
+        for (const k of c.subs!) if (!next.has(k)) { const [sy, tf] = k.split('|'); if (!isShareSymbol(sy)) app.unwatchBars(sy, tf as Tf); }
         c.subs = next;
       }
     });
-    c.on('close', () => { for (const k of c.subs!) { const [sy, tf] = k.split('|'); if (!isShareSymbol(sy)) app.feed.unsubscribe(sy, tf as Tf); } clients.delete(c); });
+    c.on('close', () => { for (const k of c.subs!) { const [sy, tf] = k.split('|'); if (!isShareSymbol(sy)) app.unwatchBars(sy, tf as Tf); } clients.delete(c); });
   });
 });
 // when the feed is swapped, re-register what each browser tab is watching
 app.on('state', (key: string) => { if (key === 'settings') return; });
 const origUse = app.useFeed.bind(app);
-app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k of c.subs || []) { const [sy, tf] = k.split('|'); if (!isShareSymbol(sy)) app.feed.subscribe(sy, tf as Tf); } };
+app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k of c.subs || []) { const [sy, tf] = k.split('|'); if (!isShareSymbol(sy)) app.watchBars(sy, tf as Tf); } };
 
 // The watcher (off unless switched on in Settings): the AI looks over the favourites on a timer, and straight away when one of its own alerts triggers.
 const gradeScan = new GradeScan(app);

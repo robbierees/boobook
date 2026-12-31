@@ -17,11 +17,14 @@ import { applyTheme } from './theme';
 import { WatcherPanel } from './Watcher';
 import { DeskView, TEMPLATES, newDesk, showDesk } from './Desk';
 import type { Drawing, DrawingType } from '../../shared/types';
-import { TFS, type ChartStyle, type Tf } from '../../shared/types';
+import { LAYOUTS, TFS, fitPanels, type ChartStyle, type Layout, type Tf } from '../../shared/types';
 /** The keys keep the timeframes they have always had; the newer ones are a click away. */
 const KEY_TFS: Tf[] = ['1m', '5m', '15m', '1h', '4h', 'D', 'W'];
 import { formatTime, zonedToUnix } from '../../shared/sessions';
 import { ChartPane } from './ChartPane';
+import { TfButtons, TfMenu } from './TfBar';
+import { DrawListPanel } from './DrawList';
+import { dividers, gridFor, keepSplit, moveDivider, tracks } from '../../shared/grid';
 import { PlanLines, PlanModal } from './Plan';
 import { secId, AgentPanel, AlertsPanel, BacktestModal, DeskPanel, JournalModal, TrackRecordModal, IndicatorsModal, PlaybookModal, MeasurePanel, NewsPanel, OutlookPanel, ScanPanel, ScorecardPanel, SettingsModal } from './panels';
 import { send } from './api';
@@ -80,7 +83,12 @@ function SymbolSearch({ home, onPick }: { /** on the phone's markets page the bo
 }
 
 /** A small drop-down menu for the top bar. Closes on a click outside or Esc. */
-function Menu({ label, title, children }: { label: React.ReactNode; title?: string; children: (close: () => void) => React.ReactNode }) {
+/** A small picture of a screen split into so many charts. */
+function GridPic({ n }: { n: Layout }) {
+  const [c, r] = n === 1 ? [1, 1] : n === 2 ? [2, 1] : [n / 2, 2];
+  return <svg className="grid-pic" viewBox="0 0 20 16" aria-hidden="true"><rect x="1" y="1" width="18" height="14" rx="2" />{Array.from({ length: c - 1 }, (_, i) => <path key={i} d={`M${1 + (18 * (i + 1)) / c} 1V15`} />)}{r > 1 && <path d="M1 8H19" />}</svg>;
+}
+function Menu({ label, title, bare, children }: { label: React.ReactNode; title?: string; /** no arrow after it */ bare?: boolean; children: (close: () => void) => React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -92,7 +100,7 @@ function Menu({ label, title, children }: { label: React.ReactNode; title?: stri
   }, [open]);
   return (
     <span className="menu" ref={ref}>
-      <button className={open ? 'on' : ''} title={title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{label} ▾</button>
+      <button className={open ? 'on' : ''} title={title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{label}{bare ? '' : ' ▾'}</button>
       {open && <div className="menu-list" role="menu" ref={(el) => { // moved left when it would run off the side of the window
         if (!el || el.dataset.placed) return; el.dataset.placed = '1';
         const b = el.getBoundingClientRect(), over = b.right - (document.documentElement.clientWidth - 8);
@@ -244,10 +252,11 @@ export function App() {
   const toasts = useStore((s) => s.toasts);
   const canUndo = useStore((s) => s.undo.length > 0);
   const canRedo = useStore((s) => s.redo.length > 0);
-  const [tab, setTab] = useState<'ai' | 'scan' | 'news' | 'alerts' | 'analysis'>('ai');
+  const [tab, setTab] = useState<'ai' | 'scan' | 'news' | 'alerts' | 'drawings' | 'analysis'>('ai');
   // the markets column beside the charts: open by default on a wide screen, and it remembers what you chose
-  const [railOpen, setRailOpen] = useState(() => { const v = localStorage.getItem('boobook-rail'); return v ? v === '1' : window.innerWidth >= 1280; });
-  useEffect(() => { try { localStorage.setItem('boobook-rail', railOpen ? '1' : '0'); } catch { /* private browsing */ } }, [railOpen]);
+  const [railOpen, setRailOpen] = useState(() => { if (window.innerWidth < 1000) return false; const v = localStorage.getItem('boobook-rail'); return v ? v === '1' : window.innerWidth >= 1280; });
+  useEffect(() => { if (window.innerWidth < 1000) return; try { localStorage.setItem('boobook-rail', railOpen ? '1' : '0'); } catch { /* private browsing */ } }, [railOpen]);
+  useEffect(() => { let was = window.innerWidth; const f = () => { const w = window.innerWidth; if (w < 1000 && was >= 1000) setRailOpen(false); was = w; }; window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); }, []); // turning a tablet upright puts the column away
   const [analysisView, setAnalysisView] = useState<'desk' | 'outlook' | 'measure' | 'score'>('desk');
   const [dockH, setDockH] = useState(() => clampDock(Number(localStorage.getItem('boobook-trades-dock-h')) || DOCK_H));
   useEffect(() => { try { localStorage.setItem('boobook-trades-dock-h', String(dockH)); } catch { /* private browsing */ } }, [dockH]);
@@ -341,6 +350,7 @@ export function App() {
     { name: 'On the charts', items: [
       { label: 'Indicators', about: 'Add, hide or change them', fn: open('indicators') },
       { label: levelsOn ? 'Levels: on' : 'Levels: off', about: 'Support and resistance on every chart', fn: flipLevels },
+      { label: 'My drawings', about: 'Hide, lock, name or delete them', fn: side('drawings') },
     ] },
     { name: 'Watch', items: [
       { label: 'AI watcher', about: 'Looks for set-ups by itself', fn: () => { setAiView('watch'); side('ai')(); } },
@@ -382,11 +392,10 @@ export function App() {
           <NoticeBell where="only-phone" />
         </div>
         <div className="tb-strip">
-        <span className="group seg" title="Timeframe. Keys 1 to 7: 1m, 5m, 15m, 1h, 4h, D, W">{TFS.map((tf) => (<button key={tf} className={panel.tf === tf ? 'on' : ''} onClick={() => setTf(tf)}>{tf}</button>))}</span>
+        <TfButtons tf={panel.tf} />
+        <Menu bare label={<span className="tf-plus">＋</span>} title="Add your own timeframe, such as 45m or 3h, and choose which buttons show">{(close) => <TfMenu close={close} />}</Menu>
         {ws.layout > 1 && <button className="only-phone" title="A phone shows one chart at a time. Tap to move to the next one." onClick={() => set({ active: (active + 1) % ws.layout, maxPane: null })}>Chart {active + 1}/{ws.layout} ▸</button>}
-        <span className="group seg not-phone" title="How many charts to show">
-          {([1, 2, 4] as const).map((n) => (<button key={n} className={ws.layout === n ? 'on' : ''} aria-label={`${n} chart${n > 1 ? 's' : ''}`} onClick={() => setLayout(n)}>{n}▦</button>))}
-        </span>
+        <span className="not-phone"><Menu bare label={<><GridPic n={ws.layout} /><span>{ws.layout}</span></>} title="How many charts to show">{(close) => <div className="grid-pick">{LAYOUTS.map((n) => <button key={n} role="menuitemradio" aria-checked={ws.layout === n} className={ws.layout === n ? 'on' : ''} aria-label={`${n} chart${n > 1 ? 's' : ''}`} onClick={() => { setLayout(n); close(); }}><GridPic n={n} /><span>{n}</span></button>)}</div>}</Menu></span>
         <i className="tb-sep not-phone" aria-hidden="true" />
         <button onClick={() => setModal('indicators')} title="Add, remove or change indicators">Indicators</button>
         <Menu label={<><StylePic s={styleNow(ws)} /><span className="ct-name">{STYLES.find((x) => x.id === styleNow(ws))?.name}</span></>} title="Chart type: candles, bars, lines, Renko and more">{(close) => <ChartTypes close={close} />}</Menu>
@@ -397,6 +406,8 @@ export function App() {
           {toggle(ws.linkCrosshair, 'Crosshair moves on all charts', 'The crosshair moves on all charts together', () => setWorkspace((w) => { w.linkCrosshair = !w.linkCrosshair; }))}
           {toggle(!!ws.favStrip, 'Favourites across the top', 'Your favourite markets and their prices in a strip above the charts. The Markets button shows the same list at the side', () => setWorkspace((w) => { w.favStrip = !w.favStrip; }))}
           {toggle(ws.hoverBox !== false, 'Price box at the mouse', 'A small box beside the mouse with the candle under it: time, open, high, low, close and change', () => setWorkspace((w) => { w.hoverBox = w.hoverBox === false; }))}
+          {toggle(ws.story !== false, 'The story of each chart', 'One line under each chart: which way it is going and since when, what is next to it, and what would change that', () => setWorkspace((w) => { w.story = w.story === false; }))}
+          {toggle(ws.newsMarks !== false, 'Big news along the bottom', 'A small flag under the candles for each big economic announcement. Point at one to read it', () => setWorkspace((w) => { w.newsMarks = w.newsMarks === false; }))}
           {toggle(ws.showAiLayer, 'Show AI drawings', 'Show or hide everything the AI drew', () => setWorkspace((w) => { w.showAiLayer = !w.showAiLayer; }))}
           {!IS_DEMO && toggle(ws.showBotTrades, 'Show bot trades', "Show or hide the bot's open trades, waiting orders and recent fills (view only)", () => setWorkspace((w) => { w.showBotTrades = !w.showBotTrades; }))}
           <hr />
@@ -495,7 +506,7 @@ export function App() {
             <button className="side-close" onClick={() => setSideOpen(false)}>✕ Close panel</button>
             <button className="side-hide not-phone" title="Hide this panel (bring it back with Panel at the top right)" aria-label="Hide the side panel" onClick={() => setSideOpen(false)}>▸</button>
             <div className="tabs" role="tablist">
-              {([['ai', 'AI'], ['scan', 'Scan'], ['news', 'News'], ['alerts', 'Alerts'], ['analysis', 'Analysis']] as const).map(([id, label]) => (
+              {([['ai', 'AI'], ['scan', 'Scan'], ['news', 'News'], ['alerts', 'Alerts'], ['drawings', 'Drawings'], ['analysis', 'Analysis']] as const).map(([id, label]) => (
                 <button key={id} role="tab" aria-selected={tab === id} className={`${tab === id ? 'on' : ''}`} onClick={() => setTab(id)}>{ICONS[id]}{label}</button>
               ))}
             </div>
@@ -518,6 +529,7 @@ export function App() {
               {tab === 'scan' && <ScanPanel />}
               {tab === 'news' && <NewsPanel />}
               {tab === 'alerts' && <AlertsPanel />}
+              {tab === 'drawings' && <DrawListPanel onPick={phone ? () => setSideOpen(false) : undefined} />}
               {tab === 'analysis' && (analysisView === 'desk' ? <DeskPanel /> : analysisView === 'outlook' ? <OutlookPanel /> : analysisView === 'measure' ? <MeasurePanel /> : <ScorecardPanel />)}
             </div>
           </div>
@@ -560,29 +572,27 @@ function ChartGrid() {
   const layout = useStore((s) => s.workspace.layout);
   const saved = useStore((s) => s.workspace.split);
   const maxPane = useStore((s) => s.maxPane);
-  const [live, setLive] = useState<{ x: number; y: number } | null>(null);
+  const [live, setLive] = useState<{ axis: 'x' | 'y'; at: number[] } | null>(null), [size, setSize] = useState({ w: 0, h: 0 });
   const ref = useRef<HTMLDivElement>(null);
-  const sp = live || saved || { x: 0.5, y: 0.5 };
   const shown = maxPane !== null && maxPane < layout ? 1 : layout;
   useEffect(() => { if (maxPane !== null && maxPane >= layout) set({ maxPane: null }); }, [layout, maxPane]);
-  const drag = (axis: 'x' | 'y') => (e: React.PointerEvent) => {
+  useEffect(() => { const el = ref.current; if (!el) return; const seen = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight })); seen.observe(el); return () => seen.disconnect(); }, []);
+  const [cols, rows] = gridFor(shown, size.w, size.h);
+  const xs = live?.axis === 'x' ? live.at : dividers(cols, saved?.cols, saved?.x), ys = live?.axis === 'y' ? live.at : dividers(rows, saved?.rows, saved?.y);
+  const drag = (axis: 'x' | 'y', i: number) => (e: React.PointerEvent) => {
     e.preventDefault();
-    const box = ref.current!.getBoundingClientRect();
-    let cur = { ...sp };
-    const move = (ev: PointerEvent) => {
-      const v = axis === 'x' ? (ev.clientX - box.left) / box.width : (ev.clientY - box.top) / box.height;
-      cur = { ...cur, [axis]: Math.max(0.15, Math.min(0.85, v)) }; setLive(cur);
-    };
-    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); setLive(null); setWorkspace((w) => { w.split = cur; }); };
+    const box = ref.current!.getBoundingClientRect(), from = axis === 'x' ? xs : ys;
+    let cur = from;
+    const move = (ev: PointerEvent) => { cur = moveDivider(from, i, axis === 'x' ? (ev.clientX - box.left) / box.width : (ev.clientY - box.top) / box.height); setLive({ axis, at: cur }); };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); setLive(null); if (cur !== from) setWorkspace((w) => { w.split = keepSplit(w.split, axis, cur); }); };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   };
-  const centre = (axis: 'x' | 'y') => () => setWorkspace((w) => { w.split = { ...(w.split || { x: 0.5, y: 0.5 }), [axis]: 0.5 }; });
-  const style = shown === 1 ? { gridTemplate: '1fr / 1fr' } : shown === 2 ? { gridTemplate: `1fr / ${sp.x}fr ${1 - sp.x}fr` } : { gridTemplate: `${sp.y}fr ${1 - sp.y}fr / ${sp.x}fr ${1 - sp.x}fr` };
+  const even = (axis: 'x' | 'y') => () => setWorkspace((w) => { w.split = keepSplit(w.split, axis, null); });
   return (
-    <div className="grid" ref={ref} style={style}>
+    <div className="grid" ref={ref} style={{ gridTemplate: `${tracks(ys)} / ${tracks(xs)}` }}>
       {Array.from({ length: layout }, (_, i) => <ChartPane key={i} index={i} />)}
-      {shown >= 2 && <div className="gutter gx" style={{ left: `${sp.x * 100}%` }} title="Drag to resize. Double-click to centre." onPointerDown={drag('x')} onDoubleClick={centre('x')} />}
-      {shown === 4 && <div className="gutter gy" style={{ top: `${sp.y * 100}%` }} title="Drag to resize. Double-click to centre." onPointerDown={drag('y')} onDoubleClick={centre('y')} />}
+      {xs.map((x, i) => <div key={`x${i}`} className="gutter gx" style={{ left: `${x * 100}%` }} title="Drag to resize. Double-click to make them even." onPointerDown={drag('x', i)} onDoubleClick={even('x')} />)}
+      {ys.map((y, i) => <div key={`y${i}`} className="gutter gy" style={{ top: `${y * 100}%` }} title="Drag to resize. Double-click to make them even." onPointerDown={drag('y', i)} onDoubleClick={even('y')} />)}
     </div>
   );
 }
@@ -804,8 +814,9 @@ export function sessionOpen(tz: string, from: number, to: number, now: Date): bo
 
 /** Changes how many charts show. The chart you were working on always stays on screen; going back to more charts puts it back in its place. */
 let movedFrom: number | null = null;
-function setLayout(n: 1 | 2 | 4) {
+function setLayout(n: Layout) {
   const { active, workspace } = getState(), swap = (a: number, b: number) => setWorkspace((w) => { const t = w.panels[a]; w.panels[a] = w.panels[b]; w.panels[b] = t; });
+  setWorkspace((w) => fitPanels({ layout: n, panels: w.panels }));
   let at = Math.min(active, workspace.layout - 1);
   if (movedFrom !== null && movedFrom < n) { swap(0, movedFrom); if (at === 0) at = movedFrom; else if (at === movedFrom) at = 0; movedFrom = null; }
   if (at >= n) { if (movedFrom !== null) swap(0, movedFrom); swap(0, at); movedFrom = at; at = 0; }
@@ -852,6 +863,7 @@ function StatusBar({ onTrades, tradesOpen }: { onTrades?: () => void; tradesOpen
 const ico = (d: string) => (<svg className="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>);
 /** Small line icons, drawn here so nothing is loaded from anywhere else. */
 const ICONS: Record<string, React.ReactNode> = {
+  drawings: <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13L10.5 4.5l2 2L4 15H2zM9 6l2 2" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>,
   analytics: ico('M3 21h18M5 17l4-6 4 3 6-9M16 5h3v3'),
   dash: ico('M3 3h8v10H3zM13 3h8v6h-8zM13 11h8v10h-8zM3 15h8v6H3z'),
   ai: ico('M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2zM19 3v4M17 5h4'),

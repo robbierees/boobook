@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +7,10 @@ import path from 'node:path';
 // one market by itself, few requests to the broker once it is warm, and the watcher able to use any market from it.
 let app: any, agent: any, scan: any, GradeScan: any, gradeMarket: any, calls: string[] = [], clock = 0;
 
+afterAll(() => { vi.useRealTimers(); });
+
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: (Math.floor(Date.now() / 900000) * 900 + 400) * 1000 }); // the clock stands still: a run across the hour once compared two different candles
   process.env.MYCHARTS_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mycharts-gscan-'));
   const { App } = await import('../server/app');
   const { Agent } = await import('../server/agent');

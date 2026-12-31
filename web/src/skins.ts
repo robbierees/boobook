@@ -1,6 +1,6 @@
 // How each chart type is drawn. The chart always keeps one candle series underneath (it sets the price scale and places
 // every drawing). Types that are not candles are a second series, a "skin", on top of it, with the candles made invisible.
-import { AreaSeries, BarSeries, BaselineSeries, LineSeries, customSeriesDefaultOptions, type CustomData, type CustomSeriesOptions, type IChartApi, type ICustomSeriesPaneRenderer, type ICustomSeriesPaneView, type ISeriesApi, type PaneRendererCustomData, type SeriesType, type Time, type UTCTimestamp } from 'lightweight-charts';
+import { type LineWidth, AreaSeries, BarSeries, BaselineSeries, LineSeries, customSeriesDefaultOptions, type CustomData, type CustomSeriesOptions, type IChartApi, type ICustomSeriesPaneRenderer, type ICustomSeriesPaneView, type ISeriesApi, type PaneRendererCustomData, type SeriesType, type Time, type UTCTimestamp } from 'lightweight-charts';
 import { hollowOf, isBrick, type Brick } from '../../shared/charttypes';
 import type { Candle, ChartStyle } from '../../shared/types';
 
@@ -39,12 +39,14 @@ class Skin implements ICustomSeriesPaneView<Time, Item, CustomSeriesOptions> {
   defaultOptions() { return { ...customSeriesDefaultOptions }; }
 }
 
+/** Between the library's 1 and 2: it draws part sizes happily, only its types say whole ones. */
+const FINE = 1.5 as LineWidth;
 const line = (ctx: CanvasRenderingContext2D, pts: [number, number][], col: string, w: number) => { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); };
 
 /** Kagi: one line, across to the next turn and then up or down it. Thick in the rising colour, thin in the falling one. */
 const drawKagi: Draw = (ctx, bars, y, _gap, k) => {
   ctx.lineCap = 'round'; let thick = false, last: { x: number; y: number } | null = null;
-  const pen = (a: [number, number], b: [number, number]) => line(ctx, [a, b], thick ? k.up : k.down, thick ? 3.5 : 1.5);
+  const pen = (a: [number, number], b: [number, number]) => line(ctx, [a, b], thick ? k.up : k.down, thick ? 2.5 : 1.5);
   for (const { x, d } of bars) {
     thick = !!d.thick; const a = y(d.open), b = y(d.close);
     if (last) pen([last.x, last.y], [x, a]);
@@ -96,12 +98,12 @@ export function addSkin(chart: IChartApi, style: ChartStyle, k: SkinLook): SkinS
   const custom = (d: Draw, pad = 0) => { series = chart.addCustomSeries(new Skin(d, k, pad), { ...quiet, priceFormat, color: k.up }) as unknown as ISeriesApi<SeriesType>; item = (c) => ({ ...c, time: t(c) }); };
   switch (style) {
     case 'bars': case 'range': series = chart.addSeries(BarSeries, { upColor: k.up, downColor: k.down, thinBars: false, priceFormat, ...quiet }) as ISeriesApi<SeriesType>; item = (c) => ({ time: t(c), open: c.open, high: c.high, low: c.low, close: c.close }); break;
-    case 'line': series = chart.addSeries(LineSeries, { color: k.up, lineWidth: 2, priceFormat }) as ISeriesApi<SeriesType>; break;
-    case 'markers': series = chart.addSeries(LineSeries, { color: k.up, lineWidth: 2, pointMarkersVisible: true, pointMarkersRadius: 3, priceFormat }) as ISeriesApi<SeriesType>; break;
-    case 'step': series = chart.addSeries(LineSeries, { color: k.up, lineWidth: 2, lineType: 1, priceFormat }) as ISeriesApi<SeriesType>; break;
-    case 'area': series = chart.addSeries(AreaSeries, { lineColor: k.up, lineWidth: 2, topColor: `${k.up}66`, bottomColor: `${k.up}05`, priceFormat }) as ISeriesApi<SeriesType>; break;
+    case 'line': series = chart.addSeries(LineSeries, { color: k.up, lineWidth: FINE, priceFormat }) as ISeriesApi<SeriesType>; break;
+    case 'markers': series = chart.addSeries(LineSeries, { color: k.up, lineWidth: FINE, pointMarkersVisible: true, pointMarkersRadius: 3, priceFormat }) as ISeriesApi<SeriesType>; break;
+    case 'step': series = chart.addSeries(LineSeries, { color: k.up, lineWidth: FINE, lineType: 1, priceFormat }) as ISeriesApi<SeriesType>; break;
+    case 'area': series = chart.addSeries(AreaSeries, { lineColor: k.up, lineWidth: FINE, topColor: `${k.up}66`, bottomColor: `${k.up}05`, priceFormat }) as ISeriesApi<SeriesType>; break;
     case 'baseline': {
-      const s = chart.addSeries(BaselineSeries, { topLineColor: k.up, topFillColor1: `${k.up}55`, topFillColor2: `${k.up}08`, bottomLineColor: k.down, bottomFillColor1: `${k.down}08`, bottomFillColor2: `${k.down}55`, lineWidth: 2, priceFormat });
+      const s = chart.addSeries(BaselineSeries, { topLineColor: k.up, topFillColor1: `${k.up}55`, topFillColor2: `${k.up}08`, bottomLineColor: k.down, bottomFillColor1: `${k.down}08`, bottomFillColor2: `${k.down}55`, lineWidth: FINE, priceFormat });
       series = s as ISeriesApi<SeriesType>; let was = NaN; base = (price) => { if (Number.isFinite(price) && price !== was) { was = price; s.applyOptions({ baseValue: { type: 'price', price } }); } }; break;
     }
     case 'columns': custom(drawColumns); break;

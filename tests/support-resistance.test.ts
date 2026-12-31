@@ -20,13 +20,13 @@ describe('support and resistance on every chart', () => {
   const c = { W: week, D: day, h4, h1 }, up = (x: Candle[], n: number) => x.map((k) => ({ ...k, open: k.open + n, high: k.high + n, low: k.low + n, close: k.close + n }));
   it('weekly and slower: weekly only. Daily: weekly and daily. Each with its own colour, thickness and name', () => {
     const now = bars([111, 112], 86400, h4[h4.length - 1].time), look = (tf: Tf) => run(tf, now, {}, h4, h1, up(day, 40), week).map((x) => [Math.round(x.price), x.label, x.width, x.color]);
-    const W = [[120, 'Weekly resistance', 2, '#ff7a1a'], [100, 'Weekly support', 2, '#ff7a1a']], D = [[140, 'Daily resistance', 1.75, '#ffd166']]; // 160 is there too, but only the nearest is shown
+    const W = [[120, 'Weekly resistance', 1.67, '#ff7a1a'], [100, 'Weekly support', 1.67, '#ff7a1a']], D = [[140, 'Daily resistance', 1.33, '#ffd166']]; // 160 is there too, but only the nearest is shown
     expect(look('W')).toEqual(W); expect(look('M')).toEqual(W); expect(look('D')).toEqual([...D, ...W]);
     expect(plugin.needs!({}, 'W')).toEqual(['W']); expect(plugin.needs!({}, 'D')).toEqual(['W', 'D']); expect(run('W', now)).toEqual([]);
   });
   it('4-hour and 1-hour lines have their own look, and a colour can be changed', () => {
     const now = bars([111, 112], 900, h4[h4.length - 1].time);
-    expect(run('4h', now).map((l) => [l.width, l.color, l.label])).toEqual([[1.5, '#22d3ee', '4h resistance'], [1.5, '#22d3ee', '4h support']]); expect(run('4h', now, { thick: 2 })[0].width).toBe(3); expect(run('4h', now, { thick: 99 })[0].width).toBe(4.5); expect(run('4h', now, { color4h: '#ffffff' })[0].color).toBe('#ffffff');
+    expect(run('4h', now).map((l) => [l.width, l.color, l.label])).toEqual([[1.15, '#22d3ee', '4h resistance'], [1.15, '#22d3ee', '4h support']]); expect(run('4h', now, { thick: 2 })[0].width).toBeCloseTo(2.3); expect(run('4h', now, { thick: 99 })[0].width).toBeCloseTo(3.45); expect(run('4h', now, { color4h: '#ffffff' })[0].color).toBe('#ffffff');
   });
   it('levels in the same place are one line: the bigger one, at the same price on every chart', () => {
     const w = levelsFor(604800, 110, c), d = levelsFor(86400, 110, c); expect(w.map((l) => l.tf)).toEqual(['W', 'W']); expect(d).toEqual(w); expect(levelsFor(14400, 110, c)).toEqual(w); expect(levelsFor(900, 110, { ...c, W: up(week, 1) }).every((l) => l.tf !== 'W' || w.some((x) => Math.abs(x.price + 1 - l.price) < 1e-9))).toBe(true);

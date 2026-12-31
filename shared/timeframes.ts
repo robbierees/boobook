@@ -1,4 +1,4 @@
-import type { Candle, Tf } from './types';
+import { TFS, type Candle, type Tf } from './types';
 
 /**
  * Only the finished candles of a higher timeframe. Its list sometimes ends with the candle still forming and sometimes
@@ -22,6 +22,35 @@ export const TF_SECONDS: Record<Tf, number> = {
   W: 604800,
   M: 31 * 86400, // the longest a month can be. For when a month's candle really ends, use barEnd().
 };
+// Your own timeframes: any number of minutes up to 23 hours that is not already one of the usual ones. 60m is 1h and 90m stays 90m.
+const USUAL = new Set<string>(TFS);
+for (let m = 2; m < 24 * 60; m++) { const tf: Tf = m % 60 ? `${m}m` : `${m / 60}h`; if (!USUAL.has(tf)) TF_SECONDS[tf] = m * 60; }
+/** One that no broker sends, so its candles are built here from smaller ones. */
+export const isMade = (tf: Tf): boolean => !USUAL.has(tf) && tf in TF_SECONDS;
+/** Any timeframe a chart can show. */
+export const isAnyTf = (x: unknown): x is Tf => typeof x === 'string' && (USUAL.has(x) || Object.hasOwn(TF_SECONDS, x));
+/** The broker's candles it is built from: the biggest that fit into it exactly. The usual ones are their own. */
+export function baseOf(tf: Tf): Tf {
+  if (!isMade(tf)) return tf;
+  return (['1h', '30m', '15m', '5m', '1m'] as Tf[]).find((b) => TF_SECONDS[tf] % TF_SECONDS[b] === 0)!;
+}
+/** Reads what someone types: 3m, 45, 45 min, 3h, 1.5 hours, 180m. Null when it is not a timeframe a chart can show. */
+export function readTf(text: string): Tf | null {
+  const t = text.trim(), m = t.match(/^(\d+(?:\.\d+)?)\s*(m|mins?|minutes?|h|hrs?|hours?)?$/i);
+  if (!m) { const up = t.toUpperCase().replace(/^1(?=[DWM]$)/, ''); return up === 'D' || up === 'W' || (up === 'M' && t !== '1m') ? up as Tf : null; }
+  const mins = Number(m[1]) * (/^h/i.test(m[2] || '') ? 60 : 1); if (!Number.isInteger(mins) || mins < 1) return null;
+  const tf = (mins % 60 ? `${mins}m` : `${mins / 60}h`) as Tf; return isAnyTf(tf) ? tf : null;
+}
+/** Shortest first. */
+export const sortTfs = (l: Tf[]): Tf[] => [...new Set(l)].filter(isAnyTf).sort((a, b) => TF_SECONDS[a] - TF_SECONDS[b]);
+/**
+ * Whether something set to show on some timeframes shows on this one. One of your own timeframes follows the next usual one up
+ * (45m goes by 1h), unless it is named itself.
+ */
+export function showsOn(on: Tf[] | undefined, tf: Tf): boolean {
+  if (!on?.length || on.includes(tf)) return true;
+  return isMade(tf) && on.includes(TFS.find((t) => TF_SECONDS[t] > TF_SECONDS[tf])!);
+}
 
 /**
  * Trading-day anchor used when WE build candles (mock feed and replay partial bars).
@@ -42,10 +71,14 @@ function usSummer(time: number): boolean {
 const rollShift = (time: number) => (usSummer(time) ? 3 : 2) * 3600;
 /** Which trading day a candle belongs to. The day turns at 5pm New York, summer and winter. */
 export const tradingDay = (time: number) => Math.floor((time + rollShift(time)) / 86400);
+/** When a trading day began: 5pm New York by the clock as it stood then, so a day the clocks change on is 23 or 25 hours. */
+const dayBegan = (day: number) => day * 86400 - rollShift(day * 86400 - 9000);
+const dayStart = (time: number) => dayBegan(tradingDay(time));
 const monthStart = (y: number, m: number) => { const t = Date.UTC(y, m, 1) / 1000; return t - rollShift(t - 7200); };
 
 /** When a candle that starts at `time` is finished. Months differ in length, so they are worked out from the calendar; never early. */
 export function barEnd(time: number, tf: Tf): number {
+  if (isMade(tf)) return Math.min(time + TF_SECONDS[tf], dayBegan(tradingDay(time) + 1)); // the last one of a day is short when the day does not divide evenly
   if (tf !== 'M') return time + TF_SECONDS[tf];
   const d = new Date((time + 43200) * 1000), y = d.getUTCFullYear(), m = d.getUTCMonth(); // a month's candle can start a few hours before midnight UTC on the 1st
   const off = Math.min(0, Math.max(-7200, time - Date.UTC(y, m, 1) / 1000));
@@ -54,6 +87,7 @@ export function barEnd(time: number, tf: Tf): number {
 
 export function bucketStart(time: number, tf: Tf): number {
   const s = TF_SECONDS[tf];
+  if (isMade(tf)) { const a = dayStart(time); return Math.floor((time - a) / s) * s + a; } // counted from the start of the trading day
   if (tf === '2h') { const a = -rollShift(time); return Math.floor((time - a) / s) * s + a; } // lined up with the trading day, as the broker's 4-hour candles are
   if (tf === 'M') { const d = new Date((time + rollShift(time)) * 1000); return monthStart(d.getUTCFullYear(), d.getUTCMonth()); }
   if (tf === '1m' || tf === '5m' || tf === '15m' || tf === '30m' || tf === '1h') return Math.floor(time / s) * s;

@@ -38,7 +38,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TOOL } from '../shared/drawtools';
 import type { Candle, Drawing, DrawingType, IndicatorInstance, Tf } from '../shared/types';
-import { TFS } from '../shared/types';
+import { LAYOUTS, TFS, fitPanels } from '../shared/types';
 import { TF_SECONDS } from '../shared/timeframes';
 import { formatTime } from '../shared/sessions';
 import type { Analysis, Measure } from '../shared/engine';
@@ -76,7 +76,7 @@ const TOOL_DEFS = [
   { name: 'add_drawing', description: 'Draw one measured structure on the AI layer. Give EITHER measure_id (from read_measures) OR anchor_ids (exactly two measured anchor ids from the same timeframe, for a line or fib between them, plus invalidation_anchor_id). You cannot supply prices or times yourself.', inputSchema: { type: 'object', properties: { timeframe: { type: 'string', enum: TFS }, measure_id: { type: 'string' }, anchor_ids: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 2 }, invalidation_anchor_id: { type: 'string' }, style: { type: 'string', enum: ['auto', 'level', 'line', 'fib'], description: 'auto = natural shape for the structure; level = horizontal line at its level; line = trend line; fib = fib retracement between first and last anchor' }, label: { type: 'string', description: 'Short name shown on the chart' }, reason: { type: 'string', description: 'One or two sentences: why this matters' } }, required: ['timeframe', 'label', 'reason'] } },
   { name: 'edit_drawing', description: 'Change the label or reason of one of YOUR drawings.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, label: { type: 'string' }, reason: { type: 'string' } }, required: ['id'] } },
   { name: 'remove_drawing', description: 'Remove one of YOUR drawings. You can never remove or change the user\'s drawings.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
-  { name: 'set_chart', description: 'Change what the user sees: symbol, layout (1, 2 or 4 charts) or the timeframe of a chart panel (panel 1-4). The symbol can be a share that is not on the broker, written as $TICKER (for example $BHP.AX or $AAPL): it opens as a share chart on free daily prices, D and W timeframes only, and every other chart tool then works on it.', inputSchema: { type: 'object', properties: { symbol: { type: 'string' }, layout: { type: 'integer', enum: [1, 2, 4] }, panel: { type: 'integer', minimum: 1, maximum: 4 }, timeframe: { type: 'string', enum: TFS } } } },
+  { name: 'set_chart', description: 'Change what the user sees: symbol, layout (1, 2, 4, 6 or 8 charts) or the timeframe of a chart panel (panel 1-8). The symbol can be a share that is not on the broker, written as $TICKER (for example $BHP.AX or $AAPL): it opens as a share chart on free daily prices, D and W timeframes only, and every other chart tool then works on it.', inputSchema: { type: 'object', properties: { symbol: { type: 'string' }, layout: { type: 'integer', enum: LAYOUTS }, panel: { type: 'integer', minimum: 1, maximum: 8 }, timeframe: { type: 'string', enum: TFS } } } },
   { name: 'list_knowledge', description: "The strategy library: the user's own playbook entries first (these take priority), then the built-in entries. Returns ids, titles and one-line summaries. Call this when a question involves a strategy, setup, method or trading concept.", inputSchema: { type: 'object', properties: {} } },
   { name: 'read_knowledge', description: 'The full text of one library entry: its conditions, checklist and what invalidates it.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
   { name: 'get_bot_trades', description: "The trading bot's open positions, waiting orders and recent fills on the symbol being looked at (read-only). Not available in replay.", inputSchema: { type: 'object', properties: {} } },
@@ -902,10 +902,10 @@ export class Agent {
           for (const p of ws.panels) { p.symbol = hit.name; if (share && p.tf !== 'D' && p.tf !== 'W') p.tf = 'D'; }
           run.symbol = hit.name; run.analyses.clear();
         }
-        if (args.layout !== undefined) { if (![1, 2, 4].includes(args.layout)) throw new Error('layout must be 1, 2 or 4'); ws.layout = args.layout; }
+        if (args.layout !== undefined) { if (!LAYOUTS.includes(args.layout)) throw new Error('layout must be 1, 2, 4, 6 or 8'); ws.layout = args.layout; fitPanels(ws); }
         if (args.timeframe !== undefined) {
           if (!isTf(args.timeframe)) throw new Error('bad timeframe');
-          const i = Math.max(1, Math.min(4, Number(args.panel) || 1)) - 1;
+          const i = Math.max(1, Math.min(ws.panels.length, Number(args.panel) || 1)) - 1;
           ws.panels[i].tf = args.timeframe;
         }
         app.setState('workspace', ws);

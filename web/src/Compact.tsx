@@ -1,15 +1,14 @@
 // The small face of the older add-ons: when one is shrunk to a small box it shows its headline here in place of the full panel.
 // Make the widget bigger, or press its full-screen button, and the full panel is back.
 import { MarketIcon } from './MarketIcon';
-import type { AddOnType, Brief, Depth } from '../../shared/types';
+import type { AddOnType, Brief, Depth, Tf } from '../../shared/types';
 import type { EconData, MoodData, SeasonData, StrengthData } from '../../shared/insights';
 import type { Outlook } from '../../shared/engine/outlook';
-import type { Analysis } from '../../shared/engine';
 import type { ScreenResult } from '../../shared/screener';
 import type { Costs } from '../../shared/positioning';
-import { SECTIONS, sectionOf } from '../../shared/markets';
 import { span } from '../../shared/widgets';
-import { Wait, px, useDigits, usePoll } from './Widgets';
+import { useStory } from './StoryLine';
+import { Wait, px, useDigits, useLevels, usePoll } from './Widgets';
 import { marketMenu, setSymbol, useStore } from './store';
 
 interface NewsData { calendar: { title: string; currency: string; time: number; impact: string }[]; headlines: { source: string; title: string; time: number }[] }
@@ -26,15 +25,16 @@ function Favourites() {
     {list.length > 4 && <Foot>and {list.length - 4} more</Foot>}</div>;
 }
 function Markets() {
-  const symbols = useStore((s) => s.symbols);
-  const counts = SECTIONS.map((sec) => [sec, symbols.filter((x) => sectionOf(x.name, x.description) === sec).length] as const).filter(([, n]) => n > 0);
-  return <div className="wg"><Line big={symbols.length.toLocaleString('en-AU')} rest="markets on your broker" /><Foot>{counts.map(([s, n]) => `${s} ${n}`).join(' · ')}</Foot></div>;
+  const { d, failed } = usePoll<ScreenResult & { error?: string }>('/api/screener?universe=favourites&tf=D&limit=60', 300), total = useStore((s) => s.symbols.length);
+  if (!d?.rows?.length) return failed || d ? <div className="wg-note">{total.toLocaleString('en-AU')} markets on your broker. Make this bigger to look through them.</div> : <Wait failed={failed} what="the markets" />;
+  const by = [...d.rows].sort((a, b) => b.changePct - a.changePct), ends = by.length > 1 ? [by[0], by[by.length - 1]] : by;
+  return <div className="wg">{ends.map((r, i) => <div key={r.symbol} className="wg-row"><span>{i ? 'Weakest' : 'Strongest'}</span><button className="wg-link" onClick={() => setSymbol(r.symbol)}><MarketIcon name={r.symbol} />{r.symbol}</button><span className="spacer" /><b className={`mono ${r.changePct >= 0 ? 'up' : 'down'}`}>{r.changePct >= 0 ? '+' : ''}{r.changePct.toFixed(2)}%</b></div>)}<Foot>Of your favourites, last finished day. {total.toLocaleString('en-AU')} markets on your broker.</Foot></div>;
 }
 function DepthSmall({ symbol }: { symbol: string }) {
-  const digits = useDigits(symbol), { d, failed } = usePoll<Costs & { error?: string }>(symbol ? `/api/costs?symbol=${encodeURIComponent(symbol)}` : null, 30);
+  const digits = useDigits(symbol), { d, failed } = usePoll<Costs & { error?: string }>(symbol ? `/api/costs?symbol=${encodeURIComponent(symbol)}` : null, 30), lv = useLevels(symbol).d?.levels, near = d && lv?.length ? [...lv].sort((a, b) => Math.abs(a.price - d.bid) - Math.abs(b.price - d.bid))[0] : null;
   if (d?.error) return <div className="wg-note">{d.error}</div>;
   if (!d || typeof d.bid !== 'number') return <Wait failed={failed} what={`${symbol} prices`} />;
-  return <div className="wg"><div className="wg-row"><span>Sell at</span><b className="mono down">{px(d.bid, digits)}</b><span className="spacer" /><span>Buy at</span><b className="mono up">{px(d.ask, digits)}</b></div><Foot>{symbol} spread {px(d.spread, digits)}</Foot></div>;
+  return <div className="wg"><div className="wg-row"><span>Sell at</span><b className="mono down">{px(d.bid, digits)}</b><span className="spacer" /><span>Buy at</span><b className="mono up">{px(d.ask, digits)}</b></div><div className="wg-row"><span>Spread</span><b className="mono">{px(d.spread, digits)}</b><span className="spacer" />{near && <><span>{near.name}</span><b className="mono">{px(near.price, digits)}</b></>}</div></div>;
 }
 function useScan() { return usePoll<ScanData>('/api/scan', 300); }
 function ScanSmall({ symbol }: { symbol: string }) {
@@ -48,24 +48,25 @@ function ScanSmall({ symbol }: { symbol: string }) {
 function HeatSmall() {
   const { d, failed } = useScan();
   if (!d?.rows) return <Wait failed={failed} what="your favourites" />;
-  const up = d.rows.filter((r) => r.agreeDirection === 'up').length, down = d.rows.filter((r) => r.agreeDirection === 'down').length;
-  return <div className="wg"><div className="wg-head"><b className="wg-big mono up">{up} ▲</b><b className="wg-big mono down">{down} ▼</b></div><Foot>Of {d.rows.length} favourites, by where most timeframes point.</Foot></div>;
+  const of = (way: 'up' | 'down') => d.rows.filter((r) => r.agreeDirection === way).sort((a, b) => b.agree - a.agree);
+  return <div className="wg">{(['up', 'down'] as const).map((w) => { const l = of(w); return <div key={w} className="wg-clip two"><b className={w}>{ARROW[w]} {l.length} {w === 'up' ? 'rising' : 'falling'}</b> {l.slice(0, 5).map((r) => r.symbol).join(', ')}</div>; })}<Foot>Of {d.rows.length} favourites, by where most timeframes point.</Foot></div>;
 }
 function ScreenerSmall() {
   const { d, failed } = usePoll<ScreenResult & { error?: string }>('/api/screener?universe=favourites&tf=D&limit=60', 300);
   if (d?.error) return <div className="wg-note">{d.error}</div>;
   if (!d?.rows) return <Wait failed={failed} what="the screener" />;
-  const top = [...d.rows].filter((r) => r.score !== null).sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0];
-  if (!top) return <div className="wg-note">Nothing scanned yet.</div>;
-  return <div className="wg"><div className="wg-head"><button className="wg-link" onClick={() => setSymbol(top.symbol)}>{top.symbol}</button><span>strongest trend of your favourites</span></div><Foot>Trend score {top.score}. Make this bigger to set your own rules.</Foot></div>;
+  const top = [...d.rows].filter((r) => r.score !== null).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 3);
+  if (!top.length) return <div className="wg-note">Nothing scanned yet.</div>;
+  return <div className="wg"><div className="wg-head"><b>Strongest trends</b><span>daily chart</span></div>{top.map((r) => <div key={r.symbol} className="wg-row"><button className="wg-link" onClick={() => setSymbol(r.symbol)}><MarketIcon name={r.symbol} />{r.symbol}</button><span className="spacer" /><b className="mono">{r.score}</b></div>)}</div>;
 }
 function StrengthSmall() {
-  const { d, failed } = usePoll<StrengthData & { error?: string }>('/api/strength?tf=D', 300);
+  const { d, failed } = usePoll<StrengthData & { error?: string }>('/api/strength?tf=D', 300), symbols = useStore((s) => s.symbols);
   if (d?.error) return <div className="wg-note">{d.error}</div>;
   if (!d?.rows) return <Wait failed={failed} what="currency strength" />;
   const rows = [...d.rows].filter((r) => Number.isFinite(r.scores?.[1])).sort((a, b) => b.scores[1] - a.scores[1]);
   if (rows.length < 2) return <div className="wg-note">{d.note || 'Not enough currency pairs on this broker to compare.'}</div>;
-  return <div className="wg"><div className="wg-row"><span>Strongest</span><span className="spacer" /><b className="mono up">{rows[0].currency}</b></div><div className="wg-row"><span>Weakest</span><span className="spacer" /><b className="mono down">{rows[rows.length - 1].currency}</b></div></div>;
+  const hi = rows[0].currency, lo = rows[rows.length - 1].currency, pair = symbols.find((s) => s.name === hi + lo || s.name === lo + hi)?.name;
+  return <div className="wg"><div className="wg-row"><span>Strongest</span><b className="mono up">{hi}</b><span className="spacer" /><span>Weakest</span><b className="mono down">{lo}</b></div>{pair && <Foot>Furthest apart: <button className="wg-link" onClick={() => setSymbol(pair)}>{pair}</button></Foot>}</div>;
 }
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 function SeasonsSmall({ symbol }: { symbol: string }) {
@@ -102,8 +103,8 @@ function useNews() { return usePoll<NewsData>('/api/news', 300); }
 function CalendarSmall() {
   const { d, failed } = useNews();
   if (!d?.calendar) return <Wait failed={failed} what="the calendar" />;
-  const now = Date.now() / 1000, next = d.calendar.filter((e) => e.time > now && e.impact === 'High').sort((a, b) => a.time - b.time)[0] || d.calendar.filter((e) => e.time > now).sort((a, b) => a.time - b.time)[0];
-  if (!next) return <div className="wg-note">Nothing more on the calendar this week.</div>;
+  const now = Date.now() / 1000, after = (i: string) => d.calendar.filter((e) => e.time > now && e.impact === i).sort((a, b) => a.time - b.time)[0], next = after('High') || after('Medium'); // the same two kinds the big view lists
+  if (!next) return <div className="wg-note">No medium or high-impact releases left this week.</div>;
   return <div className="wg"><Line big={span((next.time - now) / 60)} rest={`until the next ${next.impact === 'High' ? 'big ' : ''}release`} /><Foot>{next.currency} {next.title}</Foot></div>;
 }
 function HeadlinesSmall() {
@@ -114,10 +115,10 @@ function HeadlinesSmall() {
   return <div className="wg">{h.map((x) => <div key={x.title} className="wg-clip two"><b>{x.source}:</b> {x.title}</div>)}</div>;
 }
 function AlertsSmall() {
-  const alerts = useStore((s) => s.alerts), prices = useStore((s) => s.prices);
-  if (!alerts.length) return <div className="wg-note">No alerts set. Right-click a price on a chart to add one.</div>;
-  const near = alerts.filter((a) => typeof a.price === 'number' && prices[a.symbol]).map((a) => ({ a, pct: (Math.abs(a.price! - prices[a.symbol]) / prices[a.symbol]) * 100 })).sort((x, y) => x.pct - y.pct)[0];
-  return <div className="wg"><Line big={alerts.length} rest={alerts.length === 1 ? 'alert set' : 'alerts set'} />{near && <Foot>Nearest: {near.a.symbol} at {near.a.price}, {near.pct.toFixed(2)}% away.</Foot>}</div>;
+  const alerts = useStore((s) => s.alerts), prices = useStore((s) => s.prices), on = alerts.filter((a) => a.active);
+  if (!on.length) return <div className="wg-note">No alerts waiting. Right-click a price on a chart to add one.</div>;
+  const near = on.filter((a) => typeof a.price === 'number' && prices[a.symbol]).map((a) => ({ a, pct: (Math.abs(a.price! - prices[a.symbol]) / prices[a.symbol]) * 100 })).sort((x, y) => x.pct - y.pct).slice(0, 3);
+  return <div className="wg"><div className="wg-head"><b>{on.length} waiting</b>{near.length > 0 && <span>nearest first</span>}</div>{near.map(({ a, pct }) => <div key={a.id} className="wg-row"><button className="wg-link" onClick={() => setSymbol(a.symbol)}><MarketIcon name={a.symbol} />{a.symbol}</button><span className="mono">{a.price}</span><span className="spacer" /><b className="mono">{pct.toFixed(2)}% away</b></div>)}</div>;
 }
 function AiSmall() {
   const agent = useStore((s) => s.agent), max = useStore((s) => s.settings.ai.maxRunsPerDay);
@@ -139,24 +140,20 @@ function OutlookSmall({ symbol, tf }: { symbol: string; tf: string }) {
   return <div className="wg"><Line big={`${Math.round(h.higherPct)}%`} tone={h.lean === 'up' ? 'up' : h.lean === 'down' ? 'down' : undefined} rest={`closed higher ${h.bars} candles later`} /><Foot>{symbol} {tf}: {d.outlook.sample} similar past moments. Usually {Math.round(h.baselineHigherPct)}%.{h.lean === 'none' ? ' No real lean.' : ''}</Foot></div>;
 }
 function MeasureSmall({ symbol, tf }: { symbol: string; tf: string }) {
-  const { d, failed } = usePoll<Analysis & { error?: string }>(symbol ? `/api/measure?symbol=${encodeURIComponent(symbol)}&tf=${tf}` : null, 300);
-  if (d?.error) return <div className="wg-note">{d.error}</div>;
-  if (!d?.measures) return <Wait failed={failed} what="the measurements" />;
-  const by = new Map<string, number>(); for (const m of d.measures) by.set(m.type, (by.get(m.type) || 0) + 1);
-  return <div className="wg"><Line big={d.measures.length} rest={`things measured on ${symbol} ${tf}`} /><Foot>{[...by].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([t, n]) => `${n} ${t.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').toLowerCase()}`).join(' · ') || 'Nothing clear.'}</Foot></div>;
+  const s = useStory(symbol, tf as Tf), replay = useStore((x) => x.workspace.replay?.active);
+  if (!s) return <div className="wg-note">{replay ? 'Not shown during replay.' : `Reading ${symbol} ${tf}…`}</div>;
+  return <div className="wg"><div className="wg-head"><b>{symbol} {tf}</b></div><div className="wg-clip"><b className={s.way === 'flat' ? '' : s.way}>{s.head}.</b> {s.parts.join('. ')}.</div></div>;
 }
 function TradesSmall() {
-  const t = useStore((s) => s.botTrades);
+  const t = useStore((s) => s.botTrades), prices = useStore((s) => s.prices);
   if (!t) return <div className="wg-note">Loading your trades…</div>;
-  const open = t.positions.filter((p) => p.kind === 'position'), waiting = t.positions.filter((p) => p.kind === 'order');
-  return <div className="wg"><Line big={open.length} rest={open.length === 1 ? 'trade open' : 'trades open'} /><Foot>{open.slice(0, 3).map((p) => `${p.symbol} ${p.side}`).join(' · ') || 'Nothing open.'}{waiting.length ? ` ${waiting.length} waiting.` : ''}</Foot></div>;
+  const open = t.positions.filter((p) => p.kind === 'position'), waiting = t.positions.length - open.length;
+  if (!t.positions.length) return <div className="wg-note">Nothing open or waiting.</div>;
+  return <div className="wg">{open.slice(0, 3).map((p) => { const now = prices[p.symbol], dir = p.side === 'buy' ? 1 : -1, pct = now === undefined ? null : ((now - p.price) * dir / p.price) * 100, money = now !== undefined && p.rate && t.balance ? ((now - p.price) * dir * p.volume * p.rate / t.balance) * 100 : null; return (
+    <div key={p.id} className="wg-row"><button className="wg-link" onClick={() => setSymbol(p.symbol)}><MarketIcon name={p.symbol} />{p.symbol}</button><span>{p.side === 'buy' ? 'long' : 'short'}</span><span className="spacer" />{(money ?? pct) !== null && <b className={`mono ${(money ?? pct)! >= 0 ? 'up' : 'down'}`} title={money !== null ? 'Per cent of your balance' : 'How far price has moved from the entry'}>{(money ?? pct)! >= 0 ? '+' : ''}{(money ?? pct)!.toFixed(2)}%</b>}</div>); })}
+    {(open.length > 3 || waiting > 0) && <Foot>{[open.length > 3 && `${open.length - 3} more open`, waiting > 0 && `${waiting} waiting`].filter(Boolean).join(' · ')}</Foot>}</div>;
 }
-function OrdersSmall() {
-  const t = useStore((s) => s.botTrades);
-  if (!t) return <div className="wg-note">Loading your orders…</div>;
-  const open = t.positions.filter((p) => p.kind === 'position').length, waiting = t.positions.filter((p) => p.kind === 'order').length, closed = t.deals.filter((d) => d.closing).length;
-  return <div className="wg"><div className="wg-row"><span>Open</span><b className="mono">{open}</b><span className="spacer" /><span>Waiting</span><b className="mono">{waiting}</b><span className="spacer" /><span>Closed</span><b className="mono">{closed}</b></div></div>;
-}
+const OrdersSmall = TradesSmall;
 function AccountSmall() {
   const t = useStore((s) => s.botTrades);
   if (!t) return <div className="wg-note">Loading your account…</div>;

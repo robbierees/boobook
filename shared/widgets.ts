@@ -50,7 +50,9 @@ export function arrange<T extends { id: string; w: number; h: number; x?: number
 }
 /** How much a widget should show for its size: just the headline, the usual view, or everything. */
 export type Face = 'small' | 'medium' | 'large';
-export const faceOf = (w: number, h: number): Face => (h <= 3 || w * h <= 12 ? 'small' : w >= 6 && h >= 6 ? 'large' : 'medium');
+/** Lists and tables read well in a short, wide box, so they show themselves there and not just a headline. */
+const SHORT_OK = new Set(['orders', 'trades', 'favourites', 'alerts', 'drawings', 'headlines', 'news', 'calendar', 'heat', 'scan', 'strength', 'screener', 'markets', 'account', 'movers', 'looks', 'best', 'paper', 'tracker', 'anns']);
+export const faceOf = (w: number, h: number, type = ''): Face => (SHORT_OK.has(type) && h === 3 && w >= 5 ? 'medium' : h <= 3 || w * h <= 12 ? 'small' : w >= 6 && h >= 6 ? 'large' : 'medium');
 /** A dragged-to size back in the old pack units (width from a fixed list, height in quarter-screens), for sharing a screen as a pack. */
 export const packSize = (w: number, h: number) => ({ w: [3, 4, 6, 8, 12].reduce((best, n) => (Math.abs(n - w) < Math.abs(best - w) ? n : best), 4), h: clamp(h / 3, 1, 4) });
 

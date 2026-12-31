@@ -9,18 +9,17 @@ import { usePoll, Wait, type WidgetProps } from './Widgets';
 interface View { rules: { stopAtr: number; targetR: number; expireBars: number; breakeven: number; small: number }; section: string; since: number; open: number; closed: number; groups: PaperGroup[]; recent: PaperTrade[]; waiting: PaperTrade[]; note?: string }
 
 const pct = (g: PaperGroup) => (g.rate === null ? '·' : `${Math.round(g.rate * 100)}%`);
-const signed = (n: number) => `${n >= 0 ? '+' : ''}${n}R`;
 
 export function PaperWidget({ face }: WidgetProps) {
   const kind = useStore((s) => { const w = s.workspace; return deskMarket(w?.desk ? (w.desks || []).find((x) => x.id === w.desk) : null); });
-  const tz = useStore((s) => s.settings.timezone);
+  const tz = useStore((s) => s.settings.timezone), risk = useStore((s) => s.riskPct) || 1, signed = (n: number) => `${n >= 0 ? '+' : ''}${(n * risk).toFixed(2)}%`; // of the balance, at the risk you normally take
   const { d, failed } = usePoll<View>(`/api/paper${kind ? `?section=${encodeURIComponent(kind)}` : ''}`, 60);
   if (!d?.groups) return <Wait failed={failed} what="the paper record" />;
   if (d.note) return <div className="wg-note">{d.note}</div>;
   const all = d.groups[0], be = Math.round(d.rules.breakeven * 100);
   const head = (
     <div className="wg-row"><b>{kind ? `${kind}: ` : ''}{d.closed} closed</b><span>{d.open} still open</span><span className="spacer" />
-      {all.n > 0 && <span className="mono" title={`Average result of every closed set-up, in multiples of the risk. ${pct(all)} of the decided ones reached target; ${be}% is break-even.`}>{pct(all)} won · {signed(all.avgR)}</span>}
+      {all.n > 0 && <span className="mono" title={`Average result of every closed set-up, as a per cent of your balance if each one risked ${risk}%. ${pct(all)} of the decided ones reached target; ${be}% is break-even.`}>{pct(all)} won · {signed(all.avgR)}</span>}
     </div>);
   if (face === 'small') return <div className="wg">{head}{!d.closed && <div className="wg-note">Nothing has closed yet.</div>}</div>;
   return (
@@ -49,7 +48,7 @@ export function PaperWidget({ face }: WidgetProps) {
             </div>))}
         </>)}
       <div className="wg-foot">
-        Practice only: no order is ever sent. Each set-up is entered at the 15-minute close, with the stop {d.rules.stopAtr} × the 1-hour average range away and the target {d.rules.targetR} × that risk.
+        Results are per cent of your balance if each one risked {risk}%, the risk set in your size helper. Practice only: no order is ever sent. Each set-up is entered at the 15-minute close, with the stop {d.rules.stopAtr} × the 1-hour average range away and the target {d.rules.targetR} × that risk.
         A candle touching both counts as the stop. Winning {be}% of the decided ones is break-even. The AI is given this record before each look. It shows what has happened, not what will.
       </div>
     </div>

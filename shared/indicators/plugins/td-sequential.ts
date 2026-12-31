@@ -3,7 +3,7 @@ import { tdSequential } from '../../engine/patterns';
 
 // TD Sequential counts. Setup: 9 closes in a row below (buy side) or above (sell side) the close 4 candles
 // earlier: a sign the move is tired. Countdown: after a finished setup, 13 further closes beyond the low/high
-// of 2 candles earlier: a sign it is exhausted. Closed candles only.
+// of 2 candles earlier, starting from the ninth itself: a sign it is exhausted. The 13 waits for a low (high) beyond the eighth's close. Closed candles only.
 const plugin: IndicatorPlugin = {
   id: 'td-sequential',
   name: 'TD Sequential counts (9 and 13)',

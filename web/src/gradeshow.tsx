@@ -76,16 +76,16 @@ export function paintGrade(ctx: CanvasRenderingContext2D, s: GradeShow, v: View,
     const x0 = Math.max(0, v.x(m.from) ?? 0), y = v.y(m.top); if (y === null) continue;
     if (m.kind === 'level' && m.slope !== undefined) {
       const xs = v.x(m.from), ys = v.y(m.slope); if (xs === null || ys === null) continue;
-      ctx.strokeStyle = tint; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(xs, ys); ctx.lineTo(xn, y); ctx.stroke(); tag(xn - 190, y - 8, m.words);
+      ctx.strokeStyle = tint; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(xs, ys); ctx.lineTo(xn, y); ctx.stroke(); tag(xn - 190, y - 8, m.words);
     } else if (m.kind === 'level') {
       const h = Math.max(3, (v.y(m.bottom) ?? y) - y);
       ctx.globalAlpha = 0.24; ctx.fillStyle = tint; ctx.fillRect(x0, y, v.w - x0, h); ctx.globalAlpha = 1; ctx.strokeStyle = tint; ctx.lineWidth = 1.5; ctx.strokeRect(x0, y, v.w - x0 + 4, h); tag(x0 + 5, s.dir === 'long' ? y + h + 16 : y - 7, m.words);
     } else if (m.kind === 'wrong') {
-      ctx.strokeStyle = RED; ctx.lineWidth = 2.5; ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.moveTo(Math.max(0, xn - 90), y); ctx.lineTo(v.w, y); ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle = RED; ctx.lineWidth = 1.75; ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.moveTo(Math.max(0, xn - 90), y); ctx.lineTo(v.w, y); ctx.stroke(); ctx.setLineDash([]);
       const words = `Wrong ${s.dir === 'long' ? 'below' : 'above'} ${m.top.toFixed(digits)}`; tag(v.w, s.dir === 'long' ? y + 16 : y - 7, words);
     } else {
       const x1 = m.to === undefined ? v.w : v.x(m.to); if (x1 === null || x1 < 0) continue;
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); ctx.setLineDash([]);
       ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x1, y, 4, 0, Math.PI * 2); ctx.fill(); tag(x1 - ctx.measureText(m.words).width - 12, y + (s.dir === 'long' ? 17 : -8), m.words);
     }
   }

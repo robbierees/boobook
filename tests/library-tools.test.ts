@@ -64,7 +64,7 @@ describe('reading any indicator', () => {
     expect(Object.values(r.settings).every((v) => typeof v !== 'number' || v <= 400)).toBe(true);
     expect(JSON.stringify(r.settings)).not.toMatch(/madeUp|red/);
     await expect(agent.callTool('read_indicator', { plugin: 'nope', timeframe: '15m' })).rejects.toThrow(/list_library/);
-    await expect(agent.callTool('read_indicator', { plugin: 'rsi', timeframe: '7m' })).rejects.toThrow();
+    await expect(agent.callTool('read_indicator', { plugin: 'rsi', timeframe: '7x' })).rejects.toThrow();
   });
   it('does not change what is on the user\'s screen', async () => {
     const before = JSON.stringify(app.workspace);

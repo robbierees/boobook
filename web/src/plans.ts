@@ -1,7 +1,7 @@
 // Buy and sell plans on the chart: putting one down in one go, sending it, and alerts that move with it.
 import { newPlan, flip, planNow, PARTS, type Side } from '../../shared/tradeplan';
 import { TF_SECONDS } from '../../shared/timeframes';
-import { type Alert, type Candle, type Notice, type NoticeSee, type Tf } from '../../shared/types';
+import { TFS, type Alert, type Candle, type Notice, type NoticeSee, type Tf } from '../../shared/types';
 import { fetchCandles } from './api';
 import { addDrawing, getState, noticeSymbol, openSettings, replaceDrawings, set, setAlerts, setSymbol, setTf, toast, updateDrawing } from './store';
 
@@ -33,7 +33,7 @@ function openEvent(e: NoticeSee) {
   const s0 = getState(), at = s0.workspace.panels.slice(0, s0.workspace.layout).findIndex((p) => p.tf === e.tf);
   if (at >= 0) set({ active: at }); else setTf(e.tf);
   setSymbol(e.symbol); window.dispatchEvent(new CustomEvent('boobook-charts'));
-  const now = Math.floor(Date.now() / 1000), showOn = (Object.keys(TF_SECONDS) as Tf[]).filter((t) => TF_SECONDS[t] <= TF_SECONDS[e.tf]);
+  const now = Math.floor(Date.now() / 1000), showOn = TFS.filter((t) => TF_SECONDS[t] <= TF_SECONDS[e.tf]);
   replaceDrawings('u-see-', e.marks.map((m, i) => ({ id: `u-see-${now}-${i}`, owner: 'user' as const, symbol: e.symbol, createdTf: e.tf, showOn, createdAt: now, ...m })));
   set({ tool: 'cursor', selected: null, clean: false });
   window.dispatchEvent(new CustomEvent('boobook-fit'));

@@ -88,7 +88,7 @@ describe('TD Sequential', () => {
     const nine = t.find((x) => x.phase === 'setup' && x.count === 9)!;
     expect([nine.side, nine.index]).toEqual(['buy', 13]);
     const thirteen = t.find((x) => x.phase === 'countdown' && x.count === 13)!;
-    expect([thirteen.side, thirteen.index]).toEqual(['buy', 26]);
+    expect([thirteen.side, thirteen.index]).toEqual(['buy', 25]); // the ninth candle of the setup is the first of the countdown
     expect(t.filter((x) => x.phase === 'setup').every((x) => x.count <= 9)).toBe(true);
   });
   it('works with real swings too', () => { expect(Array.isArray(findSwings([], '15m', 3))).toBe(true); });
