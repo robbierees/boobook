@@ -17,7 +17,7 @@ function Ticks({ checks }: { checks: Check[] }) {
   return <div className="ticks">{checks.map((c) => (<div key={c.name} className="tick" title={c.detail}><span className={c.met ? 'yes' : 'no'}>{c.met ? '✓' : '✗'}</span><span><b>{c.name}</b><br />{c.detail}</span></div>))}</div>;
 }
 
-interface Data { looks?: { id: string; time: number; what: string; reported: string[]; said: string }[]; setups: WatchSetup[]; watch: { on: boolean; runsToday: number; maxPerDay: number; everyMinutes: number; aiAlerts: number; instant?: boolean; instantToday?: number; instantPerDay?: number } }
+interface Data { looks?: { id: string; time: number; what: string; reported: string[]; said: string }[]; setups: WatchSetup[]; watch: { on: boolean; runsToday: number; maxPerDay: number; everyMinutes: number; from?: string; to?: string; open?: boolean; aiAlerts: number; instant?: boolean; instantToday?: number; instantPerDay?: number } }
 
 /** The AI watcher: it looks over your favourites by itself, sets its own alerts and lists the set-ups it finds. It never trades. */
 export function WatcherPanel() {
@@ -60,8 +60,9 @@ export function WatcherPanel() {
   const dg = (sym: string) => symbols.find((x) => x.name === sym)?.digits ?? 2;
   const mine = alerts.filter((a) => a.owner === 'ai' && a.active);
   const setups = [...(d?.setups || [])].reverse();
+  const hours = d?.watch.from && d.watch.to && d.watch.from !== d.watch.to ? `between ${d.watch.from} and ${d.watch.to}` : 'across the whole day';
   const toggle = async () => {
-    if (!on && !(await askConfirm('Switch the AI watcher on?', `It will look over your favourites about every ${d?.watch.everyMinutes ?? 60} minutes while markets are open, up to ${d?.watch.maxPerDay ?? 6} times a day, and again when one of its own alerts triggers. Each look uses your AI credit. It can set alerts and report set-ups. It can never place or change a trade.`, 'Switch it on'))) return;
+    if (!on && !(await askConfirm('Switch the AI watcher on?', `It will look over your favourites up to ${d?.watch.maxPerDay ?? 6} times a day, spread ${hours}, and again when one of its own alerts triggers. Each look uses your AI credit. It can set alerts and report set-ups. It can never place or change a trade.`, 'Switch it on'))) return;
     setSettings((s) => { s.ai.watch = !on; });
   };
   const runNow = async () => { const r = await send<{ ok: boolean; error?: string }>('POST', '/api/agent/watch', {}).catch((e) => ({ ok: false, error: String(e.message || e) })); toast(r.ok ? 'Watch run started. Follow it in the AI chat.' : `Not started: ${r.error}`); };
@@ -69,9 +70,9 @@ export function WatcherPanel() {
     <div className="list watcher">
       <div className={`card watch-status${on ? ' on' : ''}`}>
         <div className="row"><span className={`dot ${on ? 'ok' : ''}`} /><b>{on ? 'Watcher is ON' : 'Watcher is off'}</b><span className="spacer" /><button className={on ? '' : 'primary'} onClick={toggle}>{on ? 'Switch off' : 'Switch on'}</button></div>
-        <div className="row wrap mono"><span>{d ? `${d.watch.runsToday}/${d.watch.maxPerDay} looks today` : '…'}</span><span>every {d?.watch.everyMinutes ?? '…'} min</span>{d?.watch.instant && <span title="The moment any market reaches the grade you are sent, the AI looks at that chart straight away">{d.watch.instantToday}/{d.watch.instantPerDay} straight-away looks</span>}<span>{mine.length} AI alert{mine.length === 1 ? '' : 's'} waiting</span></div>
+        <div className="row wrap mono"><span>{d ? `${d.watch.runsToday}/${d.watch.maxPerDay} looks today` : '…'}</span><span>{hours}{d?.watch.open === false ? ' (outside those hours now)' : ''}</span>{d?.watch.instant && <span title="The moment any market reaches the grade you are sent, the AI looks at that chart straight away">{d.watch.instantToday}/{d.watch.instantPerDay} straight-away looks</span>}<span>{mine.length} AI alert{mine.length === 1 ? '' : 's'} waiting</span></div>
         <div className="row"><button disabled={busy} onClick={runNow}>{busy ? 'The AI is busy…' : 'Look now'}</button></div>
-        <div className="note">The AI checks your favourites top down, sets its own alerts at measured levels, and comes back when price gets there. How often and how many times a day are under Settings, AI agent. It can never place a trade.</div>
+        <div className="note">The AI checks your favourites top down, sets its own alerts at measured levels, and comes back when price gets there. Looks are spread evenly {hours}, so they are not all used at once. The hours and how many a day are under Settings, AI agent. It can never place a trade.</div>
       </div>
       <div className="card">
         <div className="row"><b>Checklist now: {symbol}</b></div>

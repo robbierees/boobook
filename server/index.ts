@@ -29,6 +29,7 @@ import { SHARE_LISTS, isShareSymbol, shareName, tickerOf } from '../shared/share
 import { communityPacks } from './library';
 import { checkPlan } from '../shared/plan';
 import { nextAlertLook, Watch } from './watch';
+import { lookHours, looksReleased } from '../shared/looks';
 import { lossCheck } from './pastlosses';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
@@ -481,7 +482,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/plan/today' && req.method === 'GET') { const day = await app.planDay(); json(res, 200, { day, check: checkPlan(app.plan, Math.floor(Date.now() / 1000), day) }); return; }
     if (p === '/api/briefs' && req.method === 'GET') { json(res, 200, { briefs: agent.listBriefs(), problem: agent.briefProblem, busy: agent.busy(), on: { day: !!app.settings.ai.brief, week: !!app.settings.ai.weekReview, time: app.settings.ai.briefTime }, runsToday: app.runsToday(), maxPerDay: app.settings.ai.maxRunsPerDay }); return; }
     if (p === '/api/briefs' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, await agent.start({ prompt: '', analyse: false, allowMore: false, brief: b?.kind === 'week' ? 'week' : 'day' })); return; }
-    if (p === '/api/setups' && req.method === 'GET') { json(res, 200, { setups: agent.listSetups(), looks: agent.looks.slice(0, 8), watch: { on: !!app.settings.ai.watch, runsToday: agent.watchRunsToday(), maxPerDay: app.settings.ai.watchMaxPerDay, instant: app.settings.ai.watchInstant !== false && app.settings.grade.allMarkets, instantToday: agent.instantRunsToday(), instantPerDay: app.settings.ai.watchInstantPerDay ?? 8, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
+    if (p === '/api/setups' && req.method === 'GET') { const lh = lookHoursNow(); json(res, 200, { setups: agent.listSetups(), looks: agent.looks.slice(0, 8), watch: { on: !!app.settings.ai.watch, from: app.settings.ai.watchFrom ?? '07:00', to: app.settings.ai.watchTo ?? '23:00', open: lh.open, runsToday: agent.watchRunsSince(lh.countFrom), maxPerDay: app.settings.ai.watchMaxPerDay, instant: app.settings.ai.watchInstant !== false && app.settings.grade.allMarkets, instantToday: agent.instantRunsSince(lh.countFrom), instantPerDay: app.settings.ai.watchInstantPerDay ?? 8, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
     if (p === '/api/paper' && req.method === 'GET') { const want = String(url.searchParams.get('section') || ''); json(res, 200, paper.view((SECTIONS as readonly string[]).includes(want) ? want : '')); return; }
     if (p === '/api/gradescan' && req.method === 'GET') {
       // ?section=Forex keeps the list to one kind of market (a workspace about forex shows forex only)
@@ -580,6 +581,7 @@ agent.allMarkets = gradeScan; gradeScan.start();
 watch.notices.onChange = (n) => broadcast(n ? { t: 'notice', n } : { t: 'notices', ...watch.notices.view() });
 watch.publicHost = PUBLIC?.host;
 agent.notify = (title, body, key, go) => { void watch.push(title, body, key, true, go); };
+const lookHoursNow = () => lookHours(app.settings.ai.watchFrom ?? '07:00', app.settings.ai.watchTo ?? '23:00', app.settings.timezone, Math.floor(Date.now() / 1000));
 // when each market was last looked at because one of the AI's own alerts was hit
 const alertLooked = new Map<string, number>();
 let lastWatch = Date.now(), lastInstant = agent.lastInstantRun(), watchHandled = Math.floor(Date.now() / 1000);
@@ -588,9 +590,12 @@ setInterval(() => {
   if (!ai.watch || agent.busy() || app.workspace.replay?.active) return;
   const u = new Date(), dow = u.getUTCDay();
   if (dow === 6 || (dow === 0 && u.getUTCHours() < 21)) return; // markets are shut for the weekend
+  // looks are only spent in the owner's hours, and are released evenly across them so a busy hour cannot use up the day
+  const hours = lookHoursNow();
+  if (!hours.open) return;
   // straight away: the background scan has just graded a market high enough to be sent, so the AI looks at that one chart now
   if (ai.watchInstant !== false && app.settings.grade.allMarkets && Date.now() - lastInstant >= 10 * 60000 && gradeScan.waiting() > 0) {
-    if (agent.instantRunsToday() < Math.max(0, ai.watchInstantPerDay ?? 8) && app.runsToday() < ai.maxRunsPerDay) {
+    if (agent.instantRunsSince(hours.countFrom) < looksReleased(hours, ai.watchInstantPerDay ?? 8) && app.runsToday() < ai.maxRunsPerDay) {
       const r = gradeScan.takeReady();
       if (r) {
         lastInstant = Date.now();
@@ -602,10 +607,11 @@ setInterval(() => {
       }
     }
   }
-  if (agent.watchRunsToday() >= Math.max(1, ai.watchMaxPerDay)) return;
+  const most = Math.max(1, ai.watchMaxPerDay), used = agent.watchRunsSince(hours.countFrom), released = looksReleased(hours, most);
+  if (used >= Math.min(most, released + 2)) return; // one of the AI's own alerts may borrow up to two looks from later in the day
   const hit = nextAlertLook(app.alerts, alertLooked, watchHandled, Math.floor(Date.now() / 1000));
   const due = Date.now() - lastWatch >= Math.max(15, ai.watchEveryMinutes) * 60000;
-  if (!hit && !due) return;
+  if (!hit && (!due || used >= released)) return;
   lastWatch = Date.now(); if (hit) alertLooked.set(hit.symbol, Math.floor(Date.now() / 1000));
   agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: hit ? { symbol: hit.symbol, reason: `${hit.price}: ${hit.note || ''}` } : {} }).then((r) => log(`watch run${hit ? ` (alert on ${hit.symbol})` : ''}: ${r.ok ? 'started' : r.error}`));
 }, 20000).unref();

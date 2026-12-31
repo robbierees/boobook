@@ -138,13 +138,13 @@ describe('the whole-account checklist scan', () => {
     expect(sc.takeReady()).toEqual({ symbol: 'EEE', direction: 'long', met: 6, of: 8 }); app.settings.grade.sendFrom = 'A';
   });
   it('a straight-away look is told which market and direction, and is counted apart from the timed looks', async () => {
-    (agent as any).run = null; const before = [agent.watchRunsToday(), agent.instantRunsToday()];
+    (agent as any).run = null; const before = [agent.watchRunsSince(0), agent.instantRunsSince(0)];
     let said = ''; const keep = (agent as any).emit; (agent as any).emit = (e: any) => { if (e.kind === 'start') said = e.user; };
     const r = await agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: { symbol: app.settings.watchlist[1], instant: { direction: 'short', met: 8, of: 8 } } }).catch((e: Error) => ({ ok: false, error: e.message }));
     (agent as any).emit = keep; void r;
     try { (agent as any).run?.child?.kill(); (agent as any).run?.abort?.abort(); } catch { /* nothing was started */ }
     (agent as any).run = null;
-    expect([agent.watchRunsToday(), agent.instantRunsToday()]).toEqual([before[0], before[1] + 1]);
+    expect([agent.watchRunsSince(0), agent.instantRunsSince(0)]).toEqual([before[0], before[1] + 1]);
     expect(said).toContain(`${app.settings.watchlist[1]} SHORT at 8 of 8`); expect(said).toContain('THIS market only');
     // and every look leaves a line the user can read, whether or not it reported anything
     const run = { id: 'look-1', watch: true, label: 'Straight away: XYZ short reached 8 of 8', pending: [] };

@@ -212,19 +212,17 @@ export class Agent {
     return { type: playTitle(p, d), what_it_is: kindWhat(p.kind, d), based_on: p.found, how_it_should_play_out: s.steps.map((x) => `${x.when}: ${x.text}`), it_has_failed_if: s.fail };
   }
   clearSetups() { this.setups = []; save('setups', this.setups); }
-  /** How many watch runs started today (in the owner's timezone). */
-  watchRunsToday(): number {
-    const tz = this.app.settings.timezone, day = (t: number) => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: tz }), today = day(Date.now() / 1000);
-    return readLines<{ time: number; watch?: boolean; instant?: boolean }>('ai-runs.jsonl').filter((r) => r.watch && !r.instant && day(r.time) === today).length;
+  /** How many timed and alert looks began since this moment (Unix seconds). */
+  watchRunsSince(from: number): number {
+    return readLines<{ time: number; watch?: boolean; instant?: boolean }>('ai-runs.jsonl').filter((r) => r.watch && !r.instant && r.time >= from).length;
   }
-  /** How many straight-away looks (woken by the background scan) started today. */
   /** When the last straight-away look began (ms). Read from the log, so the pause between two paid looks survives a restart. */
   lastInstantRun(): number {
     return readLines<{ time: number; instant?: boolean }>('ai-runs.jsonl').reduce((t, r) => (r.instant && r.time * 1000 > t ? r.time * 1000 : t), 0);
   }
-  instantRunsToday(): number {
-    const tz = this.app.settings.timezone, day = (t: number) => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: tz }), today = day(Date.now() / 1000);
-    return readLines<{ time: number; instant?: boolean }>('ai-runs.jsonl').filter((r) => r.instant && day(r.time) === today).length;
+  /** How many straight-away looks (woken by the background scan) began since this moment (Unix seconds). */
+  instantRunsSince(from: number): number {
+    return readLines<{ time: number; instant?: boolean }>('ai-runs.jsonl').filter((r) => r.instant && r.time >= from).length;
   }
   private run: Run | null = null;
   /** Set by the server: finished trades like the one being looked at, losses first. */
