@@ -31,9 +31,23 @@ describe('what the app learns from', () => {
   it('remembers, tops up without repeats, and recalls how similar set-ups went', async () => {
     const db = (await M.MemoryDb.open(false))!; expect(db).not.toBeNull(); const rnd = seeded(3), list: any[] = [];
     for (let i = 0; i < 6000; i++) for (const dir of [1, -1]) { const good = i % 3 === 0, win = rnd() < (good && dir === 1 ? 0.55 : 0.33); list.push({ symbol: i % 2 ? 'EURUSD' : 'GBPUSD', section: 'Forex', at: T0 + i * 5000, dir, grade: 'B', met: 5, of: 8, kind: good ? 'retest' : 'bounce', flow: 'with', on: ['value'], r: win ? 1.95 : -1.05, bars: 20 }); }
-    db.add(list); db.add(list.slice(-10)); expect(db.size().n).toBe(12000); expect(db.newest('EURUSD')).toBe(T0 + 5999 * 5000); expect(db.newest('NONE')).toBe(0); db.close();
+    db.add(list); db.add(list.slice(-10)); expect(db.size().n).toBe(12000); db.finish('EURUSD', 1); expect(db.newest('EURUSD')).toBe(T0 + 5999 * 5000); expect(db.newest('NONE')).toBe(0); db.close();
     const m = new M.Memory(); await m.start(); const up = m.recall('EURUSD', 'Forex', 'long', 'retest')!, down = m.recall('EURUSD', 'Forex', 'short', 'retest')!;
     expect(up.verdict).toBe('better'); expect(up.like.n).toBe(2000); expect(up.here.n).toBe(1000); expect(up.text).toMatch(/5\d% of 2,000 buys like this in forex made money; at random it was [34]\d%\. Better/);
     expect(down.verdict).toBe('same'); expect(m.recall('EURUSD', 'Forex', 'long', 'wedge')).toBeNull(); expect(m.recall('XAUUSD', 'Metals', 'long', 'retest')).toBeNull(); expect(m.view().on).toBe(true); m.close();
   });
+});
+
+describe('when the pattern rules change', () => {
+  it('a market is worked out again from the start, its old results go, and other markets are left alone', async () => {
+    const { DatabaseSync } = await import('node:sqlite'), file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mem-')), 'm.sqlite');
+    const db = (await M.MemoryDb.open(false, file))!, row = (symbol: string, at: number, kind: string) => ({ symbol, section: 'Forex', at, dir: 1 as const, grade: 'B', met: 6, of: 8, kind, flow: '', on: [], r: 1, bars: 3 });
+    db.add([row('EURUSD', 100, 'double'), row('EURUSD', 200, 'double'), row('GBPUSD', 100, 'double')]); // as kept by an earlier version: no rules noted
+    expect(db.newest('EURUSD')).toBe(0);
+    db.add([row('EURUSD', 200, 'pullback'), row('EURUSD', 300, 'flag')]); db.finish('EURUSD', 200);
+    expect(db.newest('EURUSD')).toBe(300); expect(db.newest('GBPUSD')).toBe(0);
+    db.add([row('EURUSD', 400, 'flag')]); db.finish('EURUSD', 400); expect(db.newest('EURUSD')).toBe(400); db.close(); // a later day only adds
+    const raw = new DatabaseSync(file); expect(raw.prepare('SELECT symbol, at, kind FROM past ORDER BY symbol, at').all().map((x: any) => `${x.symbol} ${x.at} ${x.kind}`)).toEqual(['EURUSD 200 pullback', 'EURUSD 300 flag', 'EURUSD 400 flag', 'GBPUSD 100 double']); raw.close();
+  });
+  it('a market with nothing to work out is not marked as done', async () => { const db = (await M.MemoryDb.open(false, path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mem-')), 'm.sqlite')))!; db.finish('X', undefined); expect(db.newest('X')).toBe(0); db.close(); });
 });

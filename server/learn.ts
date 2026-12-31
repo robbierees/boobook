@@ -60,7 +60,7 @@ if (process.argv[1] && path.basename(process.argv[1]).startsWith('learn.') && pr
   if (db) for (const symbol of store.held()) {
     const s = spreads[symbol], mid = s?.length ? [...s].sort((a, b) => a - b)[s.length >> 1] : undefined, all = Object.fromEntries(LEARN_TFS.map((t) => [t, store.read(symbol, t)])) as Record<Tf, Candle[]>;
     if (all['15m'].length < 3000) continue;
-    let batch: Moment[] = []; for (const m of moments(symbol, all, mid, db.newest(symbol), names[symbol])) { batch.push(m); if (batch.length >= 400 && batch.length % 2 === 0) { db.add(batch); batch = []; } } db.add(batch);
+    let batch: Moment[] = [], first: number | undefined; for (const m of moments(symbol, all, mid, db.newest(symbol), names[symbol])) { first ??= m.at; batch.push(m); if (batch.length >= 400 && batch.length % 2 === 0) { db.add(batch); batch = []; } } db.add(batch); db.finish(symbol, first);
   }
   db?.close(); process.exit(0);
 }

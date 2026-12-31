@@ -59,6 +59,19 @@ describe('breaks out of chart patterns', () => {
     expect(patternBreaks(make([...tip, 114]), '15m', 1).filter((x) => x.text.startsWith('Triangle'))).toHaveLength(0);
   });
   const named = (v: number[], what: string) => analyse(make(v), '15m').measures.filter((m) => m.type === what);
+  it('a triangle needs both sides to start together and five touches: a long line and a short one are not a triangle', () => {
+    expect(named(tri, 'triangle').length).toBeGreaterThan(0);
+    const four = [...pre, ...leg(101, 120, 8), ...leg(120, 104, 8), ...leg(104, 115, 7), ...leg(115, 107, 6), ...leg(107, 111, 4)]; expect([...named(four, 'triangle'), ...named(four, 'wedge')]).toHaveLength(0);
+    const late = [...leg(120, 90, 12), ...leg(90, 100, 6), ...leg(100, 96, 5), ...leg(96, 112, 20), ...leg(112, 104, 5), ...leg(104, 111, 5), ...leg(111, 106, 5), ...leg(106, 109, 4)], w = make([...pre, ...late]);
+    for (const m of analyse(w, '15m').measures.filter((x) => x.type === 'triangle' || x.type === 'wedge')) { const at = (k: number) => w.findIndex((x) => x.time === m.anchors[k].time); expect(Math.abs(at(0) - at(2))).toBeLessThanOrEqual(0.35 * (w.length - 1 - Math.min(at(0), at(2)))); }
+  });
+  it('a flag needs a sharp move made by candle bodies and a quiet, shallow rest', () => {
+    const rest = [118.6, 118.2, 118.5, 118, 118.3, 117.8, 118.1], pole = [99.5, 98, ...leg(98, 120, 5)]; // up 22 in five candles, then drifting down
+    expect(named([...pre, ...pole, ...rest], 'flag').map((m) => m.subtype)).toEqual(['bull']); expect(named([...pre, ...pole, ...rest].map((x) => 220 - x), 'flag').map((m) => m.subtype)).toEqual(['bear']);
+    expect(named([...pre, ...pole, 117, 114, 112, 110.5, 111, 111.5, 111], 'flag')).toHaveLength(0); // gave back half
+    expect(named([...pre, ...pole, 116, 119.5, 115.5, 119.4, 115.6, 119.3, 116], 'flag')).toHaveLength(0); // the rest is as wild as the move
+    const wick = make([...pre, 99.5, 98, 101, 100.6, 101, 100.7, 101, 100.8]); wick[pre.length + 2] = { ...wick[pre.length + 2], high: 120 }; expect(analyse(wick, '15m').measures.filter((m) => m.type === 'flag')).toHaveLength(0); // one long wick
+  });
   it('a double bottom needs a fall before it: a pause part way up a climb is not one (USDX, 31/12/2026)', () => {
     const lows = [...leg(104, 110, 5), ...leg(110, 104, 5), ...leg(104, 109, 9)], still = Array.from({ length: 30 }, (_, i) => 90 + (i % 2));
     expect(named([...still, ...leg(91, 107, 14), ...leg(107, 104, 4), ...lows, 112], 'double-bottom')).toHaveLength(0); // climbing, a rest, climbing again

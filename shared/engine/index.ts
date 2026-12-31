@@ -413,8 +413,12 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
       const mvH = lineAt(h1, h2, last) - lineAt(h1, h2, start), mvL = lineAt(l1, l2, last) - lineAt(l1, l2, start);
       const flat = 0.75 * A;
       let inside = true;
-      for (let k = Math.max(h2.index, l2.index); k <= last; k++) if (c[k].close > lineAt(h1, h2, k) + lTol || c[k].close < lineAt(l1, l2, k) - lTol) inside = false;
-      if (okMid(rh) && okMid(rl) && spanBars >= 15 && gapStart > 0 && gapEnd > 0 && gapEnd < 0.7 * gapStart && inside) {
+      for (let k = Math.max(h1.index, l1.index); k <= last; k++) if (c[k].close > lineAt(h1, h2, k) + lTol || c[k].close < lineAt(l1, l2, k) - lTol) inside = false;
+      // one shape, not two lines that happen to cross: both sides start together, both were touched lately, five touches at least, and price went to and fro between them
+      const turns = [...rh, ...rl].sort((x, y) => x.index - y.index), swaps = turns.filter((x, i) => i > 0 && rh.includes(x) !== rh.includes(turns[i - 1])).length;
+      const whole = turns.length >= 5 && swaps >= 3 && Math.abs(h1.index - l1.index) <= 0.35 * spanBars && last - Math.min(h2.index, l2.index) <= 0.5 * spanBars
+        && !c.slice(Math.max(h1.index, l1.index) + 1).some((x) => Math.abs(x.close - x.open) > 0.45 * gapStart); // nor one giant candle jumping from side to side
+      if (whole && okMid(rh) && okMid(rl) && spanBars >= 15 && gapStart > 0 && gapEnd > 0 && gapEnd < 0.7 * gapStart && inside) {
         let type: MeasureType = 'triangle', subtype = '', direction: Measure['direction'] = 'neutral';
         if (mvH < -flat && mvL > flat) subtype = 'symmetrical';
         else if (Math.abs(mvH) <= flat && mvL > flat) { subtype = 'ascending'; direction = 'up'; }
@@ -428,7 +432,7 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
             id: `${tf}:${type}:${h1.time}:${l1.time}`, type, subtype, tf, direction,
             anchors: [anchorOf(h1), anchorOf(h2), anchorOf(l1), anchorOf(l2)], touches,
             score: clamp(35 + 8 * touches + (1 - gapEnd / gapStart) * 20),
-            reasons: [`${rh.length} swing highs and ${rl.length} swing lows on converging lines`, `Width narrowed from ${r2(gapStart / A)} to ${r2(gapEnd / A)} ATR over ${spanBars} candles`, 'Every close since is still inside the lines'],
+            reasons: [`${rh.length} swing highs and ${rl.length} swing lows on converging lines`, `Width narrowed from ${r2(gapStart / A)} to ${r2(gapEnd / A)} ATR over ${spanBars} candles`, 'Every close is inside the lines'],
             invalidation: direction === 'down' ? upNow + pad : loNow - pad, level: direction === 'down' ? loNow : upNow, confirmedAt: confOf(...rh, ...rl), top: upNow, bottom: loNow,
           });
         }
@@ -445,18 +449,22 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
         const base = [...from].reverse().find((f) => f.index < tip.index);
         if (!base || tip.index - base.index > 12) continue;
         const pole = bull ? tip.price - base.price : base.price - tip.price;
-        if (pole < 4 * A || last - tip.index < 4) continue;
+        const rest = last - tip.index, before = atrs[base.index], run = c.slice(base.index, tip.index + 1), size = (v: Candle[]) => v.reduce((t, x) => t + x.high - x.low, 0) / v.length;
+        if (pole < 4 * Math.max(A, Number.isFinite(before) ? before : 0) || rest < 5 || rest > 25) continue;
+        // a pole is a straight, sharp move made by bodies, not one long wick or a slow climb; a flag is quieter than its pole
+        const body = Math.abs(c[tip.index].close - c[base.index].open), path = run.reduce((t, x, i) => t + Math.abs(x.close - (i ? run[i - 1].close : x.open)), 0);
+        if (body < 0.6 * pole || body < 0.65 * path || size(c.slice(tip.index + 1, last + 1)) > 0.75 * size(run)) continue;
         let ext = bull ? Infinity : -Infinity, extIdx = tip.index, broke = false;
         for (let k = tip.index + 1; k <= last; k++) {
           if (bull ? c[k].low < ext : c[k].high > ext) { ext = bull ? c[k].low : c[k].high; extIdx = k; }
           if (bull ? c[k].close > tip.price + pad : c[k].close < tip.price - pad) broke = true;
         }
         const retr = (bull ? tip.price - ext : ext - tip.price) / pole;
-        if (broke || retr > 0.5 || retr < 0.05) continue;
+        if (broke || retr > 0.4 || retr < 0.1) continue;
         measures.push({
           id: `${tf}:flag:${bull ? 'bull' : 'bear'}:${base.time}:${tip.time}`, type: 'flag', subtype: bull ? 'bull' : 'bear', tf, direction: bull ? 'up' : 'down',
           anchors: [anchorOf(base), anchorOf(tip), { id: `${tf}:flag-ext:${c[extIdx].time}`, time: c[extIdx].time, price: ext }], touches: 2,
-          score: clamp(40 + Math.min(pole / A - 4, 4) * 5 + (0.5 - retr) * 40),
+          score: clamp(40 + Math.min(pole / A - 4, 4) * 5 + (0.4 - retr) * 50),
           reasons: [`Pole of ${r2(pole / A)} ATR in ${tip.index - base.index} candles`, `Pause of ${last - tip.index} candles gave back ${Math.round(retr * 100)}% of it`],
           invalidation: bull ? ext - pad : ext + pad, level: tip.price, confirmedAt: Math.max(confOf(base, tip), c[extIdx].time + s),
         });
