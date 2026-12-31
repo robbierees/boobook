@@ -56,6 +56,9 @@ export function sharedCandles(symbol: string, tf: Tf, count: number, asof?: numb
   return p;
 }
 
+/** Charts at least this wide keep a strip clear at the right for the names of levels as well as trades. */
+const GUTTER_FROM = 660;
+
 export function ChartPane({ index }: { index: number }) {
   const panel = useStore((s) => s.workspace.panels[index]);
   const replay = useStore((s) => s.workspace.replay);
@@ -100,6 +103,10 @@ export function ChartPane({ index }: { index: number }) {
   const hoverBox = useStore((s) => s.workspace.hoverBox !== false);
   const magnetOn = useStore((s) => s.workspace.magnet !== false);
   /** The pinned read-out in the chart's header. Written straight to the page, so moving the mouse does not redraw the whole pane. */
+  const [strip, setStrip] = useState<'none' | 'some' | 'full'>('none'), stripRef = useRef(strip); stripRef.current = strip; // wide enough for a clear strip at the right for the names of levels and trades
+  useEffect(() => { const el = wrapRef.current; if (!el) return; const see = new ResizeObserver(() => setStrip(el.clientWidth >= GUTTER_FROM ? 'full' : el.clientWidth >= 420 ? 'some' : 'none')); see.observe(el); return () => see.disconnect(); }, []);
+  /** Empty places to leave after the newest candle when 140 candles are shown, so the names at the right have their own room. */
+  const ahead = () => { const w = (wrapRef.current?.clientWidth ?? 0) - 62, clear = w + 62 >= GUTTER_FROM ? 150 : w + 62 >= 420 ? 96 : 0; return clear ? Math.max(6, Math.ceil((140 * clear) / (w - clear))) : 6; };
   function writeOhlc() {
     const el = ohlcRef.current, c = candlesRef.current; if (!el || !c.length) return;
     let i = c.length - 1;
@@ -178,13 +185,13 @@ export function ChartPane({ index }: { index: number }) {
     if (bricky) liveLine.current = series.createPriceLine({ price: rawRef.current[rawRef.current.length - 1]?.close ?? 0, color: '#ffffff', lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: '' });
     series.applyOptions({ upColor: own ? c.up : off, downColor: own ? c.down : off, wickUpColor: own ? c.up : off, wickDownColor: own ? c.down : off, borderVisible: style === 'hollow', borderUpColor: c.up, borderDownColor: c.down, lastValueVisible: price, priceLineVisible: price });
     const was = candlesRef.current.length; boxRef.current.key = ''; putCandles(rawRef.current); dirty.current++;
-    if (candlesRef.current.length !== was) { const n = candlesRef.current.length; chart.priceScale('right').applyOptions({ autoScale: true }); chart.timeScale().setVisibleLogicalRange({ from: n - 140, to: n + 6 }); }
+    if (candlesRef.current.length !== was) { const n = candlesRef.current.length; chart.priceScale('right').applyOptions({ autoScale: true }); chart.timeScale().setVisibleLogicalRange({ from: n - 140, to: n + ahead() }); }
     setVer((v) => v + 1); // indicators are worked out from what is drawn, as on other charting sites
   }, [style, brick, settings.colors, digits, made]);
   useEffect(() => { chartRef.current?.priceScale('right').applyOptions({ mode: logScale ? 1 : 0 }); dirty.current++; }, [logScale, made]);
   // a message was opened: fit the prices and go to the newest candles, whatever the chart was doing before
   useEffect(() => {
-    const fit = () => { const ch = chartRef.current, n = candlesRef.current.length; if (!ch || !n) return; ch.priceScale('right').applyOptions({ autoScale: true }); ch.timeScale().setVisibleLogicalRange({ from: n - 140, to: n + 6 }); };
+    const fit = () => { const ch = chartRef.current, n = candlesRef.current.length; if (!ch || !n) return; ch.priceScale('right').applyOptions({ autoScale: true }); ch.timeScale().setVisibleLogicalRange({ from: n - 140, to: n + ahead() }); };
     window.addEventListener('boobook-fit', fit); return () => window.removeEventListener('boobook-fit', fit);
   }, []);
   // picking a trade in the trades panel: go back to automatic price scaling so its stop and target come into view straight away
@@ -247,7 +254,7 @@ export function ChartPane({ index }: { index: number }) {
     const tz = () => live.current.settings.timezone;
     const chart = createChart(el, {
       autoSize: true,
-      layout: { background: { color: settings.colors.bg }, textColor: '#ffffff', fontFamily: 'Inter, Segoe UI, Boobook Sans, sans-serif', fontSize: 13, attributionLogo: false, panes: { separatorColor: '#444444' } },
+      layout: { background: { color: settings.colors.bg }, textColor: '#ffffff', fontFamily: 'Boobook Sans, Segoe UI, sans-serif', fontSize: 13, attributionLogo: false, panes: { separatorColor: '#444444' } },
       grid: { vertLines: { color: settings.colors.grid, visible: settings.showGrid }, horzLines: { color: settings.colors.grid, visible: settings.showGrid } },
       crosshair: { mode: 0 },
       trackingMode: { exitMode: 0 }, // holding a finger still shows the crosshair; lifting it goes back to moving the chart
@@ -636,7 +643,7 @@ export function ChartPane({ index }: { index: number }) {
       dirty.current++;
     }
     const memKey = `${getState().settings.feedMode}|${panel.symbol}|${panel.tf}`;
-    const showEnd = () => { if (viewKey.current === key && chartRef.current === chart) chart.timeScale().setVisibleLogicalRange({ from: candlesRef.current.length - 140, to: candlesRef.current.length + 6 }); };
+    const showEnd = () => { if (viewKey.current === key && chartRef.current === chart) chart.timeScale().setVisibleLogicalRange({ from: candlesRef.current.length - 140, to: candlesRef.current.length + ahead() }); };
     const seen = fresh && !replayActive ? lastChart(memKey, TF_SECONDS[panel.tf]) : null;
     let fromMemory = !!seen;
     if (seen) { // this chart was open a little while ago: show it at once, and put the up-to-date candles over it when they come
@@ -665,7 +672,7 @@ export function ChartPane({ index }: { index: number }) {
           toEnd();
           setTimeout(toEnd, 350); // again once the pane has settled, in case the layout was still resizing
         }
-        if (view && Math.abs(view.to - (was + 6)) < 3) chart.timeScale().setVisibleLogicalRange({ from: now - (was - view.from), to: now + 6 }); // still at the newest candle: stay there
+        if (view && Math.abs(view.to - (was + ahead())) < 3) chart.timeScale().setVisibleLogicalRange({ from: now - (was - view.from), to: now + ahead() }); // still at the newest candle: stay there
         if (!fromMemory) otherRef.current.clear();
         fromMemory = false; setCatching(false);
         setVer((v) => v + 1);
@@ -810,7 +817,7 @@ export function ChartPane({ index }: { index: number }) {
 
   // ---- "what happened after similar past moments" cone (optional)
   // leave room to the right for the cone. Only when the switch changes: setting this moves the chart back to the latest candle, so doing it on every price update would undo any scroll back through history
-  useEffect(() => { chartRef.current?.timeScale().applyOptions({ rightOffset: showOutlook ? 26 : 6 }); }, [showOutlook]);
+  useEffect(() => { chartRef.current?.timeScale().applyOptions(showOutlook ? { rightOffsetPixels: undefined, rightOffset: 26 } : strip !== 'none' ? { rightOffsetPixels: strip === 'full' ? 150 : 96 } : { rightOffsetPixels: undefined, rightOffset: 6 }); }, [showOutlook, strip]);
   useEffect(() => {
     if (!showOutlook) { outlookRef.current = null; dirty.current++; return; }
     let cancelled = false;
@@ -850,7 +857,7 @@ export function ChartPane({ index }: { index: number }) {
     const c = candlesRef.current; if (!c.length) return;
     const v = view();
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, v.w, v.h); ctx.clip();
-    ctx.font = '600 13px Inter, Segoe UI, Boobook Sans, sans-serif';
+    ctx.font = '500 13px Boobook Sans, Segoe UI, sans-serif';
     const S = L.settings, tfSec = TF_SECONDS[L.panel.tf];
 
     // cash-session open / close lines
@@ -892,7 +899,7 @@ export function ChartPane({ index }: { index: number }) {
     // indicator marks (candlestick patterns, counts): an arrow on the candle, with its text when there is room
     if (!cleanRef.current && marksRef.current.length) {
       const sp = chart.timeScale().options().barSpacing, used: { x: number; y: number }[] = [];
-      ctx.font = '600 11px Inter, Segoe UI, Boobook Sans, sans-serif';
+      ctx.font = '500 11px Boobook Sans, Segoe UI, sans-serif';
       for (const m of marksRef.current) {
         const x = v.x(m.time), y0 = v.y(m.price); if (x === null || y0 === null || x < 0 || x > v.w) continue;
         const d = m.above ? -1 : 1, y = y0 + d * 6;
@@ -903,7 +910,7 @@ export function ChartPane({ index }: { index: number }) {
         used.push({ x, y: ty });
         ctx.fillStyle = '#ffffff'; ctx.fillText(m.text, x - w / 2, ty);
       }
-      ctx.font = '600 13px Inter, Segoe UI, Boobook Sans, sans-serif';
+      ctx.font = '500 13px Boobook Sans, Segoe UI, sans-serif';
     }
     // indicator boxes (fair value gaps, order blocks)
     for (const b of cleanRef.current ? [] : boxesRef.current) {
@@ -921,7 +928,7 @@ export function ChartPane({ index }: { index: number }) {
     // while a grade is being explained, only what it is about is labelled: the usual level lines step aside on that chart
     const explaining = !!L.gradeShow?.side && marksFor(L.gradeShow.side.marks, L.panel.tf).length > 0;
     // indicator levels (previous day/week, first hour, gap)
-    const levelLabels: { y: number; x1: number; x2: number; txt: string }[] = [];
+    const levelLabels: { y: number; x1: number; x2: number; txt: string; color: string }[] = [];
     for (const lv of explaining ? [] : levelsRef.current) {
       const y = v.y(lv.price); if (y === null) continue;
       const x1 = Math.max(0, v.x(lv.from) ?? 0), x2 = Math.min(v.w, lv.to !== undefined ? v.x(lv.to) ?? v.w : v.w);
@@ -929,17 +936,18 @@ export function ChartPane({ index }: { index: number }) {
       ctx.strokeStyle = lv.color; ctx.lineWidth = lv.width ?? (lv.solid ? 1.5 : 1); ctx.setLineDash(lv.solid ? [] : [2, 3]);
       const yl = crisp(y, ctx.lineWidth); ctx.beginPath(); ctx.moveTo(x1, yl); ctx.lineTo(x2, yl); ctx.stroke(); ctx.setLineDash([]);
       const current = lv.to === undefined || lv.to > c[c.length - 1].time; // only the newest of each level gets a text label, older ones stay as plain lines
-      if (current && lv.label) levelLabels.push({ y, x1, x2: Math.min(x2, v.w), txt: `${lv.label} ${lv.price.toFixed(L.digits)}` });
+      if (current && lv.label) levelLabels.push({ y, x1, x2: Math.min(x2, v.w), color: lv.color, txt: `${lv.label} ${lv.price.toFixed(L.digits)}` });
     }
     // labels: at the left end of their line, clear of the newest candles and of the stop and target labels, and ones that sit on top of each other share a line
     levelLabels.sort((a, b) => a.y - b.y);
-    const placed: { y: number; x1: number; x2: number; txt: string }[] = [];
+    const placed: typeof levelLabels = [];
     for (const l of levelLabels) { const last = placed[placed.length - 1]; if (last && l.y - last.y < 15 && Math.abs(l.x1 - last.x1) < 40) last.txt += ` · ${l.txt}`; else placed.push({ ...l }); }
     // every label gets a dark plate, so candles and lines never run through the words
     const plates: { x: number; y: number; w: number }[] = [];
     const write = (text: string, x: number, y: number, w: number) => { plates.push({ x, y, w }); ctx.fillStyle = 'rgba(0,0,0,0.78)'; ctx.fillRect(x - 3, y - 11, w + 6, 14); ctx.fillStyle = '#ffffff'; ctx.fillText(text, x, y); };
+    const edge = stripRef.current === 'full' ? placed.filter((l) => l.y >= 0 && l.y <= v.h && l.x2 >= v.w - 1) : [], edgeTags = edge.map((l) => ({ text: l.txt, y: l.y, color: l.color }));
     for (const l of placed) {
-      if (l.y > v.h || l.y < 0) continue; // its line is off the chart: half a label helps nobody
+      if (l.y > v.h || l.y < 0 || edge.includes(l)) continue; // its line is off the chart: half a label helps nobody
       const w = ctx.measureText(l.txt).width; write(l.txt, Math.max(3, Math.min(l.x1 + 4, v.w - w - 4)), l.y < 14 ? l.y + 13 : l.y - 4, w);
     }
     for (const t of tagsWanted) {
@@ -992,9 +1000,9 @@ export function ChartPane({ index }: { index: number }) {
         const x1 = Math.max(0, v.x(from) ?? 0); if (x1 > v.w) return;
         ctx.strokeStyle = color; ctx.lineWidth = thick ? 2 : 1.25; ctx.setLineDash(dash);
         const yl = crisp(y, ctx.lineWidth); ctx.beginPath(); ctx.moveTo(x1, yl); ctx.lineTo(v.w, yl); ctx.stroke(); ctx.setLineDash([]);
-        if (y > -4 && y < v.h + 18) tradeTags.push({ text, y });
+        if (y > -4 && y < v.h + 18) tradeTags.push({ text, y, color });
       };
-      const tradeTags: { text: string; y: number }[] = []; // painted after all the lines, moved apart where they would cover each other
+      const tradeTags: { text: string; y: number; color: string }[] = []; // painted after all the lines, moved apart where they would cover each other
       for (const p of L.botTrades.positions) {
         if (p.symbol !== L.panel.symbol) continue;
         const picked = p.id === L.focusTrade;
@@ -1016,11 +1024,7 @@ export function ChartPane({ index }: { index: number }) {
         if (tp !== undefined) hl(tp, p.openedAt, BUY, td?.which === 'target' ? [2, 3] : [6, 4], !picked && !td ? `Target${hint}` : `${who} target ${tp.toFixed(L.digits)}${td?.which === 'target' ? ` (was ${td.orig.toFixed(L.digits)})` : away(tp) + hint}`);
         thick = false;
       }
-      spread(tradeTags.map((t) => t.y), 18, v.h).forEach((y, i) => {
-        const text = tradeTags[i].text, tw = ctx.measureText(text).width;
-        ctx.fillStyle = 'rgba(10,10,10,0.85)'; ctx.fillRect(v.w - tw - 10, y - 18, tw + 8, 17);
-        ctx.fillStyle = '#ffffff'; ctx.fillText(text, v.w - tw - 6, y - 4);
-      });
+      edgeTags.push(...tradeTags);
       for (const d of L.botTrades.deals) {
         if (d.symbol !== L.panel.symbol || d.positionId === L.pastTrade?.id) continue;
         const x = v.x(d.time), y = v.y(d.price); if (x === null || y === null || x < 0 || x > v.w) continue;
@@ -1030,6 +1034,12 @@ export function ChartPane({ index }: { index: number }) {
         if (d.positionId === L.focusTrade) ctx.fillStyle = '#ffffff', ctx.fillText(d.closing ? 'exit' : 'entry', x - 12, y + up * 14 + (up > 0 ? 12 : -4));
       }
     }
+    // names of levels and trades, in one column beside the price scale so nothing covers the candles or another name
+    spread(edgeTags.map((t) => t.y), 18, v.h - 9).forEach((y, i) => {
+      const { text, color } = edgeTags[i], tw = ctx.measureText(text).width;
+      ctx.fillStyle = '#000000'; ctx.fillRect(v.w - tw - 15, y - 9, tw + 15, 18); ctx.fillStyle = color; ctx.fillRect(v.w - tw - 13, y - 7, 3, 14);
+      ctx.fillStyle = '#ffffff'; ctx.fillText(text, v.w - tw - 5, y + 4.5);
+    });
     // a finished trade picked in the history: entry, exit, the move between them and what it made
     const past = L.pastTrade;
     if (past && past.symbol === L.panel.symbol && !L.replay?.active && candlesRef.current.length) {
@@ -1060,14 +1070,14 @@ export function ChartPane({ index }: { index: number }) {
     if (!cleanRef.current && !L.replay?.active && getState().workspace.newsMarks !== false && L.panel.tf !== 'W' && L.panel.tf !== 'M' && !isBrick(styleRef.current)) {
       const ccy = currenciesFor(L.panel.symbol), last = c[c.length - 1].time;
       const at = (time: number) => { if (time < c[0].time) return null; if (time >= last + tfSec) return v.x(time); let lo = 0, hi = c.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m].time <= time) lo = m; else hi = m - 1; } return v.x(c[lo].time); };
-      ctx.font = '600 12px Inter, Segoe UI, Boobook Sans, sans-serif';
+      ctx.font = '500 12px Boobook Sans, Segoe UI, sans-serif';
       flagsRef.current = flags(getState().newsMarks.filter((e) => ccy.includes(e.currency)), at, v.w, (t) => ctx.measureText(t).width);
       for (const f of flagsRef.current) {
         const x = Math.max(1, Math.min(f.x - f.w / 2, v.w - f.w - 1));
         ctx.fillStyle = 'rgba(0,0,0,0.88)'; ctx.strokeStyle = '#ffb020'; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x, v.h - 19, f.w, 17, 4); ctx.fill(); ctx.stroke();
         ctx.fillStyle = '#ffffff'; ctx.fillText(f.label, x + 6, v.h - 6);
       }
-      ctx.font = '600 13px Inter, Segoe UI, Boobook Sans, sans-serif';
+      ctx.font = '500 13px Boobook Sans, Segoe UI, sans-serif';
     }
     if (L.gradeShow) paintGrade(ctx, L.gradeShow, v, c[c.length - 1].time, L.digits); // what a checklist grade was based on
     // drawings

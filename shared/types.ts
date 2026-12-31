@@ -209,6 +209,8 @@ export interface Settings {
   sessionTimezone: string; // exchange timezone for the cash session
   /** Countries on the economy read-out: two-letter codes, e.g. AU,US,GB */
   economyCountries: string;
+  /** Cash flow, debt and cash held on the Company page, from Yahoo Finance. Off until the owner switches it on: Yahoo's terms bar automatic collection. */
+  companyYahoo?: boolean;
   /** The user's own share list for the screener and mood read-out: tickers as Yahoo Finance writes them, e.g. BHP.AX, AAPL. */
   shareTickers: string;
   /** Where the add-on library's shared shelf lives: a public GitHub repository, owner/name. Empty = the official one. */
@@ -290,6 +292,7 @@ export const DEFAULT_SETTINGS: Settings = {
   timezone: 'Australia/Brisbane',
   sessionTimezone: 'Australia/Sydney',
   economyCountries: 'AU,US',
+  companyYahoo: false,
   shareTickers: '',
   libraryRepo: '',
   sessionOpen: '10:00',

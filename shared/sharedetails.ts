@@ -19,7 +19,7 @@ export interface ShareDetails {
   announcements?: { date: string; headline: string; kind?: string; priceSensitive: boolean }[];
   source: string; note?: string;
 }
-const num = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) && x !== 0 ? x : undefined);
+const num = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) && x !== 0 && x > -99999 ? x : undefined); // the ASX writes -99999.99 where there is no figure
 const day = (x: unknown): string | undefined => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}/.test(x) ? x.slice(0, 10) : undefined);
 const text = (x: unknown): string | undefined => (typeof x === 'string' && x.trim() ? x.trim().slice(0, 80) : undefined);
 export const asxCode = (ticker: string): string | null => { const m = /^([A-Z0-9]{3,4})\.AX$/.exec(ticker); return m ? m[1] : null; };
@@ -30,8 +30,9 @@ export function parseAsxDetails(ticker: string, header: any, stats: any): ShareD
   const amount = num(k.dividend);
   return {
     ticker, name: text(h.displayName)!, exchange: 'ASX', currency: 'AUD', sector: text(h.sector), industry: text(h.industryGroup), marketCap: num(h.marketCap), last: num(h.priceLast),
-    pe: num(k.priceEarningsRatio), eps: num(k.earningsPerShare), high52: num(k.priceFiftyTwoWeekHigh), low52: num(k.priceFiftyTwoWeekLow), yieldPct: num(k.yieldAnnual),
-    lastDividend: amount ? { amount, currency: text(k.dividendCurrency), exDate: day(k.dateExDate), payDate: day(k.datePayDate), frankingPct: typeof k.frankingPercent === 'number' ? k.frankingPercent : undefined } : undefined,
+    pe: (num(k.priceEarningsRatio) ?? 0) > 0 ? num(k.priceEarningsRatio) : undefined, eps: num(k.earningsPerShare), high52: num(k.priceFiftyTwoWeekHigh), low52: num(k.priceFiftyTwoWeekLow), yieldPct: num(k.yieldAnnual),
+    lastDividend: amount ? { amount, currency: 'AUD', // the ASX gives the amount in Australian dollars; its currency field says what the company declared it in
+       exDate: day(k.dateExDate), payDate: day(k.datePayDate), frankingPct: typeof k.frankingPercent === 'number' ? k.frankingPercent : undefined } : undefined,
     source: 'ASX company page',
   };
 }

@@ -10,3 +10,8 @@ export function sparkPath(v: number[]): string {
   const hi = Math.max(...c), lo = Math.min(...c), span = hi - lo;
   return c.map((p, i) => `${i ? 'L' : 'M'}${((i / (c.length - 1)) * 100).toFixed(1)} ${(span ? 28 - ((p - lo) / span) * 26 : 15).toFixed(1)}`).join('');
 }
+/** What the depth ladder needs: the size waiting on each side, the buyers' share in whole per cent, the biggest single order and the deeper side's total (never nought, so bars can be divided by them). */
+export function ladderSums(bids: { size: number }[], asks: { size: number }[]) {
+  const sum = (l: { size: number }[]) => l.reduce((t, x) => t + x.size, 0), buy = sum(bids), sell = sum(asks);
+  return { buy, sell, buyPct: buy + sell > 0 ? Math.round((buy / (buy + sell)) * 100) : 50, most: Math.max(1e-9, ...bids.map((x) => x.size), ...asks.map((x) => x.size)), deep: Math.max(1e-9, buy, sell) };
+}

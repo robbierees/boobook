@@ -69,7 +69,7 @@ const GREEN = '#4ade80', RED = '#ff7b7b';
 export function paintGrade(ctx: CanvasRenderingContext2D, s: GradeShow, v: View, now: number, digits: number) {
   const g = s.side; if (!g) return;
   const tint = s.dir === 'long' ? GREEN : RED, tags: { x: number; y: number; w: number; text: string }[] = [];
-  ctx.save(); ctx.font = '700 13px Inter, Segoe UI, Boobook Sans, sans-serif';
+  ctx.save(); ctx.font = '500 13px Boobook Sans, Segoe UI, sans-serif';
   const tag = (x: number, y: number, text: string) => { const w = ctx.measureText(text).width; tags.push({ x: Math.max(5, Math.min(x, v.w - w - 8)), y, w, text }); };
   const xn = Math.min(v.x(now) ?? v.w, v.w);
   for (const m of joinLevels(marksFor(g.marks, v.tf as Tf))) {

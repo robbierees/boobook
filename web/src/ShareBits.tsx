@@ -29,7 +29,7 @@ export function ShareTag({ symbol }: { symbol: string }) {
       </button>
       {open && (
         <div className="share-card" onClick={(e) => e.stopPropagation()}>
-          <div className="row"><b>{ticker}</b><button onClick={() => setOpen(false)}>Close</button></div>
+          <div className="row"><b>{ticker}</b><button onClick={() => { setOpen(false); window.dispatchEvent(new Event('boobook-company')); }}>Company research</button><button onClick={() => setOpen(false)}>Close</button></div>
           {!d && <div className="note">{IS_DEMO ? 'Share details need your own copy of Boobook.' : 'No details for this share right now.'}</div>}
           {d && (<>
             {row('Name', d.name)}{row('Exchange', d.exchange)}{row('Sector', d.sector)}{d.industry && d.industry !== d.sector ? row('Industry', d.industry) : null}

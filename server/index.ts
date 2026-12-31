@@ -18,6 +18,7 @@ import { growthStats, rCurve, worthNoting } from '../shared/growth';
 import { digestText, type DigestInput } from '../shared/digest';
 import type { HoldingRow, HoldingTotals } from '../shared/holdings';
 import { ShareDetailSource } from './sharedetails';
+import { CompanySource } from './company';
 import { Keepsake } from './keepsake';
 import { Outside } from './outside';
 import { runCheckup } from './checkup';
@@ -77,7 +78,7 @@ const auth = PUBLIC ? new Auth(PUBLIC) : null;
 const LOCAL_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const OK_HOSTS = PUBLIC ? new Set([PUBLIC.host]) : LOCAL_HOSTS;
 const OK_ORIGINS = PUBLIC ? new Set([`https://${PUBLIC.host}`]) : new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon', '.png': 'image/png', '.woff2': 'font/woff2' };
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon', '.png': 'image/png', '.woff2': 'font/woff2' };
 
 const app = new App();
 const history = new TradeHistory(app);
@@ -112,6 +113,7 @@ async function dividendView() {
 }
 const bigScan = new BigScan();
 const shareDetails = new ShareDetailSource();
+const company = new CompanySource(DATA);
 const outside = new Outside();
 // once an hour, what cannot be fetched again later is written down: the week's calendar and the ASX headlines
 const kept = { calendar: new Keepsake('kept-calendar.jsonl', (e) => `${e.time}|${e.currency}|${e.title}`), asx: new Keepsake('kept-asx.jsonl', (a) => `${a.code}|${a.id}`) };
@@ -401,6 +403,13 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (p === '/api/share' && req.method === 'GET') { try { json(res, 200, await shareDetails.details(String(q.get('ticker')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/company' && req.method === 'GET') { try { json(res, 200, await company.about(String(q.get('ticker')), app.settings.companyYahoo === true)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/company/find' && req.method === 'GET') { json(res, 200, { hits: await company.search(String(q.get('q') || '')).catch(() => []) }); return; }
+    if (p === '/api/company/reports' && req.method === 'GET') { try { json(res, 200, await company.reports(String(q.get('ticker')))); } catch (e) { json(res, 200, { links: [], note: (e as Error).message }); } return; }
+    if (p === '/api/company/report' && req.method === 'GET') {
+      try { const file = await company.report(String(q.get('ticker')), String(q.get('id'))); res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': fs.statSync(file).size, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" }); fs.createReadStream(file).pipe(res); }
+      catch (e) { json(res, 200, { error: (e as Error).message }); } return;
+    }
     if (p === '/api/holdings' && req.method === 'GET') { json(res, 200, await holdingsView()); return; }
     if (p === '/api/holdings' && req.method === 'POST') {
       try {
@@ -527,7 +536,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/order/close' && req.method === 'POST') { const body = await readBody(req); json(res, 200, await (body.half === true && body.check === true ? app.halfOf(String(body.id || '')) : app.closeOwn(String(body.id || ''), body.half === true, body.seen == null ? undefined : Number(body.seen)))); return; }
     if (p === '/api/agent/run' && req.method === 'POST') {
       const body = await readBody(req);
-      json(res, 200, await agent.start({ prompt: String(body.prompt || '').slice(0, 4000), analyse: !!body.analyse, allowMore: !!body.allowMore }));
+      json(res, 200, await agent.start({ prompt: String(body.prompt || '').slice(0, 12000), analyse: !!body.analyse, allowMore: !!body.allowMore }));
       return;
     }
     if (p === '/api/plan/today' && req.method === 'GET') { const day = await app.planDay(); json(res, 200, { day, check: checkPlan(app.plan, Math.floor(Date.now() / 1000), day) }); return; }

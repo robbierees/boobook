@@ -1,3 +1,4 @@
+import { MarketColumn, NewsTables, QuoteBar } from './Terminal';
 import { PhoneMarkets, PhoneMore, PhoneNav, usePhone, type MoreGroup, type PhoneTab } from './PhoneHome';
 import { onPhone } from './phone';
 import { NoticeBell, NoticePopups } from './Notices';
@@ -55,7 +56,8 @@ const TOOLS: { id: Tool; label: string; tip: string; glyph: string; key: string 
   { id: 'short', glyph: '▼', label: 'Sell', tip: 'Plan a sell: click where you would enter. The stop and target open out and can be dragged', key: 's' },
 ];
 
-function SymbolSearch({ home, onPick }: { /** on the phone's markets page the box is empty, ready to search */ home?: boolean; onPick?: () => void } = {}) {
+interface Command { label: string; about: string; fn: () => void }
+function SymbolSearch({ home, onPick, commands, ask }: { /** on the phone's markets page the box is empty, ready to search */ home?: boolean; onPick?: () => void; /** pages and tools that can be opened by name */ commands?: Command[]; /** hands the words to the AI's own box */ ask?: (text: string) => void } = {}) {
   const symbols = useStore((s) => s.symbols);
   const current = useStore((s) => s.workspace.panels[s.active].symbol);
   const [q, setQ] = useState('');
@@ -66,17 +68,21 @@ function SymbolSearch({ home, onPick }: { /** on the phone's markets page the bo
     return symbols.filter((s) => s.name.toLowerCase().includes(t) || (s.description || '').toLowerCase().includes(t)).slice(0, 40);
   }, [q, symbols]);
   const shares = useMemo(() => (IS_DEMO ? [] : findShares(q)), [q]); // the try-it site runs in the browser, which the share-price service refuses
+  const goes = useMemo(() => { const t = q.trim().toLowerCase(); return t.length < 2 || !commands ? [] : commands.filter((c) => c.label.toLowerCase().includes(t) || (t.length > 3 && c.about.toLowerCase().includes(t))).slice(0, 6); }, [q, commands]);
+  const words = q.trim(), question = !!ask && words.length > 2, first = goes.find((c) => c.label.toLowerCase().startsWith(words.toLowerCase())) && !hits.some((h) => h.name.toLowerCase().startsWith(words.toLowerCase())) ? goes[0] : null;
   const favs = useStore((s) => s.settings.watchlist);
   const fav = favs.includes(current);
   return (
     <div className="search">
-      <input id="symbol-search" value={open ? q : home ? '' : current} placeholder={home ? 'Search' : 'Search any market'} onFocus={() => { setOpen(true); setQ(''); }} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && (hits[0] || shares[0])) { setSymbol(hits[0] ? hits[0].name : shareSymbol(shares[0][0])); onPick?.(); (e.target as HTMLInputElement).blur(); } }} />
+      <input id="symbol-search" value={open ? q : home ? '' : current} placeholder={home ? 'Search' : commands ? 'Market, tool or question' : 'Search any market'} onFocus={() => { setOpen(true); setQ(''); }} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && first) { first.fn(); (e.target as HTMLInputElement).blur(); } else if (e.key === 'Enter' && !hits.length && !shares.length && question) { ask!(words); (e.target as HTMLInputElement).blur(); } else if (e.key === 'Enter' && (hits[0] || shares[0])) { setSymbol(hits[0] ? hits[0].name : shareSymbol(shares[0][0])); onPick?.(); (e.target as HTMLInputElement).blur(); } }} />
       {open && (
         <div className="dropdown">
+          {goes.map((c) => <div key={c.label} className="row go" onMouseDown={c.fn}><b>{c.label}</b> <span>{c.about}</span></div>)}
           {hits.map((s) => (<div key={s.name} className="row" onMouseDown={() => { setSymbol(s.name); onPick?.(); }}><b><MarketIcon name={s.name} />{s.name}</b> <span>{s.description}</span></div>))}
           {shares.map(([t, n]) => (<div key={`$${t}`} className="row" title="A share chart from the free price source: daily and weekly candles only" onMouseDown={() => { setSymbol(shareSymbol(t)); onPick?.(); }}><b><MarketIcon name={shareSymbol(t)} />${t}</b> <span>{n ? `${n} · ` : ''}share chart, free daily prices</span></div>))}
-          {!hits.length && !shares.length && <div className="row">No match. For a share your broker does not list, type $ and its ticker, e.g. $BHP.AX or $AAPL</div>}
+          {question && <div className="row go ask" onMouseDown={() => ask!(words)}><b>Ask the AI</b> <span>“{words}”</span></div>}
+          {!hits.length && !shares.length && !goes.length && !question && <div className="row">No match. For a share your broker does not list, type $ and its ticker, e.g. $BHP.AX or $AAPL</div>}
         </div>
       )}
       {!home && <button className={`star${fav ? ' on' : ''}`} title={fav ? `Remove ${current} from Favourites` : `Add ${current} to Favourites`} aria-label="Favourite" onClick={() => setSettings((x) => { x.watchlist = fav ? x.watchlist.filter((y) => y !== current) : [...x.watchlist, current]; })}>{fav ? '★' : '☆'}</button>}
@@ -222,6 +228,7 @@ function FeedBanner() {
 // The Tools windows load only when first opened, so the charts appear sooner.
 const ScreenerModal = later(() => import('./Screener'), 'ScreenerModal');
 const AnalyticsPage = later(() => import('./Analytics'), 'AnalyticsPage');
+const CompanyPage = later(() => import('./Company'), 'CompanyPage');
 const InsightsModal = later(() => import('./Insights'), 'InsightsModal');
 const LibraryModal = later(() => import('./Library'), 'LibraryModal');
 const MyJournalModal = later(() => import('./MyJournal'), 'MyJournalModal');
@@ -247,7 +254,7 @@ export function App() {
   const ws = useStore((s) => s.workspace);
   const theme = useStore((s) => s.settings?.theme);
   useEffect(() => applyTheme(theme), [theme]);
-  const active = useStore((s) => s.active);
+  const active = useStore((s) => s.active), maxed = useStore((s) => s.maxPane);
   const tool = useStore((s) => s.tool);
   const status = useStore((s) => s.status);
   const botTrades = useStore((x) => x.botTrades);
@@ -255,7 +262,7 @@ export function App() {
   const toasts = useStore((s) => s.toasts);
   const canUndo = useStore((s) => s.undo.length > 0);
   const canRedo = useStore((s) => s.redo.length > 0);
-  const [tab, setTab] = useState<'ai' | 'scan' | 'news' | 'alerts' | 'drawings' | 'analysis'>('ai');
+  const [tab, setTab] = useState<'market' | 'ai' | 'scan' | 'news' | 'alerts' | 'drawings' | 'analysis'>('market');
   // the markets column beside the charts: open by default on a wide screen, and it remembers what you chose
   const [railOpen, setRailOpen] = useState(() => { if (window.innerWidth < 1000) return false; const v = localStorage.getItem('boobook-rail'); return v ? v === '1' : window.innerWidth >= 1280; });
   useEffect(() => { if (window.innerWidth < 1000) return; try { localStorage.setItem('boobook-rail', railOpen ? '1' : '0'); } catch { /* private browsing */ } }, [railOpen]);
@@ -286,7 +293,7 @@ export function App() {
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   };
   const phone = usePhone();
-  const [page, setPage] = useState<'dash' | 'analytics' | 'markets' | 'more' | null>(() => (onPhone() ? 'markets' : null)), dash = page === 'dash', setDash = (on: boolean) => setPage(on ? 'dash' : null); // the full-screen pages over the charts
+  const [page, setPage] = useState<'dash' | 'analytics' | 'company' | 'markets' | 'more' | null>(() => (onPhone() ? 'markets' : null)), dash = page === 'dash', setDash = (on: boolean) => setPage(on ? 'dash' : null); // the full-screen pages over the charts
   const closePage = useCallback(() => setPage(null), []);
   const [aiView, setAiView] = useState<'chat' | 'watch'>('chat');
   // a phone opens on its markets page, and only shows a workspace when you pick one there, so your computer's screen is left as it was
@@ -299,7 +306,8 @@ export function App() {
   const desk = phone && !deskOpen ? null : ws?.desk ? (ws.desks || []).find((d) => d.id === ws.desk) || null : null; // ws is not there until the app has loaded
   useEffect(() => { // a buy or sell started from a market's name: bring the charts to the front so the plan can be seen
     const show = () => { setPage(null); setModal(null); if (onPhone()) { setDeskOpen(false); setSideOpen(false); setTradesSheet(false); return; } const w = getState().workspace, on = (w.desks || []).find((d) => d.id === w.desk); if (on && !on.addons.some((a) => a.type === 'charts')) showDesk(null); };
-    window.addEventListener('boobook-charts', show); return () => window.removeEventListener('boobook-charts', show);
+    const company = () => setPage('company'); window.addEventListener('boobook-company', company);
+    window.addEventListener('boobook-charts', show); return () => { window.removeEventListener('boobook-charts', show); window.removeEventListener('boobook-company', company); };
   }, []);
   const [modal, setModal] = useState<'settings' | 'tools' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | 'library' | 'holdings' | 'compare' | 'setup' | 'growth' | 'size' | 'keys' | 'tour' | null>(null);
 
@@ -345,10 +353,11 @@ export function App() {
   // support and resistance on every chart, one tap on the phone
   const levelsOn = !clean && ws.indicators.some((i) => i.plugin === 'support-resistance' && i.visible);
   const flipLevels = () => { const show = !levelsOn; if (show && clean) set({ clean: false }); setWorkspace((w) => { const l = w.indicators.filter((i) => i.plugin === 'support-resistance'); if (l.length) for (const i of l) i.visible = show; else if (show) w.indicators.push({ id: 'support-resistance', plugin: 'support-resistance', params: {}, visible: true }); }); };
-  const more: MoreGroup[] = phone && page === 'more' ? [
+  const more: MoreGroup[] = [
     { name: 'Your screens', items: [
       { label: 'Dashboard', about: 'Account, markets, trades and news together', fn: () => setPage('dash') },
       { label: 'Analytics', about: 'What is moving, ranges, levels and your results', fn: () => setPage('analytics') },
+      { label: 'Company', about: 'What a share earns, how healthy it is and what it costs', fn: () => setPage('company') },
       ...(ws.desks || []).map((d) => ({ label: d.name, about: 'Your own workspace', fn: () => { setPage(null); setDeskOpen(true); showDesk(d.id); } })),
     ] },
     { name: 'On the charts', items: [
@@ -381,21 +390,11 @@ export function App() {
       ...(IS_DEMO ? [] : [{ label: 'Set-up check', about: 'Test everything, and back up', fn: open('setup') }]),
       { label: 'Quick tour', about: 'Where things are', fn: open('tour') },
     ] },
-  ] : [];
+  ];
+  const commands: Command[] | undefined = phone ? undefined : more.flatMap((g) => g.items);
 
   const toggle = (on: boolean, label: string, title: string, fn: () => void) => (<button role="menuitemcheckbox" aria-checked={on} title={title} onClick={fn}><span className="tick">{on ? '✓' : ''}</span>{label}</button>);
-  return (
-    <div className={`app${sideOpen ? '' : ' side-closed'}${chartUp ? '' : ' ph-nochart'}${page === 'dash' || page === 'analytics' || desk ? ' ph-tabs' : ''}`}>
-      <DemoUi />
-      <div className="topbar">
-        <div className="tb-main">
-          <span className="brand" title="Boobook"><i />Boobook</span>
-          <SymbolSearch home={phone && !chartUp} onPick={phone ? () => goPhone('charts') : undefined} />
-          {phone && page === 'markets' && botTrades?.balance !== undefined && <span className="ph-balance mono" title={botTrades.accountKind === 'live' ? 'Balance' : 'Practice balance'}>{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {botTrades.currency || ''}</span>}
-          <button className={`not-phone${railOpen ? ' on' : ''}`} title={railOpen ? 'Hide the markets column' : 'Show your favourites and every market beside the charts'} onClick={() => setRailOpen(!railOpen)}>★ Markets</button>
-          <NoticeBell where="only-phone" />
-        </div>
-        <div className="tb-strip">
+  const chartTools = <>
         <TfButtons tf={panel.tf} />
         <Menu bare label={<span className="tf-plus">＋</span>} title="Add your own timeframe, such as 45m or 3h, and choose which buttons show">{(close) => <TfMenu close={close} />}</Menu>
         {ws.layout > 1 && <button className="only-phone" title="A phone shows one chart at a time. Tap to move to the next one." onClick={() => set({ active: (active + 1) % ws.layout, maxPane: null })}>Chart {active + 1}/{ws.layout} ▸</button>}
@@ -417,6 +416,34 @@ export function App() {
           <hr />
           <button role="menuitem" title="Remove every AI drawing on this market (ones you kept stay)" onClick={async () => { close(); if (await askConfirm(`Delete every AI drawing on ${panel.symbol}?`, 'Ones you chose to keep will stay.', 'Delete them', true)) clearAiDrawings(panel.symbol); }}><span className="tick" />Delete AI drawings…</button>
         </>)}</Menu>
+  </>;
+  const pageTabs = <>
+        <button role="tab" aria-selected={!page && !desk} className={!page && !desk ? 'on' : ''} onClick={() => { if (phone) { goPhone('charts'); return; } setDash(false); showDesk(null); }}>{ICONS.analysis}Charts</button>
+        <button role="tab" aria-selected={dash} className={dash ? 'on' : ''} title="Your account, every favourite market, open trades and coming news on one screen" onClick={() => setDash(true)}>{ICONS.dash}Dashboard</button>
+        <button role="tab" aria-selected={page === 'analytics'} className={page === 'analytics' ? 'on' : ''} title="What is moving, how far a market has gone today, the nearest levels, what you could lose, and how your trades are going" onClick={() => setPage('analytics')}>{ICONS.analytics}Analytics</button>
+        <button role="tab" aria-selected={page === 'company'} className={page === 'company' ? 'on' : ''} title="Understand a share: what it earns, how healthy it is, what it costs against its past and similar companies, and its own reports" onClick={() => setPage('company')}>{ICONS.company}Company</button>
+        {(ws.desks || []).map((d) => (<button key={d.id} role="tab" aria-selected={!page && desk?.id === d.id} className={!page && desk?.id === d.id ? 'on' : ''} onClick={() => { setDash(false); setDeskOpen(true); showDesk(d.id); }}>{d.name}</button>))}
+        <Menu label={phone ? '+ New workspace' : <>＋<span className="ws-word">{' Workspace'}</span></>} title="Build your own screen from widgets">{(close) => (<>
+          {TEMPLATES.filter((t) => !t.market).map((t) => (<button key={t.id} role="menuitem" onClick={() => { close(); setDash(false); setDeskOpen(true); void newDesk(t.id); }}><span className="tick" /><span><b>{t.name}</b><br />{t.about}</span></button>))}
+          <div className="menu-head">Ready-made for a market</div>
+          {TEMPLATES.filter((t) => t.market).map((t) => (<button key={t.id} role="menuitem" onClick={() => { close(); setDash(false); setDeskOpen(true); void newDesk(t.id); }}><span className="tick" /><span><b>{t.name}</b><br />{t.about}</span></button>))}
+        </>)}</Menu>
+  </>;
+  const chartBar = !phone && <div className="chartbar">{(!desk || desk.addons.some((a) => a.type === 'charts')) && <>{chartTools}<ReplayBar /></>}{!railOpen && <Ticker where="tabs" />}<span className="spacer" />{desk && <span className="ws-tools" ref={setSlot} />}</div>;
+  return (
+    <div className={`app${phone ? '' : ` term${ws.layout === 1 || maxed !== null ? ' one-chart' : ''}`}${sideOpen ? '' : ' side-closed'}${chartUp ? '' : ' ph-nochart'}${page === 'dash' || page === 'analytics' || page === 'company' || desk ? ' ph-tabs' : ''}`}>
+      <DemoUi />
+      <div className="topbar">
+        <div className="tb-main">
+          <span className="brand" title="Boobook"><i />Boobook</span>
+          <SymbolSearch home={phone && !chartUp} onPick={phone ? () => goPhone('charts') : undefined} commands={commands} ask={phone ? undefined : (t) => { setAiView('chat'); side('ai')(); set({ askAi: t }); }} />
+          {phone && page === 'markets' && botTrades?.balance !== undefined && <span className="ph-balance mono" title={botTrades.accountKind === 'live' ? 'Balance' : 'Practice balance'}>{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {botTrades.currency || ''}</span>}
+          <button className={`not-phone${railOpen ? ' on' : ''}`} title={railOpen ? 'Hide the markets column' : 'Show your favourites and every market beside the charts'} onClick={() => setRailOpen(!railOpen)}>★ Markets</button>
+          <NoticeBell where="only-phone" />
+        </div>
+        {!phone && <div className="wsbar" role="tablist" aria-label="Pages">{pageTabs}</div>}
+        <div className="tb-strip">
+        {phone && chartTools}
         <i className="tb-sep not-phone" aria-hidden="true" />
         <Menu label="Tools" title="Screener, holdings, journal, back-test, replay and help">{(close) => (<>
           <div className="menu-groups">
@@ -452,7 +479,7 @@ export function App() {
           <hr />
           <ReplayStart close={close} />
         </>)}</Menu>
-        <ReplayBar />
+        {phone && <ReplayBar />}
         <span className="spacer" />
         {botTrades?.balance !== undefined && <span className="balance" title={IS_DEMO ? "A pretend balance, so you can try the order ticket. Nothing here is real." : "The bot account's balance (closed trades only; open trades are not counted until they close). View only."}>{botTrades.accountKind === 'pretend' ? 'Pretend balance' : botTrades.accountKind === 'live' ? 'Balance (LIVE)' : 'Balance (demo)'} <b className="mono">{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
         <span className={`feed ${realHere(panel.symbol) ? (realUp ? 'live' : 'ctrader') : status.mode} ${realHere(panel.symbol) && !realUp ? 'down' : status.state}`} title={realHere(panel.symbol) ? 'Real live prices from Bitstamp' : status.detail}><i />{realHere(panel.symbol) ? (realUp ? 'REAL PRICES' : 'PRICES STOPPED') : status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${FEED_NAME[status.mode] || status.name || 'cTrader'}: ${status.state}`}</span>
@@ -462,47 +489,39 @@ export function App() {
         {!desk && <button className={`not-phone${sideOpen ? ' on' : ''}`} title={sideOpen ? 'Hide the side panel to give the charts more room' : 'Show the side panel: AI, scan, news, alerts and analysis'} aria-label={sideOpen ? 'Hide the side panel' : 'Show the side panel'} onClick={() => setSideOpen(!sideOpen)}><span className="tb-wide">{sideOpen ? 'Panel ▸' : '◂ Panel'}</span><span className="tb-narrow" aria-hidden="true">Panel</span></button>}
         </div>
       </div>
-      <div className="wsbar" role="tablist" aria-label="Workspaces">
-        <button role="tab" aria-selected={!page && !desk} className={!page && !desk ? 'on' : ''} onClick={() => { if (phone) { goPhone('charts'); return; } setDash(false); showDesk(null); }}>{ICONS.analysis}Charts</button>
-        <button role="tab" aria-selected={dash} className={dash ? 'on' : ''} title="Your account, every favourite market, open trades and coming news on one screen" onClick={() => setDash(true)}>{ICONS.dash}Dashboard</button>
-        <button role="tab" aria-selected={page === 'analytics'} className={page === 'analytics' ? 'on' : ''} title="What is moving, how far a market has gone today, the nearest levels, what you could lose, and how your trades are going" onClick={() => setPage('analytics')}>{ICONS.analytics}Analytics</button>
-        {(ws.desks || []).map((d) => (<button key={d.id} role="tab" aria-selected={!page && desk?.id === d.id} className={!page && desk?.id === d.id ? 'on' : ''} onClick={() => { setDash(false); setDeskOpen(true); showDesk(d.id); }}>{d.name}</button>))}
-        <Menu label="+ New workspace" title="Build your own screen from widgets">{(close) => (<>
-          {TEMPLATES.filter((t) => !t.market).map((t) => (<button key={t.id} role="menuitem" onClick={() => { close(); setDash(false); setDeskOpen(true); void newDesk(t.id); }}><span className="tick" /><span><b>{t.name}</b><br />{t.about}</span></button>))}
-          <div className="menu-head">Ready-made for a market</div>
-          {TEMPLATES.filter((t) => t.market).map((t) => (<button key={t.id} role="menuitem" onClick={() => { close(); setDash(false); setDeskOpen(true); void newDesk(t.id); }}><span className="tick" /><span><b>{t.name}</b><br />{t.about}</span></button>))}
-        </>)}</Menu>
-        {!railOpen && <Ticker where="tabs" />}
-        {desk && !phone && <span className="ws-tools" ref={setSlot} />}
-      </div>
+      {phone && <div className="wsbar" role="tablist" aria-label="Workspaces">{pageTabs}</div>}
       <Ticker where={railOpen ? 'phone' : 'narrow'} />
       <FeedBanner />
+      {!phone && !page && !desk && <QuoteBar symbol={panel.symbol} />}
+      {desk && !page && chartBar}
       <div className="main">
-        {railOpen && <div className="not-phone rail-wrap"><MarketsRail onClose={() => setRailOpen(false)} /></div>}
+        {railOpen && <div className="not-phone rail-wrap"><MarketsRail onClose={() => setRailOpen(false)} />{!phone && <div className="only-wide termcol"><NewsTables symbol={panel.symbol} /></div>}</div>}
         {(!desk || desk.addons.some((a) => a.type === 'charts')) && <div className="toolbar-v" title="Drawing tools">
           <button className={`only-phone${levelsOn ? ' on' : ''}`} aria-pressed={levelsOn} title="Show or hide support and resistance on every chart" onClick={flipLevels}><span className="glyph">≡</span>Levels</button>
           <button className="only-phone" title="Add, remove or change indicators" onClick={() => setModal('indicators')}><span className="glyph">ƒ</span>Indicators</button>
           {magnetButton('only-phone')}
           <span className="sep only-phone" />
-          <button className={tool === 'cursor' ? 'on' : ''} title="Select and move drawings (key V)" onClick={() => set({ tool: 'cursor' })}><span className="glyph">↖</span>Select</button>
-          {pinsOf(ws).map((id) => { const t = TOOLS.find((x) => x.id === id), m = TOOL[id]; return <button key={id} className={tool === id ? 'on' : ''} title={t ? `${t.tip} (key ${t.key.toUpperCase()})` : `${m.name}: ${m.tip}`} onClick={() => set({ tool: id })}>{t ? <span className="glyph">{t.glyph}</span> : <ToolPic id={id} />}{t?.label ?? m.name}</button>; })}
-          <button className={tool !== 'cursor' && !pinsOf(ws).includes(tool as DrawingType) ? 'on' : ''} title="Every drawing tool, the eraser, and which ones sit on this bar (key D)" onClick={() => setModal('tools')}><span className="glyph">⋯</span>All tools</button>
+          <button className={tool === 'cursor' ? 'on' : ''} title="Select and move drawings (key V)" onClick={() => set({ tool: 'cursor' })}>{ICONS.pointer}Select</button>
+          {pinsOf(ws).map((id) => { const t = TOOLS.find((x) => x.id === id), m = TOOL[id]; return <button key={id} className={`${tool === id ? 'on' : ''}${id === 'long' ? ' t-buy' : id === 'short' ? ' t-sell' : ''}`} aria-label={t?.label ?? m.name} title={t ? `${t.tip} (key ${t.key.toUpperCase()})` : `${m.name}: ${m.tip}`} onClick={() => set({ tool: id })}>{ICONS[`t-${id}`] ?? <ToolPic id={id} />}{t?.label ?? m.name}</button>; })}
+          <button className={tool !== 'cursor' && !pinsOf(ws).includes(tool as DrawingType) ? 'on' : ''} title="Every drawing tool, the eraser, and which ones sit on this bar (key D)" onClick={() => setModal('tools')}>{ICONS.more}All tools</button>
           <span className="sep" />
           {magnetButton('not-phone')}
-          <button disabled={!canUndo} onClick={undo} title="Undo (Ctrl+Z)"><span className="glyph">↶</span>Undo</button>
-          <button disabled={!canRedo} onClick={redo} title="Redo (Ctrl+Y)"><span className="glyph">↷</span>Redo</button>
+          <button disabled={!canUndo} onClick={undo} title="Undo (Ctrl+Z)">{ICONS.undo}Undo</button>
+          <button disabled={!canRedo} onClick={redo} title="Redo (Ctrl+Y)">{ICONS.redo}Redo</button>
         </div>}
         {phone && page === 'markets' && <PhoneMarkets onChart={() => goPhone('charts')} />}
         {phone && page === 'more' && <PhoneMore groups={more} />}
         {dash && <Dashboard onClose={() => setDash(false)} />}
         {page === 'analytics' && <AnalyticsPage onClose={closePage} />}
+        {page === 'company' && <CompanyPage onClose={closePage} />}
         {desk ? <DeskView key={desk.id} desk={desk} slot={slot} charts={<div className="center"><SelectedBar /><ChartGrid /></div>} /> : (
         <div className="center-col">
+          {!page && chartBar}
           <div className="center">
             <SelectedBar />
             <ChartGrid />
           </div>
-          {(phone ? tradesSheet : tradesDock) && <div className={`trades-dock${tradesSheet ? ' sheet' : ''}`} style={{ height: dockH }} onClick={(e) => { if (tradesSheet && (e.target as HTMLElement).closest('tr.pick') && !(e.target as HTMLElement).closest('button')) setTradesSheet(false); }}><div className="dock-grip" role="separator" aria-orientation="horizontal" title="Drag up or down to make the trades panel taller or shorter. Double-click to put it back." onPointerDown={dragDock} onDoubleClick={() => setDockH(DOCK_H)} /><OrdersPanel onHide={() => (tradesSheet ? setTradesSheet(false) : setTradesDock(false))} /></div>}
+          {(phone ? tradesSheet : tradesDock) && <div className={`trades-dock${tradesSheet ? ' sheet' : ''}`} style={{ height: dockH, '--dock': `${dockH}px` } as React.CSSProperties} onClick={(e) => { if (tradesSheet && (e.target as HTMLElement).closest('tr.pick') && !(e.target as HTMLElement).closest('button')) setTradesSheet(false); }}><div className="dock-grip" role="separator" aria-orientation="horizontal" title="Drag up or down to make the trades panel taller or shorter. Double-click to put it back." onPointerDown={dragDock} onDoubleClick={() => setDockH(DOCK_H)} /><OrdersPanel onHide={() => (tradesSheet ? setTradesSheet(false) : setTradesDock(false))} /></div>}
         </div>)}
         {sideOpen && !desk && (
           <div className="side" style={{ width: sideW }}>
@@ -510,8 +529,8 @@ export function App() {
             <button className="side-close" onClick={() => setSideOpen(false)}>✕ Close panel</button>
             <button className="side-hide not-phone" title="Hide this panel (bring it back with Panel at the top right)" aria-label="Hide the side panel" onClick={() => setSideOpen(false)}>▸</button>
             <div className="tabs" role="tablist">
-              {([['ai', 'AI'], ['scan', 'Scan'], ['news', 'News'], ['alerts', 'Alerts'], ['drawings', 'Drawings'], ['analysis', 'Analysis']] as const).map(([id, label]) => (
-                <button key={id} role="tab" aria-selected={tab === id} className={`${tab === id ? 'on' : ''}`} onClick={() => setTab(id)}>{ICONS[id]}{label}</button>
+              {([...(phone ? [] : [['market', 'Market']] as const), ['ai', 'AI'], ['scan', 'Scan'], ['news', 'News'], ['alerts', 'Alerts'], ['drawings', 'Drawings'], ['analysis', 'Analysis']] as ['market' | 'ai' | 'scan' | 'news' | 'alerts' | 'drawings' | 'analysis', string][]).map(([id, label]) => (
+                <button key={id} role="tab" aria-selected={tab === id} className={`${tab === id ? 'on' : ''}`} onClick={() => setTab(id)}>{phone && ICONS[id]}{label}</button>
               ))}
             </div>
             {tab === 'ai' && (
@@ -531,6 +550,7 @@ export function App() {
               </div>
             )}
             <div className="tabbody">
+              {tab === 'market' && <MarketColumn symbol={panel.symbol} />}
               {tab === 'ai' && (aiView === 'chat' ? <AgentPanel /> : <WatcherPanel />)}
               {tab === 'scan' && <ScanPanel />}
               {tab === 'news' && <NewsPanel />}
@@ -870,6 +890,21 @@ const ico = (d: string) => (<svg className="ico" viewBox="0 0 24 24" width="18" 
 /** Small line icons, drawn here so nothing is loaded from anywhere else. */
 const ICONS: Record<string, React.ReactNode> = {
   drawings: <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13L10.5 4.5l2 2L4 15H2zM9 6l2 2" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>,
+  't-hline': ico('M3 12h7M14 12h7M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4'),
+  't-trend': ico('M7 17L17 7M5 17a2 2 0 1 0 0 4a2 2 0 1 0 0-4M19 3a2 2 0 1 0 0 4a2 2 0 1 0 0-4'),
+  't-ray': ico('M6.500 17.500L20 4M20 11V4h-7M5 17a2 2 0 1 0 0 4a2 2 0 1 0 0-4'),
+  't-channel': ico('M3 15L15 3M9 21L21 9'),
+  't-rect': ico('M4 6h16v12H4z'),
+  't-fib': ico('M4 4h16M4 9h16M4 14h16M4 20h16'),
+  't-measure': ico('M3 16L16 3l5 5L8 21zM7 12l2 2M10 9l2 2M13 6l2 2'),
+  't-text': ico('M5 6V4h14v2M12 4v16M9 20h6'),
+  't-long': ico('M12 20V5M6 11l6-6 6 6'),
+  't-short': ico('M12 4v15M6 13l6 6 6-6'),
+  pointer: ico('M6 3l12 9-5.500 1L10 19z'),
+  more: ico('M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6M14 17h6'),
+  undo: ico('M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3'),
+  redo: ico('M16 5l4 4-4 4M20 9H10a5 5 0 0 0 0 10h3'),
+  company: ico('M4 21V6l8-3v18M12 9l8 3v9M2 21h20M7 9v0M7 13v0M7 17v0M16 15v0M16 18v0'),
   analytics: ico('M3 21h18M5 17l4-6 4 3 6-9M16 5h3v3'),
   dash: ico('M3 3h8v10H3zM13 3h8v6h-8zM13 11h8v10h-8zM3 15h8v6H3z'),
   ai: ico('M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2zM19 3v4M17 5h4'),

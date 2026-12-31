@@ -36,6 +36,7 @@ import { sizeFor } from '../../shared/money';
 import { PLUGINS } from './plugins';
 import { IND_GROUPS, IND_INFO } from '../../shared/indicators/info';
 import { alertWay, keepAlertWay, getState, askConfirm, askText, marketMenu, openSettings, setRiskPct, runAgent, set, addPriceAlert, rearm, setAlerts, setAiNotes, setPlaybook, setSettings, setSymbol, setTemplates, setWorkspace, toast, useStore, type PublicSettings } from './store';
+import { Series } from './plotkit';
 
 // ---------------- AI agent ----------------
 export function AgentPanel() {
@@ -45,6 +46,8 @@ export function AgentPanel() {
   const replay = useStore((s) => s.workspace.replay?.active);
   const [text, setText] = useState('');
   const [allowMore, setAllowMore] = useState(false);
+  const typed = useStore((s) => s.askAi);
+  useEffect(() => { if (typed) { setText(typed); set({ askAi: '' }); } }, [typed]);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [agent.log.length]);
   const ask = () => { const t = text.trim(); if (!t || agent.busy) return; setText(''); runAgent(t, false, allowMore); };
@@ -348,7 +351,7 @@ export function ScanPanel() {
       <div className="row"><b>Your favourites</b><span className="mono">{d.at ? formatTime(d.at, tz) : ''}</span><button onClick={() => { setD(null); load(); }}>Refresh</button></div>
       {d.error && <div className="err">{d.error}</div>}
       {d.problems.map((p, i) => <div key={i} className="note">Could not scan {p}</div>)}
-      <div className="note">Trend on each timeframe (blue ▲ up, white ▼ down, – no clear trend). Markets where more timeframes agree are listed first.</div>
+      <div className="note">Trend on each timeframe (▲ up, ▼ down, – no clear trend). Markets where more timeframes agree are listed first.</div>
       {rows.map((r) => (
         <div key={r.symbol} className="card">
           <div className="row"><b style={{ cursor: 'pointer' }} onClick={() => setSymbol(r.symbol)} onContextMenu={(e) => marketMenu(e, r.symbol)}><MarketIcon name={r.symbol} />{r.symbol}</b><span className="mono">{r.agreeDirection === 'flat' ? 'mixed' : `${r.agree} of 5 ${r.agreeDirection}`}</span></div>
@@ -372,7 +375,8 @@ export function ScanPanel() {
 }
 
 // ---------------- Desk: depth of market, key levels, position size ----------------
-import { TFS, type Depth, type Tf } from '../../shared/types';
+import { TFS, type Tf } from '../../shared/types';
+import { DepthLadder } from './Terminal';
 import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
 import { alertText } from '../../shared/alerts';
 import type { KeyLevels } from '../../server/app';
@@ -381,51 +385,25 @@ export function DeskPanel() {
   const digits = useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits ?? 1);
   const replay = useStore((s) => s.workspace.replay?.active);
   const balance = useStore((s) => s.botTrades?.balance);
-  const [d, setD] = useState<(Depth & { error?: string }) | null>(null);
   const [k, setK] = useState<(KeyLevels & { error?: string }) | null>(null);
   const riskPct = useStore((s) => s.riskPct);
   const m = useMoney(symbol);
-  const [stop, setStop] = useState('');
+  const live = useStore((s) => s.prices[symbol]), [stop, setStop] = useState('');
   useEffect(() => {
-    if (replay) return; setD(null); setK(lastAnswer<KeyLevels>(`/api/levels?symbol=${encodeURIComponent(symbol)}`));
-    const depth = () => get<Depth>(`/api/depth?symbol=${encodeURIComponent(symbol)}`).then(setD).catch(() => undefined);
+    if (replay) return; setK(lastAnswer<KeyLevels>(`/api/levels?symbol=${encodeURIComponent(symbol)}`));
     const levels = () => get<KeyLevels>(`/api/levels?symbol=${encodeURIComponent(symbol)}`).then(setK).catch(() => undefined);
-    depth(); levels();
-    const a = window.setInterval(depth, 1000), b = window.setInterval(levels, 30000);
-    return () => { window.clearInterval(a); window.clearInterval(b); };
+    levels();
+    const b = window.setInterval(levels, 30000);
+    return () => { window.clearInterval(b); };
   }, [symbol, replay]);
   if (replay) return <div className="list"><div className="note">Depth and live levels are hidden during replay.</div></div>;
   const f = (v: number) => v.toFixed(digits);
-  const bids = d?.bids || [], asks = d?.asks || [];
-  const max = Math.max(1e-9, ...bids.map((x) => x.size), ...asks.map((x) => x.size));
-  const sb = bids.reduce((a, x) => a + x.size, 0), sa = asks.reduce((a, x) => a + x.size, 0);
-  const price = d?.bid ?? k?.price;
+  const price = live ?? k?.price;
   const stopNum = Number(stop), dist = price !== undefined && stop && Number.isFinite(stopNum) ? Math.abs(price - stopNum) : 0;
   const riskMoney = balance !== undefined ? (balance * riskPct) / 100 : undefined, size = sizeFor(riskMoney, dist, m.rate, m.step);
   return (
     <div className="list">
-      <div className="card">
-        <div className="row"><b>{symbol} depth of market</b></div>
-        {d?.error && <div className="err">{d.error}</div>}
-        {d && !d.error && (
-          <>
-            <div className="quote"><span>Sell at (bid) <b className="mono">{d.bid !== undefined ? f(d.bid) : 'n/a'}</b></span><span>Spread <b className="mono">{d.bid !== undefined && d.ask !== undefined ? f(d.ask - d.bid) : 'n/a'}</b></span><span>Buy at (ask) <b className="mono">{d.ask !== undefined ? f(d.ask) : 'n/a'}</b></span></div>
-            {!bids.length && !asks.length && <div className="note">The broker is not offering a depth list for this market right now (common for index CFDs, and when the market is closed). The bid, ask and spread above are still live.</div>}
-            {(bids.length > 0 || asks.length > 0) && (
-              <>
-                <div className="dom">
-                  {[...asks].slice(0, 10).reverse().map((x) => (<div key={`a${x.price}`} className="dom-row ask"><span className="mono">{f(x.price)}</span><i style={{ width: `${Math.round((x.size / max) * 100)}%` }} /><span className="mono">{x.size.toLocaleString('en-AU')}</span></div>))}
-                  <div className="dom-mid">▲ sellers above · buyers below ▼</div>
-                  {bids.slice(0, 10).map((x) => (<div key={`b${x.price}`} className="dom-row bid"><span className="mono">{f(x.price)}</span><i style={{ width: `${Math.round((x.size / max) * 100)}%` }} /><span className="mono">{x.size.toLocaleString('en-AU')}</span></div>))}
-                </div>
-                <div className="mono">Buyers {Math.round((sb / (sb + sa || 1)) * 100)}% · sellers {Math.round((sa / (sb + sa || 1)) * 100)}% of the size shown</div>
-              </>
-            )}
-            <div className="note">{d.note || "This is your broker's own order book, not the whole market. Use it for the spread and nearby size, not as a forecast."}</div>
-          </>
-        )}
-        {!d && <div className="note">Loading…</div>}
-      </div>
+      <DepthLadder symbol={symbol} />
       <div className="card">
         <b>Key levels</b>
         {k?.error && <div className="err">{k.error}</div>}
@@ -434,7 +412,7 @@ export function DeskPanel() {
             <div className="mono">Average day {f(k.atrDaily)} · today so far {f(k.rangeToday)} ({k.usedPct}% used)</div>
             <table className="bt-t"><thead><tr><th>Level</th><th>Price</th><th>Away</th></tr></thead>
               <tbody>{k.levels.map((l) => (<tr key={l.name} className={Math.abs(l.awayAtr || 0) < 0.1 ? 'near' : ''}><td>{l.name}</td><td>{f(l.price)}</td><td>{(l.away || 0) > 0 ? '+' : ''}{f(l.away || 0)}</td></tr>))}</tbody></table>
-            <div className="note">Rows with a lime edge are within a tenth of an average day from price.</div>
+            <div className="note">A row with a coloured edge is within a tenth of an average day from price.</div>
           </>
         )}
         {!k && <div className="note">Loading…</div>}
@@ -912,7 +890,8 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
           ? <><div className="note">Everything saves automatically on your cloud computer, with backup copies. Only your signed-in email can open this address.</div>
             <form method="post" action="/auth/logout"><button type="submit">Sign out on this device</button></form></>
           : <div className="note">Everything saves automatically on this PC (folder: my-charts\data), with backup copies in data\backups.</div>}
-        <div className="note">Charts are drawn with TradingView Lightweight Charts™. Copyright (c) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" style={{ color: '#ffffff' }}>https://www.tradingview.com/</a></div>
+        <div className="note">Charts are drawn with TradingView Lightweight Charts™. Copyright (c) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" style={{ color: '#ffffff' }}>https://www.tradingview.com/</a> The 3D views are drawn with three.js, MIT licence, copyright 2010-2026 three.js authors.</div>
+        <div className="note">Company reports are opened with PDF.js by Mozilla, under the Apache License 2.0.</div>
         </div></div>
       </div>
     </div>
@@ -1002,15 +981,7 @@ export function BacktestModal({ onClose }: { onClose: () => void }) {
   const R = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}R`;
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const row = (name: string, s: BtStats) => (<tr><td>{name}</td><td>{s.trades}</td><td>{pct(s.winRate)}</td><td>{R(s.avgR)}</td><td>{R(s.totalR)}</td></tr>);
-  const curve = (eq: number[]) => {
-    const W = 520, H = 130, lo = Math.min(0, ...eq), hi = Math.max(0, ...eq), y = (v: number) => 8 + ((hi - v) / (hi - lo || 1)) * (H - 16), x = (i: number) => 6 + (i / Math.max(1, eq.length - 1)) * (W - 12);
-    return (
-      <svg className="diagram" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Running total of results">
-        <rect width={W} height={H} fill="#000000" /><line x1="0" x2={W} y1={y(0)} y2={y(0)} stroke="#ffffff" strokeDasharray="4 4" />
-        <polyline points={eq.map((v, i) => `${x(i)},${y(v)}`).join(' ')} fill="none" stroke="#d4ff3a" strokeWidth="2" />
-      </svg>
-    );
-  };
+  const curve = (eq: number[]) => <Series v={eq} zero height={150} say={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}R`} tone={(eq[eq.length - 1] ?? 0) >= 0 ? 'up' : 'down'} label="Running total of results" />;
   return (
     <div className="modal-back" onMouseDown={onClose}>
       <div className="modal" onMouseDown={(e) => e.stopPropagation()}>

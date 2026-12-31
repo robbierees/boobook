@@ -1,4 +1,7 @@
 // The markets column: your favourites and every market on the account, always one click away beside the charts.
+import { Tick } from './plotkit';
+import { Spark } from './PhoneHome';
+import { TrendStrip, useTrends } from './Terminal';
 import { useMemo, useState } from 'react';
 import { SECTIONS, sectionOf } from '../../shared/markets';
 import { isShareSymbol, shareSymbol, findShares } from '../../shared/sharelists';
@@ -38,25 +41,28 @@ export function MarketsRail({ onClose }: { onClose: () => void }) {
     if (c) return { price: c.price.toFixed(2), pct: c.prev ? ((c.price - c.prev) / c.prev) * 100 : null };
     return { price: '', pct: null };
   };
+  const trends = useTrends();
   const favRow = (name: string) => {
     const k = quote(name);
     return (
       <div key={name} className={`rail-row${name === current ? ' on' : ''}`} title={`Open ${name.replace(/^\$/, '')}. Right-click for more.`} onClick={() => setSymbol(name)} onContextMenu={(e) => marketMenu(e, name)}>
         <b><MarketIcon name={name} />{name.replace(/^\$/, '')}</b>
-        <span className="mono">{k.price}</span>
-        <span className={`mono ${k.pct === null ? '' : `chg-pill ${k.pct >= 0 ? 'up' : 'down'}`}`}>{k.pct === null ? '' : `${k.pct >= 0 ? '▲' : '▼'} ${Math.abs(k.pct).toFixed(2)}%`}</span>
+        <Spark name={name} price={prices[name]} dir={k.pct === null ? '' : k.pct >= 0 ? 'up' : 'down'} />
+        <span className="mono"><Tick v={prices[name]}>{k.price}</Tick></span>
+        <span className={`mono ${k.pct === null ? '' : k.pct >= 0 ? 'up' : 'down'}`}>{k.pct === null ? '' : `${k.pct >= 0 ? '+' : '−'}${Math.abs(k.pct).toFixed(2)}`}</span>
+        <TrendStrip t={trends[name]} />
         <button className="rail-x" aria-label={`Options for ${name}`} title="Put in a category, remove, set an alert" onClick={(e) => { e.stopPropagation(); marketMenu(e, name); }}>⋯</button>
       </div>
     );
   };
-  const favs = needle ? list.filter((n) => n.toLowerCase().includes(needle)) : list;
+  const favs = needle && list.length > 12 ? list.filter((n) => n.toLowerCase().includes(needle)) : list;
   const shares = view === 'all' && needle.length >= 2 ? findShares(needle).slice(0, 6) : [];
   return (
     <div className="rail" aria-label="Markets">
       <div className="rail-head">
         <span className="seg">
-          <button className={view === 'fav' ? 'on' : ''} title="The markets you have starred" onClick={() => pick('fav')}>★ Favourites</button>
-          <button className={view === 'all' ? 'on' : ''} title="Every market on your account, by section" onClick={() => pick('all')}>All</button>
+          <button className={view === 'fav' ? 'on' : ''} title="The markets you have starred" onClick={() => pick('fav')}>My markets</button>
+          <button className={view === 'all' ? 'on' : ''} title="Every market on your account, by section" onClick={() => pick('all')}>All markets</button>
         </span>
         <button className="rail-hide" title="Hide the markets column (bring it back with Markets at the top)" aria-label="Hide the markets column" onClick={onClose}>◂</button>
       </div>
@@ -70,9 +76,10 @@ export function MarketsRail({ onClose }: { onClose: () => void }) {
           <button title="Delete this list" aria-label="Delete this list" disabled={!others.length} onClick={async () => { if (await askConfirm(`Delete the list “${listName}”?`, 'The markets stay on your broker. Only this list goes.', 'Delete', true)) change((s) => deleteList(s)); }}>✕</button>
         </div>
       )}
-      <input placeholder={view === 'fav' ? 'Filter this list' : 'Find a market'} value={q} onChange={(e) => setQ(e.target.value)} />
+      {(view === 'all' || list.length > 12) && <input placeholder={view === 'fav' ? 'Filter this list' : 'Find a market'} value={q} onChange={(e) => setQ(e.target.value)} />}
       <div className="rail-body">
         {view === 'fav' && (<>
+          <div className="rail-row rail-cols"><b>Market</b><span className="rl-s">Day</span><span>Last</span><span>Chg %</span><span className="rl-t" title="Trend on the week, day, 4 hour, 1 hour and 15 minute charts"><i>W</i><i>D</i><i>4</i><i>1</i><i>15</i></span></div>
           <ListSections names={favs} current={current} row={favRow} />
           {!list.length && <div className="note">No favourites yet. Press All, then the ☆ beside any market.</div>}
           {list.length > 0 && !favs.length && <div className="note">Nothing in this list matches.</div>}

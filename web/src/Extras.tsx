@@ -196,7 +196,7 @@ export function CompareModal({ onClose }: { onClose: () => void }) {
   };
   useEffect(() => {
     if (!box.current || !lines.length) return;
-    const c = createChart(box.current, { autoSize: true, layout: { background: { color: bg }, textColor: '#ffffff', fontFamily: 'Inter, Segoe UI, Boobook Sans, sans-serif', fontSize: 13, attributionLogo: false }, grid: { vertLines: { visible: false }, horzLines: { color: '#262626' } }, rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: o.tf !== 'D' && o.tf !== 'W' }, localization: { timeFormatter: (t: number) => formatTime(t, tz) } });
+    const c = createChart(box.current, { autoSize: true, layout: { background: { color: bg }, textColor: '#ffffff', fontFamily: 'Boobook Sans, Segoe UI, sans-serif', fontSize: 13, attributionLogo: false }, grid: { vertLines: { visible: false }, horzLines: { color: '#262626' } }, rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: o.tf !== 'D' && o.tf !== 'W' }, localization: { timeFormatter: (t: number) => formatTime(t, tz) } });
     chart.current = c;
     for (const l of lines) c.addSeries(LineSeries, { color: l.colour, lineWidth: 2, priceLineVisible: false, title: l.name, priceFormat: o.mode === 'percent' ? { type: 'custom', formatter: (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`, minMove: 0.1 } : { type: 'price', precision: 4, minMove: 0.0001 } }).setData(l.points.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
     c.timeScale().fitContent();
@@ -303,7 +303,7 @@ function LineBox({ points, colour, format, also }: { points: { time: number; val
   const bg = useStore((s) => s.settings.colors.bg);
   useEffect(() => {
     if (!box.current || points.length < 2) return;
-    const c = createChart(box.current, { autoSize: true, layout: { background: { color: bg }, textColor: '#ffffff', fontFamily: 'Inter, Segoe UI, Boobook Sans, sans-serif', fontSize: 13, attributionLogo: false }, grid: { vertLines: { visible: false }, horzLines: { color: '#262626' } }, rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: true } });
+    const c = createChart(box.current, { autoSize: true, layout: { background: { color: bg }, textColor: '#ffffff', fontFamily: 'Boobook Sans, Segoe UI, sans-serif', fontSize: 13, attributionLogo: false }, grid: { vertLines: { visible: false }, horzLines: { color: '#262626' } }, rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: true } });
     const seen = new Set<number>(), data = points.filter((p) => (seen.has(p.time) ? false : (seen.add(p.time), true))).map((p) => ({ time: p.time as UTCTimestamp, value: p.value }));
     c.addSeries(LineSeries, { color: colour, lineWidth: 2, priceLineVisible: false, priceFormat: { type: 'custom', formatter: format, minMove: 0.01 } }).setData(data);
     if (also && also.points.length >= 2) { const seen2 = new Set<number>(); c.addSeries(LineSeries, { color: also.colour, lineWidth: 2, priceLineVisible: false, priceFormat: { type: 'custom', formatter: format, minMove: 0.01 } }).setData(also.points.filter((p) => (seen2.has(p.time) ? false : (seen2.add(p.time), true))).map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))); }

@@ -31,7 +31,7 @@ async function readLines() {
   }
   reading = false;
 }
-function Spark({ name, price, dir }: { name: string; price?: number; dir: string }) {
+export function Spark({ name, price, dir }: { name: string; price?: number; dir: string }) {
   const box = useRef<HTMLSpanElement>(null), [, again] = useState(0);
   useEffect(() => {
     let live = true, seen = false; const mine = { name, done: () => { if (live) again((n) => n + 1); } };
@@ -41,7 +41,7 @@ function Spark({ name, price, dir }: { name: string; price?: number; dir: string
     return () => { live = false; io.disconnect(); window.clearInterval(t); const i = waiting.indexOf(mine); if (i >= 0) waiting.splice(i, 1); };
   }, [name]);
   const v = lines.get(name)?.v, d = v ? sparkPath(price === undefined ? v : [...v, price]) : '';
-  return <span ref={box} className={`ph-spark ${dir}`}>{d && <svg viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label={`${name}, about the last day`}><path d={d} /></svg>}</span>;
+  return <span ref={box} className={`ph-spark ${dir}`}>{d && <svg viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label={`${name}, about the last day`}><path className="fill" d={`${d}L100 30L0 30Z`} /><path d={d} /></svg>}</span>;
 }
 
 function Row({ name, quote, last }: { name: string; quote?: Quote; last?: { price: number; prev: number } }) {

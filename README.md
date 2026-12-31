@@ -199,6 +199,12 @@ Briefings are off until you switch them on: **Settings, AI agent, Morning brief*
 
 All of these describe what has happened. None of them is a forecast or advice.
 
+## 3d-2. Company research
+
+The **Company** page explains a share in plain words: sales and profit by year, cash and debt, whether it is dear or cheap against its past and similar companies, and what today's price is counting on. It also opens company reports (PDF), takes out the main figures and checks them.
+
+Sales, profit and price to earnings work straight away for ASX companies, and full accounts for US ones. Cash flow and debt for ASX companies come from Yahoo Finance, which is **off** until you switch it on at the bottom of the page. Yahoo's terms do not allow programs to collect its data, so that is your decision. Reports you add yourself stay on your device.
+
 ## 3e. Your trade journal and voice
 
 **Tools, My trade journal.** After a trade, or when you see an idea you did not take, open it and fill in the short form: side, result, your own name for the set-up, and a note. A picture of the chart you were looking at, with your drawings on it, is attached by itself. The journal then shows your win rate and average result overall, by set-up and by market, so you can see which of your set-ups work. Results are in **R**: a multiple of what you risked (2 means you made twice your risk, -1 means you lost it). Your AI can read the journal when you ask it how you are trading.

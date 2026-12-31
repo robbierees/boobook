@@ -1,21 +1,21 @@
 import type { IndicatorPlugin } from '../api';
 import { TF_SECONDS } from '../../timeframes';
-import { sessionsBetween } from '../../sessions';
+import { CASH_START, DAY_START, sessionStarts } from '../../sessions';
 
-// Time-weighted average price: the plain average of each candle's (open + high + low + close) / 4 since the session opened. Our own code.
+// Time-weighted average price: the plain average of each candle's (open + high + low + close) / 4 since the market's trading day began. Our own code.
 const plugin: IndicatorPlugin = {
   id: 'twap', name: 'Session TWAP (time-weighted average)',
-  params: [{ key: 'color', label: 'Colour', type: 'color', default: '#ffb74d' }],
-  compute: ({ candles, tf, params, session }) => {
+  params: [{ key: 'starts', label: 'Starts again with', type: 'select', default: DAY_START, options: [DAY_START, CASH_START] }, { key: 'color', label: 'Colour', type: 'color', default: '#ffb74d' }],
+  needs: () => ['D'], needsCount: 5,
+  compute: ({ candles, tf, params, session, other }) => {
     if (!candles.length || TF_SECONDS[tf] > 3600) return { lines: [] };
-    const sess = sessionsBetween(candles[0].time, candles[candles.length - 1].time, session.tz, session.open, session.close), by = new Map<number, { time: number; value: number }[]>();
-    let si = 0, sum = 0, n = 0;
+    const startOf = sessionStarts(candles, params.starts, other('D'), session), by = new Map<number, { time: number; value: number }[]>();
+    let sum = 0, n = 0, points: { time: number; value: number }[] = [];
     for (const c of candles) {
-      while (si < sess.length && sess[si].open <= c.time) { si++; sum = 0; n = 0; }
-      if (!si) continue;
+      const open = startOf(c.time); if (open === undefined) continue;
+      if (!by.has(open)) { by.set(open, points = []); sum = 0; n = 0; }
       sum += (c.open + c.high + c.low + c.close) / 4; n++;
-      const open = sess[si - 1].open; if (!by.has(open)) by.set(open, []);
-      by.get(open)!.push({ time: c.time, value: sum / n });
+      points.push({ time: c.time, value: sum / n });
     }
     return { lines: [...by.entries()].slice(-60).map(([open, points]) => ({ name: `TWAP from ${open}`, title: 'TWAP', color: String(params.color), pane: 'main' as const, points })) };
   },

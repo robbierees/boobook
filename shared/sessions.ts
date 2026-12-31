@@ -149,3 +149,25 @@ export function sessionOpenSince(h: TradingHours, unixSec: number): number | nul
   }
   return null;
 }
+
+/**
+ * When the trading day that holds `t` began, for this market. `daily` is the broker's own daily candles: most brokers start the day at
+ * 5pm New York time (so the hour moves with New York's daylight saving), crypto exchanges at midnight UTC. With no daily candles, 5pm New York.
+ */
+export function tradingDayStart(daily: { time: number }[]): (t: number) => number {
+  const NY = 'America/New_York', last = daily[daily.length - 1], five = !last || partsIn(NY, last.time * 1000).h === 17 && partsIn(NY, last.time * 1000).min === 0;
+  if (!five) { const off = ((last.time % 86400) + 86400) % 86400; return (t) => Math.floor((t - off) / 86400) * 86400 + off; }
+  let from = 0, to = 0; // the day last worked out: candles come in order, so most fall in it
+  return (t) => {
+    if (t >= from && t < to) return from;
+    const p = partsIn(NY, t * 1000), day = new Date(Date.UTC(p.y, p.m - 1, p.d - (p.h < 17 ? 1 : 0))), at = (k: number) => { const d = new Date(day.getTime() + k * 86400000); return zonedToUnix(NY, d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), 17, 0); };
+    from = at(0); to = at(1); return from;
+  };
+}
+/** For lines that restart each session: when each candle's session began, or undefined before the first. `starts` is the add-on's own setting. */
+export const DAY_START = 'the market’s trading day', CASH_START = 'the session in Settings';
+export function sessionStarts(candles: { time: number }[], starts: unknown, daily: { time: number }[], cash: { tz: string; open: string; close: string }): (t: number) => number | undefined {
+  if (starts !== CASH_START) return tradingDayStart(daily);
+  const list = sessionsBetween(candles[0].time, candles[candles.length - 1].time, cash.tz, cash.open, cash.close); let i = -1;
+  return (t) => { while (i + 1 < list.length && list[i + 1].open <= t) i++; return list[i]?.open; };
+}

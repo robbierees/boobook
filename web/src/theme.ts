@@ -4,7 +4,7 @@ import type { Theme } from '../../shared/types';
 export const THEMES: { id: string; name: string; theme: Theme }[] = [
   { id: 'midnight', name: 'Midnight blue', theme: { primary: '#2962ff', highlight: '#4cc9ff', up: '#3ee08f', down: '#ff6b81', tint: '#0c1a3d', accent: '#d4ff3a' } },
   { id: 'emerald', name: 'Emerald', theme: { primary: '#0f9d6b', highlight: '#5cf2b8', up: '#5cf2b8', down: '#ff7a6b', tint: '#062b20', accent: '#f2e94e' } },
-  { id: 'amber', name: 'Amber terminal', theme: { primary: '#c77700', highlight: '#ffb53d', up: '#7ee081', down: '#ff6b6b', tint: '#2e1c00', accent: '#ffb53d' } },
+  { id: 'amber', name: 'Amber terminal', theme: { primary: '#a86200', highlight: '#ffb53d', up: '#7ee081', down: '#ff6b6b', tint: '#2e1c00', accent: '#ffb53d' } },
   { id: 'violet', name: 'Violet', theme: { primary: '#7c3aed', highlight: '#c4a1ff', up: '#4ee0c1', down: '#ff6b9d', tint: '#1d0f3d', accent: '#ffd84a' } },
   { id: 'crimson', name: 'Crimson', theme: { primary: '#c81e4a', highlight: '#ff8fa8', up: '#58e0a0', down: '#ffb347', tint: '#330914', accent: '#ffe04a' } },
   { id: 'steel', name: 'Steel (plain)', theme: { primary: '#4a5568', highlight: '#e2e8f0', up: '#5fe39a', down: '#ff7b7b', tint: '#111418', accent: '#ffffff' } },

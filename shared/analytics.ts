@@ -232,3 +232,13 @@ export function edge(trades: { r: number; at: number }[], draws = 2000): Edge {
 export interface MarketAnalytics { symbol: string; /** last price and average day, there even while the market is shut */ price?: number; atr?: number; shut?: boolean; at: number; /** last finished 15-minute candle */ asOf: number; digits?: number; note?: string; unusual?: Unusual; range?: RangeLeft | null; levels?: LevelOdds[]; days?: number; from?: number }
 export interface TradeSet { dots: TradeDot[]; handling: Handling; edge: Edge; closed: number }
 export interface AccountAnalytics { at: number; currency?: string; balance?: number; risk?: OpenRisk; bad?: import('./before').BadDay | null; riskError?: string; mine: TradeSet; paper: TradeSet }
+
+/** Everything open, for the line beside the trades: the result so far and what is left if every stop is hit, in money and as a share of the balance.
+    A trade whose exchange rate or price is not known yet is counted in `unknown`, never as nought. */
+export interface OpenNow { trades: number; result?: number; resultPct?: number; atStops?: number; atStopsPct?: number; noStop: string[]; unknown: string[] }
+export function openNow(positions: BotPosition[], prices: Record<string, number | undefined>, balance?: number): OpenNow {
+  const open = positions.filter((p) => p.kind === 'position'), r = openRisk(open, prices, {}, balance), known = open.filter((p) => p.rate !== undefined && prices[p.symbol] !== undefined);
+  const result = known.reduce((s, p) => s + (prices[p.symbol]! - p.price) * (p.side === 'buy' ? 1 : -1) * p.volume * p.rate!, 0), stops = r.rows.some((x) => x.atStop !== undefined), pct = (v: number) => (balance ? { v: (100 * v) / balance } : {}) as { v?: number };
+  const unknown = open.filter((p) => !known.includes(p)).map((p) => p.symbol);
+  return { trades: open.length, ...(known.length ? { result, resultPct: pct(result).v } : {}), ...(stops ? { atStops: -r.allStops || 0, atStopsPct: pct(-r.allStops || 0).v } : {}), noStop: r.noStop, unknown };
+}

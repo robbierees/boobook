@@ -7,7 +7,7 @@ export const IND_INFO: Record<string, [string, string]> = {
   'first-hour': ['Levels', 'The high and low of the first hour of the cash session.'],
   gap: ['Levels', 'The gap between yesterday\'s close and today\'s open.'],
   'volume-profile': ['Volume', 'Where the most trading happened, with the point of control.'],
-  vwap: ['Volume', 'The session\'s average price weighted by tick volume.'],
+  vwap: ['Volume', 'The day\'s average price weighted by tick volume. Starts again when the market\'s own trading day does.'],
   'trend-filter': ['Trend', 'One long average, green above and red below. Trend followers only buy while price is above it.'],
   'band-breakout': ['Trend', 'Marks where a long trend starts (a close through a wide band) and where it ends (a close back through a closer one).'],
   'percent-trail': ['Trend', 'A stop that trails the highest close by a set percentage and never moves back.'],
@@ -82,6 +82,6 @@ export const IND_INFO: Record<string, [string, string]> = {
   'pivot-hl': ['Structure', 'Marks the bigger turning points with their prices: the most extreme candle of ten each side. Shown once those ten have closed.'],
   'zigzag': ['Structure', 'Joins the main swings with straight lines, leaving out the small moves. The newest leg is dashed because its end can still move.'],
   'linreg-channel': ['Trend', 'The best straight line through the last 100 closes with an edge each side. The label says how well price fits it.'],
-  'twap': ['Levels', 'The plain average price since the session opened, with every candle counting the same. Useful where volume is not reliable.'],
+  'twap': ['Levels', 'The plain average price since the market\'s trading day began, with every candle counting the same. Useful where volume is not reliable.'],
 };
 export const IND_GROUPS = ['Structure', 'Levels', 'Volume', 'Trend', 'Momentum', 'Volatility', 'Other'];

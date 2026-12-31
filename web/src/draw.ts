@@ -149,7 +149,7 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
     const s = segments(d, v);
     if (s.length === 3) {
       const [e, st, tg] = s, w = e.x2 - e.x1, GREEN = '#4ade80', RED = '#ff7b7b';
-      ctx.font = '700 15px Inter, Segoe UI, Boobook Sans, sans-serif';
+      ctx.font = '500 15px Boobook Sans, Segoe UI, sans-serif';
       ctx.globalAlpha = 0.2; ctx.fillStyle = GREEN; ctx.fillRect(e.x1, Math.min(e.y1, tg.y1), w, Math.abs(tg.y1 - e.y1));
       ctx.fillStyle = RED; ctx.fillRect(e.x1, Math.min(e.y1, st.y1), w, Math.abs(st.y1 - e.y1)); ctx.globalAlpha = 1;
       ctx.lineWidth = selected ? 2 : 1.5;
@@ -180,7 +180,7 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
   if (d.type === 'measure' && d.points.length >= 2) { paintMeasure(ctx, d, v, selected, digits); ctx.restore(); return; }
   ctx.strokeStyle = color; ctx.fillStyle = color;
   ctx.lineWidth = (d.width || 1.25) + (selected ? 0.5 : 0);
-  ctx.font = '12px Inter, Segoe UI, Boobook Sans, sans-serif';
+  ctx.font = '12px Boobook Sans, Segoe UI, sans-serif';
   const dash = d.owner === 'ai' ? [6, 4] : d.dash === 'dash' ? [8, 5] : d.dash === 'dot' ? [2, 4] : [];
   const shape = shapeOf(d, v), started = !shape && TOOL[d.type] && !OWN.has(d.type) && d.points.length > 1; // still being drawn: join up the points so far
   if (started) d = { ...d, type: 'path' };
@@ -215,7 +215,7 @@ export function paintDrawing(ctx: CanvasRenderingContext2D, d: Drawing, v: View,
   }
   const p0x = d.type === 'hline' ? 6 : v.x(d.points[0].time), p0y = v.y(d.points[0].price);
   if (p0x !== null && p0y !== null) {
-    if (d.type === 'text') { ctx.font = `${d.width ? words(d.width) : 13}px Inter, Segoe UI, Boobook Sans, sans-serif`; ctx.fillStyle = color; ctx.fillText(d.text || '', p0x, p0y); }
+    if (d.type === 'text') { ctx.font = `${d.width ? words(d.width) : 13}px Boobook Sans, Segoe UI, sans-serif`; ctx.fillStyle = color; ctx.fillText(d.text || '', p0x, p0y); }
     const label = d.label ? `${d.owner === 'ai' ? 'AI: ' : ''}${d.label}${d.score !== undefined ? ` (${d.score})` : ''}` : d.type === 'hline' ? d.points[0].price.toFixed(digits) : '';
     if (label && d.type !== 'text') {
       const lx = Math.max(4, Math.min(p0x, v.w - ctx.measureText(label).width - 6)), ly = d.type === 'hline' && !d.label && p0y < v.h - 20 ? p0y + 15 : Math.max(14, p0y - 5); // a bare price goes under its line: level names sit above theirs
@@ -250,7 +250,7 @@ function paintShape(ctx: CanvasRenderingContext2D, shape: Shape | null, color: s
   ctx.globalAlpha = 1; ctx.setLineDash([]);
   for (const t of shape.tags) {
     if (!t.text) continue;
-    const s = t.size ?? 13; ctx.font = `600 ${s}px Inter, Segoe UI, Boobook Sans, sans-serif`;
+    const s = t.size ?? 13; ctx.font = `500 ${s}px Boobook Sans, Segoe UI, sans-serif`;
     const w = ctx.measureText(t.text).width; let x = t.at === 'mid' ? t.x - w / 2 : t.at === 'right' ? t.x - w : t.x;
     if (!t.plain && x < v.w && x + w > 0) x = Math.max(6, Math.min(x, v.w - w - 6)); // a label in a box is pulled back on to the chart
     if (!t.plain) { ctx.fillStyle = 'rgba(0,0,0,0.82)'; ctx.beginPath(); ctx.roundRect(x - 5, t.y - s - 1, w + 10, s + 7, 4); ctx.fill(); if (t.solid) { ctx.globalAlpha = 0.45; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke(); } }
@@ -284,7 +284,7 @@ function paintMeasure(ctx: CanvasRenderingContext2D, d: Drawing, v: View, select
   if (Math.abs(x2 - x1) > 10) head(x2, my, Math.sign(x2 - x1), 0);
   const bars = v.bars?.(a.time, b.time);
   const text = `${m.change >= 0 ? '+' : ''}${m.change.toFixed(digits)}  (${m.pct >= 0 ? '+' : ''}${m.pct.toFixed(2)}%)${bars !== null && bars !== undefined ? `  ·  ${Math.abs(bars)} candle${Math.abs(bars) === 1 ? '' : 's'}` : ''}  ·  ${spanText(m.seconds)}`;
-  ctx.font = '600 13px Inter, Segoe UI, Boobook Sans, sans-serif';
+  ctx.font = '500 13px Boobook Sans, Segoe UI, sans-serif';
   const tw = ctx.measureText(text).width, lx = Math.max(4, Math.min(mx - tw / 2, v.w - tw - 8)), top = Math.min(y1, y2), bottom = Math.max(y1, y2);
   const ly = m.up ? (top - 10 > 16 ? top - 10 : bottom + 20) : (bottom + 20 < v.h - 4 ? bottom + 20 : top - 10);
   ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(lx - 5, ly - 14, tw + 10, 20); ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(lx - 5, ly - 14, tw + 10, 20);

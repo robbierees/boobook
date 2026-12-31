@@ -87,7 +87,7 @@ describe('share details', () => {
   it('reads an ASX company page', () => {
     const d = parseAsxDetails('BHP.AX', header, stats);
     expect(d).toMatchObject({ name: 'BHP GROUP LIMITED', sector: 'Materials', marketCap: 298238140171, pe: 19.7759, yieldPct: 4.1227, high52: 68.77 });
-    expect(d.lastDividend).toEqual({ amount: 1.3799, currency: 'USD', exDate: '2026-09-03', payDate: '2026-09-23', frankingPct: 100 });
+    expect(d.lastDividend).toEqual({ amount: 1.3799, currency: 'AUD', exDate: '2026-09-03', payDate: '2026-09-23', frankingPct: 100 });
     expect(detailLine(d)).toBe('Materials · $298.2 billion · yield 4.1% · P/E 19.8');
     expect(parseAsxDetails('BHP.AX', header, null).pe).toBeUndefined();
     expect(() => parseAsxDetails('NOPE.AX', { data: {} }, null)).toThrow();

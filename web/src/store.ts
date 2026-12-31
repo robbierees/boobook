@@ -1,4 +1,5 @@
 // One shared state object for the whole screen, saved to the local server as it changes.
+import { closeBefore } from '../../shared/profile';
 import type { GradeShow } from './gradeshow';
 import type { PastTrade } from '../../shared/history';
 import { onPhone } from './phone';
@@ -38,6 +39,8 @@ export interface State {
   icon: string;
   /** How many points of the drawing in hand are down. */
   drafted: number;
+  /** words typed in the top box for the AI: put in its own box, never sent by themselves */
+  askAi: string;
   selected: string | null; // selected drawing id
   gradeShow: GradeShow | null; // the checklist grade being shown on the charts, with what it was based on
   /** a strategy's signal picked in the list: its candle, entry and stop are drawn on the chart */
@@ -76,7 +79,7 @@ export interface State {
   aiNotes: string[]; // previous day's close for each favourite
 }
 
-let state = { goTo: null, newsMarks: [], dayRange: {}, notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', icon: '⭐', drafted: 0, selected: null, focusTrade: null, pastTrade: null, fired: null, gradeShow: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
+let state = { goTo: null, newsMarks: [], dayRange: {}, notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', icon: '⭐', drafted: 0, askAi: '', selected: null, focusTrade: null, pastTrade: null, fired: null, gradeShow: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
 const subs = new Set<() => void>();
 export const getState = () => state;
 export function set(patch: Partial<State>) { state = { ...state, ...patch }; for (const s of subs) s(); }
@@ -220,6 +223,8 @@ export function syncSubs() {
 const tradeSymbols = () => [...new Set((state.botTrades?.positions || []).map((p) => p.symbol))].slice(0, 12);
 
 let tradeSymsSeen = '';
+/** the newest daily candle seen for each market, so the change today is always measured from the right close */
+const newestDay = new Map<string, { time: number; close: number }>();
 let favBusy = false, favAgain = false, favTimer = 0;
 /** Fetches the previous day's close (and a starting price) for each favourite. `fresh` re-reads them all. */
 export async function loadFavourites(fresh = false) {
@@ -233,7 +238,8 @@ export async function loadFavourites(fresh = false) {
       try {
         const c = await fetchCandles(symbol, 'D', { count: 3 });
         if (c.length) set({ dayRange: { ...state.dayRange, [symbol]: [c[c.length - 1].high, c[c.length - 1].low] } });
-        if (c.length >= 2) set({ prevClose: { ...state.prevClose, [symbol]: c[c.length - 2].close }, prices: state.prices[symbol] === undefined ? { ...state.prices, [symbol]: c[c.length - 1].close } : state.prices });
+        const seen = newestDay.get(symbol), end = c[c.length - 1], from = closeBefore(c, seen?.time); if (end && !(seen && seen.time > end.time)) newestDay.set(symbol, { time: end.time, close: end.close });
+        if (c.length >= 2) set({ prevClose: { ...state.prevClose, [symbol]: from! }, prices: state.prices[symbol] === undefined ? { ...state.prices, [symbol]: c[c.length - 1].close } : state.prices });
         else set({ prevClose: { ...state.prevClose, [symbol]: 0 } });
       } catch { /* try again next round */ }
     }
@@ -418,6 +424,7 @@ export async function boot() {
     else if (m.t === 'bar') {
       const prev = state.prices[m.symbol];
       if (prev !== m.bar.close) { state.prices = { ...state.prices, [m.symbol]: m.bar.close }; }
+      if (m.tf === 'D') { const n = newestDay.get(m.symbol); if (n && m.bar.time > n.time) state.prevClose = { ...state.prevClose, [m.symbol]: n.close }; if (!n || m.bar.time >= n.time) newestDay.set(m.symbol, { time: m.bar.time, close: m.bar.close }); }
       if (m.tf === 'D') { const r = state.dayRange[m.symbol]; if (r?.[0] !== m.bar.high || r?.[1] !== m.bar.low) state.dayRange = { ...state.dayRange, [m.symbol]: [m.bar.high, m.bar.low] }; }
     } else if (m.t === 'agent') {
       const ev = m.ev; const a = state.agent; const log = [...a.log];

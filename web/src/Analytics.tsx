@@ -6,6 +6,7 @@ import { formatTime } from '../../shared/sessions';
 import type { Candle } from '../../shared/types';
 import type { MarketRow, Partners } from '../../shared/profile';
 import { More, Plot, Section, Waiting, useLive, type Loaded } from './analyticsKit';
+import { AXIS, Scale } from './plotkit';
 import { MarketsPart, PartnersPart, ProfileMain, ProfileMore } from './AnalyticsMore';
 import { BadDayPart, StandingPart, TripPart, trendWord } from './BeforeTrade';
 import { TipsPart } from './Tips';
@@ -28,17 +29,17 @@ function UnusualPart({ u, tz, digits }: { u: Unusual; tz: string; digits: number
     <Section className="an-a" title="Is it busy or quiet?"
       answer={u.last ? <>The last hour was <b>{word}</b>.{u.day && <> The day so far is <b>{size(u.day.range)}</b>.</>}</> : 'The first full hour of the day is not finished yet.'}
       foot={<>{u.last && <>The last hour moved {times(u.last.range)} what it usually does at this time, busier than on {u.last.rank}% of past days. </>}The blue bars are today, the line is the usual. Compared with {u.sessions} past days at the same clock time in {u.tz.split('/')[1].replace('_', ' ')}. Times shown are yours. Activity is price updates from your broker, not shares or contracts traded.</>}>
-      <div className="an-key"><span><i className="k-now" />Today</span><span><i className="k-usual" />Usual</span><span className="an-read mono">{pick ? `${formatTime(pick.time, tz, false)}  usual ${pick.usual.toFixed(digits)}${pick.now !== undefined ? `, today ${pick.now.toFixed(digits)} (${times(pick.usual > 0 ? pick.now / pick.usual : 0)})` : ''}` : u.last ? `Price updates ${times(u.last.volume)} usual` : ''}</span></div>
+      <div className="an-key"><span><i className="k-now over" />Above usual</span><span><i className="k-now" />Below usual</span><span><i className="k-usual" />Usual</span><span className="an-read mono">{pick ? `${formatTime(pick.time, tz, false)}  usual ${pick.usual.toFixed(digits)}${pick.now !== undefined ? `, today ${pick.now.toFixed(digits)} (${times(pick.usual > 0 ? pick.now / pick.usual : 0)})` : ''}` : u.last ? `Price updates ${times(u.last.volume)} usual` : ''}</span></div>
       <Plot height={H + B} label={`How far each 15 minutes moved today against the usual for that time.${u.last ? ` The last hour was ${times(u.last.range)} usual.` : ''}`}>{(w) => {
-        const step = w / u.slots.length, y = (v: number) => H - (v / top) * (H - 12), line = u.slots.map((s, i) => `${i ? 'L' : 'M'}${(i * step).toFixed(1)},${y(s.usual).toFixed(1)}H${((i + 1) * step).toFixed(1)}`).join(''), every = Math.ceil(u.slots.length / Math.max(3, Math.floor(w / 80)));
-        return <g onPointerLeave={() => setAt(null)} onPointerMove={(e) => { const r = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect(); setAt(Math.max(0, Math.min(u.slots.length - 1, Math.floor(((e.clientX - r.left) / r.width) * u.slots.length)))); }}>
+        const right = w - AXIS, step = right / u.slots.length, y = (v: number) => H - (v / top) * (H - 12), line = u.slots.map((s, i) => `${i ? 'L' : 'M'}${(i * step).toFixed(1)},${y(s.usual).toFixed(1)}H${((i + 1) * step).toFixed(1)}`).join(''), every = Math.ceil(u.slots.length / Math.max(3, Math.floor(w / 80)));
+        return <g onPointerLeave={() => setAt(null)} onPointerMove={(e) => { const r = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect(); setAt(Math.max(0, Math.min(u.slots.length - 1, Math.floor(((e.clientX - r.left) / right) * u.slots.length)))); }}>
           <rect width={w} height={H} fill="transparent" />
-          {[0.5, 1].map((f) => <line key={f} className="an-grid" x1={0} x2={w} y1={y(top * f)} y2={y(top * f)} />)}
-          {u.slots.map((s, i) => s.now !== undefined && <rect key={i} className="m-now" x={i * step + 0.75} width={Math.max(1, step - 1.5)} y={y(s.now)} height={Math.max(1, H - y(s.now))} />)}
+          <Scale lo={0} hi={top} y={y} right={right} />
+          {u.slots.map((s, i) => s.now !== undefined && <rect key={i} className={`m-now${s.now > s.usual ? ' over' : ''}`} x={i * step + 0.75} width={Math.max(1, step - 1.5)} y={y(s.now)} height={Math.max(1, H - y(s.now))} />)}
           <path className="m-usual" d={line} />
           {at !== null && <line className="an-cross" x1={(at + 0.5) * step} x2={(at + 0.5) * step} y1={0} y2={H} />}
-          <line className="an-axis" x1={0} x2={w} y1={H} y2={H} />
-          {u.slots.map((s, i) => i % every === 0 && i * step < w - 42 && <text key={i} x={i * step} y={H + 16}>{formatTime(s.time, tz, false)}</text>)}
+          <line className="an-axis" x1={0} x2={right} y1={H} y2={H} />
+          {u.slots.map((s, i) => i % every === 0 && i * step < right - 42 && <text key={i} x={i * step} y={H + 16}>{formatTime(s.time, tz, false)}</text>)}
         </g>; }}</Plot>
     </Section>
   );
@@ -62,7 +63,7 @@ function RangePart({ r, candles, digits }: { r: RangeLeft; candles: Candle[] | n
         return <g>
           {cs.map((c, i) => { const x = i * step + step / 2, g = c.close >= c.open; return <g key={c.time} className={g ? 'c-up' : 'c-down'}><line x1={x} x2={x} y1={y(c.high)} y2={y(c.low)} /><rect x={x - Math.max(1, step * 0.32)} width={Math.max(2, step * 0.64)} y={y(Math.max(c.open, c.close))} height={Math.max(1, Math.abs(y(c.open) - y(c.close)))} /></g>; })}
           <rect className="m-done" x={fan} width={right - fan} y={y(r.high)} height={Math.max(1, y(r.low) - y(r.high))} />
-          <path className="m-far" d={cone(r.high, up.farAt)} /><path className="m-far" d={cone(r.low, down.farAt)} /><path className="m-mid" d={cone(r.high, up.midAt)} /><path className="m-mid" d={cone(r.low, down.midAt)} />
+          <path className="m-edge" d={`M${fan},${y(r.high)}H${right}M${fan},${y(r.low)}H${right}`} /><path className="m-far" d={cone(r.high, up.farAt)} /><path className="m-far" d={cone(r.low, down.farAt)} /><path className="m-mid" d={cone(r.high, up.midAt)} /><path className="m-mid" d={cone(r.low, down.midAt)} />
           <line className="an-price" x1={fan} x2={right} y1={y(r.price)} y2={y(r.price)} />
           {spots.map((m, i) => <g key={i}><path className="an-lead" d={`M${right},${y(m.v)}L${right + 8},${m.at - 4}`} /><text x={right + 11} y={m.at}><tspan className="mono">{p(m.v)}</tspan>{w >= 460 && <tspan dx={8}>{m.t}</tspan>}</text></g>)}
         </g>; }}</Plot>

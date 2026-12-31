@@ -365,7 +365,7 @@ export class App extends EventEmitter {
     if (JSON.stringify(keep) !== before) { this.firstStops = keep; save('firstStops', keep); }
     for (const s of new Set(open.map((p) => p.symbol))) { // looked up in the background, so the list itself never waits for it
       const hit = this.rates.get(s);
-      if (!hit || Date.now() - hit.at > 60000) { this.rates.set(s, { at: Date.now(), rate: hit?.rate }); void this.feed.moneyRate(s).then((r) => { this.rates.set(s, { at: Date.now(), rate: r?.rate }); if (!hit) this.emit('trades'); }).catch(() => undefined); }
+      if (!hit || Date.now() - hit.at > 60000) { this.rates.set(s, { at: Date.now(), rate: hit?.rate }); void this.feed.moneyRate(s).then((r) => { this.rates.set(s, { at: Date.now(), rate: r?.rate }); if (r?.rate) for (const p of this.tradesCache?.data.positions || []) if (p.symbol === s && p.kind === 'position') p.rate = r.rate; if (!hit) this.emit('trades'); }).catch(() => undefined); }
       if (hit?.rate) for (const p of open) if (p.symbol === s) p.rate = hit.rate;
     }
   }

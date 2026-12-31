@@ -15,8 +15,10 @@
   },
   "dependencies": {
     "lightweight-charts": "^5.4.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "three": "^0.188.0",
     "trading-signals": "^8.4.1",
     "ws": "^8.23.4"
   },
@@ -24,6 +26,7 @@
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.4.0",
     "tsx": "^4.23.16",

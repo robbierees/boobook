@@ -72,7 +72,7 @@ const drawHlc: Draw = (ctx, bars, y, _g, k) => {
   fill(h, c, k.up); fill(c, l, k.down); line(ctx, h, k.up, 1); line(ctx, l, k.down, 1); line(ctx, c, '#ffffff', 2);
 };
 const drawHighLow: Draw = (ctx, bars, y, gap, k) => {
-  const w = Math.max(1, gap * 0.8), room = gap > 46; ctx.font = '600 11px Inter, Segoe UI, Boobook Sans, sans-serif'; ctx.textAlign = 'center';
+  const w = Math.max(1, gap * 0.8), room = gap > 46; ctx.font = '500 11px Boobook Sans, Segoe UI, sans-serif'; ctx.textAlign = 'center';
   for (const { x, d } of bars) {
     const a = y(d.high), b = y(d.low); ctx.fillStyle = d.close >= d.open ? k.up : k.down; ctx.fillRect(x - w / 2, a, w, Math.max(1, b - a));
     if (room) { ctx.fillStyle = '#ffffff'; ctx.fillText(d.high.toFixed(k.precision), x, a - 4); ctx.fillText(d.low.toFixed(k.precision), x, b + 13); }

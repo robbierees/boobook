@@ -167,3 +167,12 @@ export function matrix(sets: MarketBase[]): Matrix {
   sets.forEach((a, i) => { m[i][i] = 1; for (let j = 0; j < i; j++) m[i][j] = m[j][i] = alike(a, sets[j]); });
   return { symbols: sets.map((s) => s.symbol), m };
 }
+/** The close to measure today from. Straight after a restart the broker's daily history can stop at yesterday while today's candle is already running (`runningDay`): then yesterday is the last one in the list, not the one before it. */
+export function closeBefore(daily: { time: number; close: number }[], runningDay?: number): number | undefined {
+  const last = daily[daily.length - 1]; return !last ? undefined : runningDay !== undefined && runningDay > last.time ? last.close : daily[daily.length - 2]?.close;
+}
+/** A row read earlier, brought up to the price now, so one market never shows two different changes on one screen. */
+export function atPrice(r: MarketRow, price?: number): MarketRow {
+  if (r.usedPct === undefined || !price || !(r.prev > 0) || price === r.price) return r;
+  const was = r.price - r.prev; return { ...r, price, dayPct: sig(100 * (price / r.prev - 1), 4), move: was ? sig((r.move * (price - r.prev)) / was, 3) : r.move };
+}

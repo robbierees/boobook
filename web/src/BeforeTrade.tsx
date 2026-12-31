@@ -6,6 +6,7 @@ import type { BadDay, BeforeTrade, TripOdds, WhatIf } from '../../shared/before'
 import { OWN_Z, type MarketRow } from '../../shared/profile';
 import { formatTime } from '../../shared/sessions';
 import { Plot, Section, Waiting, useLive } from './analyticsKit';
+import { AXIS, Scale } from './plotkit';
 import { useStore } from './store';
 
 /** An average in multiples of the risk, said in money: made or lost for every $100 risked. */
@@ -94,8 +95,9 @@ export function BadDayPart({ d, c }: { d: BadDay | null; c?: string }) {
   return <Section className="an-full" title="What would a bad day do to these trades?" answer={<>If the worst day of the last {d.days} came again, with no stops, today’s trades would lose {d.pct !== undefined && <><b>{Math.max(0, -d.pct).toFixed(1)}%</b> of your balance, </>}<b>{cash(Math.max(0, -d.worst[0].v), c)}</b>. One day in 20 was <b>{cash(Math.max(0, -d.bad), c)}</b> or worse.</>}
     foot={<>Every past day’s market moves, put on the trades you have open now at their size now. {d.slip > 0 && <>If every stop were filled half a normal day’s move worse than asked, that alone would add {cash(d.slip, c)}. </>}A worse day than any here is always possible, and markets that usually move apart can fall together. {d.missing.length > 0 && <>Not counted: {d.missing.join(', ')}.</>}</>}>
     <div className="an-key"><span className="an-read mono" style={{ marginLeft: 0 }}>{pick ? `${formatTime(pick.time, tz).slice(0, 10)}: ${cash(pick.v, c)}` : `Worst five: ${d.worst.map((x) => `${formatTime(x.time, tz).slice(0, 10)} ${cash(x.v)}`).join('  ·  ')}`}</span></div>
-    <Plot height={H} label={`${d.days} past days on today's trades, worst ${cash(d.worst[0].v, c)}`}>{(w) => { const s = w / d.line.length, y = (v: number) => H / 2 - (v / top) * (H / 2 - 6); return <g onPointerLeave={() => setAt(null)} onPointerMove={(e) => { const b = e.currentTarget.ownerSVGElement!.getBoundingClientRect(); setAt(Math.max(0, Math.min(d.line.length - 1, Math.floor(((e.clientX - b.left) / b.width) * d.line.length)))); }}>
-      <rect width={w} height={H} fill="transparent" /><line className="an-axis" x1={0} x2={w} y1={H / 2} y2={H / 2} /><line className="an-ref" x1={0} x2={w} y1={y(d.bad)} y2={y(d.bad)} />
-      {d.line.map((x, i) => <rect key={i} className={x.v >= 0 ? 'd-up' : 'd-down'} x={i * s + 0.3} width={Math.max(0.8, s - 0.8)} y={Math.min(H / 2, y(x.v))} height={Math.max(0.5, Math.abs(y(x.v) - H / 2))} opacity={at === null || at === i ? 1 : 0.55} />)}</g>; }}</Plot>
+    <Plot height={H + 20} label={`${d.days} past days on today's trades, worst ${cash(d.worst[0].v, c)}`}>{(w) => { const right = w - AXIS, s = right / d.line.length, y = (v: number) => H / 2 - (v / top) * (H / 2 - 6), each = d.pct !== undefined && d.worst[0].v ? d.pct / d.worst[0].v : undefined, every = right > 900 ? 1 : right > 420 ? 2 : 4, month = (at: number) => formatTime(at, tz).slice(3, 10); return <g onPointerLeave={() => setAt(null)} onPointerMove={(e) => { const b = e.currentTarget.ownerSVGElement!.getBoundingClientRect(); setAt(Math.max(0, Math.min(d.line.length - 1, Math.floor(((e.clientX - b.left) / right) * d.line.length)))); }}>
+      <rect width={w} height={H} fill="transparent" /><Scale lo={-top * (each ?? 1)} hi={top * (each ?? 1)} y={(v) => y(v / (each ?? 1))} right={right} say={each === undefined ? undefined : (v) => `${v > 0 ? '+' : ''}${v}%`} />
+      {d.line.map((x, i) => <rect key={i} className={x.v >= 0 ? 'd-up' : 'd-down'} x={i * s + 0.3} width={Math.max(0.8, s - 0.8)} y={Math.min(H / 2, y(x.v))} height={Math.max(0.5, Math.abs(y(x.v) - H / 2))} opacity={at === null || at === i ? 1 : 0.55} />)}
+      <line className="pk-ref" x1={0} x2={right} y1={y(d.bad)} y2={y(d.bad)} /><text className="pk-over" x={4} y={y(d.bad) + 16}>1 day in 20 was worse than this</text>{d.line.map((x, i) => i > 0 && month(x.time) !== month(d.line[i - 1].time) && Number(month(x.time).slice(0, 2)) % every === 0 && i * s < right - 60 && <text key={`t${i}`} x={i * s} y={H + 16}>{formatTime(x.time, tz).slice(3, 10)}</text>)}</g>; }}</Plot>
   </Section>;
 }
