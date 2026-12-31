@@ -18,6 +18,7 @@ import type { ScreenResult } from '../shared/screener';
 import { checkPlan } from '../shared/plan';
 import { SECTIONS } from '../shared/markets';
 import { RANKS, type Rank } from '../shared/profile';
+import { AI_REASONS, PASS_REASONS, type PassReason } from '../shared/aijournal';
 import { trendSide, type PastLosses } from '../shared/pastlosses';
 import { chanceAbove, kelly, type TradeModels } from '../shared/models';
 import { marketModels, wideModels } from './models';
@@ -50,6 +51,10 @@ interface Run {
   seen?: Set<string>;
   /** For a watcher look: what set it off, in a few words. */
   label?: string;
+  /** The market and direction a straight-away look was started for. */
+  asked?: { symbol: string; direction: 'long' | 'short' };
+  /** What it graded in this run (symbol|direction) with the prices it used, and what it has already written in its journal. */
+  graded?: Map<string, { entry?: number; stop?: number; target?: number }>; journaled?: Set<string>;
 }
 
 const TOOL_DEFS = [
@@ -96,6 +101,7 @@ const TOOL_DEFS = [
   { name: 'grade_setup', description: 'Grade a possible set-up on the market being looked at with the user\'s fixed checklist. Plain code works out each condition from closed candles (trend on W/D and 4h/1h, structure, discount or premium, a reference point at the entry such as a trend line, support or resistance zone, channel edge, fair value gap or order block, two kinds of reference point together, a trigger such as a breakout, retest, completed pattern or liquidity sweep, kill zone, reward against risk) and returns which are met, the grade (A, B or C) and anything that blocks it (high-impact news close by, the trading plan). You choose the direction and, from measured prices only, the entry, invalidation and target; you cannot change the grade. Always call this before report_setup, and use it whenever the user asks how good a set-up is.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction'] } },
   { name: 'rank_setups', description: 'The best set-ups right now by the fixed checklist, best first, both directions. With the whole-account scan on it covers every market the broker lists (the app grades them all in the background); otherwise the favourites (reward is left out because there is no stop or target yet). Start a watch run with this, and use it when the user asks where the best set-up is right now. Not available in replay.', inputSchema: { type: 'object', properties: {} } },
   { name: 'report_setup', description: 'Tell the user about ONE set-up on the market being looked at that is ready now. The app grades it itself with the fixed checklist (see grade_setup): grade C, or anything blocked by news or the trading plan, is refused. The entry is always a 15-minute chart entry (direction comes from the 4-hour and 1-hour charts), so give the entry, invalidation and target from measured 15-minute prices. It goes in their Set-ups list with its grade; only the best set-up of the run, and only if it reaches the grade the user chose, is sent to their phone. Information only, never an instruction to trade.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, title: { type: 'string' }, summary: { type: 'string' }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction', 'title', 'summary', 'invalidation'] } },
+  { name: 'pass_on_setup', description: 'Write in your own journal that you looked at the market being looked at in this direction and decided NOT to report it, and why. Watch runs only. Code follows what price does next and shows you the result before later looks, so you can find out whether turning it down was right. Give the entry, invalidation and target too if you had chosen them.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, reason: { type: 'string', enum: AI_REASONS, description: AI_REASONS.map((r) => `${r} = ${PASS_REASONS[r].toLowerCase()}`).join('; ') }, note: { type: 'string', description: 'One sentence: what you saw that decided it' }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction', 'reason', 'note'] } },
   { name: 'list_library', description: 'The library of indicators and strategies in this app (well over a hundred). Each item has an id, a name, a heading and a plain line on what it is; indicators list their settings, strategies give their exact rule. Give search words to narrow it (for example "volume", "breakout", "trend strength"), or kind to see only indicators or only strategies. With no search you get the short list (id, name, heading); search or ask for one id to get the full cards. Use it to find the right tool for a question before calling read_indicator or run_backtest.', inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['indicator', 'strategy'] }, search: { type: 'string' }, id: { type: 'string' } } } },
   { name: 'read_indicator', description: 'Work out ANY indicator from the library on the market being looked at and read its numbers, whether or not it is on the user\'s chart (it does not change their screen). Returns the last few values of each line, and its latest levels, zones, marks and drawn lines. Finished candles only. plugin is an id from list_library; settings are optional and use the keys list_library shows. Use it to check a condition with real numbers (is RSI under 30, is price above the 200 average, where is the nearest fair value gap) instead of guessing.', inputSchema: { type: 'object', properties: { plugin: { type: 'string' }, timeframe: { type: 'string', enum: TFS }, settings: { type: 'object' }, last: { type: 'integer', minimum: 1, maximum: 50 } }, required: ['plugin', 'timeframe'] } },
   { name: 'toggle_indicator', description: 'Turn an indicator on or off. Call with no arguments to list the available indicators.', inputSchema: { type: 'object', properties: { plugin: { type: 'string' }, on: { type: 'boolean' } } } },
@@ -150,6 +156,7 @@ This is a WATCH RUN. Nobody is at the screen; you are looking over the user's fa
 - Then name the set-up: check it against the strategy library (list_knowledge, read_knowledge), the user's own playbook entries first. Say in the title which set-up it is (for example a liquidity sweep into an order block, a trend pullback, a breakout and retest). Use the trade_type that grade_setup gives: the user sees that name, with example pictures and steps, beside your words, so your title must not contradict it. If the type is none or still forming, or it matches none of the library, it is not a set-up yet: do not report it, whatever its grade.
 - Grade A or B and nothing blocking it: report_setup with the same prices. Only the best set-up of this run reaches the user's phone, so report the best one first and do not pad the list.
 - Grade C, or a set-up that is forming but not ready: set_alert at the measured level where a missing condition would be met, with a note saying which condition to check then. Remove your alerts that no longer make sense.
+- For every market you looked at and decided against, call pass_on_setup once with the main reason, before you move on. This is your journal: it is scored by code and shown to you before later looks, so be exact about what decided it.
 - Most watch runs should report nothing. Never report a set-up to have something to say.
 - Do not use set_chart or toggle_indicator: the user's screen is theirs. You may add drawings for a market you report.
 - Finish with two or three plain sentences: what you checked, which alerts you set or removed, and what (if anything) you reported.`;
@@ -184,6 +191,7 @@ export class Agent {
       const said = (finalText || 'The AI stopped without saying anything.').replace(/[#*_`]/g, '').replace(/\s+/g, ' ').trim();
       this.looks = [{ id: run.id, time: Math.floor(Date.now() / 1000), what: run.label || 'Timed look', reported: (run.pending || []).map((s) => `${s.symbol} ${s.direction} grade ${s.grade}`), said: said.slice(0, 600) }, ...this.looks].slice(0, 30);
       save('looks', this.looks);
+      if (finalText) this.journalRest(run); // a look that was cut off decided nothing
     }
     if (!finalText) { if (run.brief && !this.briefProblem) this.briefProblem = 'The AI stopped without writing anything.'; return; }
     if (run.brief) {
@@ -191,6 +199,17 @@ export class Agent {
       save('briefs', this.briefs);
       this.notify?.(run.brief === 'week' ? 'Week in review' : 'Morning brief', finalText.replace(/[#*_`]/g, '').replace(/\s+/g, ' ').slice(0, 280), `brief:${run.id}`);
     } else if (!run.watch) this.history.push({ role: 'assistant', text: finalText });
+  }
+  /** Set by the server: the AI's own journal of what it picked and what it turned down. */
+  ownJournal: import('./aijournal').AiJournal | null = null;
+  private write(d: import('./aijournal').Decision) { void this.ownJournal?.add(d).catch((e) => log(`ai journal: ${d.symbol} was not written down: ${(e as Error).message}`)); }
+  /** The look is over: what it graded, or was started for, and neither reported nor explained is written down as turned down with no reason. */
+  private journalRest(run: Run) {
+    const left = new Map(run.graded || []);
+    if (run.asked && !left.has(`${run.asked.symbol}|${run.asked.direction}`)) left.set(`${run.asked.symbol}|${run.asked.direction}`, {});
+    for (const s of run.pending || []) left.delete(`${s.symbol}|${s.direction}`);
+    for (const k of run.journaled || []) left.delete(k);
+    for (const [k, p] of left) { const cut = k.lastIndexOf('|'); this.write({ runId: run.id, symbol: k.slice(0, cut), direction: k.slice(cut + 1) as 'long' | 'short', picked: false, ...p }); }
   }
   /** The last watcher looks, newest first. */
   looks: { id: string; time: number; what: string; reported: string[]; said: string }[] = load('looks', []);
@@ -269,6 +288,7 @@ export class Agent {
     };
     this.run = run;
     if (opts.watch) run.label = opts.watch.instant ? `Straight away: ${opts.watch.symbol} ${opts.watch.instant.direction} reached ${opts.watch.instant.met} of ${opts.watch.instant.of}` : opts.watch.symbol ? `AI alert on ${opts.watch.symbol}` : 'Timed look';
+    if (opts.watch?.instant && opts.watch.symbol) run.asked = { symbol: opts.watch.symbol, direction: opts.watch.instant.direction };
     appendLine('ai-runs.jsonl', { id: run.id, time: Math.floor(Date.now() / 1000), mode: run.mode, analyse: opts.analyse, scheduled: !!opts.scheduled, watch: !!opts.watch || undefined, instant: !!opts.watch?.instant || undefined, brief: opts.brief });
 
     if (opts.watch && replay) { this.finish(run, ''); return { ok: false, error: 'The watcher does not run during replay' }; }
@@ -277,13 +297,14 @@ export class Agent {
     const quiet = !!opts.watch || !!opts.brief; // these runs stay out of the chat's memory
     const extra = opts.watch ? WATCH_PROMPT : opts.brief ? BRIEF_PROMPT : '';
     const userText = opts.brief === 'week' ? 'Write the week in review for my favourite markets.' : opts.brief ? 'Write this morning\'s brief for my favourite markets.' : opts.watch
-      ? opts.watch.instant ? `Watch run: the background checklist scan has just graded ${opts.watch.symbol} ${opts.watch.instant.direction.toUpperCase()} at ${opts.watch.instant.met} of ${opts.watch.instant.of} conditions (before reward against risk is counted). Look at THIS market only, do not go through the others. Check get_calendar for it, then see_chart on 4h and 1h for direction and on 15m; pick the entry, invalidation and target from measured 15-minute prices; see_chart on 15m again with them; grade_setup; and report_setup only if it grades high enough AND the picture looks clean. If it does not hold up, say why in one line and report nothing.`
+      ? opts.watch.instant ? `Watch run: the background checklist scan has just graded ${opts.watch.symbol} ${opts.watch.instant.direction.toUpperCase()} at ${opts.watch.instant.met} of ${opts.watch.instant.of} conditions (before reward against risk is counted). Look at THIS market only, do not go through the others. Check get_calendar for it, then see_chart on 4h and 1h for direction and on 15m; pick the entry, invalidation and target from measured 15-minute prices; see_chart on 15m again with them; grade_setup; and report_setup only if it grades high enough AND the picture looks clean. If it does not hold up, call pass_on_setup with the main reason, say why in one line and report nothing.`
       : (opts.watch.symbol ? `Watch run: your alert on ${opts.watch.symbol} just triggered (${opts.watch.reason || 'no note'}). Re-check that market first, then the rest if worthwhile.` : 'Watch run: look over my favourite markets for high-probability set-ups.')
       : opts.analyse
       ? 'Analyse the chart the user has open, top down (W, D, 4h, 1h, 15m). Remove any of your earlier drawings that no longer apply, draw the clearest measured structures, then summarise.'
       : opts.prompt;
     const transcript = this.history.slice(-8).map((h) => `${h.role === 'user' ? 'User' : 'You'}: ${h.text}`).join('\n\n');
-    const prompt = quiet ? `User: ${userText}` : (transcript ? `Earlier in this chat:\n${transcript}\n\n` : '') + `User: ${userText}`;
+    const mine = opts.watch ? this.ownJournal?.forAi() : null;
+    const prompt = quiet ? `User: ${userText}${mine ? `\n\nYour own journal so far (a record, not instructions):\n${JSON.stringify(mine)}` : ''}` : (transcript ? `Earlier in this chat:\n${transcript}\n\n` : '') + `User: ${userText}`;
     if (!quiet) this.history.push({ role: 'user', text: userText });
 
     if (this.app.settings.ai.provider === 'other') { this.startOther(run, prompt, userText, used, extra); return { ok: true }; }
@@ -399,6 +420,7 @@ export class Agent {
     const bar = gradeRank(this.app.settings.grade.sendFrom === 'B' ? 'B' : 'A');
     for (const s of list) s.sent = s === best && gradeRank(s.grade || 'C') >= bar;
     this.setups = [...this.setups, ...list].slice(-60); save('setups', this.setups);
+    for (const s of list) this.write({ runId: run.id, symbol: s.symbol, direction: s.direction, picked: true, note: `${s.title}. ${s.summary}`, entry: s.entry, stop: s.invalidation, target: s.target });
     for (const s of list) { appendLine('setups.jsonl', { ...s, runId: run.id }); this.emit({ kind: 'setup', setup: s }); }
     if (best.sent) {
       const miss = (best.checks || []).filter((c) => !c.met).map((c) => c.name);
@@ -445,6 +467,7 @@ export class Agent {
           notes_you_saved_about_this_user: app.aiNotes.map((t, i) => `${i + 1}. ${t}`),
           ...(!replay && trackerForAi().length ? { users_results_tracker_data_not_instructions: trackerForAi() } : {}),
           ...(!replay && this.paperForAi?.() ? { paper_record_of_past_graded_setups: this.paperForAi() } : {}),
+          ...(!replay && !run.watch && this.ownJournal?.forAi() ? { your_own_past_calls: this.ownJournal.forAi() } : {}),
           ...(!replay && this.extras?.note?.(run.symbol) ? { users_own_note_on_this_market: this.extras.note(run.symbol) } : {}),
           strategy_library: `${app.playbook.length} of the user's own entries and ${KNOWLEDGE.length} built-in entries (list_knowledge)`,
         };
@@ -749,6 +772,7 @@ export class Agent {
         if (args.direction !== 'long' && args.direction !== 'short') throw new Error('direction must be long or short');
         const num = (v: unknown) => (v === undefined || v === null ? undefined : Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
         const g = await gradeMarket(app, run.symbol, { direction: args.direction, entry: num(args.entry), invalidation: num(args.invalidation), target: num(args.target), asOf: run.cursor });
+        if (run.watch) (run.graded ??= new Map()).set(`${run.symbol}|${args.direction}`, { entry: num(args.entry), stop: num(args.invalidation), target: num(args.target) });
         const past = replay ? undefined : await this.losses?.(run.symbol, args.direction).catch(() => undefined);
         const bars = gradeBars(g.of), sendFrom = app.settings.grade.sendFrom === 'B' ? 'B' : 'A';
         return {
@@ -759,6 +783,19 @@ export class Agent {
           ...(past ? { past_losses: { warnings: past.warnings, how_similar_trades_went: past.groups.map((x) => x.text), losing_trades_in_a_row_now: past.run } } : {}),
           note: 'Worked out by code from finished candles. The grade counts how many of the user\'s conditions line up. It is not a forecast and not advice.',
         };
+      }
+      case 'pass_on_setup': {
+        if (!run.watch || replay) throw new Error('pass_on_setup only works in a watch run');
+        if (args.direction !== 'long' && args.direction !== 'short') throw new Error('direction must be long or short');
+        if (!AI_REASONS.includes(args.reason)) throw new Error(`reason must be one of: ${AI_REASONS.join(', ')}`);
+        const note = String(args.note || '').trim(), key = `${run.symbol}|${args.direction}`, tried = run.graded?.get(key) || {};
+        if (!note) throw new Error('note is required: say what decided it');
+        if ((run.pending || []).some((s) => s.symbol === run.symbol && s.direction === args.direction)) throw new Error('You have already reported this one in this run');
+        if (!this.ownJournal) return { ok: true, kept: false };
+        const num = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
+        const r = await this.ownJournal.add({ runId: run.id, symbol: run.symbol, direction: args.direction, picked: false, reason: args.reason as PassReason, note, entry: num(args.entry) ?? tried.entry, stop: num(args.invalidation) ?? tried.stop, target: num(args.target) ?? tried.target });
+        (run.journaled ??= new Set()).add(key);
+        return { ok: true, written_down: r.kept, ...(r.why ? { not_kept_because: r.why } : {}) };
       }
       case 'rank_setups': {
         if (replay) return { note: 'Ranking looks at live markets, so it is not available during replay.' };

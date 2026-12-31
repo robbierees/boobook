@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { WatchSetup } from '../../shared/types';
 import { kindName, type Play } from '../../shared/playout';
 import { formatTime } from '../../shared/sessions';
+import { AiJournalCard } from './AiJournal';
 import { PlayNow, PlayOut, TradeTypes } from './PlayOut';
 import { get, send } from './api';
 import { marketMenu, askConfirm, setSettings, setSymbol, toast, useStore } from './store';
@@ -123,6 +124,7 @@ export function WatcherPanel() {
           {s.pic && <img className="aipic" title="Press to open full size" onClick={(e) => { e.stopPropagation(); setBig(`/api/chartpic?setup=${s.id}`); }} src={`/api/chartpic?setup=${s.id}`} alt="The 15-minute chart as the AI saw it" />}
           <div className="mono">{formatTime(s.time, tz)}</div>
         </div>); })}
+      <AiJournalCard />
       <TradeTypes />
       {(d?.looks?.length ?? 0) > 0 && <div className="card">
         <div className="row"><b>Recent looks</b></div>

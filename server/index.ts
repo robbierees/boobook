@@ -36,6 +36,7 @@ import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
 import { GradeScan } from './gradescan';
 import { MarketBook } from './marketbook';
 import { PaperBook } from './paper';
+import { AiJournal } from './aijournal';
 import { SECTIONS, sectionOf } from '../shared/markets';
 import { CONDITIONS, gradeBars } from '../shared/engine/grade';
 import { loadAddons } from './addons';
@@ -310,7 +311,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (p === '/api/backup' && req.method === 'GET') {
-      const backup: Backup = { boobook_backup: 1, madeAt: Math.floor(Date.now() / 1000), parts: { settings: settingsForBackup(app.settings), workspace: app.workspace, drawings: app.drawings.filter((d) => !d.replay), alerts: app.alerts, templates: app.templates, plan: app.plan, playbook: app.playbook, aiNotes: app.aiNotes, myjournal: myJournal.list().entries, scans: scans.list(), marketNotes: load<Record<string, string>>('marketNotes', {}), holdings: load<Holding[]>('holdings', []), drilltrack: drillTrack.list(), paper: paper.all() } };
+      const backup: Backup = { boobook_backup: 1, madeAt: Math.floor(Date.now() / 1000), parts: { settings: settingsForBackup(app.settings), workspace: app.workspace, drawings: app.drawings.filter((d) => !d.replay), alerts: app.alerts, templates: app.templates, plan: app.plan, playbook: app.playbook, aiNotes: app.aiNotes, myjournal: myJournal.list().entries, scans: scans.list(), marketNotes: load<Record<string, string>>('marketNotes', {}), holdings: load<Holding[]>('holdings', []), drilltrack: drillTrack.list(), paper: paper.all(), aijournal: aiJournal.all() } };
       json(res, 200, backup); return;
     }
     if (p === '/api/backup/restore' && req.method === 'POST') {
@@ -323,6 +324,7 @@ const server = http.createServer(async (req, res) => {
             if (k === 'settings') app.setState('settings', { ...settingsFromBackup(v, app.settings), tokenFile: app.settings.tokenFile });
             else if (k === 'myjournal') { for (const e of (v as unknown[]).slice(0, 2000).reverse()) { try { myJournal.put(e); } catch { /* one bad entry does not stop the rest */ } } }
             else if (k === 'paper') paper.restore(v as unknown[]);
+            else if (k === 'aijournal') aiJournal.restore(v);
             else if (k === 'drilltrack') { for (const e of (v as unknown[]).slice(0, 500).reverse()) { try { drillTrack.put(e); } catch { /* one bad entry does not stop the rest */ } } }
             else if (k === 'scans') { for (const old of scans.list()) scans.remove(old.id); for (const x of (v as any[]).slice(0, 12)) { try { scans.put({ ...x, id: undefined }); } catch { /* skip a bad or surplus one */ } } }
             else if (k === 'holdings') { const out: Holding[] = []; for (const x of (v as any[]).slice(0, HOLDINGS_MAX)) { try { out.push(cleanHolding(x, `h-${Date.now().toString(36)}${out.length}`)); } catch { /* skip a bad one */ } } save('holdings', out); }
@@ -483,6 +485,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/briefs' && req.method === 'GET') { json(res, 200, { briefs: agent.listBriefs(), problem: agent.briefProblem, busy: agent.busy(), on: { day: !!app.settings.ai.brief, week: !!app.settings.ai.weekReview, time: app.settings.ai.briefTime }, runsToday: app.runsToday(), maxPerDay: app.settings.ai.maxRunsPerDay }); return; }
     if (p === '/api/briefs' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, await agent.start({ prompt: '', analyse: false, allowMore: false, brief: b?.kind === 'week' ? 'week' : 'day' })); return; }
     if (p === '/api/setups' && req.method === 'GET') { const lh = lookHoursNow(); json(res, 200, { setups: agent.listSetups(), looks: agent.looks.slice(0, 8), watch: { on: !!app.settings.ai.watch, from: app.settings.ai.watchFrom ?? '07:00', to: app.settings.ai.watchTo ?? '23:00', open: lh.open, runsToday: agent.watchRunsSince(lh.countFrom), maxPerDay: app.settings.ai.watchMaxPerDay, instant: app.settings.ai.watchInstant !== false && app.settings.grade.allMarkets, instantToday: agent.instantRunsSince(lh.countFrom), instantPerDay: app.settings.ai.watchInstantPerDay ?? 8, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
+    if (p === '/api/aijournal' && req.method === 'GET') { json(res, 200, aiJournal.view()); return; }
     if (p === '/api/paper' && req.method === 'GET') { const want = String(url.searchParams.get('section') || ''); json(res, 200, paper.view((SECTIONS as readonly string[]).includes(want) ? want : '')); return; }
     if (p === '/api/gradescan' && req.method === 'GET') {
       // ?section=Forex keeps the list to one kind of market (a workspace about forex shows forex only)
@@ -570,11 +573,13 @@ app.useFeed = (mode) => { origUse(mode); for (const c of clients) for (const k o
 // The watcher (off unless switched on in Settings): the AI looks over the favourites on a timer, and straight away when one of its own alerts triggers.
 const gradeScan = new GradeScan(app);
 const marketBook = new MarketBook(app); gradeScan.book = marketBook; agent.marketBook = marketBook;
-const paper = new PaperBook(app);
+const paper = new PaperBook(app), aiJournal = new AiJournal(app); agent.ownJournal = aiJournal;
 gradeScan.paper = paper; agent.paperForAi = () => paper.forAi(); agent.kindRecord = (kind) => paper.record(kind); agent.losses = (symbol, side) => lossCheck(app, symbol, side, watch.journal().entries, myJournal.list().entries, paper.all()); agent.tradeModels = () => tradeModels(app, myJournal.list().entries, paper.all());
 // a finished trade gets its best and worst price once, a couple at a time
 setInterval(() => { void (async () => { for (const e of myJournal.toMeasure().slice(0, 2)) { try { myJournal.measured(e.id, await app.tradeExcursion(e)); } catch { /* the broker was busy: asked again next time */ } } })(); }, 3 * 60000);
-setInterval(() => { if (!app.workspace.replay?.active) void paper.sweep().catch((e) => log(`paper: ${(e as Error).message}`)); }, 10 * 60000);
+setInterval(() => { if (!app.workspace.replay?.active) void paper.sweep().catch((e) => log(`paper: ${(e as Error).message}`)).then(() => aiJournal.sweep()).catch((e) => log(`ai journal: ${(e as Error).message}`)); }, 10 * 60000);
+// the looks already on record go into the AI's journal once, when real prices are up
+const seedTimer = setInterval(() => { if (app.feed.status().state !== 'live' || app.settings.feedMode === 'mock') return; clearInterval(seedTimer); void aiJournal.seed(agent.looks).catch((e) => log(`ai journal: ${(e as Error).message}`)); }, 60000); seedTimer.unref();
 // with a daily loss limit in use, look at the account every five minutes so the day's starting point is set early in the day
 setInterval(() => { if (app.plan.on && app.plan.maxDailyLossPct > 0 && app.feed.status().state === 'live') app.planDay().catch(() => undefined); }, 5 * 60000).unref();
 agent.allMarkets = gradeScan; gradeScan.start();

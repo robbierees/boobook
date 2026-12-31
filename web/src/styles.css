@@ -1408,3 +1408,5 @@ input, select, textarea { border-radius: 6px; }
 @media (min-width: 701px) { .hist-sum > div { flex-direction: row; align-items: baseline; gap: 8px; min-width: 0; padding: 4px 11px; } .hist-sum b { font-size: 16px; } }
 @media (max-width: 700px) { .hist-sum { display: grid; grid-template-columns: 1fr 1fr; } .hist-sum > div { min-width: 0; } .hist-bar .seg { flex: 1 0 100%; } .hist-bar .seg button { flex: 1; } }
 @media (max-width: 700px) { .hist .seg button { white-space: nowrap; padding-left: 4px; padding-right: 4px; } }
+.aij-row { margin-top: 6px; } .aij-row b { display: block; }
+.aij-call { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line, #26324a); cursor: pointer; }
