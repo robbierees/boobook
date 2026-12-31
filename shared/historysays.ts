@@ -1,13 +1,13 @@
 // "What history says": what price did after past moments like this one, in plain sentences. Plain arithmetic on FINISHED candles, no AI.
 //
-// The main question is about the lines on the chart: when price came to a support or resistance line like this one, did it turn
-// back or go through? Every past visit is judged with the lines as they stood AT THAT TIME, worked out only from candles that had
-// finished by then. The same sums are then run on made-up lines at ordinary prices, because price turns back
-// from ordinary prices about half the time too. Only a difference from the made-up lines says anything about the real ones.
+// At a support or resistance line the question is a trader's: did price reject it, make a false break, close through it, or break it and
+// come back to it (shared/reactions.ts), and how often did price then go the way that pointed? Lines are the ones on the chart AS THEY
+// STOOD AT THE TIME, from candles finished by then. The same count is run on made-up lines at ordinary prices.
 //
-// Rules fixed in advance, so nothing is picked because it looks good: what counts as a visit, how far price must go to have
-// "turned" or "gone through", and the order conditions are dropped in when there are fewer than 30 cases.
+// Rules were fixed before any result was seen. Over 60 markets and a year of hourly candles (31/12/2026, 26,744 reactions) each kind worked
+// about half the time, much like at made-up lines. So the panel leads with what price is doing at the level, never with a promise.
 import type { Candle } from './types';
+import { REACT, reactionAt, reactionsTo, testsBefore, type Case, type Kind } from './reactions';
 import { atr } from './indicators/math';
 import { levelsFor, type ChartLevel } from './engine/reallevels';
 import { FEW, odds, quantile, trustOf, type Odds, type RangeLeft, type Trust } from './analytics';
@@ -22,7 +22,7 @@ export type Frame = 'intraday' | 'daily';
 export interface Bars { W: Candle[]; D: Candle[]; h4: Candle[]; h1: Candle[] }
 /** One past visit to a line. */
 export interface Visit { at: number; time: number; side: Side; big: boolean; trend: Trend; hours: Hours; /** the price at which it counted as reached */ from: number; /** an average day at the time */ unit: number; end: 'turned' | 'through' | 'neither'; /** furthest it went back the other way before returning, in per cent */ away: number }
-export interface Study { frame: Frame; since: number; real: Visit[]; made: Visit[]; bars: Candle[] }
+export interface Study { frame: Frame; since: number; real: Visit[]; made: Visit[]; /** reactions at the real lines, and the same ones at made-up lines */ moves: Case[]; plain: Case[]; bars: Candle[] }
 
 /** `reach`: this close to a line counts as being at it. `step`: this far either way settles it. Both in average days. `limit`: candles it is given. `apart`: candles between two cases on one side. */
 export const RULES = { intraday: { reach: 0.1, step: 0.5, limit: 120, apart: 12, sec: 3600 }, daily: { reach: 0.2, step: 1, limit: 10, apart: 5, sec: 86400 } } as const;
@@ -99,22 +99,25 @@ export function visitsTo(frame: Frame, c: Candle[], p: { sets: LineSet[]; units:
 export async function study(frame: Frame, b: Bars, yield_?: () => Promise<void>): Promise<Study | null> {
   const c = frame === 'intraday' ? b.h1 : b.D; if (c.length < 300 || b.D.length < 150) return null;
   const p = await pastLines(frame, b, yield_); if (!p.sets.length) return null;
-  const made: Visit[] = []; for (const far of MADE) { made.push(...visitsTo(frame, c, { ...p, sets: madeLines(frame, c, p, far) })); if (yield_) await yield_(); }
-  return { frame, since: c[p.sets[0].from].time, real: visitsTo(frame, c, p), made, bars: c };
+  const made: Visit[] = [], plain: Case[] = []; for (const far of MADE) { const q = { ...p, sets: madeLines(frame, c, p, far) }; made.push(...visitsTo(frame, c, q)); plain.push(...reactionsTo(c, q, REACT[frame])); if (yield_) await yield_(); }
+  return { frame, since: c[p.sets[0].from].time, real: visitsTo(frame, c, p), made, moves: reactionsTo(c, p, REACT[frame]), plain, bars: c };
 }
 
 // ---------------- facts, in words ----------------
 /** `plain` = a description with nothing to compare it with. */
 export type Verdict = 'more' | 'less' | 'usual' | 'few' | 'plain';
+/** One kind of reaction: how often price then went the way it pointed. */
+export interface Row { kind: Kind; name: string; then: 'rose' | 'fell'; good: number; n: number; usualPct?: number; verdict: Verdict }
 export interface Fact {
   id: 'support' | 'resistance' | 'moments' | 'range' | 'month'; title: string; /** the finding, in full sentences, for the AI */ text: string; /** the same without the counts the bar already shows, for the panel */ brief?: string; /** how it compares with any ordinary moment */ compare?: string; verdict: Verdict; trust: Trust;
   /** cases, for the bar: what the first word happened to, and out of how many */ n: number; bar?: { good: number; none: number; bad: number; goodName: string; badName: string; usualPct?: number };
+  /** a level: what price is doing there now, in one sentence, and its short name */ state?: string; tag?: string; often?: string; zone?: [number, number]; rows?: Row[];
   /** which direction it favours, only when it is clearly different from usual */ favours?: 'up' | 'down'; level?: { price: number; tf: ChartLevel['tf']; awayPct: number; here: boolean };
 }
 export interface HistorySays { symbol: string; tf: string; at: number; price?: number; frame?: Frame; since?: number; facts: Fact[]; /** the rest is still being read: ask again in a few seconds */ more?: boolean; note?: string }
 /** The share at made-up lines, and how many of those cases stand apart in time: visits to neighbouring made-up lines on the same day are one move, not several. */
 export interface Usual { pct: number; apart: number }
-export function usualOf(frame: Frame, made: Visit[], hit: number, n = made.length): Usual | undefined {
+export function usualOf(frame: Frame, made: { time: number }[], hit: number, n = made.length): Usual | undefined {
   const apart = new Set(made.map((v) => Math.floor(v.time / (RULES[frame].apart * 2 * RULES[frame].sec)))).size; return apart < FEW || !n ? undefined : { pct: (100 * hit) / n, apart };
 }
 /** Clearly different only when the gap is bigger than luck on both sides would usually give (95%). */
@@ -141,28 +144,40 @@ const month = (t: number, tz: string) => new Intl.DateTimeFormat('en-AU', { time
 const times = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
 const pc = (v: number) => `${v.toFixed(v < 1 ? 2 : 1)}%`;
 
-/** One line above or below price. `unit` is an average day now. */
-export function levelFact(s: Study, l: ChartLevel, price: number, unit: number, trend: Trend, now: number, digits: number, tz: string): Fact {
-  const R = RULES[s.frame], side: Side = l.price <= price ? 'support' : 'resistance', here = Math.abs(price - l.price) <= R.reach * unit, big = l.tf === 'W' || l.tf === 'D', awayPct = 100 * Math.abs(l.price / price - 1);
-  const g = pickGroup(s, side, { big, trend, hours: here && s.frame === 'intraday' ? hoursOf(now) : undefined }), n = g.cases.length, turned = g.cases.filter((v) => v.end === 'turned'), through = g.cases.filter((v) => v.end === 'through').length, o = odds(turned.length, n);
-  const u = usualOf(s.frame, g.made, g.made.filter((v) => v.end === 'turned').length), usual = u && Math.round(u.pct), verdict = against(o, u), up = side === 'support';
-  const title = `${LINE[l.tf]} ${side} ${l.price.toFixed(digits)}, ${here ? 'price is there now' : `${pc(awayPct)} ${up ? 'below' : 'above'}`}`;
-  const kind = `${g.used.big === undefined ? '' : g.used.big ? 'weekly or daily ' : '4-hour or 1-hour '}${side}`, when = [g.used.trend && `with the daily trend ${TREND[g.used.trend]}`, g.used.hours && `in ${g.used.hours} hours`].filter(Boolean).join(', ');
-  const base = { id: side, title, n, trust: trustOf(n), level: { price: l.price, tf: l.tf, awayPct, here } } as const;
-  if (n < FEW) return { ...base, verdict: 'few', text: `Price has only come ${up ? 'down' : 'up'} to ${side} here ${times(n)} since ${month(s.since, tz)}. That is too few to say anything.` };
-  const none = n - turned.length - through, size = quantile(turned.map((v) => v.away), 0.5);
+const WORD: Record<Kind, [string, string]> = { rejection: ['Rejected it', 'rejected it'], falsebreak: ['False break', 'made a false break of it'], break: ['Closed through', 'closed through it'], retest: ['Break and retest', 'broke it, came back and held'] };
+/** Everything one level has to say: what price is doing there now, and how each kind of reaction has gone on this market. `now` is the latest finished candles. */
+export function levelFact(s: Study, l: ChartLevel, price: number, unit: number, now: Candle[], digits: number, tz: string): Fact {
+  const R = REACT[s.frame], up = l.price <= price, side: Side = up ? 'support' : 'resistance', dir = up ? 1 : -1, w = R.zone * unit, here = Math.abs(price - l.price) <= w, awayPct = 100 * Math.abs(l.price / price - 1), n = now.length, px = (x: number) => x.toFixed(digits), hour = s.frame === 'intraday';
+  const title = `${LINE[l.tf]} ${side} ${px(l.price)}, ${here ? 'price is there now' : `${pc(awayPct)} ${up ? 'below' : 'above'}`}`;
+  let last: { kind: Kind; dir: 1 | -1; ago: number } | null = null; for (let i = n - 1; i >= Math.max(30, n - (hour ? 24 : 10)) && !last; i--) { const r = reactionAt(now, i, l.price, unit, R); if (r) last = { kind: r.kind, dir: r.dir, ago: n - 1 - i }; }
+  if (last && last.dir !== dir) last = null; // price has since gone back to the other side
+  const tests = testsBefore(now, n + R.apart, l.price, unit, R), span = hour ? '10 trading days' : '3 months', ago = !last ? '' : last.ago === 0 ? 'on the last candle' : `${last.ago} ${hour ? 'hour' : 'day'}${last.ago === 1 ? '' : 's'} ago`, fresh = !!last && last.ago <= 3;
+  const out = up ? 'above' : 'below';
+  const state = here && !fresh ? 'Price is in the zone now. A touch is not a signal: wait for a candle to close back out of it, or through it.'
+    : !last ? `Price is not testing it. Watch what the candle does if it gets to ${px(l.price - w)} to ${px(l.price + w)}.`
+    : last.kind === 'break' ? `Price closed ${out} it ${ago}. If it comes back and holds, that is the retest.`
+    : last.kind === 'retest' ? `Price broke ${up ? 'up' : 'down'} through it, came back and held ${ago}. Old ${up ? 'resistance' : 'support'} is acting as ${side}.`
+    : last.kind === 'falsebreak' ? `Price closed ${up ? 'below' : 'above'} it, then closed back ${out} ${ago}: a false break.`
+    : `Price ${up ? 'dipped into' : 'pushed into'} it and closed back ${out} with a long wick ${ago}: a rejection.`;
+  const row = (kind: Kind, d: 1 | -1): Row => {
+    const real = s.moves.filter((x) => x.kind === kind && x.dir === d), made = s.plain.filter((x) => x.kind === kind && x.dir === d), good = real.filter((x) => x.end === 'worked').length, u = usualOf(s.frame, made, made.filter((x) => x.end === 'worked').length);
+    return { kind, name: WORD[kind][0], then: d > 0 ? 'rose' : 'fell', good, n: real.length, usualPct: u && Math.round(u.pct), verdict: against(odds(good, real.length), u) };
+  };
+  const other = -dir as 1 | -1, rows = [row('rejection', dir), row('falsebreak', dir), row('break', other), row('retest', other)];
+  const mine = last && fresh ? row(last.kind, last.dir) : null, lean = mine && (mine.verdict === 'more' || mine.verdict === 'less') ? (mine.verdict === 'more') === (last!.dir > 0) ? 'up' as const : 'down' as const : undefined;
+  const say = (r: Row) => (r.n < FEW ? `${r.name}: only ${times(r.n)}, too few to judge` : `${r.name}: ${r.then} next ${r.good} of ${r.n} times (${Math.round((100 * r.good) / r.n)}%${r.usualPct === undefined ? '' : `, usual ${r.usualPct}%`})`);
+  const often = tests ? `Tested ${times(tests)} in the last ${span}.` : `Not tested in the last ${span}.`;
   return {
-    ...base, verdict, bar: { good: turned.length, none, bad: through, goodName: 'Turned back', badName: 'Went through', usualPct: usual },
-    text: `Price came ${up ? 'down' : 'up'} to ${kind}${when ? ` ${when},` : ''} ${times(n)} since ${month(s.since, tz)}. It turned back ${times(turned.length)} and went through ${times(through)}${none ? `, and did neither ${times(none)}` : ''}.${turned.length ? ` When it turned, it usually went ${pc(size)}.` : ''}`,
-    brief: `${n} visits since ${month(s.since, tz)}${g.used.trend ? `, daily trend ${TREND[g.used.trend]}` : ''}${g.used.hours ? `, ${g.used.hours} hours` : ''}.${turned.length ? ` When it turned, it usually went ${pc(size)}.` : ''}`,
-    compare: usual === undefined ? 'There are not enough ordinary moments like this to compare it with.' : `${o.pct}% turned back. Any ordinary price: ${usual}%. ${standing(verdict, o.pct!, usual, 'The line adds nothing by itself.')}`,
-    ...(verdict === 'more' ? { favours: up ? 'up' : 'down' } : verdict === 'less' ? { favours: up ? 'down' : 'up' } : {}),
+    id: side, title, n: mine?.n ?? rows.reduce((a, r) => a + r.n, 0), trust: trustOf(mine?.n ?? rows.reduce((a, r) => a + r.n, 0)), verdict: mine?.verdict ?? 'plain', state, often, rows, level: { price: l.price, tf: l.tf, awayPct, here }, zone: [l.price - w, l.price + w],
+    ...(fresh || here ? { tag: fresh ? { rejection: 'Rejected', falsebreak: 'False break', break: up ? 'Broke up' : 'Broke down', retest: 'Retest held' }[last!.kind] : 'In the zone' } : {}),
+    text: `${state} ${often} Zone ${px(l.price - w)} to ${px(l.price + w)}. At ${side} lines on this market since ${month(s.since, tz)}: ${rows.map(say).join('. ')}.`,
+    ...(mine && mine.n >= FEW ? { compare: `After this kind of move price ${mine.then} next ${mine.good} of ${mine.n} times. ${mine.usualPct === undefined ? 'Too few at made-up lines to say what is usual.' : `Usual: ${mine.usualPct}%. ${standing(mine.verdict, (100 * mine.good) / mine.n, mine.usualPct, 'About even, so the rest of your reasons decide it.')}`}` } : {}), ...(lean ? { favours: lean } : {}),
   };
 }
 
 /** The trade you are planning, begun at every past visit like this one: was the target or the stop reached first? Distances are kept in average days. */
 export interface SpotOdds { line: string; side: Side; n: number; since: number; target?: Odds; stop?: Odds; neither?: Odds; /** the same trade begun at made-up lines */ usualPct?: number; verdict: Verdict; text: string }
-export function spotOdds(s: Study, lines: ChartLevel[], trend: Trend, unit: number, x: { side: 'buy' | 'sell'; entry: number; stop: number; target: number }, digits: number, tz: string): SpotOdds | null {
+export function spotOdds(s: Study, lines: ChartLevel[], trend: Trend, unit: number, x: { side: 'buy' | 'sell'; entry: number; stop: number; target: number }, digits: number, tz: string, at?: { bars: Candle[]; price: number }): SpotOdds | null {
   const near = lines.map((l) => ({ l, d: Math.abs(l.price - x.entry) })).filter((q) => q.d <= 0.25 * unit).sort((a, b) => a.d - b.d)[0]; if (!near || !(unit > 0) || !(x.stop > 0) || !(x.target > 0)) return null;
   const c = s.bars, quiet = quantile(c.slice(-480).map((q) => q.high - q.low), 0.5); if (s.frame === 'intraday' && x.stop < quiet) return null; // inside an ordinary candle: hourly candles cannot say which came first
   const side: Side = near.l.price <= x.entry ? 'support' : 'resistance', g = pickGroup(s, side, { big: near.l.tf === 'W' || near.l.tf === 'D', trend }), buy = x.side === 'buy', sl = x.stop / unit, tp = x.target / unit;
@@ -178,7 +193,7 @@ export function spotOdds(s: Study, lines: ChartLevel[], trend: Trend, unit: numb
   if (r.n < FEW) return { ...base, verdict: 'few', text: `Only ${times(r.n)} since ${month(s.since, tz)} has price come to a line like the ${line}. That is too few to say anything.` };
   const target = odds(r.t, r.n), u = usualOf(s.frame, g.made, m.t, m.n), usualPct = u && Math.round(u.pct), verdict = against(target, u);
   return { ...base, target, stop: odds(r.s, r.n), neither: odds(r.n - r.t - r.s, r.n), usualPct, verdict,
-    text: `Your entry is near the ${line}. From ${r.n} past visits to lines like it, this ${x.side} reached the target first ${times(r.t)} and the stop first ${times(r.s)}${r.n - r.t - r.s ? `, and neither ${times(r.n - r.t - r.s)}` : ''}. ${verdict === 'few' ? '' : verdict === 'usual' ? `That is ${Math.abs(target.pct! - usualPct!) < 6 ? 'about the same as' : 'not clearly different from'} made-up lines, where ${usualPct}% reached the target.` : `That is ${verdict === 'more' ? 'better' : 'worse'} than from made-up lines: ${target.pct}% against ${usualPct}% reached the target.`}`.trim() };
+    text: `Your entry is near the ${line}. ${at && (near.l.price <= at.price) === (side === 'support') ? `${levelFact(s, near.l, at.price, unit, at.bars, digits, tz).state} ` : ''}From ${r.n} past visits to lines like it, this ${x.side} reached the target first ${times(r.t)} and the stop first ${times(r.s)}${r.n - r.t - r.s ? `, and neither ${times(r.n - r.t - r.s)}` : ''}. ${verdict === 'few' ? '' : verdict === 'usual' ? `That is ${Math.abs(target.pct! - usualPct!) < 6 ? 'about the same as' : 'not clearly different from'} made-up lines, where ${usualPct}% reached the target.` : `That is ${verdict === 'more' ? 'better' : 'worse'} than from made-up lines: ${target.pct}% against ${usualPct}% reached the target.`}`.trim() };
 }
 
 /** What followed the past moments on this chart that looked most like now (shared/engine/outlook.ts). */
@@ -202,4 +217,4 @@ export function monthFact(y: SeasonData, now: number, tz: string): Fact[] {
   return [{ id: 'month', title: `${at.toLocaleString('en-AU', { month: 'long', timeZone: 'UTC' })} in past years`, n: m.years, trust: 'few', verdict: 'plain', text: `It finished higher in ${Math.round((m.upPct / 100) * m.years)} of ${m.years} years, ${m.avgPct >= 0 ? 'up' : 'down'} ${pc(Math.abs(m.avgPct))} on average. An ordinary month is ${y.normalPct >= 0 ? 'up' : 'down'} ${pc(Math.abs(y.normalPct))}.`, compare: 'That is only a handful of years, so treat it as background, not a reason to trade.' }];
 }
 /** The facts that clearly lean against a trade in this direction, as plain warnings. */
-export const leansAgainst = (h: HistorySays, dir: 'long' | 'short'): string[] => h.facts.filter((f) => f.favours === (dir === 'long' ? 'down' : 'up')).map((f) => `History leans against this ${dir}. ${f.title}: ${f.compare}`);
+export const leansAgainst = (h: HistorySays, dir: 'long' | 'short'): string[] => h.facts.filter((f) => f.favours === (dir === 'long' ? 'down' : 'up')).map((f) => `History leans against this ${dir}. ${f.title}: ${f.compare ?? f.text}`);

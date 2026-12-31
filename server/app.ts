@@ -781,7 +781,7 @@ export class App extends EventEmitter {
   private async standing(symbol: string, frame: Frame) {
     const day = frame === 'daily', [W, D, h4, h1, m] = await Promise.all([this.closedCandles(symbol, 'W', 208, undefined, true), this.closedCandles(symbol, 'D', 400, undefined, true), day ? [] : this.closedCandles(symbol, '4h', 200, undefined, true), day ? [] : this.closedCandles(symbol, '1h', 300, undefined, true), isShareSymbol(symbol) ? [] : this.candles(symbol, '1m', Math.ceil(Date.now() / 1000) + 60, 2, false, true)]);
     const price = m[m.length - 1]?.close ?? D[D.length - 1]?.close, r = atrCalc(D, 14);
-    return { price, unit: r[r.length - 1], trend: dayTrends(D).pop() ?? 'flat' as const, lines: price === undefined ? [] : levelsFor(day ? 86400 : 3600, price, { W, D, h4, h1 }) };
+    return { price, bars: day ? D : h1, unit: r[r.length - 1], trend: dayTrends(D).pop() ?? 'flat' as const, lines: price === undefined ? [] : levelsFor(day ? 86400 : 3600, price, { W, D, h4, h1 }) };
   }
   /** "What history says" about the market and timeframe on the screen: up to five facts, each with its count and what is usual. Finished candles only. */
   async historySays(symbol: string, tf: Tf, /** a screen: answer with what is ready, and say `more` when the rest is still coming */ early = false): Promise<HistorySays> {
@@ -796,7 +796,7 @@ export class App extends EventEmitter {
   }
   private historyFacts(symbol: string, tf: Tf, frame: Frame, s: Study | null, at: Awaited<ReturnType<App['standing']>>, now: number, tz: string, digits: number, [look, day, year]: [Outlook | null, MarketAnalytics | null, Awaited<ReturnType<App['seasonsFor']>> | null]): HistorySays {
       if (!s || !(at.unit > 0) || at.price === undefined) return { symbol, tf, at: now, facts: [], note: 'There is not enough history for this market yet.' };
-      const facts = at.lines.map((l) => ({ l, d: Math.abs(l.price - at.price!) })).sort((a, b) => a.d - b.d).filter((x, i, all) => all.findIndex((y) => (y.l.price <= at.price!) === (x.l.price <= at.price!)) === i).map(({ l }) => levelFact(s, l, at.price!, at.unit, at.trend, now, digits, tz));
+      const facts = at.lines.map((l) => ({ l, d: Math.abs(l.price - at.price!) })).sort((a, b) => a.d - b.d).filter((x, i, all) => all.findIndex((y) => (y.l.price <= at.price!) === (x.l.price <= at.price!)) === i).map(({ l }) => levelFact(s, l, at.price!, at.unit, at.bars, digits, tz));
       if (look) facts.push(momentsFact(look)); if (day?.range) facts.push(...rangeFact(day.range, digits)); if (year) facts.push(...monthFact(year, now, tz));
       return { symbol, tf, at: now, price: at.price, frame, since: s.since, facts };
   }
@@ -818,7 +818,7 @@ export class App extends EventEmitter {
       if (k.days.length > 1) { atrNow = k.days[k.days.length - 1].atr; trip = tripOdds(k.days, Math.max(3600, elapsedOf(k.days, 3600)), x.side, gap, aim, spread, x.hold, 250, k.shut); }
       if (!trip) note = 'There is not enough history for this market yet.';
     }
-    const spot = isShareSymbol(x.symbol) ? null : await Promise.all([this.historyStudy(x.symbol, 'intraday'), this.standing(x.symbol, 'intraday'), this.feed.symbols()]).then(([s, at, all]) => s && spotOdds(s, at.lines, at.trend, at.unit, { side: x.side, entry: x.entry, stop: gap, target: aim }, all.find((q) => q.name === x.symbol)?.digits ?? 2, this.settings.timezone)).catch(() => null);
+    const spot = isShareSymbol(x.symbol) ? null : await Promise.all([this.historyStudy(x.symbol, 'intraday'), this.standing(x.symbol, 'intraday'), this.feed.symbols()]).then(([s, at, all]) => s && spotOdds(s, at.lines, at.trend, at.unit, { side: x.side, entry: x.entry, stop: gap, target: aim }, all.find((q) => q.name === x.symbol)?.digits ?? 2, this.settings.timezone, at)).catch(() => null);
     let what: WhatIf | undefined;
     if (x.size && x.size > 0) { const t = await this.trades(), h = await this.riskHistory(t, x.symbol), rate = (await this.feed.moneyRate(x.symbol).catch(() => null))?.rate; what = whatIf(t.positions, { symbol: x.symbol, side: x.side, size: x.size, entry: x.entry, stop: x.stop, rate }, h.prices, h.daily, t.balance); }
     return { trip, ...(spot ? { spot } : {}), what, spread, atr: atrNow, note, ...(shut ? { shut } : {}) };

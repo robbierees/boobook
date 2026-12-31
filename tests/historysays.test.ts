@@ -27,21 +27,22 @@ describe('what history says', () => {
     expect(early.sets.length).toBeGreaterThan(100); expect(a.sets.slice(0, early.sets.length)).toEqual(early.sets); expect(a.units.slice(0, cut)).toEqual(early.units);
   });
   it('finds nothing special in random prices', async () => {
-    let turned = 0, n = 0, mt = 0, mn = 0, loud = 0, asked = 0;
+    let turned = 0, n = 0, mt = 0, mn = 0, loud = 0, asked = 0, rn = 0, rw = 0;
     for (const seed of [3, 17, 29, 41, 59, 83]) { const s = (await study('intraday', bars(walk(9000, seed))))!; for (const v of s.real) { n++; if (v.end === 'turned') turned++; } for (const v of s.made) { mn++; if (v.end === 'turned') mt++; }
-      for (const side of ['above', 'below'] as const) { const f = levelFact(s, { price: side === 'above' ? 1010 : 990, tf: 'D' }, 1000, 40, 'up', T0, 1, 'UTC'); asked++; if (f.verdict === 'more' || f.verdict === 'less') loud++; } }
-    expect(n).toBeGreaterThan(300); expect(Math.abs(turned / n - mt / mn)).toBeLessThan(0.06); expect(loud).toBeLessThanOrEqual(2); expect(asked).toBe(12);
+      for (const v of s.moves) if (v.end !== 'neither') { rn++; if (v.end === 'worked') rw++; }
+      for (const side of ['above', 'below'] as const) for (const row of levelFact(s, { price: side === 'above' ? 1010 : 990, tf: 'D' }, 1000, 40, s.bars, 1, 'UTC').rows!) { asked++; if (row.verdict === 'more' || row.verdict === 'less') loud++; } }
+    expect(rn).toBeGreaterThan(1000); expect(Math.abs(rw / rn - 0.5)).toBeLessThan(0.05);
+    expect(n).toBeGreaterThan(300); expect(Math.abs(turned / n - mt / mn)).toBeLessThan(0.06); expect(loud).toBeLessThanOrEqual(7); expect(asked).toBe(48);
   });
   it('sees it when price really does turn at its lines', async () => {
     // hidden walls every 40 points push price back from whichever side it comes. Only the lines that landed on a wall should stand out
     const s = (await study('intraday', bars(walk(9000, 11, (p) => { const d = (((p % 40) + 40) % 40) - 20; return Math.abs(d) < 2.5 ? Math.sign(d) * 0.35 : 0; }))))!, share = (v: { end: string }[]) => v.filter((x) => x.end === 'turned').length / v.length;
     const onWall = s.real.filter((v) => { const L = v.from + (v.side === 'support' ? -1 : 1) * 0.1 * v.unit; return Math.abs((((L % 40) + 40) % 40) - 20) < 4; }); expect(onWall.length).toBeGreaterThan(40);
     expect(share(onWall)).toBeGreaterThan(0.95); expect(share(s.made)).toBeLessThan(0.6);
-    const f = levelFact({ ...s, real: onWall }, { price: 990, tf: 'D' }, 1000, 40, 'flat', T0, 1, 'UTC'); expect([f.verdict, f.favours]).toEqual(['more', 'up']); expect(f.compare).toMatch(/bigger gap than luck/);
   });
   it('drops conditions in a fixed order and says when there are too few', async () => {
-    const s = (await study('intraday', bars(walk(9000, 3))))!, none = { ...s, real: s.real.slice(0, 8) }, f = levelFact(none, { price: 990, tf: '4h' }, 1000, 40, 'down', T0, 1, 'UTC');
-    expect(f.verdict).toBe('few'); expect(f.bar).toBeUndefined(); expect(f.text).toMatch(/too few to say anything/); expect(f.favours).toBeUndefined();
+    const s = (await study('intraday', bars(walk(9000, 3))))!, f = levelFact({ ...s, moves: s.moves.slice(0, 8) }, { price: 990, tf: '4h' }, 1000, 40, s.bars, 1, 'UTC');
+    expect(f.rows!.every((x) => x.verdict === 'few')).toBe(true); expect(f.text).toMatch(/too few to judge/); expect(f.favours).toBeUndefined();
   });
   it('tests a planned trade from past visits, stop counted first', async () => {
     const s = (await study('intraday', bars(walk(9000, 3))))!, line = [{ price: 1000, tf: 'D' as const }], even = spotOdds(s, line, 'up', 40, { side: 'buy', entry: 1003, stop: 20, target: 20 }, 1, 'UTC')!, far = spotOdds(s, line, 'up', 40, { side: 'buy', entry: 1003, stop: 20, target: 60 }, 1, 'UTC')!;

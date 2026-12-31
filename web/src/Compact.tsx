@@ -139,7 +139,7 @@ function HistorySmall({ symbol, tf }: { symbol: string; tf: string }) {
   if (d?.error || d?.note) return <div className="wg-note">{d.error ?? d.note}</div>;
   if (!d) return <Wait failed={failed} what="past moments" />;
   const f = d.facts.find((x) => x.favours) ?? d.facts[0]; if (!f) return <div className="wg-note">Not enough history to say anything.</div>;
-  return <div className="wg"><div className="wg-head"><b>{symbol} {tf}</b></div><div className="wg-clip"><b>{historyHead(d)}</b> {f.title}. {f.bar ? `${f.bar.goodName} ${f.bar.good} of ${f.n}${f.bar.usualPct !== undefined ? `, usual ${f.bar.usualPct}%` : ''}.` : f.text}</div></div>;
+  return <div className="wg"><div className="wg-head"><b>{symbol} {tf}</b></div><div className="wg-clip"><b>{historyHead(d)}</b> {f.rows ? (d.facts.some((x) => x.tag) ? '' : `${f.title}.`) : `${f.title}. `}{f.rows ? '' : f.bar ? `${f.bar.goodName} ${f.bar.good} of ${f.n}${f.bar.usualPct !== undefined ? `, usual ${f.bar.usualPct}%` : ''}.` : f.text}</div></div>;
 }
 function OutlookSmall({ symbol, tf }: { symbol: string; tf: string }) {
   const { d, failed } = usePoll<{ outlook: Outlook | null; error?: string }>(symbol ? `/api/outlook?symbol=${encodeURIComponent(symbol)}&tf=${tf}` : null, 300);
