@@ -240,7 +240,7 @@ export function App() {
   }, []);
   useEffect(() => {
     if (!ready) return;
-    try { if (localStorage.getItem('boobook-tour')) return; const z = getState(); localStorage.setItem('boobook-tour', 'seen'); if (!z.drawings.length && !z.alerts.length && !new URLSearchParams(location.search).has('notour')) setModal('tour'); } catch { /* private browsing: no tour */ }
+    try { if (import.meta.env.VITE_DEMO_PROJECT || localStorage.getItem('boobook-tour')) return; /* the try-it site has its own welcome */ const z = getState(); localStorage.setItem('boobook-tour', 'seen'); if (!z.drawings.length && !z.alerts.length && !new URLSearchParams(location.search).has('notour')) setModal('tour'); } catch { /* private browsing: no tour */ }
   }, [ready]);
   const ws = useStore((s) => s.workspace);
   const theme = useStore((s) => s.settings?.theme);
