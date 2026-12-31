@@ -103,7 +103,7 @@ function ChecklistWidget({ face, symbol }: WidgetProps) {
 }
 
 // ---- What the AI sees ----
-const PIC_TFS: Tf[] = ['4h', '1h', '15m'];
+const PIC_TFS: Tf[] = ['D', '4h', '1h', '15m', '5m'];
 function AiPicWidget({ a, symbol, save }: WidgetProps) {
   const tf = (PIC_TFS as string[]).includes(a.opt?.tf || '') ? a.opt!.tf : '15m';
   const [bad, setBad] = useState(false);

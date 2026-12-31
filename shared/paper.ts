@@ -9,13 +9,18 @@
 //   the spread at the time is taken off every result, and a price that jumps past the stop is closed at the worse price it opened at
 //   a candle that touches both stop and target counts as the stop (the worse case)
 //   after 480 fifteen-minute candles (about five trading days) with neither touched it is closed at that candle's close
-import type { Candle } from './types';
+import type { Candle, Tf } from './types';
+import { TF_SECONDS } from './timeframes';
 import { atr } from './indicators/math';
 import { KIND_IDS, kindName, type KindId } from './playout';
 
 export const PAPER_RULES = { stopAtr: 1.5, targetR: 2, atrPeriod: 14, expireBars: 480, cooldownSeconds: 4 * 3600, /** open at once in one kind of market, and how many of those may be grade B */ perSection: 40, perSectionB: 25, keep: 3000 } as const;
 
+/** How long a trade is followed when the entry was on another chart: candles until it is closed, and until an entry away from price is given up. 15-minute keeps the rules above. */
+export const HOLD: Partial<Record<Tf, { expire: number; fill: number }>> = { '1m': { expire: 480, fill: 96 }, '5m': { expire: 480, fill: 96 }, '30m': { expire: 336, fill: 48 }, '1h': { expire: 240, fill: 48 }, '4h': { expire: 120, fill: 18 }, D: { expire: 60, fill: 5 } };
+
 export interface PaperTrade {
+  /** the chart it was entered on, when that was not the 15-minute */ tf?: Tf;
   id: string; symbol: string; section: string; direction: 'long' | 'short';
   grade: 'A' | 'B'; met: number; of: number;
   /** ids of the checklist conditions that were NOT met when it was written down */
@@ -44,7 +49,7 @@ export interface PaperTrade {
 const round = (n: number, dp = 6) => Number(n.toFixed(dp));
 
 /** Write a set-up down. Null when there is not enough history to size the stop. Closed candles only. */
-export function openPaper(inp: { symbol: string; section: string; direction: 'long' | 'short'; grade: 'A' | 'B'; met: number; of: number; missing: string[]; kind?: KindId; m15: Candle[]; h1: Candle[]; at: number }): PaperTrade | null {
+export function openPaper(inp: { symbol: string; section: string; direction: 'long' | 'short'; grade: 'A' | 'B'; met: number; of: number; missing: string[]; kind?: KindId; /** the entry chart, and the next one up for the stop */ m15: Candle[]; h1: Candle[]; at: number; tf?: Tf }): PaperTrade | null {
   const last = inp.m15[inp.m15.length - 1];
   if (!last || inp.h1.length < PAPER_RULES.atrPeriod + 2) return null;
   const a = atr(inp.h1, PAPER_RULES.atrPeriod), size = a[a.length - 1];
@@ -54,25 +59,25 @@ export function openPaper(inp: { symbol: string; section: string; direction: 'lo
   if (stop <= 0 || target <= 0) return null;
   return {
     id: `p-${inp.symbol}-${inp.direction}-${last.time}`, symbol: inp.symbol, section: inp.section, direction: inp.direction, grade: inp.grade, met: inp.met, of: inp.of,
-    missing: inp.missing.slice(0, 12), at: Math.floor(inp.at), from: last.time + 900, entry: round(entry), stop: round(stop), target: round(target), risk: round(risk, 8), status: 'open', ...(inp.kind ? { kind: inp.kind } : {}),
+    missing: inp.missing.slice(0, 12), at: Math.floor(inp.at), from: last.time + TF_SECONDS[inp.tf ?? '15m'], ...(inp.tf && inp.tf !== '15m' ? { tf: inp.tf } : {}), entry: round(entry), stop: round(stop), target: round(target), risk: round(risk, 8), status: 'open', ...(inp.kind ? { kind: inp.kind } : {}),
   };
 }
 
-/** Score an open paper trade from finished 15-minute candles. Returns a new object; the one passed in is not changed. */
+/** Score an open paper trade from finished candles of the chart it was entered on. Returns a new object; the one passed in is not changed. */
 export function settlePaper(t: PaperTrade, m15: Candle[], now: number): PaperTrade {
   if (t.status !== 'open') return t;
-  const long = t.direction === 'long', after = m15.filter((c) => c.time >= t.from);
+  const bar = TF_SECONDS[t.tf ?? '15m'], expire = HOLD[t.tf ?? '15m']?.expire ?? PAPER_RULES.expireBars, long = t.direction === 'long', after = m15.filter((c) => c.time >= t.from);
   let worst = 0, best = 0; const net = (r: number) => round(r - (t.cost ?? 0) / t.risk, 2);
   for (let i = 0; i < after.length; i++) {
     const c = after[i], against = long ? (t.entry - c.low) / t.risk : (c.high - t.entry) / t.risk;
     const stopped = long ? c.low <= t.stop : c.high >= t.stop, reached = long ? c.high >= t.target : c.low <= t.target;
     const jumped = long ? Math.max(0, t.stop - c.open) : Math.max(0, c.open - t.stop);
-    if (stopped) return { ...t, status: 'loss', r: net(-1 - jumped / t.risk), worst: round(1 + jumped / t.risk, 2), best: round(best, 2), bars: i + 1, closedAt: c.time + 900, checkedAt: Math.floor(now) };   // the stop comes first when one candle touches both
+    if (stopped) return { ...t, status: 'loss', r: net(-1 - jumped / t.risk), worst: round(1 + jumped / t.risk, 2), best: round(best, 2), bars: i + 1, closedAt: c.time + bar, checkedAt: Math.floor(now) };   // the stop comes first when one candle touches both
     worst = Math.max(worst, against); best = Math.max(best, long ? (c.high - t.entry) / t.risk : (t.entry - c.low) / t.risk);
-    if (reached) return { ...t, status: 'win', r: net(PAPER_RULES.targetR), worst: round(Math.max(0, worst), 2), best: round(Math.min(best, PAPER_RULES.targetR), 2), bars: i + 1, closedAt: c.time + 900, checkedAt: Math.floor(now) };
-    if (i + 1 >= PAPER_RULES.expireBars) {
+    if (reached) return { ...t, status: 'win', r: net(PAPER_RULES.targetR), worst: round(Math.max(0, worst), 2), best: round(Math.min(best, PAPER_RULES.targetR), 2), bars: i + 1, closedAt: c.time + bar, checkedAt: Math.floor(now) };
+    if (i + 1 >= expire) {
       const r = (long ? c.close - t.entry : t.entry - c.close) / t.risk;
-      return { ...t, status: 'expired', r: net(r), worst: round(Math.max(0, worst), 2), best: round(best, 2), bars: i + 1, closedAt: c.time + 900, checkedAt: Math.floor(now) };
+      return { ...t, status: 'expired', r: net(r), worst: round(Math.max(0, worst), 2), best: round(best, 2), bars: i + 1, closedAt: c.time + bar, checkedAt: Math.floor(now) };
     }
   }
   return { ...t, checkedAt: Math.floor(now) };

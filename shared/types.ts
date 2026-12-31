@@ -320,4 +320,4 @@ export interface Brief { id: string; kind: 'day' | 'week'; time: number; text: s
 /** One in-app notification. `time` is in milliseconds. */
 export interface Notice { id: string; time: number; title: string; body: string; /** stays on screen until closed */ urgent?: boolean; /** what a tap opens: a set-up with its plan */ go?: NoticeGo; /** or the chart events it is about, with what to draw for each */ see?: NoticeSee[] }
 export interface NoticeSee { symbol: string; tf: Tf; title: string; marks: { type: DrawingType; points: Point[]; label?: string; color?: string; text?: string }[] }
-export interface NoticeGo { symbol: string; side: 'long' | 'short'; entry: number; stop: number; target?: number }
+export interface NoticeGo { /** the entry chart; left out = 15-minute */ tf?: Tf; symbol: string; side: 'long' | 'short'; entry: number; stop: number; target?: number }

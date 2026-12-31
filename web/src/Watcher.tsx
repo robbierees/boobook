@@ -8,7 +8,8 @@ import { AiJournalCard } from './AiJournal';
 import { PlayNow, PlayOut, TradeTypes } from './PlayOut';
 import { get, send } from './api';
 import { lastAnswer } from './remember';
-import { ShowGradeButton, showGrade } from './gradeshow';
+import { gradePath, ShowGradeButton, showGrade } from './gradeshow';
+import { ENTRY_TFS, type EntryTf } from '../../shared/engine/grade';
 import { marketMenu, askConfirm, setSettings, setSymbol, toast, useStore } from './store';
 
 interface Check { id?: string; name: string; met: boolean; detail: string }
@@ -33,6 +34,7 @@ export function WatcherPanel() {
   const symbol = useStore((s) => s.workspace.panels[0]?.symbol || '');
   const sendFrom = useStore((s) => (s.settings.grade?.sendFrom === 'B' ? 'B' : 'A'));
   const [now, setNow] = useState<Now | null>(null);
+  const [etf, setEtf] = useState<EntryTf>('15m');
   const [open, setOpen] = useState<string>('');
   const [see, setSee] = useState<string>('');
   const [noPic, setNoPic] = useState(false);
@@ -48,12 +50,12 @@ export function WatcherPanel() {
     return () => { live = false; window.clearInterval(t); };
   }, [kind]);
   useEffect(() => {
-    let live = true; setNow(symbol ? lastAnswer<Now>(`/api/grade?symbol=${encodeURIComponent(symbol)}`) : null);
+    let live = true; setNow(symbol ? lastAnswer<Now>(gradePath(symbol, etf)) : null);
     if (!symbol || symbol.startsWith('$')) return;
-    const load = () => get<Now>(`/api/grade?symbol=${encodeURIComponent(symbol)}`).then((x) => { if (live) setNow(x); }).catch((e) => { if (live) setNow({ symbol, error: String(e.message || e) } as Now); });
+    const load = () => get<Now>(gradePath(symbol, etf)).then((x) => { if (live) setNow(x); }).catch((e) => { if (live) setNow({ symbol, error: String(e.message || e) } as Now); });
     load(); const t = window.setInterval(load, 60000);
     return () => { live = false; window.clearInterval(t); };
-  }, [symbol]);
+  }, [symbol, etf]);
   useEffect(() => {
     let live = true;
     const load = () => get<Data>('/api/setups').then((x) => { if (live) setD(x); }).catch(() => { /* keep what we have */ });
@@ -79,6 +81,7 @@ export function WatcherPanel() {
       </div>
       <div className="card">
         <div className="row"><b>Checklist now: {symbol}</b></div>
+        <div className="row wrap"><span>Entry chart:</span>{ENTRY_TFS.map((t) => <button key={t} className={etf === t ? 'on' : ''} title={`Grade ${symbol} for an entry on the ${t} chart`} onClick={() => setEtf(t)}>{t}</button>)}</div>
         {!now && <div className="note">Working it out…</div>}
         {now?.error && <div className="note">{now.error}</div>}
         {now && !now.error && (['long', 'short'] as const).map((k) => { const g = now[k]; return (
@@ -86,10 +89,10 @@ export function WatcherPanel() {
             <div className="row" style={{ cursor: 'pointer' }} onClick={() => setOpen(open === k ? '' : k)} title="Show the trade type, how it should go, and each condition">
               <span className={`dirpill ${k === 'long' ? 'buy' : 'sell'}`}>{k.toUpperCase()}</span><b className="mono">{g.met} of {g.of}</b><span className="spacer" /><span className={`gradepill g${g.grade}`}>Grade {g.grade}</span>
             </div>
-            <div className="row"><span>{g.play ? `${kindName(g.play.kind, k)}${g.play.forming ? ' (still forming)' : ''}` : 'No clear trade here'}</span><span className="spacer" /><ShowGradeButton symbol={now.symbol} dir={k} /></div>
+            <div className="row"><span>{g.play ? `${kindName(g.play.kind, k)}${g.play.forming ? ' (still forming)' : ''}` : 'No clear trade here'}</span><span className="spacer" /><ShowGradeButton symbol={now.symbol} dir={k} tf={etf} /></div>
             {open === k && <><PlayNow symbol={now.symbol} play={g.play} dir={k} entry={g.entry} record={g.play ? now.pastYear?.[k] ?? now.records?.[g.play.kind] : undefined} digits={dg(now.symbol)} /><Ticks checks={g.checks} /></>}
           </div>); })}
-        <div className="row wrap"><span>What the AI sees:</span>{(['4h', '1h', '15m'] as const).map((t) => <button key={t} className={see === t ? 'on' : ''} onClick={() => setSee(see === t ? '' : t)}>{t}</button>)}</div>
+        <div className="row wrap"><span>What the AI sees:</span>{(['D', '4h', '1h', '15m', '5m'] as const).map((t) => <button key={t} className={see === t ? 'on' : ''} onClick={() => setSee(see === t ? '' : t)}>{t}</button>)}</div>
         {see && noPic && <div className="note">Pictures are drawn by the server, so they are not on this try-it site. On your own copy this shows the chart exactly as the AI sees it.</div>}
         {see && !noPic && <img className="aipic" key={symbol + see} onError={() => setNoPic(true)} title="Press to open full size" onClick={() => setBig(`/api/chartpic?symbol=${encodeURIComponent(symbol)}&tf=${see}`)} src={`/api/chartpic?symbol=${encodeURIComponent(symbol)}&tf=${see}`} alt={`${symbol} ${see} as the AI sees it`} />}
         {now && !now.error && now.long.blockers.length > 0 && <div className="note">Blocked right now: {now.long.blockers.join('; ')}</div>}
@@ -123,7 +126,7 @@ export function WatcherPanel() {
           <div>{s.summary}</div>{s.play && <PlayOut play={s.play} dir={s.direction} stop={s.invalidation} target={s.target} record={s.record} models={s.models} digits={n} />}{s.careful?.map((w) => <div key={w} className="warnline">{w}</div>)}
           <div className="row wrap mono">{s.entry !== undefined && <span>Entry area {s.entry.toFixed(n)}</span>}<span>Wrong at {s.invalidation?.toFixed(n)}</span>{s.target !== undefined && <span>Objective {s.target.toFixed(n)}</span>}</div>
           {s.checks && <Ticks checks={s.checks} />}
-          {s.pic && <img className="aipic" title="Press to open full size" onClick={(e) => { e.stopPropagation(); setBig(`/api/chartpic?setup=${s.id}`); }} src={`/api/chartpic?setup=${s.id}`} alt="The 15-minute chart as the AI saw it" />}
+          {s.pic && <img className="aipic" title="Press to open full size" onClick={(e) => { e.stopPropagation(); setBig(`/api/chartpic?setup=${s.id}`); }} src={`/api/chartpic?setup=${s.id}`} alt="The entry chart as the AI saw it" />}
           <div className="mono">{formatTime(s.time, tz)}</div>
         </div>); })}
       <AiJournalCard />

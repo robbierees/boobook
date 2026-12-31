@@ -104,10 +104,14 @@ const RULES: Record<string, (c: Candle[], i: number, A: number[], extra: any) =>
     const e = x.ema20; if (i < 21 || !Number.isFinite(e[i - 1]) || !Number.isFinite(A[i - 1])) return null;
     return c[i].close > e[i] + 2 * A[i] && c[i - 1].close <= e[i - 1] + 2 * A[i - 1] ? [i, true, c[i].close, e[i]] : c[i].close < e[i] - 2 * A[i] && c[i - 1].close >= e[i - 1] - 2 * A[i - 1] ? [i, false, c[i].close, e[i]] : null;
   },
-  'three-bar-pullback': (c, i) => {
-    if (i < 100) return null; const avg = sum(c.slice(i - 99, i + 1).map((q) => q.close)) / 100, four = c.slice(i - 3, i + 1);
-    const falls = [1, 2, 3].every((k) => c[i - k].close < c[i - k - 1].close), rises = [1, 2, 3].every((k) => c[i - k].close > c[i - k - 1].close);
-    return c[i].close > avg && falls && c[i].close > c[i - 1].high ? [i, true, c[i].close, Math.min(...four.map((q) => q.low))] : c[i].close < avg && rises && c[i].close < c[i - 1].low ? [i, false, c[i].close, Math.max(...four.map((q) => q.high))] : null;
+  'three-bar-pullback': (c, i, _A, x) => {
+    if (i < 30) return null; const red = (k: number) => c[k].close < c[k].open, green = (k: number) => c[k].close > c[k].open;
+    for (const long of [true, false]) {
+      let third = -1; for (let k = i - 5; k < i; k++) if (long ? red(k) && red(k - 1) && red(k - 2) && x.trix[k] > x.trixLine[k] : green(k) && green(k - 1) && green(k - 2) && x.trix[k] < x.trixLine[k]) third = k;
+      if (third < 0) continue; let first = -1; for (let k = i; k > third; k--) if (long ? c[k].close > c[third].high : c[k].close < c[third].low) first = k;
+      if (first === i) { const w = c.slice(third - 2, i + 1); return [i, long, c[i].close, long ? Math.min(...w.map((q) => q.low)) : Math.max(...w.map((q) => q.high))]; }
+    }
+    return null;
   },
 };
 /** The indicator numbers some rules lean on, from the second, independent library where it has them. */
@@ -131,7 +135,10 @@ function extras(c: Candle[]) {
   // Wilder's rule (and TradingView's) is that when the move up equals the move down, neither counts. The library counts
   // both, so on prices with such ties its ADX drifts from ours; there the ADX is only compared on tie-free data.
   let ties = 0; for (let i = 1; i < c.length; i++) { const up = c[i].high - c[i - 1].high; if (up > 0 && up === c[i - 1].low - c[i].low) ties++; }
-  return { ties, worst, dx: mine, ema20: myEma, sar: mySar.map((x) => x.value), sq: squeeze(c, 20, 2, 1.5, true), days, order: [...days.keys()], a10: atrCalc(c, 10) };
+  // TRIX by hand: three 9-candle averages one on another, each started from a plain average, then the change in percent and its 3-candle average
+  const over = (v: number[], n: number) => { const o: number[] = v.map(() => NaN), at = v.findIndex((q) => !Number.isNaN(q)); let m = 0; for (let k = at; k < v.length; k++) { const seen = k - at + 1; if (seen <= n) { m += v[k] / n; if (seen === n) o[k] = m; } else { m = (v[k] * 2 + m * (n - 1)) / (n + 1); o[k] = m; } } return o; };
+  const smooth = over(over(over(c.map((k) => k.close), 9), 9), 9), trix = smooth.map((v, k) => (k ? ((v - smooth[k - 1]) / smooth[k - 1]) * 100 : NaN)), trixLine = over(trix, 3);
+  return { trix, trixLine, ties, worst, dx: mine, ema20: myEma, sar: mySar.map((x) => x.value), sq: squeeze(c, 20, 2, 1.5, true), days, order: [...days.keys()], a10: atrCalc(c, 10) };
 }
 
 describe('strategy add-on files', () => {

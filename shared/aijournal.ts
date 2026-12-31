@@ -2,11 +2,12 @@
 // code. The AI never marks its own work. Two results are kept for each:
 //   same rules  = the paper-trade rules (shared/paper.ts), so picks, rejections and the plain checklist can be compared fairly
 //   own prices  = the entry, stop and target the AI itself chose, when it chose them
-import type { Candle } from './types';
-import { PAPER_BREAKEVEN, PAPER_RULES, PAPER_SMALL, type PaperTrade } from './paper';
+import type { Candle, Tf } from './types';
+import { TF_SECONDS } from './timeframes';
+import { HOLD, PAPER_BREAKEVEN, PAPER_RULES, PAPER_SMALL, type PaperTrade } from './paper';
 
 export const PASS_REASONS = {
-  messy: 'The 15-minute candles were messy', in_the_way: 'Support or resistance was in the way of the target', no_turn: 'Price had not turned yet',
+  messy: 'The candles were messy', in_the_way: 'Support or resistance was in the way of the target', no_turn: 'Price had not turned yet',
   low_reward: 'Too little reward for the risk', news: 'Big news was close', too_late: 'Price had already moved', other: 'Another reason',
   unsaid: 'No reason written down', before: 'From before the journal began',
 } as const;
@@ -41,24 +42,24 @@ export function ownPlan(direction: 'long' | 'short', last: number, entry?: numbe
   return { entry, stop, target, now, status: now ? 'open' : 'waiting' };
 }
 
-/** Follow the AI's own prices through finished 15-minute candles. The worse case is taken whenever one candle leaves it unclear. */
-export function settleOwn(p: OwnPlan, direction: 'long' | 'short', from: number, last: number, cost: number, m15: Candle[]): OwnPlan {
+/** Follow the AI's own prices through finished candles of the chart it was entered on. The worse case is taken whenever one candle leaves it unclear. */
+export function settleOwn(p: OwnPlan, direction: 'long' | 'short', from: number, last: number, cost: number, m15: Candle[], tf: Tf = '15m'): OwnPlan {
   if (p.status !== 'waiting' && p.status !== 'open') return p;
-  const long = direction === 'long', risk = Math.abs(p.entry - p.stop), after = m15.filter((c) => c.time >= from), net = (r: number) => round(r - cost / risk);
+  const bar = TF_SECONDS[tf], fill = HOLD[tf]?.fill ?? OWN_RULES.fillBars, expire = HOLD[tf]?.expire ?? PAPER_RULES.expireBars, long = direction === 'long', risk = Math.abs(p.entry - p.stop), after = m15.filter((c) => c.time >= from), net = (r: number) => round(r - cost / risk);
   let filled = p.now ? 0 : -1;
   for (let i = 0; i < after.length; i++) {
-    const c = after[i], end = c.time + 900, stopped = long ? c.low <= p.stop : c.high >= p.stop, reached = long ? c.high >= p.target : c.low <= p.target;
+    const c = after[i], end = c.time + bar, stopped = long ? c.low <= p.stop : c.high >= p.stop, reached = long ? c.high >= p.target : c.low <= p.target;
     let fresh = false;
     if (filled < 0) {
       if (p.entry < last ? c.low <= p.entry : c.high >= p.entry) { filled = i; fresh = true; }
       else if (reached) return { ...p, status: 'missed', closedAt: end };                  // it went to the target without coming back to the entry
-      else if (i + 1 >= OWN_RULES.fillBars) return { ...p, status: 'missed', closedAt: end };
+      else if (i + 1 >= fill) return { ...p, status: 'missed', closedAt: end };
       else continue;
     }
     const at = after[filled].time;
     if (stopped) return { ...p, status: 'loss', filledAt: at, r: net(-1 - (fresh ? 0 : Math.max(0, long ? p.stop - c.open : c.open - p.stop) / risk)), closedAt: end };
     if (reached && !fresh) return { ...p, status: 'win', filledAt: at, r: net(Math.abs(p.target - p.entry) / risk), closedAt: end };   // on the candle that fills it, nobody can say which came first
-    if (i - filled + 1 >= PAPER_RULES.expireBars) return { ...p, status: 'expired', filledAt: at, r: net((long ? c.close - p.entry : p.entry - c.close) / risk), closedAt: end };
+    if (i - filled + 1 >= expire) return { ...p, status: 'expired', filledAt: at, r: net((long ? c.close - p.entry : p.entry - c.close) / risk), closedAt: end };
   }
   return filled >= 0 && after[filled] ? { ...p, status: 'open', filledAt: after[filled].time } : p;
 }
@@ -101,6 +102,6 @@ export function callLessons(calls: AiCall[]): { record: string[]; latest: string
     return `${g.key.startsWith('why:') ? `Turned down because: ${g.label.toLowerCase()}` : g.label}: ${g.all} written down, ${g.win} reached the target, ${g.loss} hit the stop, ${g.expired} ran out of time${g.missed ? `, ${g.missed} never reached the entry` : ''}, ${g.open} still open${n < PAPER_SMALL ? ' [small sample: do not change what you do because of it]' : ''}`;
   });
   const said = { win: 'would have reached the target', loss: 'would have hit the stop', expired: 'ran out of time', open: '' };
-  const latest = [...done].sort((a, b) => (b.same.closedAt ?? 0) - (a.same.closedAt ?? 0)).slice(0, 8).map((c) => `${c.symbol} ${c.direction}, ${c.picked ? 'picked' : `turned down (${PASS_REASONS[c.reason ?? 'unsaid'].toLowerCase()})`}: ${said[c.same.status]}. You wrote: "${c.note.slice(0, 140)}"`);
+  const latest = [...done].sort((a, b) => (b.same.closedAt ?? 0) - (a.same.closedAt ?? 0)).slice(0, 8).map((c) => `${c.symbol} ${c.direction}${c.same.tf ? ` on the ${c.same.tf} chart` : ''}, ${c.picked ? 'picked' : `turned down (${PASS_REASONS[c.reason ?? 'unsaid'].toLowerCase()})`}: ${said[c.same.status]}. You wrote: "${c.note.slice(0, 140)}"`);
   return { record, latest };
 }

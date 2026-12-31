@@ -38,14 +38,15 @@ function openEvent(e: NoticeSee) {
   set({ tool: 'cursor', selected: null, clean: false });
   window.dispatchEvent(new CustomEvent('boobook-fit'));
 }
-/** A tap on a message: its market comes up and, for a set-up, on the 15-minute chart with the entry, stop and target drawn. Nothing is ever sent from here. */
+/** A tap on a message: its market comes up and, for a set-up, on its entry chart with the entry, stop and target drawn. Nothing is ever sent from here. */
 export async function openNotice(n: Notice, which = 0) {
   if (n.see?.length) { openEvent(n.see[Math.min(which, n.see.length - 1)]); return; }
   const symbol = n.go?.symbol ?? noticeSymbol(n, getState().symbols); if (!symbol) return;
   const go = n.go, s0 = getState();
-  if (go) { // use a 15-minute chart that is already on screen, or turn the current one into one
-    const at = s0.workspace.panels.slice(0, s0.workspace.layout).findIndex((p) => p.tf === '15m');
-    if (at >= 0) set({ active: at }); else setTf('15m');
+  if (go) { // use its entry chart if that is already on screen, or turn the current one into it
+    const want = go.tf ?? '15m';
+    const at = s0.workspace.panels.slice(0, s0.workspace.layout).findIndex((p) => p.tf === want);
+    if (at >= 0) set({ active: at }); else setTf(want);
   }
   setSymbol(symbol); window.dispatchEvent(new CustomEvent('boobook-charts'));
   if (!go) return;

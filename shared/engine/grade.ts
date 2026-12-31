@@ -14,7 +14,7 @@ export interface Condition { id: string; name: string; rule: string }
 export const CONDITIONS: Condition[] = [
   { id: 'trendHigh', name: 'Weekly and daily trend agree', rule: 'The daily trend (price above its 50 average with the 20 above the 50, or the mirror) points your way, and the weekly trend is not against it.' },
   { id: 'trendMid', name: '4-hour and 1-hour trend agree', rule: 'The 4-hour trend points your way, and the 1-hour trend is not against it.' },
-  { id: 'structure', name: 'Structure broke your way', rule: 'The latest close beyond a swing high or low on the 15-minute chart was in your direction.' },
+  { id: 'structure', name: 'Structure broke your way', rule: 'The latest close beyond a swing high or low on the 15-minute chart was in your direction. (15-minute is the usual entry chart. When another is chosen, every condition moves with it: see LADDER.)' },
   { id: 'value', name: 'Buying low or selling high', rule: 'Entry is in the lower half of the latest 1-hour swing range for a buy (discount), the upper half for a sell (premium).' },
   { id: 'reference', name: 'At a reference point', rule: 'Entry is within half an average 1-hour candle of a measured reference point on your side: a trend line or channel edge (daily or weekly), a support or resistance zone or range edge (daily, 4-hour or 1-hour), or a live fair value gap or order block (1-hour or 15-minute). Support for a buy, resistance for a sell.' },
   { id: 'confluence', name: 'Two or more reference points line up', rule: 'At least two different kinds of reference point sit at the entry together (for example a trend line and a support zone, or a support zone and an order block).' },
@@ -22,6 +22,21 @@ export const CONDITIONS: Condition[] = [
   { id: 'session', name: 'Inside a kill zone', rule: 'The time is inside the London (02:00 to 05:00), New York (07:00 to 10:00) or Asian (20:00 to 24:00) kill zone, New York time, or the first two hours of the market\'s own cash session.' },
   { id: 'reward', name: 'Reward covers the risk', rule: 'The distance to the target is at least the minimum number of times the distance to the stop (2, or the trading plan\'s own minimum).' },
 ];
+
+/** The charts an entry can be taken on. */
+export const ENTRY_TFS = ['1m', '5m', '15m', '30m', '1h', '4h', 'D'] as const;
+export type EntryTf = (typeof ENTRY_TFS)[number];
+export const isEntryTf = (x: unknown): x is EntryTf => (ENTRY_TFS as readonly unknown[]).includes(x);
+/** For each entry chart: the next chart up (swing range, zones and how close is close), and the two pairs of bigger trends (the first leads, the second must not be against it). */
+export const LADDER: Record<EntryTf, { step: Tf; high: [Tf, Tf]; mid: [Tf, Tf]; refs: Tf[] }> = {
+  '1m': { step: '5m', high: ['D', '4h'], mid: ['1h', '15m'], refs: ['W', 'D', '4h', '1h', '15m'] },
+  '5m': { step: '15m', high: ['D', '4h'], mid: ['1h', '15m'], refs: ['W', 'D', '4h', '1h', '15m'] },
+  '15m': { step: '1h', high: ['D', 'W'], mid: ['4h', '1h'], refs: ['W', 'D', '4h', '1h'] },
+  '30m': { step: '1h', high: ['D', 'W'], mid: ['4h', '1h'], refs: ['W', 'D', '4h', '1h'] },
+  '1h': { step: '4h', high: ['D', 'W'], mid: ['4h', '1h'], refs: ['W', 'D', '4h', '1h'] },
+  '4h': { step: 'D', high: ['W', 'M'], mid: ['D', '4h'], refs: ['W', 'D', '4h'] },
+  D: { step: 'W', high: ['W', 'M'], mid: ['D', 'W'], refs: ['W', 'D'] },
+};
 
 /** Kill zones, New York time (the same windows the kill-zone indicator draws). */
 export const KILL_ZONES = [
@@ -32,10 +47,12 @@ export const KILL_ZONES = [
 
 export interface GradeInput {
   direction: 'long' | 'short';
-  /** Closed candles only, oldest first. W, D, 4h, 1h and 15m are used. */
+  /** The chart the entry is taken on. Left out = 15-minute. */
+  entryTf?: EntryTf;
+  /** Closed candles only, oldest first. W, D, 4h, 1h and 15m are used for a 15-minute entry; the LADDER names the rest. */
   candles: Partial<Record<Tf, Candle[]>>;
   now: number;                 // Unix seconds: the moment being graded
-  entry?: number;              // left out = the last 15-minute close
+  entry?: number;              // left out = the last close on the entry chart
   invalidation?: number;
   target?: number;
   minRR?: number;              // default 2
@@ -55,7 +72,7 @@ export interface Ref { kind: 'trend line' | 'channel' | 'zone' | 'range' | 'fair
 /** One place on the chart the grade was worked out from, for drawing. Built only from what was measured. */
 export interface GradeMark { kind: 'level' | 'trigger' | 'break' | 'wrong'; tf: Tf; words: string; top: number; bottom: number; from: number; to?: number; slope?: number }
 
-const TF_NAME: Partial<Record<Tf, string>> = { W: 'Weekly', D: 'Daily', '4h': '4-hour', '1h': '1-hour', '15m': '15-minute' };
+export const TF_NAME: Partial<Record<Tf, string>> = { M: 'Monthly', '5m': '5-minute', '30m': '30-minute', '1m': '1-minute', W: 'Weekly', D: 'Daily', '4h': '4-hour', '1h': '1-hour', '15m': '15-minute' };
 const PATTERNS = new Set(['double-top', 'double-bottom', 'triangle', 'wedge', 'flag', 'head-shoulders', 'inverse-head-shoulders']);
 
 /** The classic reference points the measuring engine finds on one timeframe: trend lines and channel edges (weekly and daily), zones and range edges. */
@@ -75,7 +92,7 @@ export function refsOf(c: Candle[], tf: Tf, engine: Partial<EngineCfg> = {}): Re
 export const triggersOf = (c: Candle[], tf: Tf, engine: Partial<EngineCfg> = {}): Measure[] => (c.length < 40 ? [] : analyse(c, tf, engine).measures.filter((m) => m.type === 'breakout' || m.type === 'retest' || PATTERNS.has(m.type)));
 export interface GradeCheck { id: string; name: string; met: boolean; detail: string }
 export interface Grade {
-  direction: 'long' | 'short'; grade: 'A' | 'B' | 'C'; met: number; of: number; refs: Ref[];
+  direction: 'long' | 'short'; /** the chart the entry is on */ entryTf: EntryTf; grade: 'A' | 'B' | 'C'; met: number; of: number; refs: Ref[];
   entry: number; rr: number | null; checks: GradeCheck[]; missing: string[]; blockers: string[]; /** where to look on the chart */ marks: GradeMark[];
   /** which kind of trade this is, worked out from the trigger and the reference points; null when there is neither where price is now */ play: Play | null;
 }
@@ -94,14 +111,17 @@ export function trendMet(lead: string | undefined, other: string | undefined, lo
 export function gradeSetup(inp: GradeInput): Grade {
   const long = inp.direction === 'long', want = long ? 'up' : 'down', against = long ? 'down' : 'up';
   const n = inp.swingStrength || 3, got = (tf: Tf) => inp.candles[tf] || [];
-  const m15 = got('15m'), h1 = got('1h');
-  if (m15.length < 60) throw new Error('Not enough 15-minute history to grade this market');
+  const etf: EntryTf = inp.entryTf ?? '15m', { step, high, mid, refs: refTfs } = LADDER[etf], eName = TF_NAME[etf]!, sName = TF_NAME[step]!, lower = (x: Tf) => TF_NAME[x]!.replace(/^[A-Z]/, (q) => q.toLowerCase());
+  const m15 = got(etf), h1 = got(step); // named for the usual pair: the entry chart, and the next one up
+  if (m15.length < 60) throw new Error(`Not enough ${eName} history to grade this market`);
   const entry = inp.entry ?? m15[m15.length - 1].close;
   if (!(entry > 0)) throw new Error('entry must be a price');
   if (inp.invalidation !== undefined && (long ? inp.invalidation >= entry : inp.invalidation <= entry)) throw new Error(`The invalidation must be ${long ? 'below' : 'above'} the entry for a ${inp.direction}`);
   if (inp.target !== undefined && (long ? inp.target <= entry : inp.target >= entry)) throw new Error(`The target must be ${long ? 'above' : 'below'} the entry for a ${inp.direction}`);
-  const off = new Set(inp.off || []), checks: GradeCheck[] = [];
-  const add = (id: string, met: boolean, detail: string) => { if (!off.has(id)) checks.push({ id, name: CONDITIONS.find((c) => c.id === id)!.name, met, detail }); };
+  const off = new Set(inp.off || []); if (etf === '4h' || etf === 'D') off.add('session'); // the hour of the day says nothing about a trade held for days
+  const checks: GradeCheck[] = [];
+  const add = (id: string, met: boolean, detail: string) => { if (!off.has(id)) checks.push({ id, name: id === 'trendHigh' && high.join() !== 'D,W' ? pairName(high) : id === 'trendMid' && mid.join() !== '4h,1h' ? pairName(mid) : CONDITIONS.find((c) => c.id === id)!.name, met, detail }); };
+  const pairName = ([a, b]: [Tf, Tf]) => `${TF_NAME[a]} and ${lower(b)} trend agree`;
 
   // 1 and 2: trend on the higher and the middle timeframes
   const trend = (tf: Tf) => inp.trends?.[tf] ?? (got(tf).length < 55 ? 'none' : trendOf(got(tf)));
@@ -110,25 +130,25 @@ export function gradeSetup(inp: GradeInput): Grade {
     if (ta === 'none') return add(id, false, `Not enough ${lead} history`);
     add(id, trendMet(ta, tb, long), `${lead} trend ${ta}, ${other} trend ${tb}`);
   };
-  pair('trendHigh', 'D', 'W', 'Daily', 'weekly');
-  pair('trendMid', '4h', '1h', '4-hour', '1-hour');
+  pair('trendHigh', high[0], high[1], TF_NAME[high[0]]!, lower(high[1]));
+  pair('trendMid', mid[0], mid[1], TF_NAME[mid[0]]!, lower(mid[1]));
 
-  // 3: the latest structure break on the 15-minute chart
-  const sw15 = findSwings(m15, '15m', n), at15 = atr(m15, 14);
+  // 3: the latest structure break on the entry chart
+  const sw15 = findSwings(m15, etf, n), at15 = atr(m15, 14);
   const breaks = findStructure(m15, sw15), lastBreak = breaks[breaks.length - 1];
   add('structure', !!lastBreak && lastBreak.direction === want, lastBreak ? `Latest break was ${lastBreak.direction} through ${r(lastBreak.swing.price)}` : 'No structure break found');
 
-  // 4: discount or premium inside the latest 1-hour swing range
-  const sw1h = h1.length >= 30 ? findSwings(h1, '1h', n) : [], at1h = h1.length >= 30 ? atr(h1, 14) : [];
+  // 4: discount or premium inside the latest swing range one chart up
+  const sw1h = h1.length >= 30 ? findSwings(h1, step, n) : [], at1h = h1.length >= 30 ? atr(h1, 14) : [];
   const dr = dealingRange(sw1h);
-  add('value', !!dr && (long ? entry < dr.mid : entry > dr.mid), dr ? `1-hour range ${r(dr.low.price)} to ${r(dr.high.price)}, middle ${r(dr.mid)}; entry is in the ${entry < dr.mid ? 'lower' : entry > dr.mid ? 'upper' : 'exact middle'}${entry === dr.mid ? '' : ' half'}` : 'No 1-hour swing range yet');
+  add('value', !!dr && (long ? entry < dr.mid : entry > dr.mid), dr ? `${sName} range ${r(dr.low.price)} to ${r(dr.high.price)}, middle ${r(dr.mid)}; entry is in the ${entry < dr.mid ? 'lower' : entry > dr.mid ? 'upper' : 'exact middle'}${entry === dr.mid ? '' : ' half'}` : `No ${sName} swing range yet`);
 
   // 5 and 6: reference points at the entry, the classic ones and the smart-money ones alike
   const engine = { ...(inp.engine || {}), swingStrength: n }, side = long ? 'support' : 'resistance';
   const pad = 0.5 * (at1h[h1.length - 1] || at15[m15.length - 1] || 0);
   const all: Ref[] = [];
-  for (const tf of ['W', 'D', '4h', '1h'] as Tf[]) all.push(...(inp.refs?.[tf] ?? refsOf(got(tf), tf, engine)).filter((x) => (tf === 'W' ? x.kind === 'trend line' || x.kind === 'channel' : true)));
-  for (const [c, at, sw, tf] of [[m15, at15, sw15, '15m'], [h1, at1h, sw1h, '1h']] as const) {
+  for (const tf of refTfs) all.push(...(inp.refs?.[tf] ?? refsOf(got(tf), tf, engine)).filter((x) => (tf === 'W' && etf !== '4h' && etf !== 'D' ? x.kind === 'trend line' || x.kind === 'channel' : true)));
+  for (const [c, at, sw, tf] of [[m15, at15, sw15, etf], [h1, at1h, sw1h, step]] as const) {
     if (c.length < 30) continue;
     for (const z of [...findFvgs(c, at, sw), ...findOrderBlocks(c, at, sw)]) {
       const kind = z.kind === 'fvg' ? 'fair value gap' : 'order block';
@@ -145,7 +165,7 @@ export function gradeSetup(inp: GradeInput): Grade {
   // a breakout, retest or sweep that price has since gone back through has failed, so it no longer counts
   const px = m15[m15.length - 1].close, holds = (level: number) => (long ? px > level : px < level);
   let trig = '', what: { type: string; level: number } | null = null, trigMark: GradeMark | null = null;
-  for (const [c, at, sw, tf] of [[m15, at15, sw15, '15m'], [h1, at1h, sw1h, '1h']] as const) {
+  for (const [c, at, sw, tf] of [[m15, at15, sw15, etf], [h1, at1h, sw1h, step]] as const) {
     if (trig || c.length < 40) continue;
     const since = c[c.length - 30].time;
     const m = triggersOf(c, tf, engine).filter((x) => x.direction === want && x.confirmedAt >= since && ((x.type !== 'breakout' && x.type !== 'retest') || holds(x.level))).sort((a, z) => z.confirmedAt - a.confirmedAt)[0];
@@ -168,15 +188,16 @@ export function gradeSetup(inp: GradeInput): Grade {
   add('reward', rr !== null && rr >= minRR - 1e-9, rr === null ? 'No stop and target given yet' : `Reward is ${rr.toFixed(2)} times the risk (needs ${minRR})`);
 
   const hour = at1h[h1.length - 1] || 2 * (at15[m15.length - 1] || 0), w = what as { type: string; level: number } | null;
-  const play = playOf({ direction: inp.direction, entry, refs: here, trend4h: trend('4h'), trigger: w && hour > 0 ? { ...w, label: trig, away: Math.abs(entry - w.level) / hour } : null });
+  const play = playOf({ direction: inp.direction, entry, refs: here, trend4h: trend(mid[0]), trigger: w && hour > 0 ? { ...w, label: trig, away: Math.abs(entry - w.level) / hour } : null });
+  if (play && etf !== '15m') { play.chart = eName; play.big = lower(mid[0]); }
   const marks: GradeMark[] = [];
   for (const k of kinds) { const x = here.find((y) => (y.kind === 'channel' ? 'trend line' : y.kind === 'range' ? 'zone' : y.kind) === k)!; marks.push({ kind: 'level', tf: x.tf, words: x.label.replace(/ (at )?[\d.]+( to [\d.]+)?/, ''), top: x.top, bottom: x.bottom, from: x.from ?? inp.now - 86400, ...(x.slope !== undefined && x.kind === 'trend line' ? { slope: x.slope } : {}) }); }
   if (trigMark) marks.push(trigMark);
-  if (lastBreak) marks.push({ kind: 'break', tf: '15m', words: `Last break: ${lastBreak.direction}${lastBreak.direction === want ? '' : ', against this'}`, top: lastBreak.swing.price, bottom: lastBreak.swing.price, from: lastBreak.swing.time, to: lastBreak.time });
-  if (play && !play.forming) marks.push({ kind: 'wrong', tf: '15m', words: 'Wrong past here', top: play.level, bottom: play.level, from: m15[m15.length - 1].time });
+  if (lastBreak) marks.push({ kind: 'break', tf: etf, words: `Last break: ${lastBreak.direction}${lastBreak.direction === want ? '' : ', against this'}`, top: lastBreak.swing.price, bottom: lastBreak.swing.price, from: lastBreak.swing.time, to: lastBreak.time });
+  if (play && !play.forming) marks.push({ kind: 'wrong', tf: etf, words: 'Wrong past here', top: play.level, bottom: play.level, from: m15[m15.length - 1].time });
   const met = checks.filter((c) => c.met).length, of = checks.length, bars = gradeBars(of);
   return {
-    direction: inp.direction, grade: of > 0 && met >= bars.a ? 'A' : of > 0 && met >= bars.b ? 'B' : 'C', met, of, entry, rr: rr === null ? null : Number(rr.toFixed(2)),
+    direction: inp.direction, entryTf: etf, grade: of > 0 && met >= bars.a ? 'A' : of > 0 && met >= bars.b ? 'B' : 'C', met, of, entry, rr: rr === null ? null : Number(rr.toFixed(2)),
     checks, missing: checks.filter((c) => !c.met).map((c) => c.name), blockers: inp.blockers || [], marks, refs: here, play,
   };
 }

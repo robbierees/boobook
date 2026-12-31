@@ -14,6 +14,7 @@ export interface Play {
   /** the price the idea turns on: the broken level, the neckline, the swept lows, the edge of the reference point */ level: number;
   /** a chart pattern that has not broken out yet */ forming?: boolean;
   /** what was found, in words */ found: string;
+  /** the entry chart and the bigger trend, in words, when they are not the usual 15-minute and 4-hour */ chart?: string; big?: string;
 }
 /** The part of a grade this file needs. */
 export interface PlayInput { direction: Dir; entry: number; refs: { kind: string; side: string; top: number; bottom: number; label: string }[]; trigger?: { type: string; level: number; label: string; /** how far price now is from it, in average 1-hour candles */ away: number } | null; trend4h: string }
@@ -135,14 +136,15 @@ const say = (text: string, d: Dir, level = '') => text.replace(/\{([^/{}]*)\/([^
 export const kindName = (k: KindId, d: Dir) => KINDS[k].name[d === 'long' ? 0 : 1];
 export const kindWhat = (k: KindId, d: Dir) => say(KINDS[k].what, d);
 const FLOW = { with: 'with the 4-hour trend', against: 'against the 4-hour trend', flat: 'no clear 4-hour trend' };
+const chartWords = (x: string, p: Play) => x.replace(/15-minute/g, p.chart ?? '15-minute').replace(/4-hour trend/g, `${p.big ?? '4-hour'} trend`);
 /** "Breakout and retest, with the 4-hour trend" */
-export const playTitle = (p: Play, d: Dir) => `${kindName(p.kind, d)}${p.forming ? ' (still forming)' : ''}, ${FLOW[p.flow]}`;
+export const playTitle = (p: Play, d: Dir) => `${kindName(p.kind, d)}${p.forming ? ' (still forming)' : ''}, ${chartWords(FLOW[p.flow], p)}`;
 
 export interface Step { when: string; text: string }
 /** How this trade should go, in order, with its real prices. Without a stop and target yet, those are named and not priced. */
 export function playSteps(p: Play, d: Dir, at: { stop?: number; target?: number }, fmt: (n: number) => string): { steps: Step[]; fail: string } {
-  const k = KINDS[p.kind], lv = fmt(p.level), t = (x: string) => say(x, d, lv), long = d === 'long';
-  const now = p.forming ? `Not ready yet. It needs a 15-minute candle to close ${long ? 'above' : 'below'} ${lv} first.` : t(k.now);
+  const k = KINDS[p.kind], lv = fmt(p.level), t = (x: string) => say(chartWords(x, p), d, lv), long = d === 'long';
+  const now = p.forming ? `Not ready yet. It needs a ${p.chart ?? '15-minute'} candle to close ${long ? 'above' : 'below'} ${lv} first.` : t(k.now);
   return {
     steps: [{ when: 'Already happened', text: t(k.happened) }, { when: 'Now', text: now }, { when: 'Next', text: t(k.next) }, { when: 'Then', text: at.target !== undefined ? `Price reaches the target at ${fmt(at.target)}.` : 'Price reaches the target, at least twice as far away as the stop.' }],
     fail: `${p.forming ? `it closes the other way without ever getting ${long ? 'above' : 'below'} ${lv}` : t(k.fails).replace(/\.$/, '')}.${at.stop !== undefined ? ` The stop at ${fmt(at.stop)} gets you out.` : ''}`,

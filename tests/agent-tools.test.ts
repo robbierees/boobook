@@ -23,7 +23,7 @@ beforeAll(async () => {
 
 describe('AI agent chart tools', () => {
   it('offers chart tools only', () => {
-    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'find_ict_setups', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_models', 'get_my_journal', 'get_news', 'get_outlook', 'get_past_losses', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'pass_on_setup', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'see_strategy_example', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
+    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'find_ict_setups', 'find_strategy_signals', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_models', 'get_my_journal', 'get_news', 'get_outlook', 'get_past_losses', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'pass_on_setup', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'see_strategy_example', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
   });
 
   it('refuses every tool call when no run is active, and checks the one-run token', async () => {
@@ -282,7 +282,7 @@ describe('AI watcher tools', () => {
     expect(agent.listSetups().map((s: any) => s.tf)).toEqual(['15m', '15m']); // whatever the AI typed (one said 1h), the entry chart is the 15-minute one
     for (const s of agent.listSetups() as any[]) { expect(Array.isArray(s.models)).toBe(true); expect(s.models.join(' ')).toMatch(/usual/); if (s.play) expect(KIND_IDS).toContain(s.play.kind); } // the type and the models' line are kept with it
     expect(sent[0]).toMatch(/Models: /); expect(g.trade_type.type).toBeTruthy();
-    expect(sent).toHaveLength(1); expect(sent[0]).toContain(`${sym} LONG · grade A (1 of 1)`); expect(sent[0]).toContain('Every condition met');
+    expect(sent).toHaveLength(1); expect(sent[0]).toContain(`${sym} LONG · 15m chart · grade A (1 of 1)`); expect(sent[0]).toContain('Every condition met');
     (agent as any).flushSetups((agent as any).run); expect(sent).toHaveLength(1); // nothing is sent twice
 
     // a grade B is listed but stays off the phone unless the user asked for B and up

@@ -1,16 +1,16 @@
 // Keeps the AI's own journal (rules in shared/aijournal.ts). No order is ever sent from here, and no AI run is used.
 import crypto from 'node:crypto';
 import { AI_REASONS, PASS_REASONS, callGroups, callLessons, OWN_RULES, ownPlan, settleOwn, verdict, type AiCall, type PassReason } from '../shared/aijournal';
-import { gradeBars } from '../shared/engine/grade';
+import { gradeBars, isEntryTf, LADDER, type EntryTf } from '../shared/engine/grade';
 import { sectionOf } from '../shared/markets';
-import { PAPER_BREAKEVEN, PAPER_RULES, openPaper, settlePaper } from '../shared/paper';
-import type { Candle } from '../shared/types';
+import { HOLD, PAPER_BREAKEVEN, PAPER_RULES, openPaper, settlePaper } from '../shared/paper';
+import type { Candle, Tf } from '../shared/types';
 import type { App } from './app';
 import { gradeMarket } from './grade';
 import { load, log, save } from './store';
 
 const KEEP = 1500, AGAIN = 4 * 3600;
-export interface Decision { runId: string; symbol: string; direction: 'long' | 'short'; picked: boolean; reason?: PassReason; note?: string; entry?: number; stop?: number; target?: number }
+export interface Decision { runId: string; symbol: string; direction: 'long' | 'short'; picked: boolean; reason?: PassReason; note?: string; entry?: number; stop?: number; target?: number; /** the entry chart; left out = 15-minute */ tf?: EntryTf }
 
 export class AiJournal {
   private list: AiCall[];
@@ -19,7 +19,7 @@ export class AiJournal {
   private clean(raw: unknown): AiCall[] {
     const nums = (...n: unknown[]) => n.every((x) => Number.isFinite(x));
     return (Array.isArray(raw) ? raw : []).filter((c: any): c is AiCall => c && typeof c.id === 'string' && typeof c.symbol === 'string' && c.symbol.length < 40 && (c.direction === 'long' || c.direction === 'short') && typeof c.picked === 'boolean' && nums(c.at)
-      && c.same && ['open', 'win', 'loss', 'expired'].includes(c.same.status) && nums(c.same.entry, c.same.stop, c.same.target, c.same.risk, c.same.from) && c.same.risk > 0
+      && c.same && ['open', 'win', 'loss', 'expired'].includes(c.same.status) && nums(c.same.entry, c.same.stop, c.same.target, c.same.risk, c.same.from) && c.same.risk > 0 && (c.same.tf === undefined || isEntryTf(c.same.tf))
       && (!c.own || nums(c.own.entry, c.own.stop, c.own.target))).slice(-KEEP).map((c) => ({ ...c, note: String(c.note || '').slice(0, 400), ...(c.picked ? {} : { reason: c.reason && c.reason in PASS_REASONS ? c.reason : 'unsaid' }) }));
   }
   private store() { this.list = this.list.slice(-KEEP); save(this.key, this.list); }
@@ -30,7 +30,7 @@ export class AiJournal {
   async add(d: Decision): Promise<{ kept: boolean; why?: string }> {
     const now = this.clock(), same = (c: AiCall) => c.symbol === d.symbol && c.direction === d.direction && c.picked === d.picked && now - c.at < AGAIN;
     if (this.list.some(same)) return { kept: false, why: 'already in the journal from the last four hours' };
-    const [m15, h1, g] = await Promise.all([this.app.closedCandles(d.symbol, '15m', 60), this.app.closedCandles(d.symbol, '1h', 60), gradeMarket(this.app, d.symbol, { direction: d.direction, noReward: true, blockers: [] })]);
+    const tf: EntryTf = d.tf ?? '15m', [m15, h1, g] = await Promise.all([this.app.closedCandles(d.symbol, tf, 60), this.app.closedCandles(d.symbol, LADDER[tf].step, 60), gradeMarket(this.app, d.symbol, { direction: d.direction, entryTf: tf, noReward: true, blockers: [] })]);
     if (g.grade === 'C' && !d.picked) return { kept: false, why: 'the checklist grades it C, so it was never a set-up to take or leave' };
     if (this.list.some(same)) return { kept: false, why: 'already in the journal from the last four hours' };
     const call = this.make(d, m15, h1, now, { grade: g.grade === 'A' ? 'A' : 'B', met: g.met, of: g.of, missing: g.checks.filter((c) => !c.met).map((c) => c.id), kind: g.play?.kind });
@@ -42,7 +42,7 @@ export class AiJournal {
   }
 
   private make(d: Decision, m15: Candle[], h1: Candle[], at: number, g: { grade: 'A' | 'B'; met: number; of: number; missing: string[]; kind?: import('../shared/playout').KindId }): AiCall | null {
-    const same = openPaper({ symbol: d.symbol, section: sectionOf(d.symbol), direction: d.direction, ...g, m15, h1, at });
+    const same = openPaper({ symbol: d.symbol, section: sectionOf(d.symbol), direction: d.direction, ...g, m15, h1, at, tf: d.tf });
     if (!same) return null;
     const own = ownPlan(d.direction, m15[m15.length - 1].close, d.entry, d.stop, d.target);
     return { id: crypto.randomUUID(), runId: d.runId, at: Math.floor(at), symbol: d.symbol, direction: d.direction, picked: d.picked, ...(d.picked ? {} : { reason: d.reason && (AI_REASONS.includes(d.reason) || d.reason === 'before') ? d.reason : 'unsaid' }), note: String(d.note || '').replace(/\s+/g, ' ').trim().slice(0, 400), same, ...(own ? { own } : {}) };
@@ -51,16 +51,17 @@ export class AiJournal {
   /** Score what is still running. A few markets at a time, each at most every half hour. */
   async sweep(most = 12) {
     const now = this.clock(), running = (c: AiCall) => c.same.status === 'open' || c.own?.status === 'open' || c.own?.status === 'waiting', due = new Map<string, number>();
-    for (const c of this.list) if (running(c) && now - (c.same.checkedAt ?? 0) >= 1800) due.set(c.symbol, Math.min(due.get(c.symbol) ?? Infinity, c.same.checkedAt ?? 0));
+    for (const c of this.list) if (running(c) && now - (c.same.checkedAt ?? 0) >= 1800) { const k = `${c.same.tf ?? '15m'}|${c.symbol}`; due.set(k, Math.min(due.get(k) ?? Infinity, c.same.checkedAt ?? 0)); }
     let changed = false;
-    for (const [symbol] of [...due].sort((a, b) => a[1] - b[1]).slice(0, most)) {
-      let m15: Candle[] = [];
-      try { m15 = await this.app.closedCandles(symbol, '15m', PAPER_RULES.expireBars + OWN_RULES.fillBars + 40); } catch (e) { log(`ai journal: could not check ${symbol}: ${(e as Error).message}`); }
+    for (const [key] of [...due].sort((a, b) => a[1] - b[1]).slice(0, most)) {
+      const cut = key.indexOf('|'), tf = key.slice(0, cut) as Tf, symbol = key.slice(cut + 1), hold = HOLD[tf] ?? { expire: PAPER_RULES.expireBars, fill: OWN_RULES.fillBars };
+      let m15: Candle[] = []; // the candles of the chart it was entered on
+      try { m15 = await this.app.closedCandles(symbol, tf, hold.expire + hold.fill + 40); } catch (e) { log(`ai journal: could not check ${symbol}: ${(e as Error).message}`); }
       this.list = this.list.map((c) => {
-        if (c.symbol !== symbol || !running(c)) return c;
+        if (c.symbol !== symbol || (c.same.tf ?? '15m') !== tf || !running(c)) return c;
         changed = true;
         if (!m15.length || m15[0].time > c.same.from) return { ...c, same: { ...c.same, checkedAt: Math.floor(now) } };
-        const same = settlePaper(c.same, m15, now), own = c.own && settleOwn(c.own, c.direction, c.same.from, c.same.entry, c.same.cost ?? 0, m15);
+        const same = settlePaper(c.same, m15, now), own = c.own && settleOwn(c.own, c.direction, c.same.from, c.same.entry, c.same.cost ?? 0, m15, tf);
         if (same.status !== 'open' && c.same.status === 'open') log(`ai journal: ${c.symbol} ${c.direction} (${c.picked ? 'picked' : 'turned down'}) ${same.status}`);
         return { ...c, same: { ...same, checkedAt: Math.floor(now) }, ...(own ? { own } : {}) };
       });

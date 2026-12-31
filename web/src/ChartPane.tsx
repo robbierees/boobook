@@ -57,7 +57,7 @@ export function ChartPane({ index }: { index: number }) {
   const pastTrade = useStore((s) => s.pastTrade);
   const gradeShow = useStore((s) => (s.gradeShow?.symbol === panel.symbol && !s.workspace.replay?.active ? s.gradeShow : null));
   // the words go above one chart only: the fastest one showing this market
-  const gradeHere = useStore((s) => { if (s.gradeShow?.symbol !== panel.symbol || s.workspace.replay?.active) return false; const list = s.workspace.panels.slice(0, s.workspace.layout); let best = -1; list.forEach((p, i) => { if (p.symbol === panel.symbol && (best < 0 || TF_SECONDS[p.tf] < TF_SECONDS[list[best].tf])) best = i; }); return best === index; });
+  const gradeHere = useStore((s) => { if (s.gradeShow?.symbol !== panel.symbol || s.workspace.replay?.active) return false; const list = s.workspace.panels.slice(0, s.workspace.layout); let best = -1; const own = list.findIndex((p) => p.symbol === panel.symbol && p.tf === s.gradeShow!.tf); if (own >= 0) return own === index; list.forEach((p, i) => { if (p.symbol === panel.symbol && (best < 0 || TF_SECONDS[p.tf] < TF_SECONDS[list[best].tf])) best = i; }); return best === index; });
   const indicators = useMemo(() => (cleanMode ? [] : allIndicators), [cleanMode, allIndicators]);
   const clean = useStore((s) => s.clean);
   const maxPane = useStore((s) => s.maxPane);

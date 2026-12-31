@@ -34,6 +34,8 @@ import { lookHours, looksReleased } from '../shared/looks';
 import { lossCheck } from './pastlosses';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
+import { isEntryTf } from '../shared/engine/grade';
+import { strategyScan } from './strategyscan';
 import { GradeScan } from './gradescan';
 import { CandleStore } from './candlestore';
 import { Memory } from './memory';
@@ -289,6 +291,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/ict' && req.method === 'GET') { // where ICT's steps have happened; `to` looks at a past moment
       try { const sy = q.get('symbol') || undefined, to = Number(q.get('to')) || undefined; if (sy && !(await app.feed.symbols()).some((s) => s.name === sy)) { json(res, 404, { error: 'No such market' }); return; } if (to && !sy) { json(res, 400, { error: 'A past moment needs a market' }); return; } json(res, 200, await ictScan(app, sy, to)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
     }
+    if (p === '/api/strategies' && req.method === 'GET') { // what each strategy has just fired, on its own documented chart
+      try { const sy = q.get('symbol') || undefined; if (sy && !(await app.feed.symbols()).some((s) => s.name === sy)) { json(res, 404, { error: 'No such market' }); return; } json(res, 200, await strategyScan(app, sy)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
+    }
     if (p === '/api/levels') { try { json(res, 200, await app.levels(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/mood') { try { json(res, 200, await app.mood(String(q.get('universe') || 'favourites'), Number(q.get('limit')) || 60)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/library') { try { json(res, 200, await communityPacks(app.settings.libraryRepo, fetch, Date.now(), q.get('fresh') === '1')); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
@@ -523,7 +528,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/grade' && req.method === 'GET') { // the checklist for one market, both directions, worked out by code (no AI)
       const sym = String(url.searchParams.get('symbol') || '');
       if (!sym || sym.startsWith('$')) { json(res, 400, { error: 'symbol is required (a broker market)' }); return; }
-      try { const candles = await gradeCandles(app, sym, undefined, true), blockers = await gradeBlockers(app, sym, Math.floor(Date.now() / 1000)); const long = await gradeMarket(app, sym, { direction: 'long', noReward: true, candles, blockers }), short = await gradeMarket(app, sym, { direction: 'short', noReward: true, candles, blockers }); json(res, 200, { symbol: sym, at: Math.floor(Date.now() / 1000), long, short, pastYear: { long: pastYear(sym, 'long', long.play?.kind), short: pastYear(sym, 'short', short.play?.kind) }, bars: gradeBars(CONDITIONS.length - 1), conditions: CONDITIONS, records: Object.fromEntries(KIND_IDS.map((k) => [k, paper.record(k)])) }); }
+      const asked = url.searchParams.get('tf') || '15m'; if (!isEntryTf(asked)) { json(res, 400, { error: 'That is not an entry chart' }); return; }
+      const entryTf = asked, usual = entryTf === '15m';
+      try { const candles = await gradeCandles(app, sym, undefined, true, entryTf), blockers = await gradeBlockers(app, sym, Math.floor(Date.now() / 1000)); const long = await gradeMarket(app, sym, { direction: 'long', entryTf, noReward: true, candles, blockers }), short = await gradeMarket(app, sym, { direction: 'short', entryTf, noReward: true, candles, blockers }); json(res, 200, { symbol: sym, at: Math.floor(Date.now() / 1000), long, short, entryTf, ...(usual ? { pastYear: { long: pastYear(sym, 'long', long.play?.kind), short: pastYear(sym, 'short', short.play?.kind) }, records: Object.fromEntries(KIND_IDS.map((k) => [k, paper.record(k)])) } : {}) /* the records are for 15-minute entries only */, bars: gradeBars(long.of), conditions: CONDITIONS }); }
       catch (e) { json(res, 400, { error: (e as Error).message }); }
       return;
     }
