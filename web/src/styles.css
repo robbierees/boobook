@@ -1413,3 +1413,8 @@ input, select, textarea { border-radius: 6px; }
 /* try-it site: are this chart's prices real or practice */
 .price-tag { font-size: 12px; font-weight: 700; color: #fff; border: 1px dashed #fff; border-radius: 4px; padding: 0 6px; white-space: nowrap; }
 .price-tag.real { border: 1px solid var(--up); }
+
+/* The chart library lays its canvases out in a table. The app's own table styles must not reach it: a margin or a border there pushes
+   the candles away from the layer our lines are drawn on, and every stop, level and trend line then sits off its price. */
+.tv-lightweight-charts table { margin: 0; min-width: 0; }
+.tv-lightweight-charts table tr td { border: 0; padding: 0; background: none; }
