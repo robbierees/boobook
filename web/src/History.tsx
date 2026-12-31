@@ -28,7 +28,9 @@ export function TradeHistory() {
   const list = d?.trades ?? [], markets = useMemo(() => [...new Set(list.map((t) => t.symbol))].sort(), [list]), at = markets.includes(market) ? market : '';
   const rows = useMemo(() => list.filter((t) => (!mine || t.own) && (!at || t.symbol === at)), [list, mine, at]), s = useMemo(() => historyStats(rows), [rows]);
   const dp = (sym: string) => symbols.find((x) => x.name === sym)?.digits ?? 2, cur = d?.currency ?? trades?.currency, name = SPANS.find((x) => x[0] === days)?.[1] ?? `${days} days`;
-  const save = () => downloadCsv('trade-history', ['Opened', 'Closed', 'Market', 'Side', 'Size', 'Entry', 'Exit', 'Result %', `Result ${cur ?? ''}`.trim(), 'Costs', 'Placed from'], rows.map((t) => [t.opened ? formatTime(t.opened, tz) : '', formatTime(t.closed, tz), t.symbol, t.side, t.volume, +t.entry.toFixed(dp(t.symbol)), +t.exit.toFixed(dp(t.symbol)), t.pct === undefined ? '' : +t.pct.toFixed(3), t.net ?? '', t.costs ?? '', t.own === undefined ? '' : t.own ? 'Boobook' : 'Elsewhere']));
+  const save = () => downloadCsv('trade-history', ['Opened', 'Closed', 'Market', 'Side', 'Size', 'Entry', 'Exit', 'Result %', `Result ${cur ?? ''}`.trim(), 'Before costs', 'Commission', 'Overnight and fees', 'Costs', 'Placed from'], rows.map((t) => [t.opened ? formatTime(t.opened, tz) : '', formatTime(t.closed, tz), t.symbol, t.side, t.volume, +t.entry.toFixed(dp(t.symbol)), +t.exit.toFixed(dp(t.symbol)), t.pct === undefined ? '' : +t.pct.toFixed(3), t.net ?? '', t.gross ?? '', t.commission ?? '', t.other ?? '', t.costs ?? '', t.own === undefined ? '' : t.own ? 'Boobook' : 'Elsewhere']));
+  const money = rows.some((t) => t.commission !== undefined), other = rows.some((t) => t.other); // the overnight column only when something was charged
+  const charge = (x: number | undefined) => (x === undefined ? '–' : !x ? 'none' : cash(x, cur));
   return (
     <div className="hist">
       <div className="hist-bar">
@@ -44,14 +46,15 @@ export function TradeHistory() {
           <div><span>Trades</span><b>{s.trades}</b><em>{s.wins} won, {s.losses} lost</em></div>
           {s.avgWin !== undefined && <div><span>Average win</span><b className="pos">{cash(s.avgWin, cur)}</b></div>}
           {s.avgLoss !== undefined && <div><span>Average loss</span><b className="neg">{cash(s.avgLoss, cur)}</b></div>}
-          {!!s.costs && <div><span>Costs paid</span><b>{cash(s.costs, cur)}</b><em>already taken off</em></div>}
+          {!!s.commission && <div><span>Commission</span><b>{cash(s.commission, cur)}</b><em>already taken off</em></div>}
+          {!!s.other && <div><span>Overnight and fees</span><b>{cash(s.other, cur)}</b><em>already counted</em></div>}
         </div>)}
       {!!d?.loading && <div className="note" role="status">Reading older trades from your broker: {d.loading} {d.loading === 1 ? 'week' : 'weeks'} to go. The totals fill in as it goes.</div>}
       {d?.error && <div className="note warn">{d.error}</div>}
       {d?.recentOnly && !d.error && <div className="note">This connection only gives its recent trades, without costs.</div>}
       {!d ? <div className="note">Reading your trade history…</div> : !rows.length ? !d.loading && !d.error && <div className="note">No finished trades in the last {name}{mine || at ? ' that match' : ''}.</div> : (
         <table>
-          <thead><tr><th>Closed</th><th>Market</th><th>Was</th><th>Size</th><th>Entry</th><th>Exit</th><th>Held for</th><th>Result after costs</th><th>From</th></tr></thead>
+          <thead><tr><th>Closed</th><th>Market</th><th>Was</th><th>Size</th><th>Entry</th><th>Exit</th><th>Held for</th>{money && <><th>Before costs</th><th>Commission</th></>}{other && <th>Overnight and fees</th>}<th>Result after costs</th><th>From</th></tr></thead>
           <tbody>
             {rows.slice(0, n).map((t) => { const g = dp(t.symbol), move = (t.exit - t.entry) * (t.side === 'long' ? 1 : -1); return (
               <tr key={t.id} className={`pick ${picked?.id === t.id ? 'picked' : ''}`} aria-selected={picked?.id === t.id} title="Click to see this trade on the chart. Click again to take it off." onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) showPast(t); }}>
@@ -62,6 +65,8 @@ export function TradeHistory() {
                 <td className="mono" data-l="Entry">{t.entry.toFixed(g)}</td>
                 <td className="mono" data-l="Exit">{t.exit.toFixed(g)}</td>
                 <td className="mono" data-l="Held for">{held(t)}</td>
+                {money && <><td className="mono" data-l="Before costs">{t.gross === undefined ? '–' : cash(t.gross, cur)}</td><td className="mono" data-l="Commission">{charge(t.commission)}</td></>}
+                {other && <td className="mono" data-l="Overnight and fees">{charge(t.other)}</td>}
                 <td data-l="Result" className={`mono ${tone(t.net ?? move)}`}>{t.net === undefined ? `${move > 0 ? '+' : ''}${move.toFixed(g)}` : <>{t.pct !== undefined && <b>{pct(t.pct)} · </b>}{cash(t.net, cur)}</>}</td>
                 <td>{t.own === undefined ? '–' : t.own ? 'Boobook' : 'Elsewhere'}</td>
               </tr>); })}

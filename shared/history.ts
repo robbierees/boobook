@@ -6,12 +6,12 @@ export interface Fill { id: string; pos: string; symbol: string; side: 'buy' | '
 export interface PastTrade {
   id: string; symbol: string; side: 'long' | 'short'; volume: number; entry: number; exit: number;
   /** when it was opened; missing when that was before the fills we have */ opened?: number; closed: number;
-  /** what it made or lost after costs */ net?: number; gross?: number; /** overnight charges, commission and fees together */ costs?: number;
+  /** what it made or lost after costs */ net?: number; gross?: number; /** overnight charges, commission and fees together */ costs?: number; /** the broker's commission alone, below zero for a charge */ commission?: number; /** overnight charges and any currency conversion fee */ other?: number;
   /** net as per cent of the balance just before it closed */ pct?: number;
   /** true = placed from Boobook, false = placed elsewhere, missing = not known */ own?: boolean;
   /** part of it is still open */ part?: boolean;
 }
-export interface HistoryStats { trades: number; wins: number; losses: number; net?: number; costs?: number; /** net as per cent of the balance when the period began */ pct?: number; best?: PastTrade; worst?: PastTrade; avgWin?: number; avgLoss?: number }
+export interface HistoryStats { trades: number; wins: number; losses: number; net?: number; costs?: number; commission?: number; other?: number; /** net as per cent of the balance when the period began */ pct?: number; best?: PastTrade; worst?: PastTrade; avgWin?: number; avgLoss?: number }
 export interface HistoryReply { trades: PastTrade[]; currency?: string; /** weeks still being read from the broker */ loading: number; error?: string; /** this broker connection only gives its recent trades */ recentOnly?: boolean; /** how the money figures compare with the broker's own balance after each trade: how many steps were compared and how many agreed to the cent */ check?: { steps: number; agree: number } }
 
 const two = (x: number) => Math.round(x * 100) / 100;
@@ -29,7 +29,7 @@ export function joinFills(fills: Fill[], openNow: Set<string> = new Set()): Past
     if (ins.length) { t.opened = Math.min(...ins.map((f) => f.time)); if (ins.some((f) => f.own !== undefined)) t.own = ins.some((f) => f.own); }
     if (outs.every((f) => f.gross !== undefined)) {
       const cost = (f: Fill) => (f.swap ?? 0) + (f.commission ?? 0) + (f.fee ?? 0), gross = sum(outs, (f) => f.gross!), costs = sum(outs, cost), net = gross + costs, before = outs[0].balance === undefined ? undefined : outs[0].balance - outs[0].gross! - cost(outs[0]);
-      t.gross = two(gross); t.costs = two(costs); t.net = two(net); if (before !== undefined && before > 0) t.pct = (100 * net) / before;
+      t.gross = two(gross); t.costs = two(costs); t.commission = two(sum(outs, (f) => f.commission ?? 0)); t.other = two(sum(outs, (f) => (f.swap ?? 0) + (f.fee ?? 0))); t.net = two(net); if (before !== undefined && before > 0) t.pct = (100 * net) / before;
     }
     if (openNow.has(id)) t.part = true;
     out.push(t);
@@ -56,7 +56,7 @@ export function historyStats(trades: PastTrade[]): HistoryStats {
   const made = (t: PastTrade) => t.net ?? (t.exit - t.entry) * (t.side === 'long' ? 1 : -1), win = trades.filter((t) => made(t) > 0), loss = trades.filter((t) => made(t) < 0);
   const s: HistoryStats = { trades: trades.length, wins: win.length, losses: loss.length }; if (!trades.length || !trades.every((t) => t.net !== undefined)) return s;
   const add = (l: PastTrade[]) => l.reduce((a, t) => a + t.net!, 0), sorted = [...trades].sort((a, b) => a.net! - b.net!), first = [...trades].sort((a, b) => a.closed - b.closed).find((t) => t.pct);
-  s.net = two(add(trades)); s.costs = two(trades.reduce((a, t) => a + (t.costs ?? 0), 0)); s.best = sorted[sorted.length - 1]; s.worst = sorted[0];
+  s.net = two(add(trades)); s.costs = two(trades.reduce((a, t) => a + (t.costs ?? 0), 0)); s.commission = two(trades.reduce((a, t) => a + (t.commission ?? 0), 0)); s.other = two(trades.reduce((a, t) => a + (t.other ?? 0), 0)); s.best = sorted[sorted.length - 1]; s.worst = sorted[0];
   if (win.length) s.avgWin = two(add(win) / win.length); if (loss.length) s.avgLoss = two(add(loss) / loss.length);
   if (first) s.pct = (100 * s.net) / ((100 * first.net!) / first.pct!); // the balance just before the first of them closed
   return s;

@@ -10,6 +10,12 @@ describe('trade history sums', () => {
     const [t] = joinFills([open('p1', 'buy', T), shut('p1', 'sell', T + 3600, 110, 23, 1020)]);
     expect(t).toMatchObject({ side: 'long', entry: 100, exit: 110, opened: T, closed: T + 3600, gross: 23, costs: -3, net: 20, own: true }); expect(t.pct).toBeCloseTo(2, 9);
   });
+  it('shows commission on its own, apart from overnight charges and fees, and the parts add up', () => {
+    const [t] = joinFills([open('p1', 'buy', T), shut('p1', 'sell', T + 60, 110, 10, 1020, { volume: 1, fee: -0.5 }), shut('p1', 'sell', T + 90, 110, 10, 1027, { volume: 1 })]);
+    expect(t).toMatchObject({ gross: 20, commission: -4, other: -2.5, costs: -6.5, net: 13.5 });
+    expect(historyStats([t, t])).toMatchObject({ commission: -8, other: -5, costs: -13 });
+    expect(joinFills([{ ...shut('p2', 'sell', T, 110, 1, 1), gross: undefined }])[0].commission).toBeUndefined();
+  });
   it('a trade closed in two pieces is one row; the same fill sent twice counts once', () => {
     const a = shut('p1', 'buy', T + 10, 90, 13, 1010, { volume: 1 }), b = shut('p1', 'buy', T + 20, 96, -7, 1000, { volume: 3 });
     const l = joinFills([open('p1', 'sell', T, { volume: 4 }), a, b, a], new Set(['p1'])); expect(l).toHaveLength(1);
