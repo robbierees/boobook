@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import { NOT_OURS, OWN_LABEL, OrderUnknown, isOwn, type AmendChange, type OrderPlan, type VolumeRules } from '../../shared/orders';
 import type { BotPosition, BotTrades, Candle, Depth, FeedStatus, SymbolInfo, Tf } from '../../shared/types';
 import { TF_SECONDS, barEnd } from '../../shared/timeframes';
-import { RateLimiter } from './allowlist';
+import { RateLimiter, type Urgency } from './allowlist';
 import type { Feed } from './types';
 
 export const OANDA_HOSTS = {
@@ -203,7 +203,7 @@ export class OandaFeed extends EventEmitter implements Feed {
     return { time, open: this.round(ins, num(m.o)), high: this.round(ins, num(m.h)), low: this.round(ins, num(m.l)), close: this.round(ins, num(m.c)), volume: num(c.volume) };
   }
   /** Up to `count` candles that start before `to` (Unix seconds), oldest first. Midpoint prices; volume is the number of price updates. */
-  async history(symbol: string, tf: Tf, to: number, count: number, urgent = false): Promise<Candle[]> {
+  async history(symbol: string, tf: Tf, to: number, count: number, urgent: Urgency = false): Promise<Candle[]> {
     this.ready();
     const ins = this.resolve(symbol), g = GRANULARITY[tf];
     if (!g) throw new Error(`OANDA has no ${tf} candles`);

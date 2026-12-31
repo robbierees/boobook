@@ -9,6 +9,7 @@ import { SpeakButton } from './voice';
 import { formatTime } from '../../shared/sessions';
 import type { Brief, Tf } from '../../shared/types';
 import { get, send } from './api';
+import { lastAnswer } from './remember';
 import { marketMenu, setSymbol, setTf, useStore } from './store';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -18,7 +19,7 @@ type Loaded<T> = (T & { error?: string }) | null;
 function useRead<T>(url: string | null, key: string) {
   const [d, setD] = useState<Loaded<T>>(null);
   const [n, setN] = useState(0);
-  useEffect(() => { if (!url) return; let on = true; setD(null); get<T & { error?: string }>(url).then((x) => on && setD(x)).catch((e) => on && setD({ error: String(e.message) } as any)); return () => { on = false; }; }, [key, n]);
+  useEffect(() => { if (!url) return; let on = true; setD(n ? null : (lastAnswer<T & { error?: string }>(url) as Loaded<T>)); get<T & { error?: string }>(url).then((x) => on && setD(x)).catch((e) => on && setD({ error: String(e.message) } as any)); return () => { on = false; }; }, [key, n]);
   return [d, () => setN((x) => x + 1)] as const;
 }
 const Replay = () => <div className="list"><div className="note">This looks at live markets, so it is hidden during replay.</div></div>;

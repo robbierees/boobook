@@ -17,7 +17,7 @@ import type { BotDeal, BotPosition, BotTrades, Candle, FeedStatus, SymbolInfo, T
 import { TF_SECONDS, aggregate, bucketStart, mergeCandles } from '../../shared/timeframes';
 import { marketOpenAt, sessionOpenSince, type TradingHours } from '../../shared/sessions';
 import type { Feed } from './types';
-import { guardOutgoing, HANDLED_INCOMING, HISTORY_TYPES, RateLimiter, type OutMsg, BlockedMessageError } from './allowlist';
+import { guardOutgoing, HANDLED_INCOMING, HISTORY_TYPES, RateLimiter, type OutMsg, BlockedMessageError, type Urgency } from './allowlist';
 import { readCreds, type Creds } from './token';
 import { log } from '../store';
 
@@ -121,7 +121,7 @@ export class CTraderFeed extends EventEmitter implements Feed {
     this.ws.send(text);
   }
 
-  private async request(payloadType: number, payload: Record<string, unknown>, timeoutMs = 20000, urgent = false, order?: 'answer' | 'fill'): Promise<any> {
+  private async request(payloadType: number, payload: Record<string, unknown>, timeoutMs = 20000, urgent: Urgency = false, order?: 'answer' | 'fill'): Promise<any> {
     guardOutgoing({ payloadType, payload }, this.trading); // refuse early, before waiting in the queue
     await (HISTORY_TYPES.has(payloadType) ? this.limitHistory : this.limitOther).wait(urgent);
     const id = `m${++this.seq}`;
@@ -304,7 +304,7 @@ export class CTraderFeed extends EventEmitter implements Feed {
     const next = mergeCandles(held, [c]).slice(-3); this.hourBars.set(name, next);
     const two = aggregate(next, '2h'); this.emit('bar', name, '2h', two[two.length - 1]);
   }
-  private async twoHourHistory(symbol: string, to: number, count: number, urgent: boolean): Promise<Candle[]> {
+  private async twoHourHistory(symbol: string, to: number, count: number, urgent: Urgency): Promise<Candle[]> {
     const end = bucketStart(to - 1, '2h') + TF_SECONDS['2h']; // always whole pairs of hours
     let hours: Candle[] = [], t = end;
     for (let page = 0; page < 3 && hours.length < count * 2 + 1; page++) {
@@ -332,7 +332,7 @@ export class CTraderFeed extends EventEmitter implements Feed {
     } catch { this.digitsLoaded.delete(s.id); }
   }
 
-  async history(symbol: string, tf: Tf, to: number, count: number, urgent = false): Promise<Candle[]> {
+  async history(symbol: string, tf: Tf, to: number, count: number, urgent: Urgency = false): Promise<Candle[]> {
     const s = this.symbolsByName.get(symbol);
     if (!s || this.state !== 'live') throw new Error(this.state === 'login-expired' ? 'LOGIN EXPIRED' : 'Feed not connected');
     await this.ensureDigits(symbol);

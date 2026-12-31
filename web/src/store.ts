@@ -3,6 +3,7 @@ import type { PastTrade } from '../../shared/history';
 import { onPhone } from './phone';
 import { openNotice, planMarket } from './plans';
 import { IS_DEMO } from './backend';
+import { forgetAll } from './remember';
 import { addGroup, putInGroup } from '../../shared/watchlists';
 import { useSyncExternalStore } from 'react';
 import { notesFromServer } from './notes';
@@ -371,7 +372,7 @@ export async function boot() {
     else if (m.t === 'notes') notesFromServer(m.notes);
     else if (m.t === 'state') {
       if (m.key === 'workspace') { set({ workspace: m.value }); syncSubs(); }
-      else if (m.key === 'settings') { const modeChanged = m.value.feedMode !== state.settings.feedMode; set({ settings: m.value }); syncSubs(); if (modeChanged) { get<SymbolInfo[]>('/api/symbols').then((symbols) => { set({ symbols }); syncSubs(); loadFavourites(true); }); loadTrades(); } else loadFavourites(); }
+      else if (m.key === 'settings') { const modeChanged = m.value.feedMode !== state.settings.feedMode; set({ settings: m.value }); syncSubs(); if (modeChanged) { forgetAll(); get<SymbolInfo[]>('/api/symbols').then((symbols) => { set({ symbols }); syncSubs(); loadFavourites(true); }); loadTrades(); } else loadFavourites(); }
       else {
         if (m.key === 'alerts') for (const a of m.value as Alert[]) { // on the try-it site there is no server to send a notice, so it is made here
           const old = state.alerts.find((x) => x.id === a.id);

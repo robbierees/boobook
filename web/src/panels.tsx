@@ -24,6 +24,7 @@ import type { IndicatorInstance } from '../../shared/types';
 import { defaultParams } from '../../shared/indicators/api';
 import { formatTime } from '../../shared/sessions';
 import { get, send } from './api';
+import { lastAnswer } from './remember';
 import { useMoney } from './money';
 import { sizeFor } from '../../shared/money';
 import { PLUGINS } from './plugins';
@@ -298,7 +299,7 @@ export function ScanPanel() {
   const replay = useStore((s) => s.workspace.replay?.active);
   const tz = useStore((s) => s.settings.timezone);
   const active = useStore((s) => s.workspace.panels[s.active].symbol);
-  const [d, setD] = useState<(ScanData & { error?: string }) | null>(null);
+  const [d, setD] = useState<(ScanData & { error?: string }) | null>(() => lastAnswer<ScanData>('/api/scan'));
   const load = () => { get<ScanData>('/api/scan').then(setD).catch((e) => setD({ at: 0, rows: [], corr: { symbols: [], matrix: [] }, problems: [String(e.message)] })); };
   useEffect(() => { if (replay) return; load(); const t = window.setInterval(load, 5 * 60 * 1000); return () => window.clearInterval(t); }, [replay]);
   if (replay) return <div className="list"><div className="note">The scan looks at live markets, so it is hidden during replay.</div></div>;
@@ -350,7 +351,7 @@ export function DeskPanel() {
   const riskPct = useStore((s) => s.riskPct);
   const [stop, setStop] = useState('');
   useEffect(() => {
-    if (replay) return; setD(null); setK(null);
+    if (replay) return; setD(null); setK(lastAnswer<KeyLevels>(`/api/levels?symbol=${encodeURIComponent(symbol)}`));
     const depth = () => get<Depth>(`/api/depth?symbol=${encodeURIComponent(symbol)}`).then(setD).catch(() => undefined);
     const levels = () => get<KeyLevels>(`/api/levels?symbol=${encodeURIComponent(symbol)}`).then(setK).catch(() => undefined);
     depth(); levels();

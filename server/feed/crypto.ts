@@ -8,7 +8,7 @@ import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
 import type { AmendChange, OrderPlan, VolumeRules } from '../../shared/orders';
 import type { BotTrades, Candle, Depth, FeedStatus, SymbolInfo, Tf } from '../../shared/types';
-import { RateLimiter } from './allowlist';
+import { RateLimiter, type Urgency } from './allowlist';
 import type { Feed } from './types';
 
 export const CRYPTO_REST = 'https://data-api.binance.vision';
@@ -104,7 +104,7 @@ export class CryptoFeed extends EventEmitter implements Feed {
     return [...this.markets.values()].map((m) => ({ name: m.name, description: `${m.base} in US dollars (USDT) · Crypto`, digits: m.digits })).sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
   }
 
-  async history(symbol: string, tf: Tf, to: number, count: number, urgent = false): Promise<Candle[]> {
+  async history(symbol: string, tf: Tf, to: number, count: number, urgent: Urgency = false): Promise<Candle[]> {
     await this.loaded();
     const m = this.market(symbol);
     await this.histLimit.wait(urgent);

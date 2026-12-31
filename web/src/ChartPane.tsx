@@ -17,6 +17,7 @@ import { defaultParams } from '../../shared/indicators/api';
 import type { Analysis } from '../../shared/engine';
 import type { Outlook } from '../../shared/engine/outlook';
 import { fetchCandles, get, onMessage, send } from './api';
+import { freshen, keepChart, lastChart } from './remember';
 import { about, postOrder } from './TradeActions';
 import { moneyNow, useMoney } from './money';
 import { OWN_LABEL, canManage, isOwn } from '../../shared/orders';
@@ -103,6 +104,7 @@ export function ChartPane({ index }: { index: number }) {
   cleanRef.current = clean;
   const segmentsRef = useRef<SegmentOut[]>([]);
   const marksRef = useRef<MarkOut[]>([]);
+  const [catching, setCatching] = useState(false); // showing remembered candles while the new ones load
   const loadedKey = useRef(''); // which market and timeframe the candles in memory belong to
   const otherRef = useRef(new Map<string, { at: number; count?: number; data: Candle[]; symbol?: string }>());
   const measuresRef = useRef<Analysis | null>(null);
@@ -485,7 +487,7 @@ export function ChartPane({ index }: { index: number }) {
       cancelAnimationFrame(raf);
       el.removeEventListener('pointerdown', down, true); el.removeEventListener('pointermove', move, true); el.removeEventListener('pointerup', up, true); el.removeEventListener('pointercancel', up, true);
       el.removeEventListener('touchstart', touch, true); el.removeEventListener('touchmove', touch, true);
-      unregisterShot(); chart.remove(); chartRef.current = null; seriesRef.current = null; skinRef.current = null; indSeries.current.clear(); subSig.current = '';
+      unregisterShot(); timer.detached(); timerRef.current = null; /* the chart library does not stop it, and it would go on counting for a chart that is gone */ chart.remove(); chartRef.current = null; seriesRef.current = null; skinRef.current = null; indSeries.current.clear(); subSig.current = '';
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -512,6 +514,15 @@ export function ChartPane({ index }: { index: number }) {
       showAll([]); // and the old market's candles, so the new name never sits above the old market's prices
       dirty.current++;
     }
+    const memKey = `${getState().settings.feedMode}|${panel.symbol}|${panel.tf}`;
+    const showEnd = () => { if (viewKey.current === key && chartRef.current === chart) chart.timeScale().setVisibleLogicalRange({ from: candlesRef.current.length - 140, to: candlesRef.current.length + 6 }); };
+    const seen = fresh && !replayActive ? lastChart(memKey, TF_SECONDS[panel.tf]) : null;
+    let fromMemory = !!seen;
+    if (seen) { // this chart was open a little while ago: show it at once, and put the up-to-date candles over it when they come
+      loadedKey.current = key; candlesRef.current = seen; showAll(seen); setLast(seen[seen.length - 1]); setErr('');
+      chart.priceScale('right').applyOptions({ autoScale: true }); showEnd(); setTimeout(() => { if (fromMemory) showEnd(); }, 350); setVer((v) => v + 1);
+    }
+    setCatching(!!seen);
     let cancelled = false;
     fetchCandles(panel.symbol, panel.tf, { count: 600, asof: replayActive ? cursor : undefined, live: true })
       .then((data) => {
@@ -522,21 +533,24 @@ export function ChartPane({ index }: { index: number }) {
         const fresh = loadedKey.current !== key;
         loadedKey.current = key;
         const keepOlder = !fresh && candlesRef.current.length ? candlesRef.current.filter((c) => data.length && c.time < data[0].time) : [];
-        const merged = replayActive ? mergeCandles(keepOlder, data) : fresh ? data : mergeCandles(candlesRef.current, data); // refill after a gap keeps what we had and adds what was missed
+        const was = candlesRef.current.length, view = fromMemory ? chart.timeScale().getVisibleLogicalRange() : null;
+        const merged = fromMemory ? freshen(candlesRef.current, data, mergeCandles) : replayActive ? mergeCandles(keepOlder, data) : fresh ? data : mergeCandles(candlesRef.current, data); // refill after a gap keeps what we had and adds what was missed
         candlesRef.current = merged;
         showAll(merged);
         setLast(merged[merged.length - 1] || null);
         if (fresh) {
-          const toEnd = () => { if (viewKey.current === key && chartRef.current === chart) chart.timeScale().setVisibleLogicalRange({ from: candlesRef.current.length - 140, to: candlesRef.current.length + 6 }); };
+          const toEnd = showEnd;
           chart.priceScale('right').applyOptions({ autoScale: true }); // a scale squashed by hand on the last market must not carry over
           toEnd();
           setTimeout(toEnd, 350); // again once the pane has settled, in case the layout was still resizing
         }
-        otherRef.current.clear();
+        if (view && Math.abs(view.to - (was + 6)) < 3) chart.timeScale().setVisibleLogicalRange({ from: merged.length - (was - view.from), to: merged.length + 6 }); // still at the newest candle: stay there
+        if (!fromMemory) otherRef.current.clear();
+        fromMemory = false; setCatching(false);
         setVer((v) => v + 1);
       })
       .catch((e) => { if (!cancelled) { setErr(String(e.message || e)); if (loadedKey.current !== key) { loadedKey.current = key; candlesRef.current = []; showAll([]); setLast(null); } } });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; if (!replayActive && !fromMemory && loadedKey.current === key) keepChart(memKey, candlesRef.current); };
   }, [panel.symbol, panel.tf, replayActive, cursor, feedEpoch]);
 
   const pastSeen = useRef('');
@@ -904,7 +918,7 @@ export function ChartPane({ index }: { index: number }) {
       onDrop={(e) => { setOver(false); const from = Number(e.dataTransfer.getData('text/x-chart')); if (Number.isInteger(from) && from !== index) { e.preventDefault(); setWorkspace((w) => { const t = w.panels[from]; w.panels[from] = w.panels[index]; w.panels[index] = t; }); set({ active: index }); } }}>
       <div className="pane-head" draggable title="Drag onto another chart to swap them. Double-click to make this chart full size." onDragStart={(e) => { e.dataTransfer.setData('text/x-chart', String(index)); e.dataTransfer.effectAllowed = 'move'; }} onDoubleClick={() => set({ maxPane: maxPane === index ? null : index, active: index })}>
         <button className="pane-max" aria-label="Full size" title={maxPane === index ? 'Back to all charts' : 'Make this chart full size'} onClick={() => set({ maxPane: maxPane === index ? null : index, active: index })}>{maxPane === index ? '▣ All charts' : '⤢'}</button>
-        <b className="sym"><MarketIcon name={panel.symbol} />{replayActive ? `${panel.symbol} (replay)` : panel.symbol}</b> <span className="tf">{panel.tf}</span>
+        <b className="sym"><MarketIcon name={panel.symbol} />{replayActive ? `${panel.symbol} (replay)` : panel.symbol}</b> <span className="tf">{panel.tf}</span>{catching && <span className="catching">Updating…</span>}
         {isShare && <ShareTag symbol={panel.symbol} />}
         <PriceTag symbol={panel.symbol} />
         {!replayActive && <NoteTag symbol={panel.symbol} />}

@@ -12,7 +12,7 @@ export interface Feed extends EventEmitter {
   status(): FeedStatus;
   symbols(): Promise<SymbolInfo[]>;
   /** Up to `count` candles that start before `to` (Unix seconds), oldest first. Includes the forming candle. */
-  history(symbol: string, tf: Tf, to: number, count: number, /** someone is looking at this now: goes ahead of background scans in the queue */ urgent?: boolean): Promise<Candle[]>;
+  history(symbol: string, tf: Tf, to: number, count: number, /** someone is looking at this now: goes ahead of background scans in the queue */ urgent?: import('./allowlist').Urgency): Promise<Candle[]>;
   subscribe(symbol: string, tf: Tf): void;
   unsubscribe(symbol: string, tf: Tf): void;
   /** The bot's open positions, waiting orders and recent fills. Read-only. */

@@ -1,15 +1,17 @@
 import type { Candle, Tf } from '../../shared/types';
+import { keepAnswer } from './remember';
 import { demo } from './backend'; // null in the real app; the try-it copy answers everything inside the browser
 
 export const CLIENT_ID = Math.random().toString(36).slice(2);
 const HEADERS = { 'content-type': 'application/json', 'x-my-charts': '1', 'x-client-id': CLIENT_ID };
 
 export async function get<T>(url: string): Promise<T> {
-  if (demo) { const j: any = await demo.request('GET', url); if (j && j.error) throw new Error(j.error); return j as T; }
+  if (demo) { const j: any = await demo.request('GET', url); if (j && j.error) throw new Error(j.error); keepAnswer(url, j); return j as T; }
   const r = await fetch(url);
   if (r.status === 401) { location.href = '/login'; throw new Error('Please sign in'); }
   const j = await r.json();
   if (j && j.error) throw new Error(j.error);
+  keepAnswer(url, j);
   return j as T;
 }
 export async function send<T>(method: 'POST' | 'PUT', url: string, body: unknown): Promise<T> {
@@ -19,11 +21,12 @@ export async function send<T>(method: 'POST' | 'PUT', url: string, body: unknown
   return (await r.json()) as T;
 }
 
-export function fetchCandles(symbol: string, tf: Tf, opts: { to?: number; count?: number; asof?: number; live?: boolean } = {}): Promise<Candle[]> {
+export function fetchCandles(symbol: string, tf: Tf, opts: { to?: number; count?: number; asof?: number; live?: boolean; /** nobody is waiting for it: goes behind everything on screen */ quiet?: boolean } = {}): Promise<Candle[]> {
   const q = new URLSearchParams({ symbol, tf, count: String(opts.count ?? 600) });
   if (opts.to) q.set('to', String(opts.to));
   if (opts.asof) q.set('asof', String(opts.asof));
   if (opts.live && !opts.asof) q.set('live', '1'); // the main chart: include the candle forming right now
+  if (opts.quiet) q.set('quiet', '1');
   return get<Candle[]>(`/api/candles?${q}`);
 }
 

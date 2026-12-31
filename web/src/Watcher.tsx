@@ -7,6 +7,7 @@ import { formatTime } from '../../shared/sessions';
 import { AiJournalCard } from './AiJournal';
 import { PlayNow, PlayOut, TradeTypes } from './PlayOut';
 import { get, send } from './api';
+import { lastAnswer } from './remember';
 import { marketMenu, askConfirm, setSettings, setSymbol, toast, useStore } from './store';
 
 interface Check { id?: string; name: string; met: boolean; detail: string }
@@ -46,7 +47,7 @@ export function WatcherPanel() {
     return () => { live = false; window.clearInterval(t); };
   }, [kind]);
   useEffect(() => {
-    let live = true; setNow(null);
+    let live = true; setNow(symbol ? lastAnswer<Now>(`/api/grade?symbol=${encodeURIComponent(symbol)}`) : null);
     if (!symbol || symbol.startsWith('$')) return;
     const load = () => get<Now>(`/api/grade?symbol=${encodeURIComponent(symbol)}`).then((x) => { if (live) setNow(x); }).catch((e) => { if (live) setNow({ symbol, error: String(e.message || e) } as Now); });
     load(); const t = window.setInterval(load, 60000);

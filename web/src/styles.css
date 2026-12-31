@@ -1418,3 +1418,4 @@ input, select, textarea { border-radius: 6px; }
    the candles away from the layer our lines are drawn on, and every stop, level and trend line then sits off its price. */
 .tv-lightweight-charts table { margin: 0; min-width: 0; }
 .tv-lightweight-charts table tr td { border: 0; padding: 0; background: none; }
+.pane-head .catching { color: #ffffff; font-size: 13px; font-weight: 700; }

@@ -92,26 +92,28 @@ export function guardOutgoing(msg: OutMsg, trading = false): string {
 }
 
 /**
- * Rate limiter: at most `perSecond` sends in any rolling second. Two queues: urgent (a chart someone is looking at) always
- * goes before the rest (background scans). Within a queue it is first come, first served. The total rate is the same either way.
+ * Rate limiter: at most `perSecond` sends in any rolling second. Three queues: urgent (a chart someone is looking at) always goes
+ * first, then 'soon' (charts they are likely to open next), then the rest (background scans). Within a queue it is first come, first served. The total rate is the same either way.
  */
+export type Urgency = boolean | 'soon';
 export class RateLimiter {
   private stamps: number[] = [];
   private urgent: (() => void)[] = [];
+  private soon: (() => void)[] = [];
   private normal: (() => void)[] = [];
   private running = false;
   constructor(private perSecond: number, private clock: () => number = Date.now, private sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))) {}
-  wait(urgent = false): Promise<void> {
-    return new Promise((go) => { (urgent ? this.urgent : this.normal).push(go); if (!this.running) void this.run(); });
+  wait(urgent: Urgency = false): Promise<void> {
+    return new Promise((go) => { (urgent === 'soon' ? this.soon : urgent ? this.urgent : this.normal).push(go); if (!this.running) void this.run(); });
   }
   private async run() {
     this.running = true;
-    while (this.urgent.length || this.normal.length) {
+    while (this.urgent.length || this.soon.length || this.normal.length) {
       const now = this.clock();
       this.stamps = this.stamps.filter((t) => now - t < 1000);
       if (this.stamps.length >= this.perSecond) { await this.sleep(1000 - (now - this.stamps[0]) + 1); continue; } // who goes next is decided after the wait
       this.stamps.push(now);
-      (this.urgent.shift() ?? this.normal.shift()!)();
+      (this.urgent.shift() ?? this.soon.shift() ?? this.normal.shift()!)();
     }
     this.running = false;
   }

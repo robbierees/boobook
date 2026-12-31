@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { historyStats, type HistoryReply, type PastTrade } from '../../shared/history';
 import { formatTime } from '../../shared/sessions';
 import { get } from './api';
+import { lastAnswer } from './remember';
 import { downloadCsv } from './csv';
 import { MarketIcon } from './MarketIcon';
 import { marketMenu, showPast, useStore } from './store';
@@ -17,7 +18,7 @@ const held = (t: PastTrade) => { if (!t.opened) return '–'; const m = Math.max
 export function TradeHistory() {
   const trades = useStore((s) => s.botTrades), symbols = useStore((s) => s.symbols), tz = useStore((s) => s.settings.timezone), picked = useStore((s) => s.pastTrade);
   const [days, setDays] = useState(() => Number(localStorage.getItem('boobook-history-days')) || 30), [mine, setMine] = useState(false), [market, setMarket] = useState('');
-  const [d, setD] = useState<HistoryReply | null>(null), [again, setAgain] = useState(0), [n, setN] = useState(PAGE);
+  const [d, setD] = useState<HistoryReply | null>(() => lastAnswer<HistoryReply>(`/api/history?days=${days}`)), [again, setAgain] = useState(0), [n, setN] = useState(PAGE);
   const lastClose = trades?.deals.reduce((a, x) => (x.closing ? Math.max(a, x.time) : a), 0) ?? 0; // a trade that has just closed brings the list up to date
   useEffect(() => {
     let off = false, timer = 0;

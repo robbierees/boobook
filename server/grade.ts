@@ -8,9 +8,9 @@ import type { App } from './app';
 
 export const NEED: [Tf, number][] = [['W', 150], ['D', 300], ['4h', 300], ['1h', 600], ['15m', 600]];
 
-export async function gradeCandles(app: App, symbol: string, asOf?: number): Promise<Partial<Record<Tf, Candle[]>>> {
+export async function gradeCandles(app: App, symbol: string, asOf?: number, urgent = false): Promise<Partial<Record<Tf, Candle[]>>> {
   const out: Partial<Record<Tf, Candle[]>> = {};
-  for (const [tf, count] of NEED) out[tf] = await app.closedCandles(symbol, tf, count, asOf);
+  for (const [tf, count] of NEED) out[tf] = await app.closedCandles(symbol, tf, count, asOf, urgent);
   return out;
 }
 

@@ -9,6 +9,7 @@ import type { Depth } from '../shared/types';
 import { correlation, lastMoveAtr, recentEvents, timeStats, trendOf, type ScanEvent, type TimeStats, type Trend } from '../shared/engine/scan';
 import { levelEvents } from '../shared/engine/reallevels';
 import { mergeCandles, withLiveBar } from '../shared/timeframes';
+import type { Urgency } from './feed/allowlist';
 import { dotsOf, edge, elapsedOf, excursion, handling, levelOdds, marketTz, openRisk, rangeLeft, sameClock, splitDays, unusual, type AccountAnalytics, type MarketAnalytics, type OpenRisk, type TradeDot, type TradeSet } from '../shared/analytics';
 import { badDay, tripOdds, whatIf, type BadDay, type BeforeTrade, type TripOdds, type WhatIf } from '../shared/before';
 import { profile, type Profile } from '../shared/profile';
@@ -79,6 +80,9 @@ export class App extends EventEmitter {
   aiNotes: string[] = load<string[]>('aiNotes', []); // lasting things the AI was told to remember
   feed!: Feed;
   private histCache = new Map<string, Candle[]>();
+  /** The newest candles of the charts people have open, so the same ones are not asked of the broker again and again. `asked` is how many were wanted. */
+  private recent = new Map<string, { at: number; asked: number; bars: Candle[] }>();
+  private recentBusy = new Map<string, { asked: number; p: Promise<Candle[]> }>();
   /** The candle forming right now for each market and timeframe being watched live, and when it last changed. */
   private liveBars = new Map<string, { bar: Candle; at: number }>();
   private tickAt = new Map<string, number>();
@@ -142,7 +146,7 @@ export class App extends EventEmitter {
 
   useFeed(mode: 'mock' | 'ctrader' | 'oanda' | 'crypto') {
     if (this.feed) { this.feed.removeAllListeners(); this.feed.stop(); }
-    this.histCache.clear(); this.tradesCache = null;
+    this.histCache.clear(); this.recent.clear(); this.recentBusy.clear(); this.tradesCache = null;
     // OANDA details always live in this copy's own keys file, never in a file borrowed from another program
     this.feed = mode === 'ctrader' ? new CTraderFeed(this.settings.tokenFile || KEYS_FILE) : mode === 'oanda' ? new OandaFeed(KEYS_FILE) : mode === 'crypto' ? new CryptoFeed() : new MockFeed();
     if (mode === 'crypto') this.pointAtCrypto(); else this.pointAwayFromCrypto();
@@ -151,7 +155,7 @@ export class App extends EventEmitter {
     this.feed.on('tick', (symbol: string) => { this.tickAt.set(symbol, Date.now()); });
     this.feed.on('bar', (symbol: string, tf: Tf, bar: Candle) => { this.liveBars.set(`${symbol}|${tf}`, { bar, at: Date.now() }); this.emit('bar', symbol, tf, bar); });
     this.feed.on('status', () => this.emit('status', this.status()));
-    this.feed.on('reconnected', () => { this.histCache.clear(); this.tradesCache = null; this.emit('reconnected'); });
+    this.feed.on('reconnected', () => { this.histCache.clear(); this.recent.clear(); this.recentBusy.clear(); this.tradesCache = null; this.emit('reconnected'); });
     this.feed.on('trades-changed', () => { this.tradesCache = null; this.emit('trades'); });
     this.settings.feedMode = mode;
     save('settings', this.settings);
@@ -384,10 +388,35 @@ export class App extends EventEmitter {
     if (tf !== 'D' && tf !== 'W') throw new Error(SHARE_TF_NOTE);
     return (await this.shares.candles(tickerOf(symbol), tf)).filter((c) => c.time < to).slice(-count);
   }
-  async candles(symbol: string, tf: Tf, to: number, count: number, waitLive = false, urgent = false): Promise<Candle[]> {
+  /**
+   * Candles we already hold, when asking again would bring nothing new: no candle has finished since they were read. Most brokers send
+   * finished candles only (the live one is added on the end afterwards). Where the last one was still forming, it is only trusted when
+   * the live one is on hand or it was read seconds ago; `closed` callers throw it away, so it does not matter to them.
+   */
+  private held(symbol: string, tf: Tf, count: number, closed = false): Candle[] | null {
+    const hit = this.recent.get(`${symbol}|${tf}`), last = hit?.bars[hit.bars.length - 1]; if (!hit || !last || hit.asked < count || this.feed.status().state !== 'live') return null; // with the broker gone, say so: never pass old candles off as current
+    const now = Date.now(), age = now - hit.at, dur = TF_SECONDS[tf], candleOf = (ms: number) => Math.floor((ms / 1000 - last.time) / dur), then = candleOf(hit.at), live = this.freshLiveBar(symbol, tf);
+    if (candleOf(now) !== then || (live && live.time * 1000 > hit.at) || age > 6 * 3600000) return null; // a candle has finished since
+    if (then >= 2 && age > 60000) return null; // candles were missing on the end when it was read: a shut market, or the broker had not finished the last one yet
+    if (then < 1 && !closed && !live && age > 15000) return null;
+    return hit.bars.slice(-count).map((c) => ({ ...c })); // copies: some callers add today's candle to what they are given
+  }
+  /** Reads the newest candles from the broker. For a chart it asks for the full 1000 in the one request, so the indicators on it need no request of their own. */
+  private async readRecent(symbol: string, tf: Tf, to: number, count: number, urgent: Urgency, keep: boolean): Promise<Candle[]> {
+    if (!keep || count < 200) return this.feed.history(symbol, tf, to, count, urgent);
+    const key = `${symbol}|${tf}`, busy = this.recentBusy.get(key); if (busy && busy.asked >= count) return (await busy.p).slice(-count).map((c) => ({ ...c }));
+    const asked = tf !== '2h' && (this.settings.feedMode === 'ctrader' || this.settings.feedMode === 'mock') ? 1000 : count, feed = this.feed; // 2h is built from three requests, so it is not made longer
+    const p = feed.history(symbol, tf, to, asked, urgent), mine = { asked, p }, at = Date.now(), person = urgent === true; if (person) this.recentBusy.set(key, mine); // a person never waits behind a background read
+    try {
+      const bars = await p;
+      if (this.feed === feed && (!person || this.recentBusy.get(key) === mine)) { this.recent.delete(key); this.recent.set(key, { at, asked, bars }); while (this.recent.size > 160) this.recent.delete(this.recent.keys().next().value!); }
+      return bars.slice(-count).map((c) => ({ ...c }));
+    } finally { if (this.recentBusy.get(key) === mine) this.recentBusy.delete(key); }
+  }
+  async candles(symbol: string, tf: Tf, to: number, count: number, waitLive = false, urgent: Urgency = false, /** a chart: keep what comes back for the next time */ keep = !!urgent): Promise<Candle[]> {
     if (isShareSymbol(symbol)) return this.shareCandles(symbol, tf, to, count);
     if (count > 1000) { // the broker gives at most 1000 candles a request: fetch the newest 1000, then the ones before them
-      const recent = await this.candles(symbol, tf, to, 1000, waitLive, urgent);
+      const recent = await this.candles(symbol, tf, to, 1000, waitLive, urgent, keep);
       if (recent.length < 500) return recent;
       const older = await this.candles(symbol, tf, recent[0].time, count - 1000, false, urgent);
       return [...older.filter((c) => c.time < recent[0].time), ...recent];
@@ -396,7 +425,12 @@ export class App extends EventEmitter {
     const immutable = to + TF_SECONDS[tf] < now; // entirely in the past: safe to cache
     const key = `${symbol}|${tf}|${to}|${count}`;
     if (immutable) { const hit = this.histCache.get(key); if (hit) return hit; }
-    const bars = await this.feed.history(symbol, tf, to, count, urgent);
+    if (!immutable && to >= now) {
+      let hit = this.held(symbol, tf, count);
+      if (!hit && waitLive && this.held(symbol, tf, count, true)) { await this.awaitLiveBar(symbol, tf, 600); hit = this.held(symbol, tf, count); } // the chart has only just been opened: its live candle is on the way
+      if (hit) return withLiveBar(hit, this.freshLiveBar(symbol, tf), to, count);
+    }
+    const bars = immutable || to < now ? await this.feed.history(symbol, tf, to, count, urgent) : await this.readRecent(symbol, tf, to, count, urgent, keep);
     if (immutable) { if (this.histCache.size > 400) this.histCache.clear(); this.histCache.set(key, bars); return bars; }
     // A request that reaches up to now: make sure the candle forming at this moment is on the end (only if it is fresh).
     // Only wait when this market is sending prices at this moment, so a shut market never slows a chart down.
@@ -435,6 +469,7 @@ export class App extends EventEmitter {
   /** Closed candles for the measuring engine, respecting replay. */
   async closedCandles(symbol: string, tf: Tf, count: number, asOf?: number, /** someone is waiting: ahead of the background scan */ urgent = false): Promise<Candle[]> {
     const now = asOf ?? Date.now() / 1000;
+    if (!asOf && !isShareSymbol(symbol) && count < 1000) { const hit = this.held(symbol, tf, count + 1, true); if (hit) return closedOnly(hit, tf, now).slice(-count); }
     const bars = asOf ? await this.candlesAsOf(symbol, tf, asOf, count + 1, urgent) : await this.candles(symbol, tf, Math.ceil(now) + TF_SECONDS[tf], count + 1, false, urgent);
     return closedOnly(bars, tf, now).slice(-count);
   }
@@ -621,14 +656,14 @@ export class App extends EventEmitter {
   }
   /** How jumpy a market is now against its own last 300 days. */
   async volatility(symbol: string): Promise<VolView | null> {
-    const d = (await this.candles(symbol, 'D', Math.ceil(Date.now() / 1000) + 86400, 330)).slice(0, -1), a = atrCalc(d, 14);
+    const d = (await this.candles(symbol, 'D', Math.ceil(Date.now() / 1000) + 86400, 330, false, true)).slice(0, -1), a = atrCalc(d, 14);
     return volView(d.map((c, i) => (Number.isFinite(a[i]) && c.close > 0 ? (100 * a[i]) / c.close : NaN)).slice(-300));
   }
   async levels(symbol: string): Promise<KeyLevels> {
     const now = Date.now() / 1000;
-    const d = await this.candles(symbol, 'D', Math.ceil(now) + 86400, 40), w = await this.candles(symbol, 'W', Math.ceil(now) + 7 * 86400, 4);
+    const d = await this.candles(symbol, 'D', Math.ceil(now) + 86400, 40, false, true), w = await this.candles(symbol, 'W', Math.ceil(now) + 7 * 86400, 4, false, true);
     if (d.length < 16) throw new Error('Not enough history');
-    this.addToday(d, w, await this.candles(symbol, '1h', Math.ceil(now) + 3600, 30), now);
+    this.addToday(d, w, await this.candles(symbol, '1h', Math.ceil(now) + 3600, 30, false, true), now);
     const a = atrCalc(d.slice(0, -1), 14), A = a[a.length - 1], today = d[d.length - 1], prev = d[d.length - 2], price = today.close;
     const rows: KeyLevels['levels'] = [
       { name: "Today's high", price: today.high }, { name: "Today's open", price: today.open }, { name: "Today's low", price: today.low },

@@ -232,7 +232,7 @@ const server = http.createServer(async (req, res) => {
       const count = Math.max(1, Math.min(3000, Number(q.get('count')) || 500));
       const asof = Number(q.get('asof')) || 0;
       const to = Number(q.get('to')) || Math.floor(Date.now() / 1000) + 10 * 86400;
-      try { json(res, 200, asof ? await app.candlesAsOf(symbol, tf, Math.min(asof, to), count, true) : await app.candles(symbol, tf, to, count, q.get('live') === '1' && !q.get('to'), true)); /* a person is waiting: ahead of the background scans */ }
+      try { json(res, 200, asof ? await app.candlesAsOf(symbol, tf, Math.min(asof, to), count, true) : await app.candles(symbol, tf, to, count, q.get('live') === '1' && !q.get('to'), q.get('quiet') === '1' ? 'soon' : true, true)); /* a person is waiting: ahead of the background scans */ }
       catch (e) { json(res, 200, { error: (e as Error).message }); }
       return;
     }
@@ -511,7 +511,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/grade' && req.method === 'GET') { // the checklist for one market, both directions, worked out by code (no AI)
       const sym = String(url.searchParams.get('symbol') || '');
       if (!sym || sym.startsWith('$')) { json(res, 400, { error: 'symbol is required (a broker market)' }); return; }
-      try { const candles = await gradeCandles(app, sym), blockers = await gradeBlockers(app, sym, Math.floor(Date.now() / 1000)); json(res, 200, { symbol: sym, at: Math.floor(Date.now() / 1000), long: await gradeMarket(app, sym, { direction: 'long', noReward: true, candles, blockers }), short: await gradeMarket(app, sym, { direction: 'short', noReward: true, candles, blockers }), bars: gradeBars(CONDITIONS.length - 1), conditions: CONDITIONS, records: Object.fromEntries(KIND_IDS.map((k) => [k, paper.record(k)])) }); }
+      try { const candles = await gradeCandles(app, sym, undefined, true), blockers = await gradeBlockers(app, sym, Math.floor(Date.now() / 1000)); json(res, 200, { symbol: sym, at: Math.floor(Date.now() / 1000), long: await gradeMarket(app, sym, { direction: 'long', noReward: true, candles, blockers }), short: await gradeMarket(app, sym, { direction: 'short', noReward: true, candles, blockers }), bars: gradeBars(CONDITIONS.length - 1), conditions: CONDITIONS, records: Object.fromEntries(KIND_IDS.map((k) => [k, paper.record(k)])) }); }
       catch (e) { json(res, 400, { error: (e as Error).message }); }
       return;
     }

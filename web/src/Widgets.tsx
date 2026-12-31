@@ -14,6 +14,7 @@ import type { Costs, CotContract, CotView, VolView } from '../../shared/position
 import { HOUR_WORDS, money, type Earning, type EarningsView } from '../../shared/earnings';
 import { CITIES, cityClock, span, weekMinute, zoneClocks, type Face } from '../../shared/widgets';
 import { fetchCandles, get } from './api';
+import { lastAnswer } from './remember';
 import { useMoney } from './money';
 import { PlanLines } from './Plan';
 import { AnnsWidget, TrackerWidget } from './Mining';
@@ -39,7 +40,7 @@ export function usePoll<T>(url: string | null, seconds: number): { d: T | null; 
   const [d, setD] = useState<T | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    setD(null); setFailed(false);
+    setD(replay ? null : lastAnswer<T>(url)); setFailed(false); // what was on screen last time, until the new answer arrives
     if (!url || replay) return;
     let live = true;
     const load = () => ask<T>(url).then((x) => { if (live) { setD(x); setFailed(false); } }).catch(() => { if (live) setFailed(true); });

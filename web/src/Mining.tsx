@@ -6,6 +6,7 @@ import { TRACK_FILE_MAX, type FollowUp, type TrackEntry } from '../../shared/dri
 import { formatTime } from '../../shared/sessions';
 import { shareSymbol } from '../../shared/sharelists';
 import { get, send } from './api';
+import { lastAnswer } from './remember';
 import { setSymbol, useStore } from './store';
 import type { WidgetProps } from './Widgets';
 
@@ -17,7 +18,7 @@ interface Tracked extends TrackEntry { after: FollowUp | null }
 function useLoad<T>(url: string, seconds: number) {
   const [d, setD] = useState<T | null>(null), [failed, setFailed] = useState(false), live = useRef(true);
   const reload = useCallback(() => get<T>(url).then((x) => { if (live.current) { setD(x); setFailed(false); } }).catch(() => { if (live.current) setFailed(true); }), [url]);
-  useEffect(() => { live.current = true; setD(null); reload(); const t = window.setInterval(reload, seconds * 1000); return () => { live.current = false; window.clearInterval(t); }; }, [reload, seconds]);
+  useEffect(() => { live.current = true; setD(lastAnswer<T>(url)); reload(); const t = window.setInterval(reload, seconds * 1000); return () => { live.current = false; window.clearInterval(t); }; }, [reload, seconds]);
   return { d, failed, reload };
 }
 const SHOWS: [AnnShow, string][] = [['drill', 'Drill and assay results'], ['sensitive', 'All price-sensitive'], ['mine', 'My shares only'], ['all', 'Everything']];

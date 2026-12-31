@@ -4,6 +4,7 @@ import type { NewsData } from '../../server/news';
 import type { ScanData } from '../../server/app';
 import { formatTime } from '../../shared/sessions';
 import { get } from './api';
+import { lastAnswer } from './remember';
 import { worth } from './TradeActions';
 import { getState, marketMenu, setSymbol, useStore } from './store';
 
@@ -21,7 +22,7 @@ function shared<T>(url: string): Promise<T> {
 }
 function useShared<T>(url: string): T | null {
   const replay = useStore((s) => s.workspace.replay?.active);
-  const [d, setD] = useState<T | null>(null);
+  const [d, setD] = useState<T | null>(() => (replay ? null : lastAnswer<T>(url)));
   useEffect(() => {
     if (replay) return;
     let live = true;
