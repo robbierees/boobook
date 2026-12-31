@@ -291,6 +291,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/ict' && req.method === 'GET') { // where ICT's steps have happened; `to` looks at a past moment
       try { const sy = q.get('symbol') || undefined, to = Number(q.get('to')) || undefined; if (sy && !(await app.feed.symbols()).some((s) => s.name === sy)) { json(res, 404, { error: 'No such market' }); return; } if (to && !sy) { json(res, 400, { error: 'A past moment needs a market' }); return; } json(res, 200, await ictScan(app, sy, to)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
     }
+    if (p === '/api/hours' && req.method === 'GET') { // the broker's own trading hours and holidays for a market
+      try { json(res, 200, { hours: await app.marketHours(String(q.get('symbol') || '')) }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
+    }
     if (p === '/api/strategies' && req.method === 'GET') { // what each strategy has just fired, on its own documented chart
       try { const sy = q.get('symbol') || undefined; if (sy && !(await app.feed.symbols()).some((s) => s.name === sy)) { json(res, 404, { error: 'No such market' }); return; } json(res, 200, await strategyScan(app, sy)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
     }

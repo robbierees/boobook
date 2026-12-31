@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { OWN_LABEL, type AmendChange, type OrderPlan, type VolumeRules, NOT_OURS } from '../../shared/orders';
 import type { BotTrades, Candle, FeedStatus, SymbolInfo, Tf, Depth } from '../../shared/types';
 import { TF_SECONDS, aggregate, bucketStart } from '../../shared/timeframes';
-import { marketOpenAt } from '../../shared/sessions';
+import { marketOpenAt, type TradingHours } from '../../shared/sessions';
 import type { Feed } from './types';
 
 const SYMBOLS: (SymbolInfo & { base: number; seed: number })[] = [
@@ -180,6 +180,8 @@ export class MockFeed extends EventEmitter implements Feed {
   /** Pretend trades placed "somewhere else" that were closed or changed from here while manageOthers was on. */
   private gone = new Set<string>(); private moved = new Map<string, { stopLoss?: number; takeProfit?: number; trailing?: boolean; volume?: number }>();
   private async other(id: string) { const x = this.manageOthers ? (await this.trades()).positions.find((p) => p.id === id && p.label !== OWN_LABEL) : undefined; if (!x) throw new Error(NOT_OURS); return x; }
+  /** The pretend week: Sunday 22:00 to Friday 22:00 UTC. */
+  async tradingHours(_symbol: string): Promise<TradingHours | null> { return { tz: 'UTC', intervals: [{ start: 79200, end: 5 * 86400 + 79200 }] }; }
   /** Pretend overnight charges, steady for each market. */
   async swap(symbol: string) { const s = this.sym(symbol), k = (s.seed % 7) + 1; return { long: -(k * 0.9), short: k * 0.35 - 1, unit: 'pips' as const, tripleDay: 'Wednesday', everyHours: 24, weekends: false }; }
   latest(symbol: string) { const s = this.sym(symbol), mid = mockPrice(s, this.now()), half = Math.max(10 ** -s.digits, mid * 0.00008), r = (v: number) => +v.toFixed(s.digits); return { bid: r(mid - half), ask: r(mid + half) }; }

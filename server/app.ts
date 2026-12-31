@@ -28,7 +28,7 @@ import { DEFAULT_SETTINGS, DEFAULT_WORKSPACE, TFS } from '../shared/types';
 import { cleanPlan, checkPlan, localClock, losingRun, type TradingPlan, type PlanCheck, type PlanDay } from '../shared/plan';
 import { halfSize, isUnknown, NOT_OURS, type AmendChange, type OrderPlan, OWN_LABEL, canManage, isOwn, checkAmend, planOrder, type OrderCheck, type OrderRequest } from '../shared/orders';
 import { TF_SECONDS, aggregate, barEnd, closedOnly } from '../shared/timeframes';
-import { marketOpenAt } from '../shared/sessions';
+import { formatTime, marketOpenAt, marketState, openSpells, type MarketHoliday, type MarketState } from '../shared/sessions';
 import { analyse, type Analysis } from '../shared/engine';
 import { baselineFor, scoreCall, winRate, type Outcome } from '../shared/scoring';
 import { atr as atrCalc } from '../shared/indicators/math';
@@ -68,6 +68,9 @@ function oneLevels(w: Workspace): boolean {
   if (twice.length < 2) return false;
   keep.visible = twice.some((i) => i.visible); w.indicators = w.indicators.filter((i) => i.plugin !== 'support-resistance' || i === keep); return true;
 }
+
+/** This long without a price inside a market's own hours and it is treated as not trading. */
+const QUIET = 1800;
 
 export class App extends EventEmitter {
   settings: Settings = merge(DEFAULT_SETTINGS, load<Partial<Settings>>('settings', {}));
@@ -646,6 +649,21 @@ export class App extends EventEmitter {
     const out: Record<string, { bid: number; ask: number }> = {};
     for (const n of names.slice(0, 48)) { try { const q = this.feed.latest?.(n); if (q) out[n] = q; } catch { /* not on this feed */ } }
     return out;
+  }
+  /** Is this market open now, when does that change, and its next seven days. From the broker's own hours and holidays; null where the connection gives none. */
+  async marketHours(symbol: string, now = Date.now() / 1000): Promise<(MarketState & { symbol: string; week: { open: number; shut: number }[]; holidays: MarketHoliday[]; tz: string; /** inside its hours, but no price since this moment: a half day the broker did not list, or a halt */ quiet?: number }) | null> {
+    const h = await this.feed.tradingHours?.(symbol); if (!h) return null;
+    const s = marketState(h, now); let quiet: number | undefined;
+    if (s.open && now - (s.since ?? 0) > QUIET) { const k = await this.closedCandles(symbol, '5m', 2, undefined, true).then((c) => c[c.length - 1], () => undefined); if (k && now - (k.time + 300) > QUIET) quiet = k.time + 300; }
+    return { symbol, ...s, tz: h.tz, ...(quiet ? { quiet } : {}), week: openSpells(h, now), holidays: (h.holidays ?? []).filter((x) => x.day * 86400 > now - 10 * 86400 && x.day * 86400 < now + 30 * 86400).sort((a, b) => a.day - b.day) };
+  }
+  /** The same in one plain sentence, or nothing when it is not known. */
+  async hoursInWords(symbol: string): Promise<string> {
+    try {
+      const m = await this.marketHours(symbol); if (!m) return ''; const t = (x: number) => formatTime(x, this.settings.timezone);
+      if (m.quiet) return `${symbol} is inside its usual hours, but there has been no price since ${t(m.quiet)}: treat it as SHUT (a half day, a holiday or a halt). Nothing can be traded on it until prices move again.`;
+      return m.open ? `${symbol} is open${m.since ? ` since ${t(m.since)}` : ''}${m.changes ? ` and shuts ${t(m.changes)}` : ''}.` : `${symbol} is SHUT${m.holiday ? ` (${m.holiday})` : ''}${m.changes ? ` and opens again ${t(m.changes)}` : ''}. Nothing can be traded on it until then.`;
+    } catch { return ''; }
   }
   async costs(symbol: string): Promise<Costs> {
     const q = await this.feed.quote(symbol), spread = q.ask - q.bid, mid = (q.ask + q.bid) / 2;

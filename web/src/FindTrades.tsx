@@ -10,24 +10,30 @@ import { CardNote } from './RefNote';
 import { askConfirm, setSettings, showFired, toast, useStore } from './store';
 
 interface Hit { symbol: string; id: string; name: string; tf: Tf; long: boolean; entry: number; stop: number; resting?: boolean; ago: number; time: number; match: keyof typeof MATCH_WORDS; facts: SignalFacts; now: number }
+interface Hours { open: boolean; /** no price since this moment although its hours say open */ quiet?: number; changes?: number; holiday?: string; week: { open: number; shut: number }[]; holidays: { name: string; day: number }[] }
 interface Found { hits?: Hit[]; problems?: string[]; error?: string }
 
+const DAY = (t: number, tz: string) => new Intl.DateTimeFormat('en-AU', { weekday: 'short', timeZone: tz }).format(t * 1000);
 /** Every strategy that has fired on the market on screen and is still alive, each with its card. The AI can then be asked to judge them. */
 export function FindTrades({ symbol, digits, busy, looks }: { symbol: string; digits: number; busy: boolean; looks?: { id: string; time: number; what: string; said: string }[] }) {
   const only = useStore((s) => s.settings.ai.watchOnly || ''), used = useStore((s) => s.agent.runsToday), max = useStore((s) => s.settings.ai.maxRunsPerDay);
   const fired = useStore((s) => s.fired?.key), tz = useStore((s) => s.settings.timezone), answer = looks?.find((l) => l.what === `Looking for a trade on ${symbol} only`);
   const [d, setD] = useState<Found | null>(null), [open, setOpen] = useState(''), [looking, setLooking] = useState(false);
-  useEffect(() => { setD(null); setOpen(''); }, [symbol]);
+  const [hours, setHours] = useState<Hours | null>(null), [week, setWeek] = useState(false);
+  useEffect(() => { setD(null); setOpen(''); setHours(null); if (!symbol || symbol.startsWith('$')) return; let on = true; const read = () => get<{ hours?: Hours | null }>(`/api/hours?symbol=${encodeURIComponent(symbol)}`).then((r) => { if (on) setHours(r.hours ?? null); }, () => {}); void read(); const t = setInterval(read, 300_000); return () => { on = false; clearInterval(t); }; }, [symbol]);
   if (!symbol || symbol.startsWith('$')) return null;
   const find = async () => { setLooking(true); const x = await get<Found>(`/api/strategies?symbol=${encodeURIComponent(symbol)}`).catch((e) => ({ error: String(e.message || e) })); setD(x); setLooking(false); };
   const ask = async () => {
-    if (!(await askConfirm(`Ask the AI to find a trade on ${symbol}?`, `It looks at ${symbol} and no other market: the bigger charts first, then every strategy that has fired here, each against its card. It reports the one it would take, or says there is none. This uses one AI look (${used} of ${max} used today). It can never place a trade.`, 'Look now'))) return;
+    const now = await get<{ hours?: Hours | null }>(`/api/hours?symbol=${encodeURIComponent(symbol)}`).then((r) => r.hours, () => null);
+    if (!(await askConfirm(now && (!now.open || now.quiet) ? `${symbol} is ${now.quiet ? 'not trading' : 'shut'}. Ask the AI anyway?` : `Ask the AI to find a trade on ${symbol}?`, `${now?.quiet ? `${symbol} has had no price since ${formatTime(now.quiet, tz)}, so nothing can be traded now and it may open at a different price. ` : now && !now.open ? `${symbol} is shut${now.holiday ? ` (${now.holiday})` : ''}${now.changes ? ` until ${formatTime(now.changes, tz)}` : ''}, so nothing can be traded now and it may open at a different price. ` : ''}It looks at ${symbol} and no other market: the bigger charts first, then every strategy that has fired here, each against its card. It reports the one it would take, or says there is none. This uses one AI look (${used} of ${max} used today). It can never place a trade.`, 'Look now'))) return;
     const r = await send<{ ok: boolean; error?: string }>('POST', '/api/agent/watch', { symbol }).catch((e) => ({ ok: false, error: String(e.message || e) }));
     toast(r.ok ? `The AI is looking at ${symbol}. Its answer will show here, usually within a few minutes.` : `Not started: ${r.error}`);
   };
   return (
     <div className="card find-trades">
       <div className="row"><b>Find trades on {symbol}</b></div>
+      {hours && <div className="row wrap"><span><b className={hours.open && !hours.quiet ? 'up' : 'down'}>{hours.quiet ? 'Not trading' : hours.open ? 'Open' : 'Shut'}</b>{hours.quiet ? ` · no price since ${formatTime(hours.quiet, tz)}, though it is inside its usual hours. Often a half day.` : ''}{!hours.open && hours.holiday ? ` (${hours.holiday})` : ''}{hours.changes && !hours.quiet ? ` ${hours.open ? 'until' : '· opens'} ${formatTime(hours.changes, tz)}` : ''}</span><button onClick={() => setWeek(!week)}>{week ? 'Hide hours' : 'Next 7 days'}</button></div>}
+      {hours && week && <div className="found mono">{hours.week.map((w) => <div key={w.open}>{DAY(w.open, tz)} {formatTime(w.open, tz)} to {DAY(w.shut, tz)} {formatTime(w.shut, tz, false)}</div>)}{!hours.week.length && <div>Shut for the next 7 days.</div>}{hours.holidays.filter((h) => h.day * 86400 > Date.now() / 1000 - 86400).map((h) => <div key={h.name + h.day}>Holiday: {h.name}, {formatTime(h.day * 86400, 'UTC').slice(0, 10)}</div>)}<div className="note">From your broker, in your time zone. Breaks under 15 minutes are left out. It does not always list half days, such as New Year's Eve on AUS200.</div></div>}
       <div className="row wrap"><button disabled={looking} onClick={find}>{looking ? 'Looking…' : 'Show what has fired'}</button><button className="primary" disabled={busy} onClick={ask}>{busy ? 'The AI is busy…' : 'Ask the AI to judge'}</button></div>
       {answer && <div className="found"><b>The AI's answer</b> <span className="mono">{formatTime(answer.time, tz)}</span><LookText text={answer.said} /></div>}
       {d?.error && <div className="note">{d.error}</div>}

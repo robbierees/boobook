@@ -15,7 +15,7 @@ import { NOT_OURS, OWN_LABEL, OrderUnknown, isOwn, type AmendChange, type OrderP
 import type { Fill } from '../../shared/history';
 import type { BotDeal, BotPosition, BotTrades, Candle, FeedStatus, SymbolInfo, Tf, Depth } from '../../shared/types';
 import { TF_SECONDS, aggregate, bucketStart, mergeCandles } from '../../shared/timeframes';
-import { marketOpenAt, sessionOpenSince, type TradingHours } from '../../shared/sessions';
+import { marketOpenAt, sessionOpenSince, type MarketHoliday, type TradingHours } from '../../shared/sessions';
 import type { Feed } from './types';
 import { guardOutgoing, HANDLED_INCOMING, HISTORY_TYPES, RateLimiter, type OutMsg, BlockedMessageError, type Urgency } from './allowlist';
 import { readCreds, type Creds } from './token';
@@ -38,6 +38,11 @@ type SocketLike = { send(data: string): void; close(): void; readyState: number;
 
 export const CTRADER_HISTORY_PER_SECOND = 2;
 
+/** ProtoOAHoliday, as documented: days since 1970, and seconds from that day's midnight in its own time zone. No times given = the whole day. */
+export function holidaysOf(list: any): MarketHoliday[] {
+  return (Array.isArray(list) ? list : []).flatMap((x: any) => { const day = Number(x?.holidayDate), a = Number(x?.startSecond ?? 0), b = Number(x?.endSecond ?? 0); return Number.isFinite(day) && day > 0 && Number.isFinite(a) && Number.isFinite(b) ? [{ name: String(x.name || x.description || 'Holiday').slice(0, 80), tz: String(x.scheduleTimeZone || 'UTC'), day, yearly: x.isRecurring === true, start: Math.max(0, a), end: b > a ? b : 86400 }] : []; });
+}
+
 export class CTraderFeed extends EventEmitter implements Feed {
   mode = 'ctrader' as const;
   private ws: SocketLike | null = null;
@@ -59,6 +64,7 @@ export class CTraderFeed extends EventEmitter implements Feed {
   private digitsBusy = new Map<number, Promise<void>>(); // everyone who asks while the answer is on its way waits for the same answer
   private hours = new Map<number, TradingHours>(); // each watched market's own trading hours, from the broker
   private hoursAsked = new Set<number>();
+  private hoursAt = new Map<number, number>();
   private subs = new Map<string, number>(); // "symbol|tf" -> count
   private spotSubs = new Set<number>();
   private why = ''; // what the broker said just before it closed the connection
@@ -92,7 +98,14 @@ export class CTraderFeed extends EventEmitter implements Feed {
   }
   private keepHours(id: number, y: any) {
     const list = Array.isArray(y?.schedule) ? y.schedule.map((i: any) => ({ start: Number(i.startSecond), end: Number(i.endSecond) })).filter((i: any) => Number.isFinite(i.start) && Number.isFinite(i.end) && i.end > i.start) : [];
-    if (list.length) this.hours.set(id, { tz: typeof y.scheduleTimeZone === 'string' && y.scheduleTimeZone ? y.scheduleTimeZone : 'UTC', intervals: list });
+    if (list.length) this.hours.set(id, { tz: typeof y.scheduleTimeZone === 'string' && y.scheduleTimeZone ? y.scheduleTimeZone : 'UTC', intervals: list, holidays: holidaysOf(y.holiday) });
+    if (list.length) this.hoursAt.set(id, Date.now());
+  }
+  /** A market's weekly hours and coming holidays, as the broker has them. Read again after six hours. Message 2116, already on the allowed list. */
+  async tradingHours(symbol: string): Promise<TradingHours | null> {
+    const s = this.symbolsByName.get(symbol); if (!s) throw new Error(`Unknown symbol ${symbol}`);
+    if (Date.now() - (this.hoursAt.get(s.id) ?? 0) > 6 * 3600000) { const r = await this.request(2116, { ctidTraderAccountId: this.accountId, symbolId: [s.id] }); this.keepHours(s.id, r.symbol?.[0]); this.hoursAsked.add(s.id); }
+    return this.hours.get(s.id) ?? null;
   }
   private async loadHours(id: number) {
     if (this.hoursAsked.has(id) || this.state !== 'live') return;

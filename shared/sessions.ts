@@ -81,7 +81,45 @@ export function marketOpenAt(unixSec: number): boolean {
 }
 
 /** A market's own weekly trading hours, as the broker gives them: seconds counted from Sunday 00:00 in `tz`. */
-export interface TradingHours { tz: string; intervals: { start: number; end: number }[] }
+export interface TradingHours { tz: string; intervals: { start: number; end: number }[]; holidays?: MarketHoliday[] }
+/** A stretch the broker keeps a market shut: `day` counts days from 1 January 1970, `start` and `end` are seconds from that day's midnight in `tz`. */
+export interface MarketHoliday { name: string; tz: string; day: number; yearly: boolean; start: number; end: number }
+const partsOf = (tz: string, unixSec: number) => { try { return partsIn(tz || 'UTC', unixSec * 1000); } catch { return partsIn('UTC', unixSec * 1000); } };
+/** The holiday a market is shut for at this moment, if there is one. */
+export function holidayAt(h: TradingHours, unixSec: number): MarketHoliday | null {
+  for (const x of h.holidays ?? []) {
+    const p = partsOf(x.tz, unixSec), s = p.h * 3600 + p.min * 60 + p.s, d = new Date(x.day * 86400000);
+    const same = x.yearly ? p.m === d.getUTCMonth() + 1 && p.d === d.getUTCDate() : Date.UTC(p.y, p.m - 1, p.d) === x.day * 86400000;
+    if (same && s >= x.start && s < x.end) return x;
+  }
+  return null;
+}
+/**
+ * The broker's holidays end at midnight in its own zone, up to an hour or so before the trading day does. That leftover is on paper only:
+ * after Christmas 2026 not one of the markets checked had a price in it. True when `unixSec` is in such a leftover of a session with `left` seconds to run.
+ */
+function leftover(h: TradingHours, unixSec: number, left: number): boolean {
+  const TAIL = 5400, x = holidayAt(h, unixSec - TAIL); if (!x || x.start > 0 || x.end < 86400) return false;
+  const p = partsOf(x.tz, unixSec - TAIL), ended = unixSec - TAIL + 86400 - (p.h * 3600 + p.min * 60 + p.s);
+  return unixSec >= ended && unixSec + left - ended <= TAIL;
+}
+export interface MarketState { open: boolean; /** when that changes next, within ten days */ changes?: number; /** why it is shut, when it is a holiday */ holiday?: string; /** open: when it opened, breaks under 15 minutes ignored */ since?: number }
+/** Is this market open now, and when does it next open or shut? From the broker's own hours and holidays. */
+export function marketState(h: TradingHours, unixSec: number): MarketState {
+  const on = (t: number) => sessionOpenSince(h, t) !== null, now = Math.floor(unixSec), open = on(now), STEP = 900;
+  const turn = (dir: 1 | -1, days: number) => {
+    for (let t = now; Math.abs(t - now) < days * 86400; t += dir * STEP) if (on(t + dir * STEP) !== open) { let a = t, b = t + dir * STEP; while (Math.abs(b - a) > 1) { const m = Math.floor((a + b) / 2); if (on(m) === open) a = m; else b = m; } return dir > 0 ? b : a; }
+    return undefined;
+  };
+  const changes = turn(1, 10), since = open ? turn(-1, 7) : undefined, holiday = open ? null : holidayAt(h, now);
+  return { open, ...(changes ? { changes } : {}), ...(holiday ? { holiday: holiday.name || 'holiday' } : {}), ...(since ? { since } : {}) };
+}
+/** The next seven days as open and shut times, breaks under 15 minutes left out. */
+export function openSpells(h: TradingHours, from: number, days = 7): { open: number; shut: number }[] {
+  const out: { open: number; shut: number }[] = [], end = from + days * 86400; let t = Math.floor(from);
+  while (t < end && out.length < 40) { const s = marketState(h, t); if (!s.changes) { if (s.open) out.push({ open: t, shut: end }); break; } if (s.open) out.push({ open: t, shut: s.changes }); t = s.changes; }
+  return out;
+}
 
 /**
  * When the trading session a market is in right now began (Unix seconds), or null when the market is shut.
@@ -90,10 +128,11 @@ export interface TradingHours { tz: string; intervals: { start: number; end: num
 export function sessionOpenSince(h: TradingHours, unixSec: number): number | null {
   let p;
   try { p = partsIn(h.tz || 'UTC', unixSec * 1000); } catch { p = partsIn('UTC', unixSec * 1000); }
+  if (holidayAt(h, unixSec)) return null;
   const dow = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday);
   const w = dow * 86400 + p.h * 3600 + p.min * 60 + p.s, WEEK = 7 * 86400;
   for (const i of h.intervals) {
-    if (w >= i.start && w < i.end) return unixSec - (w - i.start);
+    if (w >= i.start && w < i.end) return leftover(h, unixSec, i.end - w) ? null : unixSec - (w - i.start);
     if (i.end > WEEK && w + WEEK < i.end) return unixSec - (w + WEEK - i.start); // a session that runs past Saturday midnight
   }
   return null;

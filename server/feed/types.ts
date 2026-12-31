@@ -29,6 +29,8 @@ export interface Feed extends EventEmitter {
   manageOthers: boolean;
   /** The broker's overnight charge for holding a trade, where the broker publishes it. Read-only. */
   swap?(symbol: string): Promise<import('../../shared/positioning').SwapInfo | null>;
+  /** A market's own weekly hours and holidays, where the broker gives them. Null when it gives none. Read-only. */
+  tradingHours?(symbol: string): Promise<import('../../shared/sessions').TradingHours | null>;
   /** Current sell (bid) and buy (ask) price. */
   quote(symbol: string): Promise<{ bid: number; ask: number }>;
   /** The sell and buy price already streaming in, straight away, or nothing. Never asks the broker. */

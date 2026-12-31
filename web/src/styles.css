@@ -1432,6 +1432,7 @@ input, select, textarea { border-radius: 6px; }
 .card-note li { margin: 2px 0; line-height: 1.45; }
 .card-take { color: #3ee08f; }
 .card-leave { color: #ff8a9a; }
+.find-trades b.up { color: #3ee08f; } .find-trades b.down { color: #ff6b81; }
 .look-text { white-space: pre-line; color: #fff; line-height: 1.45; margin: 4px 0; }
 .look-text.short { display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; }
 .found { border-top: 1px solid #26324a; padding: 8px 0; }
