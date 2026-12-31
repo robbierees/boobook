@@ -36,6 +36,28 @@ describe('the answer of a look is kept whole', () => {
   });
 });
 
+describe("ICT's check comes with a one-market look", () => {
+  const start = async (only: string | undefined, candles: (m: string, tf: string) => unknown) => {
+    const { Agent } = await import('../server/agent'), a = Object.create(Agent.prototype) as any;
+    a.app = { settings: { ai: {}, timezone: 'Australia/Brisbane', watchlist: [] }, feed: { symbols: async () => [{ name: 'AUDUSD' }, { name: 'AUS200' }], quote: async () => ({ bid: 1, ask: 1 }) }, closedCandles: async (m: string, tf: string) => candles(m, tf) };
+    a.run = { id: 'r2', watch: true, mode: 'live', symbol: only || 'AUDUSD', only, analyses: new Map() }; return a;
+  };
+  const flat = (_m: string, tf: string) => { const w = ({ '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, D: 86400, W: 604800 } as Record<string, number>)[tf]; return Array.from({ length: 300 }, (_, i) => ({ time: 1767000000 - (300 - i) * w, open: 1, high: 1.001, low: 0.999, close: 1, volume: 1 })); };
+  it('on one of his markets the list always holds it', async () => {
+    const a = await start('AUDUSD', flat), r = await a.callTool('find_strategy_signals', {});
+    expect(r.ict_set_up_check).toMatchObject({ looked_at: ['AUDUSD'], problems: [] }); expect(Array.isArray(r.ict_set_up_check.setups)).toBe(true); expect(Object.keys(r).indexOf('ict_set_up_check')).toBeLessThan(Object.keys(r).indexOf('just_fired'));
+    await expect(a.callTool('find_ict_setups', { symbol: 'AUS200' })).rejects.toThrow(/about AUDUSD only/);
+  });
+  it('on any other market it says why it was not checked, and a wide look is unchanged', async () => {
+    const a = await start('AUS200', flat); expect((await a.callTool('find_strategy_signals', {})).ict_set_up_check.not_checked).toContain('AUS200 is not one of');
+    const w = await start(undefined, flat); expect((await w.callTool('find_strategy_signals', { symbol: 'AUDUSD' })).ict_set_up_check).toBeUndefined();
+  });
+  it('and if its prices cannot be read, it says so and the rest still comes', async () => {
+    const a = await start('AUDUSD', (m, tf) => { if (tf === '1m') throw new Error('no 1m'); return flat(m, tf); }), r = await a.callTool('find_strategy_signals', {});
+    expect(r.ict_set_up_check.problems.join(' ')).toContain('no 1m'); expect(Array.isArray(r.just_fired)).toBe(true);
+  });
+});
+
 const END = 1767000000;
 const walk = (tf: Tf, n: number, seed = 5): Candle[] => { let s = seed + TF_SECONDS[tf] % 97, p = 5000; const rnd = () => ((s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296), step = TF_SECONDS[tf], from = Math.floor(END / step) * step - n * step; return Array.from({ length: n }, (_, i) => { const o = p, c = o + (rnd() - 0.5) * 30, h = Math.max(o, c) + rnd() * 10, l = Math.min(o, c) - rnd() * 10; p = c; return { time: from + i * step, open: o, high: h, low: l, close: c, volume: 100 }; }); };
 
