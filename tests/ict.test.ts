@@ -33,6 +33,15 @@ describe("finding ICT's sequence", () => {
   it('knows his hours, summer and winter, and which markets are pairs', () => {
     expect(inIctHours(Date.UTC(2026, 6, 1, 13) / 1000, 'index')).toBe(true); expect(inIctHours(Date.UTC(2026, 0, 5, 13) / 1000, 'index')).toBe(false); // 9am, then 8am New York
     expect(inIctHours(Date.UTC(2026, 0, 5, 7) / 1000, 'forex')).toBe(true); expect(inIctHours(Date.UTC(2026, 0, 5, 11) / 1000, 'forex')).toBe(false);
-    expect([ictKind('EURUSD'), ictKind('NAS100'), ictKind('XAUUSD')]).toEqual(['forex', 'index', 'index']);
+    expect(['EURUSD', 'GBPJPY', 'NAS100', 'XAUUSD', 'BTCUSD', 'AUS200', 'BHP.AU', 'NATGAS'].map(ictKind)).toEqual(['forex', 'forex', 'index', 'other', 'other', 'other', 'other', 'other']);
+    expect(inIctHours(Date.UTC(2026, 6, 1, 13) / 1000, 'other')).toBe(null); // no documented hours: not yes, not no
+  });
+  it('works the same on any other market, with the hours left open', () => {
+    const c = [...path(LEAD, T, 100, 1), ...path(RUN, T + 3600, 100, 1)], a = findIct(c, Q, [], 'index').setups[0], b = findIct(c, Q, [], 'other'); expect(a).toBeDefined();
+    expect(b.setups[0]).toMatchObject({ direction: a.direction, entry: a.entry, stop: a.stop, status: a.status, inHours: null }); expect(b.inHoursNow).toBe(null); expect(b.readTo).toBe(c[c.length - 1].time + 60);
+  });
+  it('does not take the jump over a night for his sharp move', () => {
+    const c = [...path(LEAD, T, 100, 1), ...path(RUN, T + 3600, 100, 1)], a = findIct(c, Q, [], 'other').setups[0], i = c.findIndex((x) => x.time === a.broke.at);
+    const night = c.map((x, n) => (n >= i ? { ...x, time: x.time + 12 * 3600 } : x)); expect(findIct(night, Q, [], 'other', { back: 24 * 3600 }).setups.some((s) => s.taken.at === a.taken.at && s.extreme.at === a.extreme.at)).toBe(false);
   });
 });

@@ -7,22 +7,24 @@ import { findSwings } from './index';
 import { trendOf } from './scan';
 import { findFvgs } from './smc';
 
-export type IctKind = 'index' | 'forex';
+/** 'other': gold, oil, crypto, shares and indices outside the US. The same steps, but we hold no hours of his for them. */
+export type IctKind = 'index' | 'forex' | 'other';
 export interface IctSetup {
   direction: 'long' | 'short'; status: 'waiting for a gap' | 'waiting for price to come back' | 'in the gap now' | 'already came back' | 'missed' | 'failed' | 'no gap, no trade';
   taken: { name: string; level: number; at: number }; extreme: { price: number; at: number };
   broke: { level: number; at: number; closedBeyond: boolean }; gap?: { top: number; bottom: number; at: number; /** made the other way in the run, then broken through: he trades it from the other side */ flipped: boolean }; otherGap?: { top: number; bottom: number; flipped: boolean };
   entry?: number; stop?: number; target?: { name: string; price: number }; rewardToRisk?: number; cameBackAt?: number;
-  inHours: boolean; dailyTrend: 'with' | 'against' | 'unclear'; cautions: string[];
+  /** null: no hours of his are documented for this market */ inHours: boolean | null; dailyTrend: 'with' | 'against' | 'unclear'; cautions: string[];
 }
-export interface IctRead { kind: IctKind; hours: string; inHoursNow: boolean; setups: IctSetup[]; note?: string }
+export interface IctRead { kind: IctKind; hours: string; inHoursNow: boolean | null; setups: IctSetup[]; note?: string; /** when the last finished candle ended */ readTo?: number }
 
 export const ICT_HOURS: Record<IctKind, { text: string; at: [number, number][] }> = {
   index: { text: '8:30 to 11am New York', at: [[8.5, 11]] },
   forex: { text: 'midnight to 5am and 7 to 9am New York', at: [[0, 5], [7, 9]] },
+  other: { text: 'no hours of his are documented for this market', at: [] },
 };
 const ny = (t: number) => { const x = t + tzOffsetSeconds('America/New_York', t); return { h: (x % 86400) / 3600, day: Math.floor(x / 86400), trading: Math.floor((x + 7 * 3600) / 86400) }; };
-export const inIctHours = (t: number, kind: IctKind) => { const h = ny(t).h; return ICT_HOURS[kind].at.some(([a, b]) => h >= a && h < b); };
+export const inIctHours = (t: number, kind: IctKind): boolean | null => { if (kind === 'other') return null; const h = ny(t).h; return ICT_HOURS[kind].at.some(([a, b]) => h >= a && h < b); };
 
 /** Highs and lows whose stops can be taken, each with the moment it was known. */
 function pools(c15: Candle[]): { name: string; kind: 'high' | 'low'; price: number; known: number }[] {
@@ -31,7 +33,8 @@ function pools(c15: Candle[]): { name: string; kind: 'high' | 'low'; price: numb
   const group = (name: string, a: number, b: number) => { const days = new Map<number, Candle[]>(); c15.forEach((c, i) => { if (t[i].h >= a && t[i].h < b) { const l = days.get(t[i].day); if (l) l.push(c); else days.set(t[i].day, [c]); } }); for (const l of days.values()) { if (l.length < (b - a) * 3) continue; const known = l[l.length - 1].time + 900; out.push({ name: `${name} high`, kind: 'high', price: Math.max(...l.map((c) => c.high)), known }, { name: `${name} low`, kind: 'low', price: Math.min(...l.map((c) => c.low)), known }); } };
   group('Asian session', 19, 24); group('London session', 2, 5);
   const days = new Map<number, Candle[]>(); c15.forEach((c, i) => { const l = days.get(t[i].trading); if (l) l.push(c); else days.set(t[i].trading, [c]); });
-  const list = [...days.values()]; for (const l of list.slice(0, -1)) if (l.length >= 60) { const known = l[l.length - 1].time + 900; out.push({ name: 'previous day high', kind: 'high', price: Math.max(...l.map((c) => c.high)), known }, { name: 'previous day low', kind: 'low', price: Math.min(...l.map((c) => c.low)), known }); }
+  const list = [...days.values()], usual = list.slice(0, -1).map((l) => l.length).sort((a, b) => a - b)[Math.floor((list.length - 1) / 2)] ?? 0; // a share trades 24 of these a day, a currency 96
+  for (const l of list.slice(0, -1)) if (l.length >= Math.min(60, Math.max(12, usual * 0.7))) { const known = l[l.length - 1].time + 900; out.push({ name: 'previous day high', kind: 'high', price: Math.max(...l.map((c) => c.high)), known }, { name: 'previous day low', kind: 'low', price: Math.min(...l.map((c) => c.low)), known }); }
   return out;
 }
 
@@ -43,7 +46,7 @@ export function findIct(c: Candle[], c15: Candle[], daily: Candle[], kind: IctKi
   const out: IctSetup[] = [], base = { kind, hours: ICT_HOURS[kind].text };
   if (c.length < 60 || c15.length < 60) return { ...base, inHoursNow: false, setups: [], note: 'Not enough candles.' };
   const secs = opts.secs ?? 60, end = c[c.length - 1].time + secs, from = end - (opts.back ?? 6 * 3600), A = atr(c, 14), A15 = atr(c15, 14), sw = findSwings(c, secs === 60 ? '1m' : '5m', 2), gaps = findFvgs(c, A, [], 0.3, 0, true), P = pools(c15), trend = daily.length >= 55 ? trendOf(daily) : 'flat', last = c[c.length - 1].close;
-  const cautions: string[] = [];
+  const cautions: string[] = [], shutBetween = (a: number, b: number) => { for (let i = a + 1; i <= b; i++) if (c[i].time - c[i - 1].time > 1800) return true; return false; }; // the jump over a night or weekend is not his energetic move
   if (daily.length >= 7) { const r = daily.slice(-6).map((d) => d.high - d.low); if (r[5] > 2 * (r.slice(0, 5).reduce((a, b) => a + b, 0) / 5)) cautions.push('yesterday was over twice the normal day: he sits out the day after'); }
   const run = daily.slice(-4), three = (up: boolean) => run.length === 4 && [1, 2, 3].every((i) => (up ? run[i].close > run[i - 1].close : run[i].close < run[i - 1].close));
   for (const up of [true, false]) {
@@ -62,15 +65,15 @@ export function findIct(c: Candle[], c15: Candle[], daily: Candle[], kind: IctKi
       const swing = (at: number) => { for (let n = sw.length - 1; n >= 0; n--) if (sw[n].index < at && sw[n].confirmedIndex <= at + 2 && sw[n].kind === (up ? 'high' : 'low')) return n; return -1; };
       s = swing(e);
       for (let i = h.k; i <= limit; i++) { if (better(ext(c[i]), ext(c[e]))) { e = i; s = swing(e); } else if (i > e && s >= 0 && (up ? c[i].high > sw[s].price : c[i].low < sw[s].price)) { broke = i; break; } }
-      if (broke < 0 || s < 0 || seen.has(e)) continue; seen.add(e);
+      if (broke < 0 || s < 0 || seen.has(e) || shutBetween(h.k, broke)) continue; seen.add(e);
       const a15 = A15[A15.length - 1], lvl = sw[s].price; if (Math.abs((up ? c[broke].high : c[broke].low) - ext(c[e])) < 0.75 * a15) continue; // he wants an energetic move, not a drift
       const made = (g: (typeof gaps)[number]) => (g.inverted ? g.direction === 'down' : g.direction === 'up'), far = Math.max(ext(c[e]), lvl), near = Math.min(ext(c[e]), lvl);
       // the gap left by the breaking move itself (the last one, nearest the broken swing), or one left on the way out that price has since closed through (an inversion gap)
-      const own = gaps.filter((g) => made(g) === up && g.startIndex >= e - 1 && g.confirmedIndex > e && g.confirmedIndex <= broke + 5).pop();
+      const own = gaps.filter((g) => made(g) === up && g.startIndex >= e - 1 && g.confirmedIndex > e && g.confirmedIndex <= broke + 5 && !shutBetween(g.confirmedIndex - 2, g.confirmedIndex)).pop();
       const flip = gaps.filter((g) => made(g) !== up && g.confirmedIndex >= h.k - 3600 / secs && g.confirmedIndex <= e && g.top <= far && g.bottom >= near && g.inverted && g.invertedIndex !== undefined && g.invertedIndex > e && g.invertedIndex <= broke + 5).sort((a, b) => b.top - b.bottom - (a.top - a.bottom))[0];
       const z = own ?? flip, took = hits.filter((q) => q.k >= h.k && q.k <= e).reduce((a, b) => (better(b.level, a.level) ? b : a), h);
       const f: IctSetup = { direction: up ? 'long' : 'short', status: 'waiting for a gap', taken: { name: took.name, level: took.level, at: c[took.k].time }, extreme: { price: ext(c[e]), at: c[e].time }, broke: { level: lvl, at: c[broke].time, closedBeyond: c.slice(broke, broke + 3).some((x) => (up ? x.close > lvl : x.close < lvl)) }, inHours: inIctHours(c[broke].time, kind), dailyTrend: trend !== 'up' && trend !== 'down' ? 'unclear' : (trend === 'up') === up ? 'with' : 'against', cautions: [...cautions] };
-      if (three(up)) f.cautions.push(`three daily closes ${up ? 'up' : 'down'} in a row: he avoids trading further that way in London`);
+      if (kind !== 'other' && three(up)) f.cautions.push(`three daily closes ${up ? 'up' : 'down'} in a row: he avoids trading further that way in London`);
       if (kind === 'forex' && opts.pip) { const day = ny(c[h.k].time).day, asia = c15.filter((x) => { const q = ny(x.time); return q.h >= 19 && q.day === day - 1; }); if (asia.length) { const w = (Math.max(...asia.map((x) => x.high)) - Math.min(...asia.map((x) => x.low))) / opts.pip; if (w > 40) f.cautions.push(`the Asian range was ${Math.round(w)} pips wide: he wants 40 or less`); } }
       if (!f.broke.closedBeyond) f.cautions.push('only a wick went through the swing: he prefers a close');
       if (!z) { if (c.length - 1 > broke + 5) f.status = 'no gap, no trade'; out.push(f); continue; }
@@ -86,5 +89,5 @@ export function findIct(c: Candle[], c15: Candle[], daily: Candle[], kind: IctKi
       out.push(f);
     }
   }
-  return { ...base, inHoursNow: inIctHours(end, kind), setups: out.sort((a, b) => b.broke.at - a.broke.at) };
+  return { ...base, readTo: end, inHoursNow: inIctHours(end, kind), setups: out.sort((a, b) => b.broke.at - a.broke.at) };
 }

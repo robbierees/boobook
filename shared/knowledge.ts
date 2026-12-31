@@ -103,6 +103,7 @@ Invalidation: beyond the start of the leg (the 100% level).`),
   e('ict-forex', 'Smart-money concepts (ICT)', 'ICT forex day model (Asian range, Judas swing, London and New York)', 'How ICT himself trades currency pairs: a false move at the London open, then the real move of the day. Clock times are New York.', `
 From his own videos: London Killzone, Judas Swing, Asian Range, New York Killzone, When To Avoid The London Session, and his live GBPUSD trade. To see that trade, call see_strategy_example with the id ict-forex.
 Pairs: he uses the ones with the US dollar in them, mainly EURUSD and GBPUSD in London.
+Other markets: the same steps can be read on any market (find_ict_setups takes any). The clock times here are his for currency pairs; the US indices are 8:30 to 11am. For anything else we hold no documented hours, so do not call a time his.
 1. Direction first, from the daily and weekly charts. Everything below is only taken that way. No clear direction, no trade.
 2. Asian range: the high and low from 7pm to midnight New York. He wants it tight. Over 40 pips he is wary or stays out.
 3. Mark the opening price at midnight New York.

@@ -48,8 +48,8 @@ describe("ICT's check comes with a one-market look", () => {
     expect(r.ict_set_up_check).toMatchObject({ looked_at: ['AUDUSD'], problems: [] }); expect(Array.isArray(r.ict_set_up_check.setups)).toBe(true); expect(Object.keys(r).indexOf('ict_set_up_check')).toBeLessThan(Object.keys(r).indexOf('just_fired'));
     await expect(a.callTool('find_ict_setups', { symbol: 'AUS200' })).rejects.toThrow(/about AUDUSD only/);
   });
-  it('on any other market it says why it was not checked, and a wide look is unchanged', async () => {
-    const a = await start('AUS200', flat); expect((await a.callTool('find_strategy_signals', {})).ict_set_up_check.not_checked).toContain('AUS200 is not one of');
+  it('on any other market too, and a shut market is called shut; a wide look is unchanged', async () => {
+    const a = await start('AUS200', flat); const k = (await a.callTool('find_strategy_signals', {})).ict_set_up_check; expect(k.looked_at).toEqual(['AUS200']); expect(k.hours.AUS200).toMatch(/no hours of his.*THIS MARKET IS SHUT/);
     const w = await start(undefined, flat); expect((await w.callTool('find_strategy_signals', { symbol: 'AUDUSD' })).ict_set_up_check).toBeUndefined();
   });
   it('and if its prices cannot be read, it says so and the rest still comes', async () => {
