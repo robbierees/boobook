@@ -97,6 +97,8 @@ export interface Workspace {
   logScale?: boolean;
   /** The small price box that follows the mouse over a chart (on unless switched off). */
   hoverBox?: boolean;
+  /** The favourites running across the top. Off unless switched on: the list beside the charts has them all. */
+  favStrip?: boolean;
   /** Line ends snap to nearby candle highs and lows, and to support and resistance. On unless switched off. */
   magnet?: boolean;
   linkCrosshair: boolean;

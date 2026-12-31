@@ -495,7 +495,7 @@ tbody tr:nth-child(even) td { background: #ffffff08; }
 @media (max-width: 1250px) { .tile { grid-column: span 4; } .tile.hero { grid-column: span 8; } .tile.half { grid-column: span 12; } }
 @media (max-width: 700px) { .dash { padding: 12px; } .tile, .tile.hero { grid-column: span 12; } .hero .big { font-size: 38px; } .tabs button .ico { display: none; } .heads { grid-template-columns: 1fr; } }
 /* labels stay pure white (colour is kept for price direction only) */
-.heads a b, .pane-head .ohlc i { color: #ffffff; }
+.heads a b { color: #ffffff; } /* the O, H, L and C letters wear the theme's highlight colour; their numbers stay white */
 
 /* ============ workspaces and add-ons ============ */
 .wsbar { display: flex; align-items: stretch; gap: 2px; padding: 0 10px; background: #04060b; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; position: relative; z-index: 11; }

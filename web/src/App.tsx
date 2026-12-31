@@ -373,6 +373,7 @@ export function App() {
           {toggle(!!ws.logScale, 'Log price scale', 'Equal distances up the chart are equal per cent moves. Useful on monthly charts and anything that has risen a long way.', () => setWorkspace((w) => { w.logScale = !w.logScale; }))}
           {toggle(ws.linkSymbol, 'All charts show the same market', 'When on, changing the market changes every chart', () => setWorkspace((w) => { w.linkSymbol = !w.linkSymbol; if (w.linkSymbol) for (const p of w.panels) p.symbol = w.panels[active].symbol; }))}
           {toggle(ws.linkCrosshair, 'Crosshair moves on all charts', 'The crosshair moves on all charts together', () => setWorkspace((w) => { w.linkCrosshair = !w.linkCrosshair; }))}
+          {toggle(!!ws.favStrip, 'Favourites across the top', 'Your favourite markets and their prices in a strip above the charts. The Markets button shows the same list at the side', () => setWorkspace((w) => { w.favStrip = !w.favStrip; }))}
           {toggle(ws.hoverBox !== false, 'Price box at the mouse', 'A small box beside the mouse with the candle under it: time, open, high, low, close and change', () => setWorkspace((w) => { w.hoverBox = w.hoverBox === false; }))}
           {toggle(ws.showAiLayer, 'Show AI drawings', 'Show or hide everything the AI drew', () => setWorkspace((w) => { w.showAiLayer = !w.showAiLayer; }))}
           {!IS_DEMO && toggle(ws.showBotTrades, 'Show bot trades', "Show or hide the bot's open trades, waiting orders and recent fills (view only)", () => setWorkspace((w) => { w.showBotTrades = !w.showBotTrades; }))}
@@ -742,13 +743,14 @@ function OrderDialog() {
 
 /** A strip of your favourite markets with the live price and the change since yesterday's close. Click one to open it. */
 function Ticker({ where }: { where: 'phone' | 'narrow' | 'tabs' }) {
+  const shown = useStore((s) => !!s.workspace.favStrip);
   const list = useStore((s) => s.settings.watchlist);
   const prices = useStore((s) => s.prices);
   const prev = useStore((s) => s.prevClose);
   const symbols = useStore((s) => s.symbols);
   const current = useStore((s) => s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol);
   const closes = useShareCloses(list);
-  if (!list.length) return null;
+  if (!shown || !list.length) return null;
   return (
     <div className={`ticker ${where === 'tabs' ? 'in-tabs' : `phone-only-strip${where === 'narrow' ? ' narrow-strip' : ''}`}`} aria-label="Favourite markets, live">
       {list.slice(0, 30).map((sym) => {
