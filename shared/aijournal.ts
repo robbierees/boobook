@@ -28,8 +28,25 @@ export interface OwnPlan {
 export interface AiCall {
   id: string; runId: string; at: number; symbol: string; direction: 'long' | 'short';
   picked: boolean; reason?: PassReason; note: string;
+  /** the once-a-day pick it has to make, on paper only */ daily?: boolean;
+  /** the published strategy it says it used: its id in the library, or 'none' */ strategy?: string;
+  /** how good it thought the trade was, said before the result was known */ sure?: Sure;
   same: PaperTrade; own?: OwnPlan;
   /** worked out afterwards from the candles, for a look made before the journal began */ rebuilt?: boolean;
+}
+
+export const SURE = { strong: 'Called strong', fair: 'Called fair', poor_day: 'Called the best of a poor day' } as const;
+export type Sure = keyof typeof SURE;
+/** What a daily pick has to offer: a target at least as far as the stop, and a spread no more than a fifth of the risk. */
+export const PICK_RULES = { minReward: 1, maxSpread: 0.2 } as const;
+/** Why these prices cannot be a daily pick, or '' when they can. */
+export function pickProblem(direction: 'long' | 'short', last: number, entry: number, stop: number, target: number, spread = 0): string {
+  if (!ownPlan(direction, last, entry, stop, target)) return direction === 'long' ? 'For a long the stop goes under the entry and the target above it.' : 'For a short the stop goes above the entry and the target under it.';
+  const risk = Math.abs(entry - stop), away = Math.abs(entry - last);
+  if (Math.abs(target - entry) < risk * PICK_RULES.minReward) return 'The target is closer than the stop. It has to be at least as far away.';
+  if (spread > risk * PICK_RULES.maxSpread) return `The spread is ${Math.round((100 * spread) / risk)}% of the risk. Over 20% costs too much: use a wider measured stop or another market.`;
+  if (away > risk * 3) return 'The entry is more than three times the risk away from the price now, so it may never fill. Choose one nearer the price.';
+  return '';
 }
 
 const round = (n: number, dp = 2) => Number(n.toFixed(dp));
@@ -77,6 +94,10 @@ export function callGroups(calls: AiCall[]): CallGroup[] {
   const out = [group('picked', 'Picked', yes.map((c) => c.same)), group('passed', 'Turned down', no.map((c) => c.same))];
   if (own(yes).length) out.push(group('picked-own', 'Picked, at its own prices', own(yes)));
   if (own(no).length) out.push(group('passed-own', 'Turned down, at its own prices', own(no)));
+  const day = calls.filter((c) => c.daily), at = (l: AiCall[]) => l.map((c) => c.own ?? c.same); // the daily pick always has its own prices
+  if (day.length) out.push(group('daily', 'Daily paper pick', at(day)));
+  for (const k of Object.keys(SURE) as Sure[]) { const l = day.filter((c) => c.sure === k); if (l.length) out.push(group(`sure:${k}`, SURE[k], at(l))); }
+  for (const k of [...new Set(day.map((c) => c.strategy ?? 'none'))].sort()) out.push(group(`strat:${k}`, k, at(day.filter((c) => (c.strategy ?? 'none') === k))));
   for (const k of Object.keys(PASS_REASONS) as PassReason[]) { const l = no.filter((c) => c.reason === k); if (l.length) out.push(group(`why:${k}`, PASS_REASONS[k], l.map((c) => c.same))); }
   return out;
 }
@@ -95,13 +116,14 @@ export function verdict(groups: CallGroup[]): string {
 
 /** What the AI is shown before a look: its own record and its latest finished calls. Null until something has finished. */
 export function callLessons(calls: AiCall[]): { record: string[]; latest: string[] } | null {
-  const done = calls.filter((c) => c.same.status !== 'open');
+  const over = (c: AiCall) => (c.daily && c.own ? !['open', 'waiting'].includes(c.own.status) : c.same.status !== 'open'), done = calls.filter(over);
   if (!done.length) return null;
-  const record = callGroups(calls).filter((g) => g.win + g.loss + g.expired > 0).map((g) => {
+  const record = callGroups(calls).filter((g) => g.win + g.loss + g.expired + (/^(daily|sure|strat)/.test(g.key) ? g.missed : 0) > 0).map((g) => {
     const n = g.win + g.loss;
-    return `${g.key.startsWith('why:') ? `Turned down because: ${g.label.toLowerCase()}` : g.label}: ${g.all} written down, ${g.win} reached the target, ${g.loss} hit the stop, ${g.expired} ran out of time${g.missed ? `, ${g.missed} never reached the entry` : ''}, ${g.open} still open${n < PAPER_SMALL ? ' [small sample: do not change what you do because of it]' : ''}`;
+    return `${g.key.startsWith('why:') ? `Turned down because: ${g.label.toLowerCase()}` : g.key.startsWith('strat:') ? `Daily picks using ${g.label === 'none' ? 'no named strategy' : g.label}` : g.key.startsWith('sure:') ? `Daily picks you ${g.label.toLowerCase()}` : g.label}: ${g.all} written down, ${g.win} reached the target, ${g.loss} hit the stop, ${g.expired} ran out of time${g.missed ? `, ${g.missed} never reached the entry` : ''}, ${g.open} still open${n < PAPER_SMALL ? ' [small sample: do not change what you do because of it]' : ''}`;
   });
-  const said = { win: 'would have reached the target', loss: 'would have hit the stop', expired: 'ran out of time', open: '' };
-  const latest = [...done].sort((a, b) => (b.same.closedAt ?? 0) - (a.same.closedAt ?? 0)).slice(0, 8).map((c) => `${c.symbol} ${c.direction}${c.same.tf ? ` on the ${c.same.tf} chart` : ''}, ${c.picked ? 'picked' : `turned down (${PASS_REASONS[c.reason ?? 'unsaid'].toLowerCase()})`}: ${said[c.same.status]}. You wrote: "${c.note.slice(0, 140)}"`);
+  const said = { win: 'would have reached the target', loss: 'would have hit the stop', expired: 'ran out of time', missed: 'never reached the entry', open: '', waiting: '' };
+  const end = (c: AiCall) => (c.daily && c.own ? c.own : c.same);
+  const latest = [...done].sort((a, b) => (end(b).closedAt ?? 0) - (end(a).closedAt ?? 0)).slice(0, 8).map((c) => `${c.symbol} ${c.direction}${c.same.tf ? ` on the ${c.same.tf} chart` : ''}, ${c.daily ? `your daily pick${c.strategy && c.strategy !== 'none' ? ` (${c.strategy})` : ''}` : c.picked ? 'picked' : `turned down (${PASS_REASONS[c.reason ?? 'unsaid'].toLowerCase()})`}: ${said[end(c).status]}. You wrote: "${c.note.slice(0, 140)}"`);
   return { record, latest };
 }

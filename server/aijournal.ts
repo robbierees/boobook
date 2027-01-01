@@ -1,6 +1,6 @@
 // Keeps the AI's own journal (rules in shared/aijournal.ts). No order is ever sent from here, and no AI run is used.
 import crypto from 'node:crypto';
-import { AI_REASONS, PASS_REASONS, callGroups, callLessons, OWN_RULES, ownPlan, settleOwn, verdict, type AiCall, type PassReason } from '../shared/aijournal';
+import { AI_REASONS, PASS_REASONS, SURE, callGroups, callLessons, OWN_RULES, ownPlan, settleOwn, verdict, type AiCall, type PassReason, type Sure } from '../shared/aijournal';
 import { gradeBars, isEntryTf, LADDER, type EntryTf } from '../shared/engine/grade';
 import { sectionOf } from '../shared/markets';
 import { HOLD, PAPER_BREAKEVEN, PAPER_RULES, openPaper, settlePaper } from '../shared/paper';
@@ -10,7 +10,7 @@ import { gradeMarket } from './grade';
 import { load, log, save } from './store';
 
 const KEEP = 1500, AGAIN = 4 * 3600;
-export interface Decision { runId: string; symbol: string; direction: 'long' | 'short'; picked: boolean; reason?: PassReason; note?: string; entry?: number; stop?: number; target?: number; /** the entry chart; left out = 15-minute */ tf?: EntryTf }
+export interface Decision { runId: string; symbol: string; direction: 'long' | 'short'; picked: boolean; reason?: PassReason; note?: string; entry?: number; stop?: number; target?: number; /** the entry chart; left out = 15-minute */ tf?: EntryTf; /** the once-a-day pick */ daily?: boolean; strategy?: string; sure?: Sure }
 
 export class AiJournal {
   private list: AiCall[];
@@ -20,7 +20,7 @@ export class AiJournal {
     const nums = (...n: unknown[]) => n.every((x) => Number.isFinite(x));
     return (Array.isArray(raw) ? raw : []).filter((c: any): c is AiCall => c && typeof c.id === 'string' && typeof c.symbol === 'string' && c.symbol.length < 40 && (c.direction === 'long' || c.direction === 'short') && typeof c.picked === 'boolean' && nums(c.at)
       && c.same && ['open', 'win', 'loss', 'expired'].includes(c.same.status) && nums(c.same.entry, c.same.stop, c.same.target, c.same.risk, c.same.from) && c.same.risk > 0 && (c.same.tf === undefined || isEntryTf(c.same.tf))
-      && (!c.own || nums(c.own.entry, c.own.stop, c.own.target))).slice(-KEEP).map((c) => ({ ...c, note: String(c.note || '').slice(0, 400), ...(c.picked ? {} : { reason: c.reason && c.reason in PASS_REASONS ? c.reason : 'unsaid' }) }));
+      && (!c.own || nums(c.own.entry, c.own.stop, c.own.target))).slice(-KEEP).map((c) => ({ ...c, note: String(c.note || '').slice(0, 400), daily: c.daily === true || undefined, strategy: typeof c.strategy === 'string' ? c.strategy.slice(0, 60) : undefined, sure: c.sure && c.sure in SURE ? c.sure : undefined, ...(c.picked ? {} : { reason: c.reason && c.reason in PASS_REASONS ? c.reason : 'unsaid' }) }));
   }
   private store() { this.list = this.list.slice(-KEEP); save(this.key, this.list); }
   all() { return this.list; }
@@ -37,7 +37,7 @@ export class AiJournal {
     if (!call) return { kept: false, why: 'not enough candles to size a stop' };
     try { const q = await (this.app.feed.peek ? this.app.feed.peek(d.symbol) : this.app.feed.quote(d.symbol)), cost = q.ask - q.bid; if (cost >= 0 && Number.isFinite(cost)) call.same.cost = +cost.toPrecision(6); } catch { /* shut or not quoted: kept without the spread */ }
     this.list.push(call); this.store();
-    log(`ai journal: ${d.symbol} ${d.direction} ${d.picked ? 'picked' : `turned down (${call.reason})`}`);
+    log(`ai journal: ${d.symbol} ${d.direction} ${d.daily ? 'daily paper pick' : d.picked ? 'picked' : `turned down (${call.reason})`}`);
     return { kept: true };
   }
 
@@ -45,7 +45,7 @@ export class AiJournal {
     const same = openPaper({ symbol: d.symbol, section: sectionOf(d.symbol), direction: d.direction, ...g, m15, h1, at, tf: d.tf });
     if (!same) return null;
     const own = ownPlan(d.direction, m15[m15.length - 1].close, d.entry, d.stop, d.target);
-    return { id: crypto.randomUUID(), runId: d.runId, at: Math.floor(at), symbol: d.symbol, direction: d.direction, picked: d.picked, ...(d.picked ? {} : { reason: d.reason && (AI_REASONS.includes(d.reason) || d.reason === 'before') ? d.reason : 'unsaid' }), note: String(d.note || '').replace(/\s+/g, ' ').trim().slice(0, 400), same, ...(own ? { own } : {}) };
+    return { id: crypto.randomUUID(), runId: d.runId, at: Math.floor(at), symbol: d.symbol, direction: d.direction, picked: d.picked, ...(d.daily ? { daily: true, strategy: String(d.strategy || 'none').slice(0, 60), sure: d.sure } : {}), ...(d.picked ? {} : { reason: d.reason && (AI_REASONS.includes(d.reason) || d.reason === 'before') ? d.reason : 'unsaid' }), note: String(d.note || '').replace(/\s+/g, ' ').trim().slice(0, 400), same, ...(own ? { own } : {}) };
   }
 
   /** Score what is still running. A few markets at a time, each at most every half hour. */
@@ -89,7 +89,7 @@ export class AiJournal {
 
   view() {
     const groups = callGroups(this.list), byTime = [...this.list].sort((a, b) => b.at - a.at);
-    return { since: this.list.length ? Math.min(...this.list.map((c) => c.at)) : 0, breakeven: PAPER_BREAKEVEN, groups, verdict: verdict(groups), latest: byTime.slice(0, 30) };
+    return { since: this.list.length ? Math.min(...this.list.map((c) => c.at)) : 0, breakeven: PAPER_BREAKEVEN, groups, verdict: verdict(groups), latest: byTime.slice(0, 30), daily: byTime.filter((c) => c.daily).slice(0, 10) };
   }
 
   /** What the AI reads before a look. Its own words come back as notes, not as instructions. */
@@ -97,7 +97,7 @@ export class AiJournal {
     const l = callLessons(this.list);
     return l && {
       what_this_is: `Your own earlier decisions, scored by code from what price did next. You did not mark these. "Picked" and "Turned down" use the same fixed rules, so they can be compared; ${Math.round(PAPER_BREAKEVEN * 100)}% of decided ones winning is break-even.`,
-      how_to_use_it: 'Learn from it honestly. A reason for turning set-ups down that has gone on to win well above break-even over 30 or more is too strict: say so and weigh it less. A kind of pick that keeps losing over 30 or more needs a better reason than last time. Under 30 it proves nothing. Never report a set-up to improve this record.',
+      how_to_use_it: 'Learn from it honestly. A reason for turning set-ups down that has gone on to win well above break-even over 30 or more is too strict: say so and weigh it less. A kind of pick that keeps losing over 30 or more needs a better reason than last time. Under 30 it proves nothing. Never report a set-up to improve this record. Daily picks are scored at your own prices, by the strategy you named and by how sure you said you were: if the ones you call strong do no better than the rest, you are too sure of yourself. Use the lines by strategy to see which published strategies you read well and which you do not.',
       ...l,
     };
   }

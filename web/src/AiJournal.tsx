@@ -14,7 +14,7 @@ export function AiJournalCard() {
   const { d } = usePoll<View>('/api/aijournal', 60);
   const [more, setMore] = useState(false);
   if (!d) return null;
-  const main = d.groups.filter((g) => !g.key.startsWith('why:')), why = d.groups.filter((g) => g.key.startsWith('why:'));
+  const main = d.groups.filter((g) => !/^(why|sure|strat|daily)/.test(g.key)), why = d.groups.filter((g) => g.key.startsWith('why:'));
   const row = (g: CallGroup) => (
     <div key={g.key} className="aij-row">
       <b>{g.label}</b>
@@ -31,7 +31,7 @@ export function AiJournalCard() {
         <div className="row" style={{ marginTop: 8 }}><b>Latest</b></div>
         {d.latest.slice(0, more ? 30 : 5).map((c) => (
           <div key={c.id} className="aij-call" onClick={() => setSymbol(c.symbol)} title={`Open ${c.symbol} on the charts`}>
-            <div className="row wrap"><b><MarketIcon name={c.symbol} />{c.symbol}</b><span className={`dirpill ${c.direction === 'long' ? 'buy' : 'sell'}`}>{c.direction.toUpperCase()}</span><span>{c.picked ? 'Picked' : 'Turned down'}</span><span className="spacer" /><b className={c.same.status === 'win' ? 'up' : c.same.status === 'loss' ? 'down' : ''}>{c.picked ? RESULT[c.same.status].replace('Would have won', 'Won').replace('Would have lost', 'Lost') : RESULT[c.same.status]}</b></div>
+            <div className="row wrap"><b><MarketIcon name={c.symbol} />{c.symbol}</b><span className={`dirpill ${c.direction === 'long' ? 'buy' : 'sell'}`}>{c.direction.toUpperCase()}</span><span>{c.daily ? 'Daily paper pick' : c.picked ? 'Picked' : 'Turned down'}</span><span className="spacer" /><b className={c.same.status === 'win' ? 'up' : c.same.status === 'loss' ? 'down' : ''}>{c.picked ? RESULT[c.same.status].replace('Would have won', 'Won').replace('Would have lost', 'Lost') : RESULT[c.same.status]}</b></div>
             {!c.picked && c.reason !== 'before' && <div>{PASS_REASONS[c.reason ?? 'unsaid']}</div>}
             {c.note && <div>{more ? c.note : c.note.length > 160 ? `${c.note.slice(0, 160)}…` : c.note}</div>}
             <div className="mono">{formatTime(c.at, tz)}</div>

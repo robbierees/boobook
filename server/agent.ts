@@ -32,7 +32,7 @@ import { checkPlan } from '../shared/plan';
 import { SECTIONS } from '../shared/markets';
 import { RANKS, type Rank } from '../shared/profile';
 import { cleanSectors, industriesIn, inSectors, sectorWord } from '../shared/watchsectors';
-import { AI_REASONS, PASS_REASONS, type PassReason } from '../shared/aijournal';
+import { AI_REASONS, PASS_REASONS, pickProblem, SURE, type Sure, type PassReason } from '../shared/aijournal';
 import { trendSide, type PastLosses } from '../shared/pastlosses';
 import { chanceAbove, kelly, type TradeModels } from '../shared/models';
 import { marketModels, wideModels } from './models';
@@ -59,6 +59,7 @@ import { cleanRules, screenFilter } from '../shared/screener';
 import type { Alert, Brief, WatchSetup } from '../shared/types';
 import type { JournalEntry as MyEntry, JournalStats } from '../shared/myjournal';
 
+const ALL: Sectors = { words: 'every market', industries: [], fits: () => true };
 export interface Sectors { words: string; industries: string[]; fits: (symbol: string) => boolean }
 interface Run {
   id: string; token: string; child: ChildProcess | null; abort?: AbortController; allowMore: boolean; mode: 'live' | 'replay'; cursor?: number; watch?: boolean; brief?: 'day' | 'week';
@@ -71,6 +72,8 @@ interface Run {
   screen?: Screen;
   /** The sectors this look has to stay inside. */
   sectors?: Sectors;
+  /** The once-a-day look that has to name its best trade, on paper only. */
+  daily?: 'open' | 'picked';
   /** A look at one market only: it may not move to another. */
   only?: string;
   /** For a watcher look: what set it off, in a few words. */
@@ -128,6 +131,7 @@ const TOOL_DEFS = [
   { name: 'grade_setup', description: 'Grade a possible set-up on the market being looked at with the user\'s fixed checklist. Plain code works out each condition from closed candles (trend on W/D and 4h/1h, structure, discount or premium, a reference point at the entry such as a trend line, support or resistance zone, channel edge, fair value gap or order block, two kinds of reference point together, a trigger such as a breakout, retest, completed pattern or liquidity sweep, kill zone, reward against risk) and returns which are met, the grade (A, B or C) and anything that blocks it (high-impact news close by, the trading plan). The entry can be on any chart from 1-minute to daily: give entry_timeframe, and every condition moves with it (a daily entry is judged against the weekly and monthly trend, a 5-minute one against the daily and hourly). You choose the direction, the entry chart and, from measured prices only, the entry, invalidation and target; you cannot change the grade. Always call this before report_setup, and use it whenever the user asks how good a set-up is.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, entry_timeframe: { type: 'string', enum: [...ENTRY_TFS], description: 'The chart the entry is taken on: the one that suits the strategy. Left out = 15m.' }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction'] } },
   { name: 'rank_setups', description: 'The best set-ups right now by the fixed checklist, best first, both directions. With the whole-account scan on it covers every market the broker lists (the app grades them all in the background); otherwise the favourites (reward is left out because there is no stop or target yet). Start a watch run with this, and use it when the user asks where the best set-up is right now. Not available in replay.', inputSchema: { type: 'object', properties: {} } },
   { name: 'report_setup', description: 'Tell the user about ONE set-up on the market being looked at that is ready now. The app grades it itself with the fixed checklist (see grade_setup): grade C, or anything blocked by news or the trading plan, is refused. Take the entry on the chart that suits the strategy (entry_timeframe, the same one you graded), and give the entry, invalidation and target from measured prices on that chart. It goes in their Set-ups list with its grade; only the best set-up of the run, and only if it reaches the grade the user chose, is sent to their phone. Information only, never an instruction to trade.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, entry_timeframe: { type: 'string', enum: [...ENTRY_TFS], description: 'The chart the entry is taken on: the one that suits the strategy. Left out = 15m.' }, title: { type: 'string' }, summary: { type: 'string' }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction', 'title', 'summary', 'invalidation'] } },
+  { name: 'paper_pick', description: "Your one paper trade of the day. Only in the daily paper pick run, and only once. It is written in your own journal at your prices and followed by code; no order is ever sent and nothing goes to the user's phone. It must be on the market being looked at, which must be open (a share, $..., may be shut), and you must have seen the entry chart with see_chart. Entry near the price now, target at least as far away as the stop, spread no more than 20% of the risk.", inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, entry_timeframe: { type: 'string', enum: [...ENTRY_TFS], description: 'The chart the entry is taken on: the one that suits the strategy. Left out = 15m.' }, entry: { type: 'number' }, invalidation: { type: 'number', description: 'The stop: the measured price that proves it wrong' }, target: { type: 'number' }, strategy: { type: 'string', description: "The id of the published strategy in the library this trade follows (see list_library and find_strategy_signals; ict-forex for ICT's), or none" }, how_good: { type: 'string', enum: Object.keys(SURE), description: 'Be honest: strong = you would pick it on any day; fair = sound but something is missing; poor_day = only the best of a poor lot' }, why: { type: 'string', description: 'Two or three plain sentences: what you see, why this one over the others, and what would prove it wrong' } }, required: ['direction', 'entry', 'invalidation', 'target', 'strategy', 'how_good', 'why'] } },
   { name: 'pass_on_setup', description: 'Write in your own journal that you looked at the market being looked at in this direction and decided NOT to report it, and why. Watch runs only. Code follows what price does next and shows you the result before later looks, so you can find out whether turning it down was right. Give the entry, invalidation and target too if you had chosen them.', inputSchema: { type: 'object', properties: { direction: { type: 'string', enum: ['long', 'short'] }, reason: { type: 'string', enum: AI_REASONS, description: AI_REASONS.map((r) => `${r} = ${PASS_REASONS[r].toLowerCase()}`).join('; ') }, note: { type: 'string', description: 'One sentence: what you saw that decided it' }, entry_timeframe: { type: 'string', enum: [...ENTRY_TFS], description: 'The chart the entry is taken on: the one that suits the strategy. Left out = 15m.' }, entry: { type: 'number' }, invalidation: { type: 'number' }, target: { type: 'number' } }, required: ['direction', 'reason', 'note'] } },
   { name: 'find_ict_setups', description: "FIND ICT's own set-up (Michael Huddleston). Plain code reads the 1-minute and 15-minute charts of any market and lists where his steps have happened in the last six hours: an old high or low taken, a sharp break of the last short-term swing, and the gap left between, with the entry edge, stop, next target, how far it has got, whether it was in his hours, and his own cautions. Give one market, any the broker lists, or leave symbol out for the user's favourites plus the US indices and dollar pairs he teaches on. in_his_hours is null where no hours of his are documented: then say so and judge from the market's own opening time whether it is a busy time for it. It finds candidates only and is no evidence that a trade will win. Read knowledge entries fair-value-gap and ict-forex, and LOOK with see_chart on 1m and 15m before you call one good. Not available in replay.", input_schema: { type: 'object', properties: { symbol: { type: 'string' } } } },
   { name: 'find_strategy_signals', description: "Which of the library's strategies have JUST fired, each only on the chart its own documentation uses (daily ones on the daily chart, opening ranges on 5 and 15 minutes, and so on). Plain code reads finished candles. Leave symbol out for all the favourites, or give one market. Gives the strategy, chart, direction, entry and stop. Candidates only: on a year of past candles none of them beat a coin toss when taken every time. Compare the chart with see_strategy_example, then judge it. Not available in replay.", inputSchema: { type: 'object', properties: { symbol: { type: 'string' } } } },
@@ -204,6 +208,18 @@ This is a WATCH RUN. Nobody is at the screen; you are looking over the user's fa
 - Most watch runs should report nothing. Never report a set-up to have something to say.
 - Do not use set_chart or toggle_indicator: the user's screen is theirs. You may add drawings for a market you report.
 - Finish with two or three plain sentences: what you checked, which alerts you set or removed, and what (if anything) you reported.`;
+
+const DAILY_PROMPT = `
+
+THIS LOOK IS THE DAILY PAPER PICK, and these lines come before the ones above where they differ.
+- You must finish by naming ONE trade with paper_pick: the best you can find today, on paper only. This is practice, so that you build a record of your own judgement. "Report nothing" does not apply here. report_setup and set_alert are switched off in this run.
+- Look at up to four markets. Start with your own journal: which strategies and which kinds of pick have worked for you and which have not. Then rank_setups, find_strategy_signals, find_ict_setups and get_calendar.
+- Use what has been published. Work from the strategies in the library: find the one this chart really fits, go through its card line by line, and look at its documented example beside the chart. Name that strategy in paper_pick. If the chart fits none of them, say none: never stretch a name to fit.
+- It does not have to be grade A. It has to be the one an experienced trader would choose over the others today, with the entry, stop and target at measured prices.
+- Do not pick the same idea as a pick of yours that is still running. Try to learn something new over time: when two are equally good, prefer the strategy you have fewer results on.
+- Say honestly how good it is. Calling a weak trade strong spoils the record you learn from.
+- Call pass_on_setup for each of the others you looked at, as usual.
+- Only when nothing you can reach is open, or the data is broken, may you finish without a pick, and then say why.`;
 
 const BRIEF_PROMPT = `
 
@@ -287,8 +303,17 @@ export class Agent {
   clearSetups() { this.setups = []; save('setups', this.setups); }
   /** How many timed and alert looks began since this moment (Unix seconds). */
   watchRunsSince(from: number): number {
-    return readLines<{ time: number; watch?: boolean; instant?: boolean }>('ai-runs.jsonl').filter((r) => r.watch && !r.instant && r.time >= from).length;
+    return readLines<{ time: number; watch?: boolean; instant?: boolean; daily?: boolean }>('ai-runs.jsonl').filter((r) => r.watch && !r.instant && !r.daily && r.time >= from).length;
   }
+  /** Is there anything open for the daily pick to trade, inside the one market or the sectors it is kept to? */
+  async pickCanRun(): Promise<boolean> {
+    const only = this.app.settings.ai.watchOnly, kept = only ? null : await this.sectors();
+    if (kept) return this.anyOpen(kept);
+    if (!only && this.allMarkets?.on && (await this.allMarkets.best(1)).length) return true;
+    return this.anyOpen({ ...ALL, fits: (s) => (only ? s === only : this.app.settings.watchlist.includes(s)) });
+  }
+  /** When the last daily paper pick began (Unix seconds). One that failed counts too: it is not paid for twice. */
+  lastDailyPick(): number { return readLines<{ time: number; daily?: boolean }>('ai-runs.jsonl').reduce((t, r) => (r.daily && r.time > t ? r.time : t), 0); }
   /** When the last straight-away look began (ms). Read from the log, so the pause between two paid looks survives a restart. */
   lastInstantRun(): number {
     return readLines<{ time: number; instant?: boolean }>('ai-runs.jsonl').reduce((t, r) => (r.instant && r.time * 1000 > t ? r.time * 1000 : t), 0);
@@ -364,7 +389,7 @@ export class Agent {
     return false;
   }
 
-  async start(opts: { prompt: string; analyse: boolean; allowMore: boolean; scheduled?: boolean; watch?: { symbol?: string; reason?: string; /** look for a trade on this market and no other */ focus?: boolean; instant?: { direction: 'long' | 'short'; met: number; of: number } }; brief?: 'day' | 'week' }): Promise<{ ok: boolean; error?: string }> {
+  async start(opts: { prompt: string; analyse: boolean; allowMore: boolean; scheduled?: boolean; watch?: { symbol?: string; reason?: string; /** look for a trade on this market and no other */ focus?: boolean; /** the once-a-day paper pick */ daily?: boolean; instant?: { direction: 'long' | 'short'; met: number; of: number } }; brief?: 'day' | 'week' }): Promise<{ ok: boolean; error?: string }> {
     if (this.run) return { ok: false, error: 'The agent is already running' };
     const used = this.app.runsToday();
     if (used >= this.app.settings.ai.maxRunsPerDay) return { ok: false, error: `Daily limit reached (${used} runs today)` };
@@ -377,28 +402,28 @@ export class Agent {
       mode: replay ? 'replay' : 'live', cursor: replay?.cursor, watch: !!opts.watch, brief: opts.brief, symbol: opts.watch?.symbol || ws.panels[0].symbol, alias: new Map(), rev: new Map(), analyses: new Map(), n: 0,
     };
     this.run = run;
-    if (opts.watch) run.label = opts.watch.instant ? `Straight away: ${opts.watch.symbol} ${opts.watch.instant.direction} reached ${opts.watch.instant.met} of ${opts.watch.instant.of}` : opts.watch.focus ? `Looking for a trade on ${opts.watch.symbol} only` : opts.watch.symbol ? `AI alert on ${opts.watch.symbol}` : 'Timed look';
-    if (opts.watch?.focus && opts.watch.symbol) run.only = opts.watch.symbol;
+    if (opts.watch) run.label = opts.watch.instant ? `Straight away: ${opts.watch.symbol} ${opts.watch.instant.direction} reached ${opts.watch.instant.met} of ${opts.watch.instant.of}` : opts.watch.focus ? `Looking for a trade on ${opts.watch.symbol} only` : opts.watch.symbol ? `AI alert on ${opts.watch.symbol}` : opts.watch.daily ? 'Daily paper pick' : 'Timed look'; if (opts.watch?.daily) run.daily = 'open';
+    if (opts.watch?.symbol && (opts.watch.focus || opts.watch.daily)) run.only = opts.watch.symbol;
     if (opts.watch && !opts.watch.focus && !opts.watch.instant) run.screen = this.watchScreen();
-    if (opts.watch && !opts.watch.focus) {
+    if (opts.watch && !run.only) {
       try { run.sectors = (await this.sectors()) ?? undefined; } catch (e) { this.run = null; return { ok: false, error: `The sectors could not be worked out, so no AI look was used: ${(e as Error).message}` }; }
       // ASX industries are looked for among every ASX share, the ones that trade enough to get in and out of
       if (run.sectors?.industries.length && !run.screen && !opts.watch.instant) run.screen = { id: 'sectors', name: 'My sectors', universe: 'shares-asx-all', tf: 'D', rules: [], match: 'all', f: { turnover: [100_000, null] } };
       if (run.sectors && !opts.watch.symbol) run.symbol = (await this.inside(run.sectors, 1).catch(() => []))[0] ?? run.symbol;
     }
     if (opts.watch?.instant && opts.watch.symbol) run.asked = { symbol: opts.watch.symbol, direction: opts.watch.instant.direction };
-    appendLine('ai-runs.jsonl', { id: run.id, time: Math.floor(Date.now() / 1000), mode: run.mode, analyse: opts.analyse, scheduled: !!opts.scheduled, watch: !!opts.watch || undefined, instant: !!opts.watch?.instant || undefined, brief: opts.brief });
+    appendLine('ai-runs.jsonl', { id: run.id, time: Math.floor(Date.now() / 1000), mode: run.mode, analyse: opts.analyse, scheduled: !!opts.scheduled, watch: !!opts.watch || undefined, instant: !!opts.watch?.instant || undefined, daily: !!opts.watch?.daily || undefined, brief: opts.brief });
 
     if (opts.watch && replay) { this.finish(run, ''); return { ok: false, error: 'The watcher does not run during replay' }; }
     if (opts.brief) this.briefProblem = '';
     if (opts.brief && replay) { this.finish(run, ''); return { ok: false, error: 'Briefings are about live markets, so they do not run during replay' }; }
     const quiet = !!opts.watch || !!opts.brief; // these runs stay out of the chat's memory
-    const extra = opts.watch ? WATCH_PROMPT : opts.brief ? BRIEF_PROMPT : '';
+    const extra = opts.watch?.daily ? WATCH_PROMPT + DAILY_PROMPT : opts.watch ? WATCH_PROMPT : opts.brief ? BRIEF_PROMPT : '';
     const hours = opts.watch?.focus && opts.watch.symbol ? (await this.app.hoursInWords?.(opts.watch.symbol)) || '' : '';
     const userText = opts.brief === 'week' ? 'Write the week in review for my favourite markets.' : opts.brief ? 'Write this morning\'s brief for my favourite markets.' : opts.watch
       ? opts.watch.instant ? `Watch run: the background checklist scan has just graded ${opts.watch.symbol} ${opts.watch.instant.direction.toUpperCase()} at ${opts.watch.instant.met} of ${opts.watch.instant.of} conditions (before reward against risk is counted). Look at THIS market only, do not go through the others. Check get_calendar for it, then see_chart on 4h and 1h for direction and on 15m; the scan works on the 15-minute chart, so enter there unless another chart suits the set-up better; pick the entry, invalidation and target from measured prices on the entry chart; see_chart on it again with them; grade_setup with that entry_timeframe; and report_setup only if it grades high enough AND the picture looks clean. If it does not hold up, call pass_on_setup with the main reason, say why in one line and report nothing.`
       : opts.watch.focus ? `Watch run on ONE market: find the best trade on ${opts.watch.symbol}, or say there is none. ${hours}${hours.includes('SHUT') ? ' So any plan is for after it opens: say that it is shut first, never write that price is moving now, and warn that it can open away from these prices. ' : ' '} Look at no other market. In this order: get_calendar for it; get_key_levels and see_chart on W, D and 4h, to decide which way it is really going and where it is likely to turn; then find_strategy_signals with symbol ${opts.watch.symbol}, which lists every strategy that has fired here and is still alive, each on its own chart, with its card and its measured numbers, and has ICT's set-up check for this market inside it (ict_set_up_check); and grade_setup both ways. For each candidate worth a look, go through its card line by line. Then pick the one you would take over all the others, look at its entry chart with your prices, grade it on that entry_timeframe and report it if it holds up. If none holds up, that is a good answer: set an alert at the level where it would become a trade, and call pass_on_setup twice, once for long and once for short, with the card line or reason that decided it. The user reads your last message, so keep it under 250 words, in this order: take or leave, and why, in plain words; then one short line for EVERY strategy signal the tool listed, with its name, buy or sell, take or leave, and the card line (or your own reason) that decided it; then one line that starts "ICT set-up:" and says what ict_set_up_check found, or why it was not checked; then the price you are waiting for, if there is one. When a card line and a measured number disagree, go by the number. Never say something was not available unless you called it and it refused. Plain words, no jargon.`
-      : (opts.watch.symbol ? `Watch run: your alert on ${opts.watch.symbol} just triggered (${opts.watch.reason || 'no note'}). Re-check that market first, then the rest if worthwhile.` : `Watch run: look over ${run.sectors ? 'the markets in my chosen sectors' : 'my favourite markets'} for high-probability set-ups.${run.screen ? ` I also keep a screen called "${run.screen.name}" for you: call screen_markets with screen "${run.screen.name}" first and treat its matches as candidates beside rank_setups.` : ''}`) + (run.sectors ? ` STAY INSIDE THESE SECTORS: ${run.sectors.words}. I only trade these, so rank_setups, the signals and the screen are already cut down to them, and watch_market refuses anything else. If nothing in them is worth taking, say so: never widen the search.` : '')
+      : (opts.watch.symbol && !opts.watch.daily ? `Watch run: your alert on ${opts.watch.symbol} just triggered (${opts.watch.reason || 'no note'}). Re-check that market first, then the rest if worthwhile.` : `${opts.watch.daily ? 'Daily paper pick: find the one best trade you can today and name it with paper_pick. Look' : 'Watch run: look'} over ${run.sectors ? 'the markets in my chosen sectors' : run.only ? `${run.only} and no other market` : 'my favourite markets'} for high-probability set-ups.${run.screen ? ` I also keep a screen called "${run.screen.name}" for you: call screen_markets with screen "${run.screen.name}" first and treat its matches as candidates beside rank_setups.` : ''}`) + (run.sectors ? ` STAY INSIDE THESE SECTORS: ${run.sectors.words}. I only trade these, so rank_setups, the signals and the screen are already cut down to them, and watch_market refuses anything else. If nothing in them is worth taking, say so: never widen the search.` : '')
       : opts.analyse
       ? 'Analyse the chart the user has open, top down (W, D, 4h, 1h, 15m). Remove any of your earlier drawings that no longer apply, draw the clearest measured structures, then summarise.'
       : opts.prompt;
@@ -879,7 +904,7 @@ export class Agent {
       };
       case 'set_alert': {
         if (replay) throw new Error('Alerts cannot be set during replay');
-        this.keepInside(run);
+        this.keepInside(run); if (run.daily) throw new Error('This is the daily paper pick: no alerts. Name your trade with paper_pick.');
         const price = Number(args.price), note = String(args.note || '').trim().slice(0, 200);
         if (!Number.isFinite(price) || price <= 0) throw new Error('price must be a positive number');
         if (!note) throw new Error('note is required: say what you will check when it triggers');
@@ -928,6 +953,30 @@ export class Agent {
           note: 'Worked out by code from finished candles. The grade counts how many of the user\'s conditions line up. It is not a forecast and not advice.',
         };
       }
+      case 'paper_pick': {
+        if (!run.daily || replay) throw new Error('paper_pick only works in the daily paper pick run');
+        if (run.daily === 'picked') throw new Error('You have already made today\'s pick. It cannot be changed.');
+        this.keepInside(run);
+        if (args.direction !== 'long' && args.direction !== 'short') throw new Error('direction must be long or short');
+        const direction = args.direction as 'long' | 'short', [entry, stop, target] = [args.entry, args.invalidation, args.target].map(Number), etf = entryTfOf(args.entry_timeframe), why = String(args.why || '').trim(), strategy = String(args.strategy || '').trim();
+        if (!(args.how_good in SURE)) throw new Error(`how_good must be one of: ${Object.keys(SURE).join(', ')}`);
+        if (!why) throw new Error('why is required');
+        const known = new Set([...(await catalogue()).filter((x) => x.kind === 'strategy').map((x) => x.id), ...Object.keys(EXTRA_REFS), 'none']);
+        if (!known.has(strategy)) throw new Error(`strategy must be none or one of: ${[...known].filter((x) => x !== 'none').join(', ')}`);
+        if (!run.seen?.has(`${run.symbol}|${etf}`)) throw new Error(`Look first: call see_chart on the ${etf} timeframe of this market with your entry, invalidation and target.`);
+        const share = isShareSymbol(run.symbol), hours = share ? null : await app.marketHours(run.symbol).catch(() => null);
+        if (hours && (!hours.open || hours.quiet)) throw new Error(`${run.symbol} is not trading now. Pick a market that is open.`);
+        if (!this.ownJournal) throw new Error('The journal is not available, so a pick could not be followed');
+        if (this.ownJournal.all().some((c) => c.daily && c.symbol === run.symbol && c.direction === direction && (c.own?.status === 'open' || c.own?.status === 'waiting'))) throw new Error('You already have a daily pick running on this market in this direction. Pick another.');
+        let spread = 0, last = 0;
+        if (!share) { try { const q = await (app.feed.peek ? app.feed.peek(run.symbol) : app.feed.quote(run.symbol)); spread = Math.max(0, q.ask - q.bid) || 0; } catch { /* not quoted: checked on the candles only */ } }
+        last = (await app.closedCandles(run.symbol, etf, 5)).at(-1)?.close ?? 0;
+        const bad = pickProblem(direction, last, entry, stop, target, spread); if (bad) throw new Error(`Not written down. ${bad}`);
+        const r = await this.ownJournal.add({ runId: run.id, symbol: run.symbol, direction, picked: true, note: why, entry, stop, target, tf: etf, daily: true, strategy, sure: args.how_good as Sure });
+        if (!r.kept) throw new Error(`Not written down: ${r.why}. Pick another.`);
+        run.daily = 'picked'; (run.journaled ??= new Set()).add(`${run.symbol}|${direction}`);
+        return { ok: true, note: 'Written down. Code follows it from here and you will see how it went before later looks. Finish with pass_on_setup for the others, then your few plain sentences.' };
+      }
       case 'pass_on_setup': {
         if (!run.watch || replay) throw new Error('pass_on_setup only works in a watch run');
         if (args.direction !== 'long' && args.direction !== 'short') throw new Error('direction must be long or short');
@@ -954,7 +1003,7 @@ export class Agent {
       }
       case 'report_setup': {
         if (replay) throw new Error('Set-ups cannot be reported during replay');
-        this.keepInside(run);
+        this.keepInside(run); if (run.daily) throw new Error('This is the daily paper pick: nothing is reported to the user. Name your trade with paper_pick.');
         if (args.direction !== 'long' && args.direction !== 'short') throw new Error('direction must be long or short');
         const num = (v: unknown) => (v === undefined || v === null ? undefined : Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
         const inv = num(args.invalidation);
@@ -1015,7 +1064,7 @@ export class Agent {
         let sym: string | undefined; if (args.symbol) { sym = (await app.feed.symbols()).find((s) => s.name.toLowerCase() === String(args.symbol).toLowerCase())?.name; if (!sym) throw new Error('The broker does not list that market.'); }
         if (run.only) { if (sym && sym !== run.only) throw new Error(`This look is about ${run.only} only.`); sym = run.only; }
         // on a one-market look ICT's check comes with the list, so it cannot be skipped
-        const [d, ict] = await Promise.all([strategyScan(app, sym, run.sectors && !sym ? await this.inside(run.sectors) : undefined), !run.only ? null : this.ictFor(run, sym).catch((e: Error) => ({ problems: [e.message] }))]), ids = [...new Set(d.hits.map((h) => h.id))];
+        const [d, ict] = await Promise.all([strategyScan(app, sym, (run.sectors || run.daily) && !sym ? await this.inside(run.sectors ?? ALL) : undefined), !run.only ? null : this.ictFor(run, sym).catch((e: Error) => ({ problems: [e.message] }))]), ids = [...new Set(d.hits.map((h) => h.id))];
         return { looked_at: d.looked, problems: d.problems, ...(ict ? { ict_set_up_check: ict } : {}), just_fired: d.hits.map((h) => ({ symbol: h.symbol, strategy: h.id, name: h.name, entry_timeframe: h.tf, direction: h.long ? 'long' : 'short', entry: h.entry, stop: h.stop, ...(h.resting ? { waits_at_entry: true } : {}), candles_ago: h.ago, fired: this.t(run, h.time), price_has_moved_percent_in_its_favour: h.now, measured: factWords(h.facts), matches_its_documentation: h.match })), cards: Object.fromEntries(ids.map((id) => [id, cardForAi(id)])), note: 'Fired on finished candles only. A signal is not a set-up. Go through its card line by line against the chart and the measured numbers: a leave_it_when line that is true means leave it. Then check direction on the bigger charts, look at the chart, then grade_setup with that entry_timeframe.' };
       }
       case 'see_strategy_example': {

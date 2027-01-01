@@ -200,7 +200,7 @@ export function showPast(t: PastTrade) {
   set({ pastTrade: t, fired: null, focusTrade: null, clean: false }); window.dispatchEvent(new Event('boobook-charts'));
 }
 /** Shows where a strategy fired, on the chart it fired on. Picking it again takes it off. */
-export interface Fired { key: string; symbol: string; tf: Tf; time: number; long: boolean; entry: number; stop: number; name: string }
+export interface Fired { key: string; symbol: string; tf: Tf; time: number; long: boolean; entry: number; stop: number; target?: number; name: string }
 export function showFired(f: Fired) {
   if (state.fired?.key === f.key) { set({ fired: null }); return; }
   setSymbol(f.symbol); setTf(f.tf); set({ fired: f, pastTrade: null, gradeShow: null, clean: false }); window.dispatchEvent(new Event('boobook-charts'));

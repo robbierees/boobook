@@ -14,6 +14,7 @@ import { LookText } from './LookText';
 import { lastAnswer } from './remember';
 import { gradePath, ShowGradeButton, showGrade } from './gradeshow';
 import { ENTRY_TFS, type EntryTf } from '../../shared/engine/grade';
+import { DailyPick } from './DailyPick';
 import { WatchSectors } from './WatchSectors';
 import { ShareX } from './ShareX';
 import { isShareSymbol, shareDigits } from '../../shared/sharelists';
@@ -96,6 +97,7 @@ export function WatcherPanel() {
         {now && !now.error && now.long.blockers.length > 0 && <div><b>Blocked right now:</b> {now.long.blockers.join('; ')}</div>}
       </FindTrades>
       <WatchSectors />
+      <DailyPick digits={dg} />
       <Fold id="found" title="Set-ups found" sum={newest ? `${setups.length} · newest ${newest.symbol}` : 'None yet'}>
         {setups.length > 0 && <div className="row"><span className="spacer" />{setups.length > 0 && <button onClick={async () => { if (await askConfirm('Clear the set-ups list?', 'Only the list is cleared.', 'Clear', true)) { await send('POST', '/api/setups/clear', {}); setD(d ? { ...d, setups: [] } : d); } }}>Clear</button>}</div>}
       {!setups.length && <div className="note">Nothing reported yet. Only grade A and B set-ups are listed, so most looks report nothing.</div>}

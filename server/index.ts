@@ -36,7 +36,7 @@ import { communityPacks } from './library';
 import { checkPlan } from '../shared/plan';
 import { alertsWaiting, Watch } from './watch';
 import { alertReady } from '../shared/wake';
-import { lookHours, looksReleased } from '../shared/looks';
+import { lookHours, looksReleased, pickDue } from '../shared/looks';
 import { lossCheck } from './pastlosses';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
@@ -48,6 +48,7 @@ import { DeepHistory } from './deephistory';
 import { Memory } from './memory';
 import { MarketBook } from './marketbook';
 import { PaperBook } from './paper';
+import { catalogue } from './addons';
 import { AiJournal } from './aijournal';
 import { SECTIONS, sectionOf } from '../shared/markets';
 import { CONDITIONS, gradeBars } from '../shared/engine/grade';
@@ -562,7 +563,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/briefs' && req.method === 'POST') { const b = (await readBody(req)) as any; json(res, 200, await agent.start({ prompt: '', analyse: false, allowMore: false, brief: b?.kind === 'week' ? 'week' : 'day' })); return; }
     if (p === '/api/setups' && req.method === 'GET') { const lh = lookHoursNow(); json(res, 200, { setups: agent.listSetups(), looks: agent.looks.slice(0, 8), watch: { on: !!app.settings.ai.watch, from: app.settings.ai.watchFrom ?? '07:00', to: app.settings.ai.watchTo ?? '23:00', open: lh.open, runsToday: agent.watchRunsSince(lh.countFrom), maxPerDay: app.settings.ai.watchMaxPerDay, instant: app.settings.ai.watchInstant !== false && app.settings.grade.allMarkets, instantToday: agent.instantRunsSince(lh.countFrom), instantPerDay: app.settings.ai.watchInstantPerDay ?? 8, everyMinutes: Math.max(15, app.settings.ai.watchEveryMinutes), aiAlerts: app.alerts.filter((a) => a.owner === 'ai' && a.active).length } }); return; }
     if (p === '/api/memory' && req.method === 'GET') { json(res, 200, { candles: candleStore.state, memory: memory.view() }); return; }
-    if (p === '/api/aijournal' && req.method === 'GET') { json(res, 200, aiJournal.view()); return; }
+    if (p === '/api/aijournal' && req.method === 'GET') { const v = aiJournal.view(), used = new Set(v.daily.map((c) => c.strategy)); json(res, 200, { ...v, names: Object.fromEntries((await catalogue()).filter((x) => x.kind === 'strategy' && (used.has(x.id) || v.groups.some((g) => g.key === `strat:${x.id}`))).map((x) => [x.id, x.name])) }); return; }
     if (p === '/api/paper' && req.method === 'GET') { const want = String(url.searchParams.get('section') || ''); json(res, 200, paper.view((SECTIONS as readonly string[]).includes(want) ? want : '')); return; }
     if (p === '/api/gradescan' && req.method === 'GET') {
       // ?section=Forex keeps the list to one kind of market (a workspace about forex shows forex only)
@@ -820,6 +821,17 @@ setInterval(() => {
   lastBrief = day;
   agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, brief: kind }).then((r) => log(`${kind === 'week' ? 'week in review' : 'morning brief'}: ${r.ok ? 'started' : r.error}`));
 }, 20000).unref();
+
+// the AI's one paper trade a day (off unless switched on): it has to name its best, so it builds a record of its own picks
+let pickShutLogged = 0;
+async function pickTick() {
+  const ai = app.settings.ai, now = Math.floor(Date.now() / 1000);
+  if (!ai.dailyPick || agent.busy() || app.workspace.replay?.active || !pickDue(ai.dailyPickTime, app.settings.timezone, now, agent.lastDailyPick())) return;
+  if (!(await agent.pickCanRun())) { if (now - pickShutLogged > 4 * 3600) { pickShutLogged = now; log('daily paper pick: nothing it may look at is open, so no look was used'); } return; }
+  if (agent.busy()) return;
+  const r = await agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: ai.watchOnly ? { daily: true, symbol: ai.watchOnly } : { daily: true } }); log(`daily paper pick: ${r.ok ? 'started' : r.error}`);
+}
+setInterval(() => { void pickTick().catch((e) => log(`daily paper pick: ${(e as Error).message}`)); }, 60000).unref();
 
 // optional once-a-day run before the ASX open (off unless switched on in Settings)
 let lastDaily = '';

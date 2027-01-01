@@ -286,7 +286,7 @@ export function ChartPane({ index }: { index: number }) {
       // plans made on this chart are kept in view too, unless they are so far off that the candles would be squashed; while one is dragged the scale holds still
       const { minValue: lo, maxValue: hi } = base.priceRange, room = hi - lo;
       for (const d of L.drawings) if ((d.type === 'long' || d.type === 'short') && d.owner === 'user' && d.symbol === L.panel.symbol && d.createdTf === L.panel.tf) { const at = (drag.current?.id === d.id ? drag.current.orig : d.points).map((x) => x.price); if (Math.max(...at) <= hi + room && Math.min(...at) >= lo - room) lv.push(...at); }
-      if (L.fired && L.fired.symbol === L.panel.symbol && L.fired.tf === L.panel.tf && !L.replay?.active) for (const y of [L.fired.entry, L.fired.stop]) if (y <= hi + room && y >= lo - room) lv.push(y);
+      if (L.fired && L.fired.symbol === L.panel.symbol && L.fired.tf === L.panel.tf && !L.replay?.active) for (const y of [L.fired.entry, L.fired.stop, ...(L.fired.target === undefined ? [] : [L.fired.target])]) if (y <= hi + room && y >= lo - room) lv.push(y);
       if (L.gradeShow?.side) for (const m of marksFor(L.gradeShow.side.marks, L.panel.tf)) if (m.kind !== 'break' && m.top <= hi + room && m.bottom >= lo - room) lv.push(m.top, m.bottom);
       const found = getState().goTo; if (found && found.id === L.selected) { const d = L.drawings.find((x) => x.id === found.id && x.symbol === L.panel.symbol); for (const q of d && drag.current?.id !== d.id ? d.points : []) if (q.price <= hi + room * 2 && q.price >= lo - room * 2) lv.push(q.price); } // one picked in the list is kept in view
       if (!lv.length) return base;
@@ -1065,7 +1065,7 @@ export function ChartPane({ index }: { index: number }) {
         const w = ctx.measureText(words).width, tx = Math.max(4, Math.min(from + 8, v.w - w - 8)), stop = col === '#ff7b7b', usual = y + ((ye ?? 0) <= (ys ?? 0) === stop ? 16 : -7), ty = stop && clear !== null ? (fd.long ? Math.max(usual, clear) : Math.min(usual, clear)) : usual; ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(tx - 3, ty - 12, w + 6, 16); ctx.fillStyle = '#ffffff'; ctx.fillText(words, tx, ty);
       };
       if (k && x !== null) { const up = fd.long ? 1 : -1, y = v.y(fd.long ? k.low : k.high); if (y !== null) { ctx.fillStyle = fd.long ? '#4ade80' : '#ff7b7b'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y + up * 4); ctx.lineTo(x - 8, y + up * 19); ctx.lineTo(x + 8, y + up * 19); ctx.closePath(); ctx.fill(); ctx.stroke(); } }
-      line(ye, '#4ade80', `${fd.name}: ${fd.long ? 'buy' : 'sell'} ${fd.entry.toFixed(L.digits)}`); line(ys, '#ff7b7b', `Wrong at ${fd.stop.toFixed(L.digits)}`);
+      line(ye, '#4ade80', `${fd.name}: ${fd.long ? 'buy' : 'sell'} ${fd.entry.toFixed(L.digits)}`); line(ys, '#ff7b7b', `Wrong at ${fd.stop.toFixed(L.digits)}`); if (fd.target !== undefined) line(v.y(fd.target), '#7fb0ff', `Target ${fd.target.toFixed(L.digits)}`);
     }
     // big announcements: a small flag along the bottom, under the candle each one came out in
     flagsRef.current = [];

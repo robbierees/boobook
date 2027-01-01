@@ -19,3 +19,12 @@ export function looksReleased(h: LookHours, most: number): number {
   const cap = Math.max(0, Math.floor(most) || 0);
   return h.open && cap ? Math.min(cap, Math.floor((h.elapsed / h.length) * cap) + 1) : 0;
 }
+
+/** How long after its time the daily paper pick may still be made (minutes), when the server was busy, off or the markets were shut. */
+export const PICK_LATE = 240;
+/** Is the once-a-day paper pick due? Weekdays only, once, from its time until four hours later. `last` is when the last one began (Unix seconds). */
+export function pickDue(time: string | undefined, tz: string, now: number, last: number): boolean {
+  const at = minutes(time || '18:00') ?? 1080, d = localDate(tz, now), m = d.h * 60 + d.min, late = (m - at + 1440) % 1440;
+  const day = localDate(tz, now - late * 60).weekday; // the day it belongs to, when the four hours run past midnight
+  return day !== 'Sat' && day !== 'Sun' && late < PICK_LATE && last < now - late * 60 - (now % 60);
+}
