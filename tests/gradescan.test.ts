@@ -140,6 +140,7 @@ describe('the whole-account checklist scan', () => {
     put(row('BBB', g('C', 1), g('A', 8)));                      // a better one, the other way
     put(row('CCC', g('A', 8), g('C', 1), true));                // grade A but the market is shut: not raised
     expect(sc.waiting()).toBe(2); expect(sc.status().waitingForAi).toBe(2);
+    expect(sc.takeReady(undefined, (s: string) => s === 'ZZZ')).toBe(null); // nothing in the chosen sectors: it stays waiting
     expect(sc.takeReady()).toEqual({ symbol: 'BBB', direction: 'short', met: 8, of: 8 }); // best first
     const restarted = new GradeScan(app, 0, async () => {}, () => clock, 1); restarted.rows.set('BBB', row('BBB', g('C', 1), g('A', 8))); restarted.note('BBB', undefined, restarted.rows.get('BBB'), clock);
     expect(restarted.waiting()).toBe(0); // after a restart it remembers BBB was already handed over

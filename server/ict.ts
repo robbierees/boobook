@@ -18,8 +18,8 @@ async function one(app: App, symbol: string, asOf?: number): Promise<{ symbol: s
   return { symbol, ...r, ...((h && !h.open) || (r.readTo && now - r.readTo > SHUT) ? { shut: true } : {}) };
 }
 /** One market, or the user's favourites and the markets he teaches it on. A market is read again after a minute at the soonest. */
-export async function ictScan(app: App, symbol?: string, asOf?: number): Promise<IctScan> {
-  const listed = new Set((await app.feed.symbols()).map((s) => s.name)), list = symbol ? [symbol] : [...new Set([...(app.settings?.watchlist ?? []), ...ICT_MARKETS.index, ...ICT_MARKETS.forex])].filter((s) => listed.has(s)).slice(0, MOST), now = Date.now() / 1000, out: IctScan = { at: Math.floor(asOf ?? now), markets: [], problems: [], looked: list };
+export async function ictScan(app: App, symbol?: string, asOf?: number, fits?: (symbol: string) => boolean): Promise<IctScan> {
+  const listed = new Set((await app.feed.symbols()).map((s) => s.name)), list = symbol ? [symbol] : [...new Set([...(app.settings?.watchlist ?? []), ...ICT_MARKETS.index, ...ICT_MARKETS.forex])].filter((s) => listed.has(s) && (!fits || fits(s))).slice(0, MOST), now = Date.now() / 1000, out: IctScan = { at: Math.floor(asOf ?? now), markets: [], problems: [], looked: list };
   let m = kept.get(app); if (!m) kept.set(app, (m = new Map()));
   for (const s of list) {
     try {

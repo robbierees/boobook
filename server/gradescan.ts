@@ -169,9 +169,9 @@ export class GradeScan {
     }
   }
   /** The best market that has just reached the sent grade and is still there, or null. Taking it means it is not offered again for four hours. */
-  takeReady(now = this.clock(), only?: string): { symbol: string; direction: 'long' | 'short'; met: number; of: number } | null {
+  takeReady(now = this.clock(), only?: string | ((symbol: string) => boolean)): { symbol: string; direction: 'long' | 'short'; met: number; of: number } | null {
     for (const [key, r] of this.ready) { const row = this.rows.get(r.symbol); if (now - r.at > 45 * 60 || !row || row.quiet || !this.worth(row, r.direction)) this.ready.delete(key); } // gone stale
-    const best = [...this.ready.entries()].filter(([, r]) => !only || r.symbol === only).sort((a, z) => z[1].met / z[1].of - a[1].met / a[1].of || a[1].at - z[1].at)[0];
+    const best = [...this.ready.entries()].filter(([, r]) => !only || (typeof only === 'string' ? r.symbol === only : only(r.symbol))).sort((a, z) => z[1].met / z[1].of - a[1].met / a[1].of || a[1].at - z[1].at)[0];
     if (!best) return null;
     this.ready.delete(best[0]); this.raised.set(best[0], now);
     for (const [k, t] of this.raised) if (now - t > 4 * 3600) this.raised.delete(k);

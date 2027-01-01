@@ -17,9 +17,9 @@ const FRESH: Partial<Record<Tf, number>> = { D: 0, '4h': 1 }, MOST = 12, NEEDED 
 /** One market on its own is looked at further back, for trades that are still alive. */
 export const BACK_ONE = 10;
 const kept = new WeakMap<App, { key: string; data: StrategyScan }>();
-export async function strategyScan(app: App, symbol?: string): Promise<StrategyScan> {
+export async function strategyScan(app: App, symbol?: string, among?: string[]): Promise<StrategyScan> {
   await loadAddons();
-  const looked = symbol ? [symbol] : app.settings.watchlist.filter((s) => !isShareSymbol(s)).slice(0, MOST), now = Math.floor(Date.now() / 1000), key = `${symbol ? 'one' : 'favourites'}:${looked.join()}`;
+  const looked = symbol ? [symbol] : (among ?? app.settings.watchlist).filter((s) => !isShareSymbol(s)).slice(0, MOST), now = Math.floor(Date.now() / 1000), key = `${symbol ? 'one' : 'favourites'}:${looked.join()}`;
   const had = kept.get(app); if (had && had.key === key && now - had.data.at < 60) return had.data;
   const hits: Hit[] = [], problems: string[] = [], days = new Map<string, Promise<Candle[]>>(), by = new Map<Tf, typeof SETUPS>();
   for (const s of SETUPS) if (!LEAVE.has(s.id)) for (const tf of STRATEGY_REFS[s.id]?.charts ?? []) by.set(tf, [...(by.get(tf) || []), s]);

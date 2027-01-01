@@ -14,6 +14,7 @@ import { LookText } from './LookText';
 import { lastAnswer } from './remember';
 import { gradePath, ShowGradeButton, showGrade } from './gradeshow';
 import { ENTRY_TFS, type EntryTf } from '../../shared/engine/grade';
+import { WatchSectors } from './WatchSectors';
 import { ShareX } from './ShareX';
 import { isShareSymbol, shareDigits } from '../../shared/sharelists';
 import { marketMenu, askConfirm, setSettings, setSymbol, toast, useStore } from './store';
@@ -73,7 +74,7 @@ export function WatcherPanel() {
   const setups = [...(d?.setups || [])].reverse();
   const hours = d?.watch.from && d.watch.to && d.watch.from !== d.watch.to ? `between ${d.watch.from} and ${d.watch.to}` : 'across the whole day';
   const toggle = async () => {
-    if (!on && !(await askConfirm('Switch the AI watcher on?', `It will look over your favourites up to ${d?.watch.maxPerDay ?? 6} times a day, spread ${hours}, and again when one of its own alerts triggers. Each look uses your AI credit. It can set alerts and report set-ups. It can never place or change a trade.`, 'Switch it on'))) return;
+    if (!on && !(await askConfirm('Switch the AI watcher on?', `It will look over the best-graded markets in your sectors up to ${d?.watch.maxPerDay ?? 6} times a day, spread ${hours}, and again when one of its own alerts triggers. Each look uses your AI credit. It can set alerts and report set-ups. It can never place or change a trade.`, 'Switch it on'))) return;
     setSettings((s) => { s.ai.watch = !on; });
   };
   const runNow = async () => { const r = await send<{ ok: boolean; error?: string }>('POST', '/api/agent/watch', {}).catch((e) => ({ ok: false, error: String(e.message || e) })); toast(r.ok ? 'Watch run started. Follow it in the AI chat.' : `Not started: ${r.error}`); };
@@ -81,7 +82,7 @@ export function WatcherPanel() {
   const top = all?.best[0], newest = setups[0];
   return (
     <div className="list watcher">
-      <div className={`ai-status${on ? ' on' : ''}`}><span className={`dot ${on ? 'ok' : ''}`} /><b>{on ? 'Watcher is on' : 'Watcher is off'}</b><span>{d ? `${d.watch.runsToday} ${d.watch.runsToday === 1 ? 'look' : 'looks'} today` : ''}</span><span className="spacer" />{on ? <button disabled={busy} title="Have the AI look over your favourites now. It uses one AI look" onClick={runNow}>{busy ? 'Looking…' : 'Look now'}</button> : <button onClick={toggle}>Switch on</button>}</div>
+      <div className={`ai-status${on ? ' on' : ''}`}><span className={`dot ${on ? 'ok' : ''}`} /><b>{on ? 'Watcher is on' : 'Watcher is off'}</b><span>{d ? `${d.watch.runsToday} ${d.watch.runsToday === 1 ? 'look' : 'looks'} today` : ''}</span><span className="spacer" />{on ? <button disabled={busy} title="Have the AI look now, inside the sectors you chose. It uses one AI look" onClick={runNow}>{busy ? 'Looking…' : 'Look now'}</button> : <button onClick={toggle}>Switch on</button>}</div>
       <FindTrades symbol={symbol} digits={dg(symbol)} busy={busy} looks={d?.looks}>
         {!now && <div>Working out the grade…</div>}
         {now?.error && <div className="note">{now.error}</div>}
@@ -94,6 +95,7 @@ export function WatcherPanel() {
           </div>); })}
         {now && !now.error && now.long.blockers.length > 0 && <div><b>Blocked right now:</b> {now.long.blockers.join('; ')}</div>}
       </FindTrades>
+      <WatchSectors />
       <Fold id="found" title="Set-ups found" sum={newest ? `${setups.length} · newest ${newest.symbol}` : 'None yet'}>
         {setups.length > 0 && <div className="row"><span className="spacer" />{setups.length > 0 && <button onClick={async () => { if (await askConfirm('Clear the set-ups list?', 'Only the list is cleared.', 'Clear', true)) { await send('POST', '/api/setups/clear', {}); setD(d ? { ...d, setups: [] } : d); } }}>Clear</button>}</div>}
       {!setups.length && <div className="note">Nothing reported yet. Only grade A and B set-ups are listed, so most looks report nothing.</div>}
@@ -147,7 +149,7 @@ export function WatcherPanel() {
         <div className="row wrap"><button onClick={toggle}>{on ? 'Switch the watcher off' : 'Switch the watcher on'}</button>{!on && <button disabled={busy} onClick={runNow}>{busy ? 'The AI is busy…' : 'Look once now'}</button>}</div>
         <div>{d ? `${d.watch.runsToday} of ${d.watch.maxPerDay} looks today` : '…'}, {hours}{d?.watch.open === false ? ' (outside those hours now)' : ''}.{d?.watch.instant ? ` ${d.watch.instantToday} of ${d.watch.instantPerDay} straight-away looks, taken the moment a market reaches the grade you are sent.` : ''}</div>
         {symbol && !symbol.startsWith('$') && <label className="row"><input type="checkbox" checked={only === symbol} onChange={(e) => { const yes = e.target.checked; setSettings((s) => { s.ai.watchOnly = yes ? symbol : ''; }); }} /> Keep the AI watcher on {symbol} only</label>}
-        <div className="note">The AI checks your favourites top down, sets its own alerts at measured levels, and comes back when price gets there. The hours and how many looks a day are under Settings, AI agent.</div>
+        <div className="note">The AI checks the best-graded markets in your sectors top down, sets its own alerts at measured levels, and comes back when price gets there. The hours and how many looks a day are under Settings, AI agent.</div>
       </Fold>
       {share && createPortal(<ShareX s={share.s} digits={share.n} onClose={() => setShare(null)} />, document.body)}
       {big && <div className="aipicbig" onClick={() => setBig('')} title="Press anywhere to close"><img src={big} alt="The chart as the AI sees it, full size" /></div>}

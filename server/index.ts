@@ -693,7 +693,9 @@ let alertHit: import('../shared/types').Alert | undefined, checking = false; con
 async function checkAlerts() {
   const now = Math.floor(Date.now() / 1000), slot = Math.floor((now - 20) / 900); if (checking || alertHit) return; checking = true;
   try {
+    const sectors = app.settings.ai.watchOnly ? null : await agent.sectors();
     for (const a of alertsWaiting(app.alerts, alertLooked, now)) {
+      if (sectors && !sectors.fits(a.symbol)) continue; // an older alert outside the chosen sectors: it waits, and no look is spent on it
       const key = `${a.id}@${a.triggeredAt}`; if (alertChecked.get(key) === slot || (app.settings.ai.watchOnly && a.symbol !== app.settings.ai.watchOnly)) continue;
       const c = await app.closedCandles(a.symbol, '15m', 4); if (alertChecked.size > 200) alertChecked.clear(); alertChecked.set(key, slot);
       if (alertReady(a, c, now) === 'look') { alertHit = a; return; }
@@ -701,7 +703,8 @@ async function checkAlerts() {
   } catch (e) { log(`alert check: ${(e as Error).message}`); } finally { checking = false; }
 }
 let handedTried = 0;
-setInterval(() => {
+setInterval(() => { void watchTick().catch((e) => log(`watcher: ${(e as Error).message}`)); }, 20000).unref();
+async function watchTick() {
   const ai = app.settings.ai;
   if (!ai.watch || agent.busy() || app.workspace.replay?.active) return;
   const u = new Date(), dow = u.getUTCDay();
@@ -709,10 +712,12 @@ setInterval(() => {
   // looks are only spent in the owner's hours, and are released evenly across them so a busy hour cannot use up the day
   const hours = lookHoursNow();
   if (!hours.open) return;
+  const sectors = ai.watchOnly ? null : await agent.sectors();
+  if (agent.busy()) return;
   // straight away: the background scan has just graded a market high enough to be sent, so the AI looks at that one chart now
   if (ai.watchInstant !== false && app.settings.grade.allMarkets && Date.now() - lastInstant >= 10 * 60000 && gradeScan.waiting() > 0) {
     if (agent.instantRunsSince(hours.countFrom) < looksReleased(hours, ai.watchInstantPerDay ?? 8) && app.runsToday() < ai.maxRunsPerDay) {
-      const r = gradeScan.takeReady(undefined, ai.watchOnly || undefined);
+      const r = gradeScan.takeReady(undefined, ai.watchOnly || sectors?.fits);
       if (r) {
         lastInstant = Date.now();
         void gradeBlockers(app, r.symbol, Math.floor(Date.now() / 1000)).then((blocked) => {
@@ -724,16 +729,21 @@ setInterval(() => {
     }
   }
   const handed = agent.watchScreen(); // the screen the Watcher starts from: a whole-market one is read again once a day, so it never works from old prices
-  if (handed && isBigList(handed.universe)) { const b = bigScan.status(handed.universe); if (!b.off && !b.running && Date.now() / 1000 - Math.max(b.at, handedTried) > 20 * 3600) { handedTried = Math.floor(Date.now() / 1000); void bigScan.start(handed.universe).catch((e) => log(`whole-market read for the watcher failed: ${(e as Error).message}`)); } }
+  const reread = handed && isBigList(handed.universe) ? handed.universe : sectors?.industries.length ? 'shares-asx-all' : '';
+  if (reread) { const b = bigScan.status(reread); if (!b.off && !b.running && Date.now() / 1000 - Math.max(b.at, handedTried) > 20 * 3600) { handedTried = Math.floor(Date.now() / 1000); void bigScan.start(reread).catch((e) => log(`whole-market read for the watcher failed: ${(e as Error).message}`)); } }
   const most = Math.max(1, ai.watchMaxPerDay), used = agent.watchRunsSince(hours.countFrom), released = looksReleased(hours, most);
   if (used >= Math.min(most, released + 2)) return; // one of the AI's own alerts may borrow up to two looks from later in the day
   void checkAlerts();
   const hit = alertHit && alertsWaiting(app.alerts, alertLooked, Math.floor(Date.now() / 1000)).find((a) => a.id === alertHit!.id); alertHit = undefined;
   const due = Date.now() - lastWatch >= Math.max(15, ai.watchEveryMinutes) * 60000;
   if (!hit && (!due || used >= released)) return;
-  lastWatch = Date.now(); if (hit) { alertLooked.set(hit.symbol, Math.floor(Date.now() / 1000)); save('alert-looked', Object.fromEntries([...alertLooked].filter(([, t]) => Date.now() / 1000 - t < 86400))); }
+  lastWatch = Date.now();
+  // every market in the chosen sectors is shut: a look would find nothing, so none is spent
+  if (!hit && sectors && (!sectors.industries.length || app.settings.companyYahoo !== true) && !(await agent.anyOpen(sectors))) { log(`watch run skipped: nothing in ${sectors.words} is open`); return; }
+  if (agent.busy()) return;
+  if (hit) { alertLooked.set(hit.symbol, Math.floor(Date.now() / 1000)); save('alert-looked', Object.fromEntries([...alertLooked].filter(([, t]) => Date.now() / 1000 - t < 86400))); }
   agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: hit ? { symbol: hit.symbol, reason: `${hit.price}: ${hit.note || ''}` } : ai.watchOnly ? { symbol: ai.watchOnly, focus: true } : {} }).then((r) => log(`watch run${hit ? ` (alert on ${hit.symbol})` : ''}: ${r.ok ? 'started' : r.error}`));
-}, 20000).unref();
+}
 
 // account growth: note the broker's own balance figure when it changes, and at least once a day
 const balanceKey = () => (lastKey.startsWith(`${app.settings.feedMode}-`) ? lastKey : `${app.settings.feedMode}-${app.status().mode === 'mock' ? 'pretend' : 'account'}`);

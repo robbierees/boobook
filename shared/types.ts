@@ -269,6 +269,7 @@ export interface Settings {
     watchTo: string;
     /** Keep every look by itself on this one market. Empty = the best of the favourites. */
     watchOnly: string;
+    /** The sectors every look stays inside (shared/watchsectors.ts). Empty = everywhere. */ watchSectors?: string[];
     /** the saved screen whose matches the Watcher also looks through: its id, or '' */ watchScreen?: string;
     /** Wake the AI straight away when the background scan grades a market high enough to be sent. */
     watchInstant: boolean;

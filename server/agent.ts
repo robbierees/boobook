@@ -31,6 +31,7 @@ import type { ScreenResult } from '../shared/screener';
 import { checkPlan } from '../shared/plan';
 import { SECTIONS } from '../shared/markets';
 import { RANKS, type Rank } from '../shared/profile';
+import { cleanSectors, industriesIn, inSectors, sectorWord } from '../shared/watchsectors';
 import { AI_REASONS, PASS_REASONS, type PassReason } from '../shared/aijournal';
 import { trendSide, type PastLosses } from '../shared/pastlosses';
 import { chanceAbove, kelly, type TradeModels } from '../shared/models';
@@ -58,6 +59,7 @@ import { cleanRules, screenFilter } from '../shared/screener';
 import type { Alert, Brief, WatchSetup } from '../shared/types';
 import type { JournalEntry as MyEntry, JournalStats } from '../shared/myjournal';
 
+export interface Sectors { words: string; industries: string[]; fits: (symbol: string) => boolean }
 interface Run {
   id: string; token: string; child: ChildProcess | null; abort?: AbortController; allowMore: boolean; mode: 'live' | 'replay'; cursor?: number; watch?: boolean; brief?: 'day' | 'week';
   symbol: string; alias: Map<string, string>; rev: Map<string, string>; analyses: Map<Tf, Analysis>; n: number; pending?: WatchSetup[];
@@ -67,6 +69,8 @@ interface Run {
   steps?: string[];
   /** The saved screen the user handed to the Watcher: its matches may be looked at too. */
   screen?: Screen;
+  /** The sectors this look has to stay inside. */
+  sectors?: Sectors;
   /** A look at one market only: it may not move to another. */
   only?: string;
   /** For a watcher look: what set it off, in a few words. */
@@ -338,6 +342,28 @@ export class Agent {
   /** The screen the user handed to the Watcher, if it still exists. */
   watchScreen(): Screen | undefined { const id = this.app.settings.ai.watchScreen; return id ? (this.app.settings.screens || []).find((x) => x.id === id) : undefined; }
 
+  /** The sectors the user keeps the Watcher inside, or null when it may look anywhere. */
+  async sectors(): Promise<Sectors | null> {
+    const picks = cleanSectors(this.app.settings.ai.watchSectors); if (!picks.length) return null;
+    const words = new Map((await this.app.feed.symbols()).map((s) => [s.name, s.description || ''])), industries = industriesIn(picks);
+    const filed = new Map<string, string>(); // what each ASX share does, from the whole-market read
+    if (industries.length && this.extras) for (const r of this.extras.bigResult('shares-asx-all', 'D').rows) if (r.sector) filed.set(r.symbol.toUpperCase(), r.sector);
+    return { words: picks.map(sectorWord).join(', '), industries, fits: (s) => inSectors(picks, s, words.get(s), (t) => filed.get(t)) };
+  }
+  /** Where a look inside sectors works: its best-graded markets first, then the favourites that belong there. */
+  private async inside(s: Sectors, most = 12): Promise<string[]> {
+    const top = this.allMarkets?.on ? (await this.allMarkets.best(most, s.fits)).map((x) => x.symbol) : [];
+    return [...new Set([...top, ...this.app.settings.watchlist.filter((x) => !isShareSymbol(x) && s.fits(x))])].slice(0, most);
+  }
+
+  /** Is anything in these sectors open, by the broker's own hours? Stops at the first that is. Not knowing counts as open, so a look is only ever held back when every market is known to be shut. */
+  async anyOpen(s: Sectors): Promise<boolean> {
+    const mine = (await this.app.feed.symbols()).map((x) => x.name).filter(s.fits);
+    if (!mine.length || mine.length > 80) return true; // too many to ask about one by one (shares): let it look
+    for (const m of mine) { const h = await this.app.marketHours(m).catch(() => null); if (!h || (h.open && !h.quiet)) return true; }
+    return false;
+  }
+
   async start(opts: { prompt: string; analyse: boolean; allowMore: boolean; scheduled?: boolean; watch?: { symbol?: string; reason?: string; /** look for a trade on this market and no other */ focus?: boolean; instant?: { direction: 'long' | 'short'; met: number; of: number } }; brief?: 'day' | 'week' }): Promise<{ ok: boolean; error?: string }> {
     if (this.run) return { ok: false, error: 'The agent is already running' };
     const used = this.app.runsToday();
@@ -354,6 +380,12 @@ export class Agent {
     if (opts.watch) run.label = opts.watch.instant ? `Straight away: ${opts.watch.symbol} ${opts.watch.instant.direction} reached ${opts.watch.instant.met} of ${opts.watch.instant.of}` : opts.watch.focus ? `Looking for a trade on ${opts.watch.symbol} only` : opts.watch.symbol ? `AI alert on ${opts.watch.symbol}` : 'Timed look';
     if (opts.watch?.focus && opts.watch.symbol) run.only = opts.watch.symbol;
     if (opts.watch && !opts.watch.focus && !opts.watch.instant) run.screen = this.watchScreen();
+    if (opts.watch && !opts.watch.focus) {
+      try { run.sectors = (await this.sectors()) ?? undefined; } catch (e) { this.run = null; return { ok: false, error: `The sectors could not be worked out, so no AI look was used: ${(e as Error).message}` }; }
+      // ASX industries are looked for among every ASX share, the ones that trade enough to get in and out of
+      if (run.sectors?.industries.length && !run.screen && !opts.watch.instant) run.screen = { id: 'sectors', name: 'My sectors', universe: 'shares-asx-all', tf: 'D', rules: [], match: 'all', f: { turnover: [100_000, null] } };
+      if (run.sectors && !opts.watch.symbol) run.symbol = (await this.inside(run.sectors, 1).catch(() => []))[0] ?? run.symbol;
+    }
     if (opts.watch?.instant && opts.watch.symbol) run.asked = { symbol: opts.watch.symbol, direction: opts.watch.instant.direction };
     appendLine('ai-runs.jsonl', { id: run.id, time: Math.floor(Date.now() / 1000), mode: run.mode, analyse: opts.analyse, scheduled: !!opts.scheduled, watch: !!opts.watch || undefined, instant: !!opts.watch?.instant || undefined, brief: opts.brief });
 
@@ -366,7 +398,7 @@ export class Agent {
     const userText = opts.brief === 'week' ? 'Write the week in review for my favourite markets.' : opts.brief ? 'Write this morning\'s brief for my favourite markets.' : opts.watch
       ? opts.watch.instant ? `Watch run: the background checklist scan has just graded ${opts.watch.symbol} ${opts.watch.instant.direction.toUpperCase()} at ${opts.watch.instant.met} of ${opts.watch.instant.of} conditions (before reward against risk is counted). Look at THIS market only, do not go through the others. Check get_calendar for it, then see_chart on 4h and 1h for direction and on 15m; the scan works on the 15-minute chart, so enter there unless another chart suits the set-up better; pick the entry, invalidation and target from measured prices on the entry chart; see_chart on it again with them; grade_setup with that entry_timeframe; and report_setup only if it grades high enough AND the picture looks clean. If it does not hold up, call pass_on_setup with the main reason, say why in one line and report nothing.`
       : opts.watch.focus ? `Watch run on ONE market: find the best trade on ${opts.watch.symbol}, or say there is none. ${hours}${hours.includes('SHUT') ? ' So any plan is for after it opens: say that it is shut first, never write that price is moving now, and warn that it can open away from these prices. ' : ' '} Look at no other market. In this order: get_calendar for it; get_key_levels and see_chart on W, D and 4h, to decide which way it is really going and where it is likely to turn; then find_strategy_signals with symbol ${opts.watch.symbol}, which lists every strategy that has fired here and is still alive, each on its own chart, with its card and its measured numbers, and has ICT's set-up check for this market inside it (ict_set_up_check); and grade_setup both ways. For each candidate worth a look, go through its card line by line. Then pick the one you would take over all the others, look at its entry chart with your prices, grade it on that entry_timeframe and report it if it holds up. If none holds up, that is a good answer: set an alert at the level where it would become a trade, and call pass_on_setup twice, once for long and once for short, with the card line or reason that decided it. The user reads your last message, so keep it under 250 words, in this order: take or leave, and why, in plain words; then one short line for EVERY strategy signal the tool listed, with its name, buy or sell, take or leave, and the card line (or your own reason) that decided it; then one line that starts "ICT set-up:" and says what ict_set_up_check found, or why it was not checked; then the price you are waiting for, if there is one. When a card line and a measured number disagree, go by the number. Never say something was not available unless you called it and it refused. Plain words, no jargon.`
-      : (opts.watch.symbol ? `Watch run: your alert on ${opts.watch.symbol} just triggered (${opts.watch.reason || 'no note'}). Re-check that market first, then the rest if worthwhile.` : `Watch run: look over my favourite markets for high-probability set-ups.${run.screen ? ` I also keep a screen called "${run.screen.name}" for you: call screen_markets with screen "${run.screen.name}" first and treat its matches as candidates beside rank_setups.` : ''}`)
+      : (opts.watch.symbol ? `Watch run: your alert on ${opts.watch.symbol} just triggered (${opts.watch.reason || 'no note'}). Re-check that market first, then the rest if worthwhile.` : `Watch run: look over ${run.sectors ? 'the markets in my chosen sectors' : 'my favourite markets'} for high-probability set-ups.${run.screen ? ` I also keep a screen called "${run.screen.name}" for you: call screen_markets with screen "${run.screen.name}" first and treat its matches as candidates beside rank_setups.` : ''}`) + (run.sectors ? ` STAY INSIDE THESE SECTORS: ${run.sectors.words}. I only trade these, so rank_setups, the signals and the screen are already cut down to them, and watch_market refuses anything else. If nothing in them is worth taking, say so: never widen the search.` : '')
       : opts.analyse
       ? 'Analyse the chart the user has open, top down (W, D, 4h, 1h, 15m). Remove any of your earlier drawings that no longer apply, draw the clearest measured structures, then summarise.'
       : opts.prompt;
@@ -518,7 +550,7 @@ export class Agent {
 
   /** ICT's steps on one of his markets, or on all of them, in the words the AI reads. */
   private async ictFor(run: Run, sym?: string) {
-    const d = await ictScan(this.app, sym), t = (x: number) => this.t(run, x);
+    const d = await ictScan(this.app, sym, undefined, run.sectors?.fits), t = (x: number) => this.t(run, x);
     return {
       looked_at: d.looked, problems: d.problems, hours: Object.fromEntries(d.markets.map((m) => [m.symbol, `${m.hours}${m.inHoursNow ? ' (now)' : ''}${m.shut ? '. THIS MARKET IS SHUT: its last price was at ' + t(m.readTo!) + ', so nothing can be traded now' : ''}`])),
       setups: d.markets.flatMap((m) => m.setups.map((s) => ({ symbol: m.symbol, direction: s.direction, status: s.status, can_still_be_traded: !m.shut && (s.status === 'waiting for price to come back' || s.status === 'in the gap now'), in_his_hours: s.inHours, daily_trend: s.dailyTrend, level_taken: `${s.taken.name} ${s.taken.level} at ${t(s.taken.at)}`, turned_at: `${s.extreme.price} at ${t(s.extreme.at)}`, broke: `${s.broke.level} at ${t(s.broke.at)}${s.broke.closedBeyond ? '' : ' (wick only)'}`, ...(s.gap ? { gap: `${s.gap.bottom} to ${s.gap.top}, made ${t(s.gap.at)}${s.gap.flipped ? ', an older gap price has broken through' : ''}`, entry: s.entry, stop: s.stop, target: s.target ? `${s.target.name} ${s.target.price}` : 'none clear', reward_to_risk: s.rewardToRisk } : {}), ...(s.otherGap ? { second_gap_above_or_below: `${s.otherGap.bottom} to ${s.otherGap.top}, broken through` } : {}), his_cautions: s.cautions }))),
@@ -526,6 +558,8 @@ export class Agent {
     };
   }
 
+  /** In a look kept inside sectors, nothing is reported or waited for on a market outside them. */
+  private keepInside(run: Run) { if (run.sectors && !run.sectors.fits(run.symbol)) throw new Error(`${run.symbol} is outside the user's sectors (${run.sectors.words}). Go to a market inside them with watch_market first.`); }
   async callTool(name: string, args: any): Promise<unknown> {
     const run = this.run;
     if (!run) throw new Error('No agent run is active');
@@ -711,10 +745,10 @@ export class Agent {
       }
       case 'screen_markets': {
         if (replay) return { note: 'The screener looks at live markets, so it is not available during replay.' };
-        const named = typeof args.screen === 'string' && args.screen.trim() ? this.findScreen(args.screen) : undefined;
+        const named = typeof args.screen === 'string' && args.screen.trim() ? (run.screen && args.screen.trim().toLowerCase() === run.screen.name.toLowerCase() ? run.screen : this.findScreen(args.screen)) : undefined;
         if (typeof args.screen === 'string' && args.screen.trim() && !named) throw new Error(`No saved screen of that name. Saved: ${(app.settings.screens || []).map((x) => x.name).join(', ') || 'none'}`);
         const ask: Omit<Screen, 'id' | 'name'> = named ?? { universe: String(args.universe || 'favourites'), tf: String(args.tf || 'D') as Tf, rules: cleanRules(args.rules), match: args.match === 'any' ? 'any' : 'all', limit: 40, sector: typeof args.sector === 'string' ? args.sector : '', minTurnover: Number(args.min_turnover) || 0, f: cleanRanges(args.filters) };
-        const { r, rows } = await this.runScreen(ask), big = isBigList(ask.universe);
+        const { r, rows: every } = await this.runScreen(ask), rows = run.sectors ? every.filter((x) => run.sectors!.fits(r.shares ? shareSymbol(x.symbol) : x.symbol)) : every, big = isBigList(ask.universe);
         return { ...(named ? { saved_screen: named.name } : {}), timeframe: r.tf, universe: r.universe, markets_checked: r.scanned, ...(big ? { last_read: r.scanned ? formatTime(r.at, app.settings.timezone) : 'never: ask the user to press "Read the whole market" in the Screener' } : {}), rules_used: ask.rules, filters_used: ask.f, matches_found: rows.length, matches: rows.slice(0, 40).map((x) => ({ symbol: r.shares ? `$${x.symbol}` : x.symbol, name: r.names?.[x.symbol], section: r.shares ? undefined : x.section || undefined, industry: x.sector, close: x.close, change_pct: x.changePct, week_pct: x.w1, month_pct: x.m1, three_months_pct: x.m3, year_pct: x.y1, rsi: x.rsi, trend_score: x.score, volume_against_usual: x.relVol, traded_a_day: x.turnover, company_value: x.cap, price_to_earnings: x.pe, dividend_yield_pct: x.yieldPct, matched: x.hits })), note: r.note, problems: r.problems };
       }
       case 'get_holdings': {
@@ -835,6 +869,7 @@ export class Agent {
         // a match of the screen the user handed over, including shares the broker does not have
         if (!hit && run.screen) { const m = (await this.runScreen(run.screen)).r, bare = asked.startsWith('$') ? asked.slice(1) : asked, row = applyScreen(m.rows, run.screen).find((x) => x.symbol.toLowerCase() === bare); if (row) hit = m.shares ? shareSymbol(row.symbol) : row.symbol; }
         if (!hit) throw new Error(this.allMarkets?.on ? 'Not a market on the broker account. Use a symbol from rank_setups.' : `Not one of the user's favourites. Favourites: ${fav.join(', ')}`);
+        if (run.sectors && !run.sectors.fits(hit)) throw new Error(`${hit} is outside the user's sectors (${run.sectors.words}). Stay inside them.`);
         run.symbol = hit; run.analyses.clear();
         return { ok: true, looking_at: hit };
       }
@@ -844,6 +879,7 @@ export class Agent {
       };
       case 'set_alert': {
         if (replay) throw new Error('Alerts cannot be set during replay');
+        this.keepInside(run);
         const price = Number(args.price), note = String(args.note || '').trim().slice(0, 200);
         if (!Number.isFinite(price) || price <= 0) throw new Error('price must be a positive number');
         if (!note) throw new Error('note is required: say what you will check when it triggers');
@@ -908,8 +944,9 @@ export class Agent {
       case 'rank_setups': {
         if (replay) return { note: 'Ranking looks at live markets, so it is not available during replay.' };
         const scan = this.allMarkets, st = scan?.status();
-        const d = scan?.on && st && st.graded > 0 ? { rows: await scan.best(12), problems: st.problem ? [st.problem] : [] } : await rankFavourites(app);
+        const d = scan?.on && st && st.graded > 0 ? { rows: await scan.best(12, run.sectors?.fits), problems: st.problem ? [st.problem] : [] } : await rankFavourites(app).then((x) => (run.sectors ? { ...x, rows: x.rows.filter((r) => run.sectors!.fits(r.symbol)) } : x));
         return {
+          ...(run.sectors ? { kept_to: run.sectors.words } : {}),
           covers: scan?.on && st && st.graded > 0 ? `every market on the broker account: ${st.graded} of ${st.markets} graded so far, ${st.trading} trading now` : 'the favourites only',
           best_first: d.rows.slice(0, 12).map((x) => ({ symbol: x.symbol, direction: x.grade.direction, conditions_met: `${x.grade.met} of ${x.grade.of}`, met: x.grade.checks.filter((c) => c.met).map((c) => c.name), not_met: x.grade.missing, blocked_by: x.grade.blockers })),
           note: 'Reward against risk is not counted here: it needs a stop and a target. Use watch_market (watch run) or set_chart, pick measured prices, then grade_setup.', problems: d.problems,
@@ -917,6 +954,7 @@ export class Agent {
       }
       case 'report_setup': {
         if (replay) throw new Error('Set-ups cannot be reported during replay');
+        this.keepInside(run);
         if (args.direction !== 'long' && args.direction !== 'short') throw new Error('direction must be long or short');
         const num = (v: unknown) => (v === undefined || v === null ? undefined : Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
         const inv = num(args.invalidation);
@@ -977,7 +1015,7 @@ export class Agent {
         let sym: string | undefined; if (args.symbol) { sym = (await app.feed.symbols()).find((s) => s.name.toLowerCase() === String(args.symbol).toLowerCase())?.name; if (!sym) throw new Error('The broker does not list that market.'); }
         if (run.only) { if (sym && sym !== run.only) throw new Error(`This look is about ${run.only} only.`); sym = run.only; }
         // on a one-market look ICT's check comes with the list, so it cannot be skipped
-        const [d, ict] = await Promise.all([strategyScan(app, sym), !run.only ? null : this.ictFor(run, sym).catch((e: Error) => ({ problems: [e.message] }))]), ids = [...new Set(d.hits.map((h) => h.id))];
+        const [d, ict] = await Promise.all([strategyScan(app, sym, run.sectors && !sym ? await this.inside(run.sectors) : undefined), !run.only ? null : this.ictFor(run, sym).catch((e: Error) => ({ problems: [e.message] }))]), ids = [...new Set(d.hits.map((h) => h.id))];
         return { looked_at: d.looked, problems: d.problems, ...(ict ? { ict_set_up_check: ict } : {}), just_fired: d.hits.map((h) => ({ symbol: h.symbol, strategy: h.id, name: h.name, entry_timeframe: h.tf, direction: h.long ? 'long' : 'short', entry: h.entry, stop: h.stop, ...(h.resting ? { waits_at_entry: true } : {}), candles_ago: h.ago, fired: this.t(run, h.time), price_has_moved_percent_in_its_favour: h.now, measured: factWords(h.facts), matches_its_documentation: h.match })), cards: Object.fromEntries(ids.map((id) => [id, cardForAi(id)])), note: 'Fired on finished candles only. A signal is not a set-up. Go through its card line by line against the chart and the measured numbers: a leave_it_when line that is true means leave it. Then check direction on the bigger charts, look at the chart, then grade_setup with that entry_timeframe.' };
       }
       case 'see_strategy_example': {
