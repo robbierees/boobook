@@ -74,7 +74,7 @@
   .term .topbar button[aria-label*="side panel"], .term .topbar .bell, .term .topbar .tb-strip button { background: transparent; }
   .term .tb-wide { display: inline; } .term .tb-narrow { display: none; }
   /* one chart: the quote bar already says what it is, so its own line carries only the timeframe, the candle and the read */
-  .term.one-chart .pane-head .sym, .term.one-chart .pane-head .px, .term.one-chart .pane-head .chg { display: none; } .term.one-chart .pane { position: relative; } .term.one-chart .story { position: absolute; z-index: 3; top: 1px; left: 330px; right: 44px; background: transparent; } .term.one-chart .pane:has(.pane-head > :is(.catching, .err)) .story { display: none; }
+  .term.one-chart .pane-head .sym, .term.one-chart .pane-head .px, .term.one-chart .pane-head .chg { display: none; } .term.one-chart .pane { position: relative; } .term.one-chart .story { position: absolute; z-index: 3; top: 1px; left: 330px; right: 44px; background: transparent; } .term.one-chart .pane:has(.pane-head > :is(.catching, .err)) .story { display: none; } .term.one-chart .pane:has(.share-wrap) .story { position: static; }
 
   .term .statusbar { height: 25px; min-height: 25px; border-top: 1px solid var(--rule); background: #000; font-size: 13px; } .term .statusbar .sb-btn, .term .statusbar .sb-btn.on { background: transparent; min-height: 24px; } .term .statusbar .sb-item { font-size: 13px; }
 }

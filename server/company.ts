@@ -1,4 +1,5 @@
 // Gathers everything the Company page shows, and fetches company reports. Read-only. What each source gives is listed in shared/company.ts.
+import { YAHOO_OFF } from '../shared/yahoo';
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -49,7 +50,7 @@ export function pickReports(links: { url: string; text: string }[]): { url: stri
 }
 
 export class CompanySource {
-  /** may the ASX's website be read? (Settings, asxAuto) */ asxOn: () => boolean = () => true;
+  /** may the ASX's website be read? (Settings, asxAuto) */ asxOn: () => boolean = () => true; /** may Yahoo Finance be read at all? (Settings, companyYahoo) */ yahooOn: () => boolean = () => true;
   private cache = new Map<string, { at: number; data: Company }>(); private busy = new Map<string, Promise<Company>>(); private lists = new Map<string, { at: number; v: Listed[] }>(); private found = new Map<string, { at: number; v: Found }>(); private reading = new Map<string, Promise<string>>();
   constructor(private dir: string, private fetchImpl: typeof fetch = fetch, private now: () => number = Date.now, private lookup: (host: string) => Promise<string[]> = async (h) => (await dns.lookup(h, { all: true })).map((x) => x.address)) {}
   private async json(url: string, head = HEAD): Promise<any> { const r = await this.fetchImpl(url, { headers: head, signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error(r.status === 404 ? 'no such company' : `the service answered ${r.status}`); return r.json(); }
@@ -63,6 +64,7 @@ export class CompanySource {
   }
   /** Ten years of month-end closes (adjusted for splits, not dividends), the splits, and what the price service says the share is. */
   private async prices(symbol: string) {
+    if (!this.yahooOn()) throw new Error(YAHOO_OFF);
     const r = (await this.json(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=10y&interval=1wk&events=split`))?.chart?.result?.[0], close = r?.indicators?.quote?.[0]?.close || [];
     const closes = (r?.timestamp || []).map((t: number, i: number) => ({ time: t + 4 * 86400, close: close[i] })).filter((x: any) => typeof x.close === 'number' && x.close > 0); // a week's candle is stamped Monday and closes on Friday
     const splits: Split[] = Object.values((r?.events?.splits || {}) as Record<string, any>).filter((x) => x.numerator > 0 && x.denominator > 0).map((x) => ({ time: x.date, times: x.numerator / x.denominator }));
@@ -120,13 +122,14 @@ export class CompanySource {
     return null;
   }
   private async other(ticker: string, on: boolean): Promise<Company> {
-    const p = await this.prices(ticker), priceIn = String(p.meta.currency || 'USD'), usd = priceIn === 'USD', [id, y] = await Promise.all([usd ? this.maybe(this.cik(ticker)) : null, this.yahoo(ticker, on)]);
+    const p = this.yahooOn() ? await this.prices(ticker) : { closes: [], splits: [], meta: {} as any }, priceIn = String(p.meta.currency || (asxCode(ticker) ? 'AUD' : 'USD')), usd = priceIn === 'USD', [id, y] = await Promise.all([usd ? this.maybe(this.cik(ticker)) : null, this.yahoo(ticker, on)]);
     const facts = id ? await this.maybe(this.json(`https://data.sec.gov/api/xbrl/companyfacts/CIK${id.cik.padStart(10, '0')}.json`)) : null, filed = facts ? usYears(facts) : [], theirs = !filed.length || !y?.currency || y.currency === 'USD' ? y?.years ?? [] : [], both = join(filed, theirs), accountsIn = filed.length ? 'USD' : y?.currency || priceIn;
     const code = asxCode(ticker), aud = !code || accountsIn === 'AUD' ? both.years : inMoney(both.years, await this.rates(accountsIn)), years = aud ?? []; // an ASX company is shown in Australian dollars or not at all
     const last = both.years[both.years.length - 1], price = real(p.meta.regularMarketPrice), past = await this.past(both.years, accountsIn, priceIn, p), n = last ? sharesNow(both.years, p.splits).get(last.end) : undefined, eps = n && last?.profit !== undefined && accountsIn === priceIn ? last.profit / n : undefined, raw = price && eps && eps > 0 ? price / eps : undefined, sane = raw !== undefined && raw > 0.5 && raw < 5000, yearsN = theirs[theirs.length - 1]?.shares;
     const agree = !filed.length || !n || !yearsN || Math.abs(Math.log(n / yearsN)) < 0.2, good = sane && agree, value = price && n && agree ? price * n : undefined; // two very different share counts mean several kinds of share: then no price to earnings is better than a wrong one
     const sic = Number(id?.sub?.sic), name = String(id?.sub?.name || p.meta.longName || ticker).slice(0, 80), paid = code ? years[years.length - 1]?.paid : last?.paid, missing = [...(code ? ['The ASX’s own figures are off: company value, similar companies and announcements are on its page.'] : []), ...(!aud ? ['The exchange rates could not be read just now, so the yearly figures are left out. Try again in a few minutes.'] : []), ...(usd && !filed.length ? ['The official US accounts could not be found for this company just now.'] : []), ...(!on ? [code ? 'Yearly sales, profit, cash and debt come from Yahoo Finance, which you can switch on below.' : 'Debt comes from Yahoo Finance, which you can switch on below.'] : []), ...(!agree ? ['This company has more than one kind of share, so price to earnings is left out.'] : []), ...(code ? [] : ['Similar companies are only shown for ASX shares.']), 'What analysts expect is not shown: no free, dependable source was found.'];
     if (!code && !both.years.length && !on) missing.unshift('No yearly figures were found without Yahoo Finance.');
+    if (!this.yahooOn()) missing.unshift('There is no price, so nothing here says whether the share is cheap or dear. Prices come from Yahoo Finance, which you can switch on below.');
     return {
       ticker, name, ...(code ? { asxOff: true } : {}), sector: id?.sub?.sicDescription || undefined, exchange: p.meta.fullExchangeName, priceIn, accountsIn, moneyIn: code ? 'AUD' : accountsIn, price, value, pe: good ? raw : undefined, eps: agree ? eps : undefined, yieldPct: value && paid ? (paid / value) * 100 : undefined,
       years, filed: both.years, past: agree ? past.filter((x) => x.pe === null || (x.pe > 0.5 && x.pe < 5000)) : [], peers: [], lender: (sic >= 6000 && sic < 6500) || (!!code && (LENDER.test(name) || ASX_LENDERS.has(code))), compared: both.compared, clashes: both.clashes, news: [], sources: [...(filed.length ? ['Official US accounts (SEC)'] : []), ...(theirs.length ? ['Yahoo Finance'] : [])], missing, yahoo: on,

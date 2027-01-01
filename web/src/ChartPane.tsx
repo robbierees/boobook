@@ -6,7 +6,7 @@ import { flipPlan, openTicket, placePlan, planAlertsOn, togglePlanAlerts } from 
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { noteFor, saveNote } from './notes';
 import { NoteTag, ShareTag } from './ShareBits';
-import { isShareSymbol, shareName, tickerOf } from '../../shared/sharelists';
+import { isShareSymbol, shareDigits, shareName, tickerOf } from '../../shared/sharelists';
 import { CandlestickSeries, LineSeries, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type LineWidth, type Logical, type UTCTimestamp } from 'lightweight-charts';
 import { bricksFor, brickWords, boxFor, isBrick } from '../../shared/charttypes';
 import { addSkin, candleItem, ownStyle, type SkinLook, type SkinSeries } from './skins';
@@ -93,7 +93,8 @@ export function ChartPane({ index }: { index: number }) {
   const outlookRef = useRef<Outlook | null>(null);
   const crosshair = useStore((s) => s.crosshair);
   const isShare = isShareSymbol(panel.symbol);
-  const digits = useStore((s) => (isShareSymbol(panel.symbol) ? 2 : s.symbols.find((x) => x.name === panel.symbol)?.digits ?? 1));
+  const [shareDp, setShareDp] = useState(2); // a penny share needs more decimals than a dear one
+  const digits = useStore((s) => (isShareSymbol(panel.symbol) ? shareDp : s.symbols.find((x) => x.name === panel.symbol)?.digits ?? 1));
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -664,6 +665,7 @@ export function ChartPane({ index }: { index: number }) {
         const keepOlder = !fresh && rawRef.current.length ? rawRef.current.filter((c) => data.length && c.time < data[0].time) : [];
         const was = candlesRef.current.length, view = fromMemory ? chart.timeScale().getVisibleLogicalRange() : null;
         const merged = fromMemory ? freshen(rawRef.current, data, mergeCandles) : replayActive ? mergeCandles(keepOlder, data) : fresh ? data : mergeCandles(rawRef.current, data); // refill after a gap keeps what we had and adds what was missed
+        if (isShareSymbol(panel.symbol) && merged.length) setShareDp(shareDigits(merged[merged.length - 1].close));
         putCandles(merged); const now = candlesRef.current.length;
         setLast(merged[merged.length - 1] || null);
         if (fresh) {

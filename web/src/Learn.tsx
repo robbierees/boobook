@@ -1,7 +1,7 @@
 // The beginners' course: one short lesson at a time, something to touch in each, and a question at the end.
 // The lessons and all the sums are in shared/course.ts. Nothing on this page can place an order.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ASKS, averageTrade, depositChange, doneLessons, fitOf, followStop, hundred, JUDGED, KINDS, LESSONS, losingRun, nextLesson, planNotes, playTrade, READY, rideEnd, SIGNS, SITUATIONS, TRAITS, WORDS, type Choice, type KindId, type Lesson, type PlayId, type Step } from '../../shared/course';
+import { FLAGS, headline, HOLE, HOLE_TOP, raising, RUNGS, trueWidth, ASKS, averageTrade, depositChange, doneLessons, fitOf, followStop, hundred, JUDGED, KINDS, LESSONS, losingRun, nextLesson, planNotes, playTrade, READY, rideEnd, SIGNS, SITUATIONS, TRAITS, WORDS, type Choice, type KindId, type Lesson, type PlayId, type Step } from '../../shared/course';
 import { ABOUT, between, day, market, SHARES } from '../../shared/coursedata';
 import { closes, crossings, FALLS, fillOf, FLOOR, floorDays, GOLD, macdTries, ORDERS, pc, practice, regular, ROOM, rsiAfter, stretch, STRETCHES, TOP, topDays, VIOLET, BLUE, warm, type Mark, type OrderKind, type Way } from '../../shared/coursescenes';
 import { atr, sma } from '../../shared/indicators/math';
@@ -199,7 +199,29 @@ function Mix({ done }: Play) {
   return <><Dial name="Share of your money in Australian shares" v={n} set={(x) => { setN(x); setUsed(true); }} lo={0} hi={100} step={5} say={`${n}%, and ${100 - n}% in cash`} />
     <table className="rf-table"><thead><tr><th>Real fall</th><th>When</th><th>Shares</th><th>Your mix</th><th>On $10,000</th></tr></thead><tbody>{FALLS.map((f) => <tr key={f.name}><th scope="row">{f.name}</th><td data-h="When">{new Intl.DateTimeFormat('en-AU', { timeZone: 'UTC', month: 'short', year: 'numeric' }).format(f.from * 1000)} to {new Intl.DateTimeFormat('en-AU', { timeZone: 'UTC', month: 'short', year: 'numeric' }).format(f.to * 1000)}</td><td data-h="Shares" className="mono">{pct(f.pct, 0)}</td><td data-h="Your mix" className="mono down">{pct((f.pct * n) / 100, 0)}</td><td data-h="On $10,000" className="mono down">{cash((100 * f.pct * n) / 100)}</td></tr>)}</tbody></table><p className="rc-foot"><span>OECD share price index for Australia through FRED, monthly averages, without dividends. Cash is counted as unchanged.</span></p></>;
 }
+/** A hole cutting a layer: the length in the hole stays 20 metres, the layer gets thinner as the hole leans. */
+function Width({ done }: Play) {
+  const [ang, setAng] = useState(70), t = trueWidth(20, ang); useMet(t < 10, done);
+  return <div className="ln-two"><Plot height={300} label={`The hole meets the layer at ${ang} degrees. 20 metres in the hole, ${t.toFixed(1)} metres thick`}>{(w) => { const px = Math.min(9, w / 34), r = (ang * Math.PI) / 180, cx = w / 2, cy = 156, dx = Math.cos(r) * 10 * px, dy = Math.sin(r) * 10 * px, up = (cy - dy - 34) / Math.sin(r), ux = Math.max(8, cx - dx - Math.cos(r) * up), uy = cy - dy - ((cx - dx - ux) / Math.max(0.001, Math.cos(r))) * Math.sin(r), e = 1.25; return <g><rect width={w} height={300} fill="#000" /><rect x={0} y={cy - dy} width={w} height={2 * dy} fill="#6b4a12" /><line x1={0} x2={w} y1={30} y2={30} stroke="#fff" strokeWidth={1.5} /><text className="rc-word" x={6} y={20}>Surface</text>
+    <line x1={ux} y1={Math.max(30, uy)} x2={cx + dx * e} y2={cy + dy * e} stroke="#fff" strokeWidth={2} /><line x1={cx - dx} y1={cy - dy} x2={cx + dx} y2={cy + dy} stroke="var(--key)" strokeWidth={6} /><line x1={w - 26} x2={w - 26} y1={cy - dy} y2={cy + dy} stroke="#fff" strokeWidth={1.5} /><text className="rc-word" x={w - 34} y={cy + 5} textAnchor="end">{t.toFixed(1)} m thick</text><text className="rc-word" x={6} y={292}>Gold line: 20 m in the hole. Brown: the layer with metal.</text></g>; }}</Plot>
+    <div><Dial name="Angle between hole and layer" v={ang} set={setAng} lo={15} hi={90} say={`${ang}°`} /><div className="ln-bigs"><Big name="Reported length">20 m</Big><Big name="True width">{t.toFixed(1)} m</Big></div><p className="ln-small">{ang >= 85 ? 'Straight through. The two are the same.' : `The layer is ${Math.round((100 * t) / 20)}% of the length reported.`}</p></div></div>;
+}
+/** One hole, metre by metre: pick the stretch for the headline, then drop the best metre. */
+function Cutoff({ done }: Play) {
+  const [a, setA] = useState(5), [b, setB] = useState(7), [drop, setDrop] = useState(false), h = headline(a, b, false), x = headline(a, b, true), best = HOLE.indexOf(h.best, a); useMet(drop && h.m >= 10, done);
+  return <><Plot height={230} label={`Grams of gold a tonne in each metre from ${HOLE_TOP} metres down: ${HOLE.join(', ')}`}>{(w) => { const st = w / HOLE.length, y = (g: number) => Math.max(3, (Math.sqrt(g) / Math.sqrt(38)) * 150); return <g>{HOLE.map((g, i) => { const on = i >= a && i <= b && !(drop && i === best); return <g key={i}><rect x={i * st + 2} y={176 - y(g)} width={st - 4} height={y(g)} rx={2} fill={on ? 'var(--key)' : '#000'} stroke={on ? 'none' : '#8b95ab'} /><text className="rc-word" x={i * st + st / 2} y={194} textAnchor="middle">{g}</text>{i % (w < 520 ? 4 : 2) === 0 && <text className="rc-word" x={i ? i * st + st / 2 : 2} y={218} textAnchor={i ? 'middle' : 'start'}>{HOLE_TOP + i} m</text>}</g>; })}</g>; }}</Plot>
+    <p className="ln-small">Grams of gold a tonne in each metre. The bars are drawn closer in height than they really are, so the small ones can be seen.</p>
+    <Dial name="From" v={a} set={(n) => setA(Math.min(n, b - 1))} lo={0} hi={HOLE.length - 2} say={`${HOLE_TOP + a} m`} /><Dial name="To" v={b} set={(n) => setB(Math.max(n, a + 1))} lo={1} hi={HOLE.length - 1} say={`${HOLE_TOP + b + 1} m`} />
+    <div className="ln-bigs"><Big name="Your headline">{h.m} m at {h.grade.toFixed(1)} g/t</Big>{drop && <Big name="Without the best metre">{x.m} m at {x.grade.toFixed(1)} g/t</Big>}</div><div className="ln-btns"><button onClick={() => setDrop(!drop)}>{drop ? 'Put the best metre back' : 'Take out the best metre'}</button></div></>;
+}
+function Runway({ done }: Play) {
+  const [raise, setRaise] = useState(0), [cents, setCents] = useState(3), q = raising(1.8, 1.2, raise, cents); useMet(q.quarters >= 4, done);
+  return <><Dial name="Money raised" v={raise} set={setRaise} lo={0} hi={8} step={0.5} say={`$${raise} million`} /><Dial name="Price of the new shares" v={cents} set={setCents} lo={1} hi={4} step={0.5} say={`${cents} cents`} />
+    <div className="ln-bigs"><Big name="Money lasts">{q.quarters.toFixed(1)} quarters</Big><Big name="Shares on issue">{Math.round(q.shares)} million</Big><Big name="Your 1% is now">{q.yours.toFixed(2)}%</Big></div>
+    <p className="ln-small">It has $1.8 million and spends $1.2 million a quarter. {raise === 0 ? 'Without new money that is four and a half months.' : q.yours < 0.6 ? 'More than 4 in every 10 shares are now new ones.' : 'The lower the price, the more new shares it takes.'}</p></>;
+}
 const PLAYS: Record<PlayId, (p: Play) => ReactNode> = {
+  width: Width, cutoff: Cutoff, runway: Runway, flags: (p) => <Sort {...p} cards={FLAGS} yes="Good sign" no="Warning" />, rung: (p) => <Sort {...p} cards={RUNGS} yes="Yes" no="Not yet" />,
   leverage: Leverage, candle: Build, trend: Trend, floor: Floor, spread: Spread, stop: Stop, gap: Gap, size: Size, streak: Streak, edge: Edge, trade: Trade, ready: Ready, kind: Kind, mind: Mind, ride: Ride, grow: Grow, orders: Orders, hold: Hold, average: Average, rsi: Rsi, macd: Macd, atr: Atr, volume: Volume, mix: Mix,
   plan: (p) => <Sort {...p} cards={JUDGED} yes="Followed the plan" no="Broke the plan" />,
   wait: (p) => <Sort {...p} cards={SITUATIONS.map((x) => ({ t: x.t, yes: x.go, why: x.why }))} yes="Go ahead" no="Wait" />, scam: (p) => <Sort {...p} cards={SIGNS.map((x) => ({ t: x.t, yes: x.bad, why: x.why }))} yes="Warning sign" no="Fine" />,
@@ -230,9 +252,10 @@ function LessonView({ l, n, finish, leave }: { l: Lesson; n: number; finish: () 
   </div>;
 }
 
-export function LearnPage({ onClose, onCharts, onPlan }: { onClose: () => void; onCharts: () => void; onPlan: () => void }) {
+export function LearnPage({ start, onStarted, onClose, onCharts, onPlan }: { /** open this lesson straight away */ start?: string; onStarted?: () => void; onClose: () => void; onCharts: () => void; onPlan: () => void }) {
   const learnt = useStore((s) => s.workspace.learnt), hidden = useStore((s) => s.workspace.hideLearn), kind = useStore((s) => s.workspace.traderKind) as KindId | undefined, [open, setOpen] = useState<string | null>(null), [tab, setTab] = useState<'lessons' | 'chart' | 'words'>('lessons'), [q, setQ] = useState('');
   const n = doneLessons(learnt), next = nextLesson(learnt, kind), i = LESSONS.findIndex((l) => l.id === open), l = LESSONS[i], find = q.trim().toLowerCase(), words = WORDS.filter(([w, t]) => !find || `${w} ${t}`.toLowerCase().includes(find));
+  useEffect(() => { if (start && LESSONS.some((x) => x.id === start)) { setTab('lessons'); setOpen(start); } onStarted?.(); }, [start]); // eslint-disable-line react-hooks/exhaustive-deps
   const finish = (id: string) => { setWorkspace((w) => { w.learnt = [...new Set([...(w.learnt || []), id])]; }); setOpen(null); };
   return <div className="dash an ln">
     <div className="an-top"><h1>Learn to trade</h1><div className="seg an-views">{(['lessons', 'chart', 'words'] as const).map((t) => <button key={t} className={tab === t ? 'on' : ''} aria-pressed={tab === t} onClick={() => { setTab(t); setOpen(null); }}>{t === 'lessons' ? 'Lessons' : t === 'chart' ? 'Beginner’s chart' : 'Word list'}</button>)}</div><span className="co-id">{n} of {LESSONS.length} done</span><span className="spacer" /><button onClick={onClose}>Close</button></div>

@@ -7,12 +7,26 @@ import { fetchCandles, get } from './api';
 import { IS_DEMO } from './backend';
 import { saveNote, useNote } from './notes';
 import { askText, setSettings, toast, useStore } from './store';
+import { YAHOO_TERMS } from '../../shared/yahoo';
 
 /** Pages on the ASX's own website, for the person to open. Used wherever the app is not reading that site itself. */
 /** Links for a person to press. Nothing here is fetched: Market Index and the ASX both forbid programs reading their sites. */
 export function AsxLinks({ code }: { code?: string }) {
   const a = (href: string, t: string) => <a href={href} target="_blank" rel="noreferrer">{t}</a>;
   return <span className="asx-links">{code && a(asxPage(code), `${code.replace('.AX', '')} on the ASX site`)}{a(ANN_LISTS.today, 'Today’s announcements')}{a(ANN_LISTS.previous, 'The day before')}{code ? a(`https://www.marketindex.com.au/asx/${code.replace('.AX', '').toLowerCase()}`, `${code.replace('.AX', '')} on Market Index`) : a('https://www.marketindex.com.au/asx/announcements', 'Market Index')}</span>;
+}
+/** The one switch for everything that comes from Yahoo Finance. Off in every new copy: what it means is shown, and has to be ticked, before it goes on. */
+export function YahooSwitch() {
+  const on = useStore((s) => s.settings.companyYahoo === true), [read, setRead] = useState(false); if (IS_DEMO) return null;
+  const turn = (v: boolean) => { setSettings((s) => { s.companyYahoo = v; }); setRead(false); };
+  if (on) return <label className="co-switch"><input type="checkbox" checked onChange={() => turn(false)} /><span><b>Share prices and company figures from Yahoo Finance</b><br />On. Share charts, penny shares, the whole-market screener, cash flow, debt, reporting dates and the VIX use it. For your own use only: Yahoo’s terms do not allow programs to collect its data. Untick to stop.</span></label>;
+  return <div className="ya">
+    <b>Share prices and company figures from Yahoo Finance</b>
+    <p>Gives you share charts, penny shares, the whole-market screener, cash flow and debt, reporting dates and the VIX. Before you switch it on:</p>
+    <ul>{YAHOO_TERMS.map((t) => <li key={t}>{t}</li>)}</ul>
+    <label><input type="checkbox" checked={read} onChange={(e) => setRead(e.target.checked)} />I have read this, and it is my decision.</label>
+    <button className="primary" disabled={!read} onClick={() => turn(true)}>Switch on Yahoo Finance</button>
+  </div>;
 }
 /** The switch for reading the ASX's website. Off in every new copy. */
 export function AsxSwitch() {

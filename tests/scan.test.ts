@@ -48,6 +48,8 @@ describe('scan helpers', () => {
   it('knows which currencies matter for a market', () => {
     expect(currenciesFor('AUS200')).toEqual(['AUD']);
     expect(currenciesFor('US500')).toEqual(['USD']);
+    for (const s of ['$DGR.AX', '$DEG.AX', '$USL.AX', 'TWE.AU', 'TWE.AU-24']) expect(currenciesFor(s), s).toEqual(['AUD']);
+    expect(currenciesFor('$AAPL')).toEqual(['USD']); expect(currenciesFor('AAPL.US')).toEqual(['USD']); expect(currenciesFor('$EURN')).toEqual(['USD']);
     expect(currenciesFor('AUDUSD')).toEqual(['AUD', 'USD']);
     expect(currenciesFor('XAUUSD')).toEqual(['USD']);
     expect(currenciesFor('JPN225')).toEqual(['JPY']);

@@ -1,3 +1,4 @@
+import { YahooSwitch } from './ShareBits';
 import { LookText } from './LookText';
 import { ShowGradeButton, showGrade } from './gradeshow';
 import { MarketIcon } from './MarketIcon';
@@ -358,6 +359,7 @@ function CorrWidget({ face }: WidgetProps) {
 const VOL_WORD = { quiet: 'Quiet', normal: 'Normal', busy: 'Busy', wild: 'Wild' } as const;
 function Gauge({ rank, label }: { rank: number; label: string }) { return <div className="wg-bar" role="img" aria-label={label}><i style={{ width: `${Math.max(2, Math.min(100, rank))}%` }} className={rank >= 90 ? 'full' : ''} /></div>; }
 function VolWidget({ face, symbol }: WidgetProps) {
+  const yahoo = useStore((x) => x.settings.companyYahoo === true);
   const { d, failed } = usePoll<{ own: VolView | null; fear: { level: number; view: VolView | null } | null; error?: string }>(symbol ? `/api/volatility?symbol=${encodeURIComponent(symbol)}` : null, 300);
   if (d?.error) return <div className="wg-note">{d.error}</div>;
   if (!d) return <Wait failed={failed} what={`how jumpy ${symbol} is`} />;
@@ -372,7 +374,7 @@ function VolWidget({ face, symbol }: WidgetProps) {
         <div className="wg-head wg-sep"><b className="mono">VIX {d.fear.level.toFixed(1)}</b><span>{d.fear.view ? `${VOL_WORD[d.fear.view.label].toLowerCase()} for the last year` : ''}</span></div>
         {d.fear.view && <Gauge rank={d.fear.view.rank} label={`The VIX is higher than on ${d.fear.view.rank} per cent of the last year`} />}
         {face === 'large' && <div className="wg-foot">The VIX is the US share market's expected swings. Above 20 traders are nervous, above 30 they are frightened.</div>}
-      </> : <div className="wg-foot">The VIX (US share market fear index) could not be loaded just now.</div>)}
+      </> : <div className="wg-foot">The VIX (US share market fear index) {yahoo ? 'could not be loaded just now' : 'comes from Yahoo Finance, which is switched off. Switch it on from the Company or Screener page'}.</div>)}
     </div>
   );
 }
@@ -447,6 +449,7 @@ function EarningsList({ a, face, save }: WidgetProps) {
   const { d, failed } = usePoll<EarningsView>(`/api/earnings?list=${list}`, fast ? 21 : 900);
   useEffect(() => { if (d) setFast(!!d.loading); }, [d]);
   if (!d) return <Wait failed={failed} what="the reporting dates" />;
+  if (d.yahooOff) return <div className="wg wg-scroll"><div className="wg-note">Reporting dates come from Yahoo Finance, which is switched off.</div>{face !== 'small' && <YahooSwitch />}</div>;
   if (!d.ready) return <div className="wg-note">{d.note}</div>;
   const big = d.asx ?? [], filling = d.loading ? ` Still looking up ${d.loading.of - d.loading.done} of ${d.loading.of} companies…` : '';
   const rest = d.coming.filter((r) => !d.yours.some((y) => y.symbol === r.symbol && y.date === r.date));

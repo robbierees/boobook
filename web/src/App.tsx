@@ -7,7 +7,7 @@ import { OrdersPanel } from './Orders';
 import { DemoUi, IS_DEMO, realHere, useRealUp } from './backend';
 import { MarketsRail } from './MarketsRail';
 import { useShareCloses } from './ShareBits';
-import { findShares, shareSymbol } from '../../shared/sharelists';
+import { findShares, isShareSymbol, shareDigits, shareSymbol } from '../../shared/sharelists';
 import { planOf } from './draw';
 import { PlanCard, PlanFollower } from './PlanCard';
 import { sizeWords } from '../../shared/tradeplan';
@@ -226,7 +226,7 @@ function FeedBanner() {
 }
 
 // The Tools windows load only when first opened, so the charts appear sooner.
-const ScreenerModal = later(() => import('./Screener'), 'ScreenerModal');
+const ScreenerPage = later(() => import('./ScreenerPage'), 'ScreenerPage');
 const AnalyticsPage = later(() => import('./Analytics'), 'AnalyticsPage');
 const CompanyPage = later(() => import('./Company'), 'CompanyPage');
 const LearnPage = later(() => import('./Learn'), 'LearnPage');
@@ -294,8 +294,9 @@ export function App() {
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   };
   const phone = usePhone();
-  const [page, setPage] = useState<'dash' | 'analytics' | 'company' | 'learn' | 'markets' | 'more' | null>(() => (onPhone() ? 'markets' : null)), dash = page === 'dash', setDash = (on: boolean) => setPage(on ? 'dash' : null); // the full-screen pages over the charts
+  const [page, setPage] = useState<'dash' | 'analytics' | 'company' | 'screener' | 'learn' | 'markets' | 'more' | null>(() => (onPhone() ? 'markets' : null)), dash = page === 'dash', setDash = (on: boolean) => setPage(on ? 'dash' : null); // the full-screen pages over the charts
   useEffect(() => { document.querySelector('.wsbar [role=tab].on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }, [page]); // a narrow screen shows only some of the pages along the top
+  const [lessonAt, setLesson] = useState(''); // a lesson another screen asked for
   const closePage = useCallback(() => setPage(null), []);
   const [aiView, setAiView] = useState<'chat' | 'watch'>('chat');
   // a phone opens on its markets page, and only shows a workspace when you pick one there, so your computer's screen is left as it was
@@ -308,10 +309,10 @@ export function App() {
   const desk = phone && !deskOpen ? null : ws?.desk ? (ws.desks || []).find((d) => d.id === ws.desk) || null : null; // ws is not there until the app has loaded
   useEffect(() => { // a buy or sell started from a market's name: bring the charts to the front so the plan can be seen
     const show = () => { setPage(null); setModal(null); if (onPhone()) { setDeskOpen(false); setSideOpen(false); setTradesSheet(false); return; } const w = getState().workspace, on = (w.desks || []).find((d) => d.id === w.desk); if (on && !on.addons.some((a) => a.type === 'charts')) showDesk(null); };
-    const company = () => setPage('company'); window.addEventListener('boobook-company', company);
-    window.addEventListener('boobook-charts', show); return () => { window.removeEventListener('boobook-charts', show); window.removeEventListener('boobook-company', company); };
+    const company = () => setPage('company'); window.addEventListener('boobook-company', company); const finder = () => setPage('screener'); window.addEventListener('boobook-screener', finder); const lesson = (e: Event) => { setLesson(String((e as CustomEvent).detail || '')); setPage('learn'); }; window.addEventListener('boobook-learn', lesson);
+    window.addEventListener('boobook-charts', show); return () => { window.removeEventListener('boobook-charts', show); window.removeEventListener('boobook-company', company); window.removeEventListener('boobook-screener', finder); window.removeEventListener('boobook-learn', lesson); };
   }, []);
-  const [modal, setModal] = useState<'settings' | 'tools' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'screener' | 'insights' | 'myjournal' | 'library' | 'holdings' | 'compare' | 'setup' | 'growth' | 'size' | 'keys' | 'tour' | null>(null);
+  const [modal, setModal] = useState<'settings' | 'tools' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'insights' | 'myjournal' | 'library' | 'holdings' | 'compare' | 'setup' | 'growth' | 'size' | 'keys' | 'tour' | null>(null);
 
   const modalRef = useRef(modal);
   modalRef.current = modal;
@@ -373,7 +374,7 @@ export function App() {
       { label: 'News', about: 'Headlines and the calendar', fn: side('news') },
       { label: 'Scan', about: 'Your list, checked quickly', fn: side('scan') },
       { label: 'Analysis', about: 'What history says, depth, outlook and measuring', fn: side('analysis') },
-      { label: 'Screener', about: 'Find markets by your own rules', fn: open('screener') },
+      { label: 'Screener', about: 'Find markets by your own rules', fn: () => setPage('screener') },
       { label: 'Read-outs', about: 'Currency strength and seasons', fn: open('insights') },
       { label: 'Compare', about: 'Several markets on one chart', fn: open('compare') },
     ] },
@@ -425,6 +426,7 @@ export function App() {
         <button role="tab" aria-selected={dash} className={dash ? 'on' : ''} title="Your account, every favourite market, open trades and coming news on one screen" onClick={() => setDash(true)}>{ICONS.dash}Dashboard</button>
         <button role="tab" aria-selected={page === 'analytics'} className={page === 'analytics' ? 'on' : ''} title="What is moving, how far a market has gone today, the nearest levels, what you could lose, and how your trades are going" onClick={() => setPage('analytics')}>{ICONS.analytics}Analytics</button>
         <button role="tab" aria-selected={page === 'company'} className={page === 'company' ? 'on' : ''} title="Understand a share: what it earns, how healthy it is, what it costs against its past and similar companies, and its own reports" onClick={() => setPage('company')}>{ICONS.company}Company</button>
+        <button role="tab" aria-selected={page === 'screener'} className={page === 'screener' ? 'on' : ''} title="Find markets and shares by price, gains, trend, size and more" onClick={() => setPage('screener')}>{ICONS.find}Screener</button>
         {(!ws.hideLearn || page === 'learn') && <button role="tab" aria-selected={page === 'learn'} className={page === 'learn' ? 'on' : ''} title="New to trading? Short lessons you learn by doing, with pretend money" onClick={() => setPage('learn')}>{ICONS.learn}Learn</button>}
         {(ws.desks || []).map((d) => (<button key={d.id} role="tab" aria-selected={!page && desk?.id === d.id} className={!page && desk?.id === d.id ? 'on' : ''} onClick={() => { setDash(false); setDeskOpen(true); showDesk(d.id); }}>{d.name}</button>))}
         <Menu label={phone ? '+ New workspace' : <>＋<span className="ws-word">{' Workspace'}</span></>} title="Build your own screen from widgets">{(close) => (<>
@@ -435,7 +437,7 @@ export function App() {
   </>;
   const chartBar = !phone && <div className="chartbar">{(!desk || desk.addons.some((a) => a.type === 'charts')) && <>{chartTools}<ReplayBar /></>}{!railOpen && <Ticker where="tabs" />}<span className="spacer" />{desk && <span className="ws-tools" ref={setSlot} />}</div>;
   return (
-    <div className={`app${phone ? '' : ` term${ws.layout === 1 || maxed !== null ? ' one-chart' : ''}`}${sideOpen ? '' : ' side-closed'}${chartUp ? '' : ' ph-nochart'}${page === 'dash' || page === 'analytics' || page === 'company' || page === 'learn' || desk ? ' ph-tabs' : ''}`}>
+    <div className={`app${phone ? '' : ` term${ws.layout === 1 || maxed !== null ? ' one-chart' : ''}`}${sideOpen ? '' : ' side-closed'}${chartUp ? '' : ' ph-nochart'}${page === 'dash' || page === 'analytics' || page === 'company' || page === 'screener' || page === 'learn' || desk ? ' ph-tabs' : ''}`}>
       <DemoUi />
       <div className="topbar">
         <div className="tb-main">
@@ -453,7 +455,7 @@ export function App() {
           <div className="menu-groups">
             <div className="menu-group" role="group" aria-label="Find">
               <b>Find</b>
-              <button role="menuitem" title="Find which markets match rules you pick: new highs, strong trends, oversold, coiling and more" onClick={() => { close(); setModal('screener'); }}><span className="tick" />Screener: find set-ups</button>
+              <button role="menuitem" title="Find which markets match rules you pick: new highs, strong trends, oversold, coiling and more" onClick={() => { close(); setPage('screener'); }}><span className="tick" />Screener: find set-ups</button>
               <button role="menuitem" title="Currency strength, how this market behaves through the year, and more" onClick={() => { close(); setModal('insights'); }}><span className="tick" />Market read-outs</button>
               <button role="menuitem" title="Several markets on one chart as per cent change, or one divided by another" onClick={() => { close(); setModal('compare'); }}><span className="tick" />Compare markets</button>
               <button role="menuitem" title="Test a trading rule on past candles of the selected chart, and compare it with random entries" onClick={() => { close(); setModal('backtest'); }}><span className="tick" />Back-test a strategy</button>
@@ -519,7 +521,8 @@ export function App() {
         {dash && <Dashboard onClose={() => setDash(false)} />}
         {page === 'analytics' && <AnalyticsPage onClose={closePage} />}
         {page === 'company' && <CompanyPage onClose={closePage} />}
-        {page === 'learn' && <LearnPage onClose={closePage} onCharts={() => (phone ? goPhone('charts') : (setPage(null), showDesk(null)))} onPlan={() => setModal('plan')} />}
+        {page === 'screener' && <ScreenerPage onClose={closePage} onChart={() => (phone ? goPhone('charts') : (setPage(null), showDesk(null)))} />}
+        {page === 'learn' && <LearnPage start={lessonAt} onStarted={() => setLesson('')} onClose={closePage} onCharts={() => (phone ? goPhone('charts') : (setPage(null), showDesk(null)))} onPlan={() => setModal('plan')} />}
         {desk ? <DeskView key={desk.id} desk={desk} slot={slot} charts={<div className="center"><SelectedBar /><ChartGrid /></div>} /> : (
         <div className="center-col">
           {!page && chartBar}
@@ -584,7 +587,6 @@ export function App() {
       {modal === 'setup' && <SetupModal onClose={() => setModal(null)} />}
       {modal === 'insights' && <InsightsModal onClose={() => setModal(null)} />}
       {modal === 'library' && <LibraryModal onClose={() => setModal(null)} />}
-      {modal === 'screener' && <ScreenerModal onClose={() => setModal(null)} />}
       {modal === 'journal' && <JournalModal onClose={() => setModal(null)} />}
       {modal === 'record' && <TrackRecordModal onClose={() => setModal(null)} />}
       </Suspense>
@@ -827,7 +829,7 @@ function Ticker({ where }: { where: 'phone' | 'narrow' | 'tabs' }) {
         return (
           <button key={sym} className={`tk ${dir}${sym === current ? ' on' : ''}`} title={`Open ${sym}. Right-click to buy, sell and more`} onClick={() => setSymbol(sym)} onContextMenu={(e) => marketMenu(e, sym)}>
             <b><MarketIcon name={sym} />{sym.replace(/^\$/, '')}</b>
-            <span key={String(p)} className="mono tk-px">{p !== undefined ? p.toFixed(digits) : '…'}</span>
+            <span key={String(p)} className="mono tk-px">{p !== undefined ? p.toFixed(isShareSymbol(sym) ? shareDigits(p) : digits) : '…'}</span>
             {ch !== null && <span className="mono tk-ch">{ch >= 0 ? '▲' : '▼'} {Math.abs(ch).toFixed(2)}%</span>}
           </button>
         );
@@ -910,6 +912,7 @@ const ICONS: Record<string, React.ReactNode> = {
   more: ico('M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6M14 17h6'),
   undo: ico('M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3'),
   redo: ico('M16 5l4 4-4 4M20 9H10a5 5 0 0 0 0 10h3'),
+  find: ico('M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13M15.5 15.5L21 21M7.5 12l2-2.5 2 1.5 2.5-3'),
   company: ico('M4 21V6l8-3v18M12 9l8 3v9M2 21h20M7 9v0M7 13v0M7 17v0M16 15v0M16 18v0'),
   learn: ico('M12 6c-2-1.6-5-2-9-2v14c4 0 7 .4 9 2 2-1.6 5-2 9-2V4c-4 0-7 .4-9 2zM12 6v14'),
   analytics: ico('M3 21h18M5 17l4-6 4 3 6-9M16 5h3v3'),

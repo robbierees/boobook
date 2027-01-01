@@ -201,8 +201,12 @@ describe('the AI can read holdings, share details, whole-market scans and compar
     const call = (name: string, args: any, replay = false) => { agent.run = { token: 't', symbol: 'AUS200', analyses: new Map(), watch: false, mode: replay ? 'replay' : 'live' }; return agent.callTool(name, args); };
     const h = await call('get_holdings', {});
     expect(h.holdings[0]).toMatchObject({ ticker: 'BHP.AX', trend: 'Down-trend', last_day_pct: 1.23 }); expect(h.holdings[0].exit_rule).toContain('below your exit');
+    app.settings.screens = [{ id: 'a1', name: 'Penny miners', universe: 'shares-asx-all', tf: 'D', rules: [], match: 'all', limit: 40, sector: 'Materials', f: { turnover: [null, 5e6] } }]; app.settings.ai.watchScreen = 'a1';
+    const own = await call('screen_markets', { screen: 'penny miners' }); expect(own.matches.map((m: any) => m.symbol)).toEqual(['$TNY.AX']); await expect(call('screen_markets', { screen: 'nope' })).rejects.toThrow(/Penny miners/);
+    const look = (symbol: string, screen: unknown) => { agent.run = { token: 't', symbol: 'AUS200', analyses: new Map(), watch: true, mode: 'live', screen }; return agent.callTool('watch_market', { symbol }); };
+    expect((await look('$TNY.AX', agent.watchScreen())).looking_at).toBe('$TNY.AX'); await expect(look('$CBA.AX', agent.watchScreen())).rejects.toThrow(/favourites|broker/); await expect(look('$TNY.AX', undefined)).rejects.toThrow(/favourites|broker/); // only what the screen matches, and only when it was handed over
     const s = await call('screen_markets', { universe: 'shares-asx-all', tf: 'W', rules: ['high-20'], sector: 'materials' });
-    expect(s.matches.map((m: any) => m.symbol)).toEqual(['BHP.AX']); expect(s.matches[0].name).toBe('BHP Group');
+    expect(s.matches.map((m: any) => m.symbol)).toEqual(['$BHP.AX']); expect(s.matches[0].name).toBe('BHP Group');
     expect((await call('get_share_details', { ticker: 'BHP.AX' })).sector).toBe('Materials');
     expect((await call('get_holdings', {}, true)).note).toContain('replay');
   });

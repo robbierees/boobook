@@ -2,7 +2,7 @@
 // Sell and Buy put a plan on the chart (and open the ticket when trading is on). Nothing is ever sent from this page.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { dayChange, sparkPath, spreadWords, type Quote } from '../../shared/homerow';
-import { isShareSymbol } from '../../shared/sharelists';
+import { isShareSymbol, shareDigits } from '../../shared/sharelists';
 import { switchList } from '../../shared/watchlists';
 import { fetchCandles, get } from './api';
 import { ListSections, newCategory } from './ListSections';
@@ -60,7 +60,7 @@ function Row({ name, quote, last }: { name: string; quote?: Quote; last?: { pric
       <div className="ph-side">
         <div className="ph-facts">{range && !share ? <><span>High <b className="mono">{range[0].toFixed(dp)}</b></span><span>Low <b className="mono">{range[1].toFixed(dp)}</b></span></> : <span />}
           <button className="ph-more" aria-label={`More for ${label}`} onClick={(e) => marketMenu(e, name)}>⋯</button></div>
-        {share || replay || digits === undefined ? <button className="ph-deal one" onClick={open}><span>{share ? 'Last close' : replay ? 'Replay is on' : 'Not on this feed'}</span><b className="mono">{price === undefined ? '' : price.toFixed(dp)}</b></button>
+        {share || replay || digits === undefined ? <button className="ph-deal one" onClick={open}><span>{share ? 'Last close' : replay ? 'Replay is on' : 'Not on this feed'}</span><b className="mono">{price === undefined ? '' : price.toFixed(share ? shareDigits(price) : dp)}</b></button>
           : <div className="ph-deals">{deal('short', 'Sell', quote?.bid)}{deal('long', 'Buy', quote?.ask)}</div>}
         {quote && !share && !replay && <div className="ph-spread">Spread <b className="mono">{spreadWords(quote, dp)}</b></div>}
       </div>

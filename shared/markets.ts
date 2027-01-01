@@ -17,8 +17,12 @@ export function sectionOf(name: string, description = ''): Section {
   return 'Shares and other';
 }
 
+const HOME_MONEY: Record<string, string> = { AX: 'AUD', AU: 'AUD', NZ: 'NZD', HK: 'CNY', L: 'GBP', UK: 'GBP', GB: 'GBP', T: 'JPY', JP: 'JPY', TO: 'CAD', CA: 'CAD', SW: 'CHF', CH: 'CHF', DE: 'EUR', FR: 'EUR', PA: 'EUR', ES: 'EUR', NL: 'EUR', AS: 'EUR', IT: 'EUR', BE: 'EUR', PT: 'EUR', IE: 'EUR', AT: 'EUR', FI: 'EUR' };
 /** Which currencies' economic news matters for a market (used for the news warning on charts). */
 export function currenciesFor(name: string): string[] {
+  // a share trades in the money of its own exchange: $BHP.AX and TWE.AU in Australian dollars, whatever letters the name starts with
+  const home = /^\$|\.[A-Z]{1,2}(-\d+)?$/i.test(name) ? /\.([A-Z]{1,2})(-\d+)?$/i.exec(name)?.[1].toUpperCase() ?? 'US' : '';
+  if (home) return [HOME_MONEY[home] ?? 'USD'];
   const n = name.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (n.length === 6 && CCY.has(n.slice(0, 3)) && CCY.has(n.slice(3))) return [n.slice(0, 3), n.slice(3)].map((c) => (c === 'CNH' ? 'CNY' : c));
   if (/^(AUS|ASX|SPI)/.test(n)) return ['AUD'];

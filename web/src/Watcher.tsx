@@ -1,6 +1,7 @@
 import { MarketIcon } from './MarketIcon';
 import { deskMarket } from '../../shared/desktemplates';
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { WatchSetup } from '../../shared/types';
 import { kindName, type Play } from '../../shared/playout';
 import { formatTime } from '../../shared/sessions';
@@ -13,6 +14,8 @@ import { LookText } from './LookText';
 import { lastAnswer } from './remember';
 import { gradePath, ShowGradeButton, showGrade } from './gradeshow';
 import { ENTRY_TFS, type EntryTf } from '../../shared/engine/grade';
+import { ShareX } from './ShareX';
+import { isShareSymbol, shareDigits } from '../../shared/sharelists';
 import { marketMenu, askConfirm, setSettings, setSymbol, toast, useStore } from './store';
 
 interface Check { id?: string; name: string; met: boolean; detail: string }
@@ -41,7 +44,7 @@ export function WatcherPanel() {
   const [open, setOpen] = useState<string>('');
   const [see, setSee] = useState<string>('');
   const [noPic, setNoPic] = useState(false);
-  const [big, setBig] = useState('');
+  const [big, setBig] = useState(''), [share, setShare] = useState<{ s: WatchSetup; n: number } | null>(null);
   const [all, setAll] = useState<{ status: { on: boolean; markets: number; ruledOut?: number; graded: number; trading: number; doneThisPass: number; lastPassAt: number; passes: number; problem: string }; inSection?: { graded: number; trading: number } | null; best: { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }[] } | null>(null);
   const deskKind = useStore((s) => { const w = s.workspace; return deskMarket(w?.desk ? (w.desks || []).find((x) => x.id === w.desk) : null); });   // a workspace about one kind of market lists that kind only
   const [wide, setWide] = useState(false);
@@ -94,7 +97,7 @@ export function WatcherPanel() {
       <Fold id="found" title="Set-ups found" sum={newest ? `${setups.length} · newest ${newest.symbol}` : 'None yet'}>
         {setups.length > 0 && <div className="row"><span className="spacer" />{setups.length > 0 && <button onClick={async () => { if (await askConfirm('Clear the set-ups list?', 'Only the list is cleared.', 'Clear', true)) { await send('POST', '/api/setups/clear', {}); setD(d ? { ...d, setups: [] } : d); } }}>Clear</button>}</div>}
       {!setups.length && <div className="note">Nothing reported yet. Only grade A and B set-ups are listed, so most looks report nothing.</div>}
-      {setups.map((s) => { const n = dg(s.symbol); return (
+      {setups.map((s) => { const n = isShareSymbol(s.symbol) ? shareDigits(s.entry ?? s.invalidation ?? 1) : dg(s.symbol); return (
         <div key={s.id} className="card setup" onClick={() => setSymbol(s.symbol)} onContextMenu={(e) => marketMenu(e, s.symbol)} title={`Open ${s.symbol} on the charts`}>
           <div className="row"><b><MarketIcon name={s.symbol} />{s.symbol}</b><span className={`dirpill ${s.direction === 'long' ? 'buy' : 'sell'}`}>{s.direction.toUpperCase()}</span><span className="mono">{s.tf}</span><span className="spacer" />{s.sent && <span className="mono" title="This one was sent to your phone">SENT</span>}{s.grade ? <span className={`gradepill g${s.grade}`} title="From the fixed checklist, worked out by code">Grade {s.grade} · {s.met} of {s.of}</span> : <span className="quality" title="The AI's own quality score out of 100 (before the checklist existed)">{s.quality}</span>}</div>
           <b>{s.title}</b>
@@ -102,7 +105,7 @@ export function WatcherPanel() {
           <div className="row wrap mono">{s.entry !== undefined && <span>Entry area {s.entry.toFixed(n)}</span>}<span>Wrong at {s.invalidation?.toFixed(n)}</span>{s.target !== undefined && <span>Objective {s.target.toFixed(n)}</span>}</div>
           {s.checks && <Ticks checks={s.checks} />}
           {s.pic && <img className="aipic" title="Press to open full size" onClick={(e) => { e.stopPropagation(); setBig(`/api/chartpic?setup=${s.id}`); }} src={`/api/chartpic?setup=${s.id}`} alt="The entry chart as the AI saw it" />}
-          <div className="mono">{formatTime(s.time, tz)}</div>
+          <div className="row"><span className="mono">{formatTime(s.time, tz)}</span><span className="spacer" /><button title="Makes the picture and the words. You check them and press Post yourself" onClick={(e) => { e.stopPropagation(); setShare({ s, n }); }}>Share on X</button></div>
         </div>); })}
       </Fold>
       {all && (
@@ -146,6 +149,7 @@ export function WatcherPanel() {
         {symbol && !symbol.startsWith('$') && <label className="row"><input type="checkbox" checked={only === symbol} onChange={(e) => { const yes = e.target.checked; setSettings((s) => { s.ai.watchOnly = yes ? symbol : ''; }); }} /> Keep the AI watcher on {symbol} only</label>}
         <div className="note">The AI checks your favourites top down, sets its own alerts at measured levels, and comes back when price gets there. The hours and how many looks a day are under Settings, AI agent.</div>
       </Fold>
+      {share && createPortal(<ShareX s={share.s} digits={share.n} onClose={() => setShare(null)} />, document.body)}
       {big && <div className="aipicbig" onClick={() => setBig('')} title="Press anywhere to close"><img src={big} alt="The chart as the AI sees it, full size" /></div>}
       <div className="note">The AI can never place a trade. Its set-ups are a reading of the chart, for information only, not financial advice.</div>
     </div>

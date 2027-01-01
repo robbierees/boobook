@@ -4,6 +4,7 @@
 //   ASX:  https://asx.api.markitdigital.com/asx-research/1.0/companies/directory/file   ("ASX code","Company name","GICs industry group","Listing date","Market Cap")
 //         fallback https://www.asx.com.au/asx/research/ASXListedCompanies.csv   ("Company name,ASX code,GICS industry group" after two header lines)
 //   US:   https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt and otherlisted.txt   (pipe-separated, with Test Issue and ETF columns)
+//   With Yahoo switched on, both lists and the company figures come from Yahoo's own list instead (server/yahoo.ts), so the ASX's site is not needed.
 // Prices come from server/shares.ts. Read-only.
 import type { Candle } from '../shared/types';
 import { SCREEN_CANDLES, screenOne, type ScreenResult, type ScreenRow } from '../shared/screener';
@@ -12,6 +13,8 @@ import { ASX_OFF } from '../shared/announcements';
 import { cleanTicker } from '../shared/sharelists';
 import { fetchShare, weekly } from './shares';
 import { load, save } from './store';
+import { YAHOO_OFF } from '../shared/yahoo';
+import type { Bulk } from './yahoo';
 
 const LIST_URLS: Record<string, string[]> = {
   // the ASX's company directory (code, name, industry group, listing date, market value) and its older plain list, which also carries funds: the two are merged, and either alone is enough
@@ -49,23 +52,27 @@ export function parseUsList(text: string): Listed[] {
 /** Enough money changing hands to matter: the average day's turnover over the last 20 days. */
 export const turnover = (daily: Candle[]): number => { const d = daily.slice(-20); return d.length ? d.reduce((a, c) => a + c.close * c.volume, 0) / d.length : 0; };
 export const MIN_TURNOVER = 500_000;
+/** ASX penny shares trade far less, so the bar is low there and the screener says when a share is thinly traded. */
+export const MIN_BY_LIST: Record<string, number> = { 'shares-asx-all': 20_000, 'shares-us-all': 500_000 };
 
 interface Kept { at: number; started: number; total: number; done: number; failed: number; thin: number; names: Record<string, string>; D: ScreenRow[]; W: ScreenRow[]; note?: string }
 export interface BigStatus { /** the ASX's list may not be read (Settings, asxAuto) */ off?: string; list: string; name: string; running: boolean; done: number; total: number; at: number; kept: number; note?: string }
 export class BigScan {
-  asxOn: () => boolean = () => true;
+  asxOn: () => boolean = () => true; yahooOn: () => boolean = () => true;
+  /** a whole market with company figures in a few requests (server/yahoo.ts); without it the exchanges' own lists are used */ bulk?: (list: string) => Promise<Bulk[]>;
   private running = new Map<string, { done: number; total: number; stop: boolean }>();
   constructor(private fetchImpl: typeof fetch = fetch, private gapMs = 220, private keep: { load: typeof load; save: typeof save } = { load, save }, private lanes = 3) {}
   private kept(list: string): Kept | null { return this.keep.load<Kept | null>(`bigscan-${list}`, null); }
   status(list: string): BigStatus {
     const k = this.kept(list), r = this.running.get(list);
-    return { ...(list === 'shares-asx-all' && !this.asxOn() ? { off: ASX_OFF } : {}), list, name: BIG_LISTS.find((l) => l.id === list)?.name || list, running: !!r, done: r ? r.done : k?.done ?? 0, total: r ? r.total : k?.total ?? 0, at: k?.at ?? 0, kept: k?.D.length ?? 0, note: k?.note };
+    const off = !this.yahooOn() ? YAHOO_OFF : list === 'shares-asx-all' && !this.bulk && !this.asxOn() ? ASX_OFF : '';
+    return { ...(off ? { off } : {}), list, name: BIG_LISTS.find((l) => l.id === list)?.name || list, running: !!r, done: r ? r.done : k?.done ?? 0, total: r ? r.total : k?.total ?? 0, at: k?.at ?? 0, kept: k?.D.length ?? 0, note: k?.note };
   }
   /** What the screener shows for a whole-market list: the rows kept from the last scan. */
   result(list: string, tf: 'D' | 'W'): ScreenResult {
     const k = this.kept(list), r = this.running.get(list);
     if (!k) return { at: Math.floor(Date.now() / 1000), tf, universe: list, scanned: 0, available: 0, rows: [], problems: [], shares: true, names: {}, note: r ? `The first scan is running: ${r.done} of ${r.total} shares read so far.` : 'This list has not been scanned yet. Press "Scan the whole market now". It runs in the background and takes several minutes.' };
-    return { at: k.at, tf, universe: list, scanned: k.done, available: k.total, rows: k[tf], problems: [], shares: true, names: k.names, note: `${k[tf].length} shares kept from ${k.done} read (${k.thin} trade too little to matter, ${k.failed} had no prices).${r ? ` A new scan is running: ${r.done} of ${r.total}.` : ''}${k.note ? ` ${k.note}` : ''}` };
+    return { at: k.at, tf, universe: list, scanned: k.done, available: k.total, rows: k[tf], problems: [], shares: true, names: k.names, note: `${k[tf].length} shares kept out of ${k[tf].length + k.thin + k.failed}: ${k.thin} trade too little to matter${k.failed ? ` and ${k.failed} had no prices` : ''}.${r ? ` A new scan is running: ${r.done} of ${r.total}.` : ''}${k.note ? ` ${k.note}` : ''}` };
   }
   async tickers(list: string): Promise<Listed[]> {
     if (list === 'shares-asx-all' && !this.asxOn()) throw new Error(ASX_OFF);
@@ -86,6 +93,7 @@ export class BigScan {
   /** Starts a scan unless one is running. Resolves when it has finished. */
   start(list: string): Promise<BigStatus> {
     if (!isBigList(list)) return Promise.reject(new Error('That is not a whole-market list'));
+    if (!this.yahooOn()) return Promise.reject(new Error(YAHOO_OFF));
     if (this.running.has(list)) return Promise.resolve(this.status(list));
     const state = { done: 0, total: 0, stop: false };
     this.running.set(list, state);
@@ -93,7 +101,13 @@ export class BigScan {
       const started = Math.floor(Date.now() / 1000), names: Record<string, string> = {}, D: ScreenRow[] = [], W: ScreenRow[] = [];
       let failed = 0, thin = 0, busyInARow = 0, note: string | undefined;
       try {
-        const all = await this.tickers(list);
+        const facts = new Map<string, Partial<ScreenRow>>(), least = this.bulk ? MIN_BY_LIST[list] ?? MIN_TURNOVER : MIN_TURNOVER; let all: Listed[];
+        if (this.bulk) {
+          const got = await this.bulk(list), busy = got.filter((b) => b.turnover >= least); thin = got.length - busy.length; all = busy.map((b) => [b.ticker, b.name, b.sector, b.cap]);
+          for (const b of busy) facts.set(b.ticker, { ...(b.pe ? { pe: b.pe } : {}), ...(b.pb ? { pb: b.pb } : {}), ...(b.yieldPct ? { yieldPct: b.yieldPct } : {}), ...(b.high52 ? { fromHigh: +Math.max(0, 100 * (1 - b.price / b.high52)).toFixed(1) } : {}), ...(b.low52 ? { fromLow: +Math.max(0, 100 * (b.price / b.low52 - 1)).toFixed(1) } : {}) });
+          // the first time, prices and company figures show at once; gains, trend and rules fill in when the candles have been read
+          if (!this.kept(list)?.D.some((r) => r.spark)) this.keep.save<Kept>(`bigscan-${list}`, { at: started, started, total: all.length, done: 0, failed: 0, thin, names: Object.fromEntries(busy.map((b) => [b.ticker, b.name])), D: busy.map((b) => ({ symbol: b.ticker, section: b.name, close: b.price, time: b.time, changePct: b.changePct, rsi: null, score: null, atrPct: null, hits: [], ...(b.sector ? { sector: b.sector } : {}), ...(b.cap ? { cap: b.cap } : {}), turnover: b.turnover, ...facts.get(b.ticker) })), W: [] });
+        } else all = await this.tickers(list);
         state.total = all.length;
         let next = 0;
         const worker = async () => {
@@ -104,10 +118,10 @@ export class BigScan {
               const daily = await fetchShare(t, this.fetchImpl), now = Date.now() / 1000;
               busyInARow = 0;
               const traded = Math.round(turnover(daily));
-              if (daily.length < 60 || now - daily[daily.length - 1].time > 10 * 86400 || traded < MIN_TURNOVER) thin++;
+              if (daily.length < 60 || now - daily[daily.length - 1].time > 10 * 86400 || traded < least) thin++;
               else {
                 const d = screenOne(t, n, daily.slice(-SCREEN_CANDLES), 'D', now), w = screenOne(t, n, weekly(daily).slice(-SCREEN_CANDLES), 'W', now);
-                const extra = { ...(sector ? { sector } : {}), ...(cap ? { cap } : {}), turnover: traded };
+                const extra = { ...(sector ? { sector } : {}), ...(cap ? { cap } : {}), turnover: traded, ...facts.get(t) };
                 if (d) { D.push({ ...d, ...extra }); names[t] = n; } if (w) W.push({ ...w, ...extra });
               }
             } catch (e) {

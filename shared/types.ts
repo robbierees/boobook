@@ -214,8 +214,9 @@ export interface Settings {
   sessionTimezone: string; // exchange timezone for the cash session
   /** Countries on the economy read-out: two-letter codes, e.g. AU,US,GB */
   economyCountries: string;
-  /** Cash flow, debt and cash held on the Company page, from Yahoo Finance. Off until the owner switches it on: Yahoo's terms bar automatic collection. */
+  /** Everything from Yahoo Finance: share charts, whole-market share scans, company figures, reporting dates and the VIX. Off until the owner has read shared/yahoo.ts and switched it on. */
   companyYahoo?: boolean;
+  /** your own saved screens on the Screener page */ screens?: import('./scans').Screen[];
   /** Read the ASX's own website automatically: announcements, company pages and the company list. Off until the owner switches it on: the ASX's terms ask for its written permission first. */
   asxAuto?: boolean;
   /** The user's own share list for the screener and mood read-out: tickers as Yahoo Finance writes them, e.g. BHP.AX, AAPL. */
@@ -268,6 +269,7 @@ export interface Settings {
     watchTo: string;
     /** Keep every look by itself on this one market. Empty = the best of the favourites. */
     watchOnly: string;
+    /** the saved screen whose matches the Watcher also looks through: its id, or '' */ watchScreen?: string;
     /** Wake the AI straight away when the background scan grades a market high enough to be sent. */
     watchInstant: boolean;
     /** Most of those straight-away looks in a day. */

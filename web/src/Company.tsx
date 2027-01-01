@@ -6,7 +6,7 @@ import { isShareSymbol, shareSymbol, tickerOf } from '../../shared/sharelists';
 import { Plot, Section, Waiting, useLive } from './analyticsKit';
 import { get } from './api';
 import { IS_DEMO } from './backend';
-import { AsxLinks, AsxSwitch } from './ShareBits';
+import { AsxLinks, AsxSwitch, YahooSwitch } from './ShareBits';
 import { later } from './later';
 import { setSettings, setSymbol, useStore } from './store';
 
@@ -88,12 +88,12 @@ function Figures({ c }: { c: Company }) {
 const grew = (c: Company) => { const y = c.years, a = y[y.length - 2]?.sales, b = y[y.length - 1]?.sales; return a && b && a > 0 ? (b / a - 1) * 100 : undefined; };
 
 function FromPart({ c }: { c: Company }) {
-  const on = useStore((s) => s.settings.companyYahoo === true), clash = c.clashes.slice(-6);
+  const clash = c.clashes.slice(-6);
   return <Section className="an-full w-12" title="Where this comes from" answer={c.compared ? <>{c.compared} figures were given by two sources. {c.clashes.length ? <><b>{c.compared - c.clashes.length}</b> agree and <b>{c.clashes.length}</b> do not.</> : 'They all agree.'}</> : undefined}>
     <p className="co-line">Sources: {c.sources.join(', ') || 'none'}.</p>
     {clash.length > 0 && <ul className="co-news">{clash.map((x) => <li key={x.end + x.field}>{FIELD_WORDS[x.field]} {x.end.slice(0, 4)}: {x.a} says {big(x.av, c.accountsIn)}, {x.b} says {big(x.bv, c.accountsIn)}. This page uses {x.a}. The company’s own report has the final say.</li>)}</ul>}
     <ul className="co-news">{c.missing.map((x) => <li key={x}>{x}</li>)}</ul>
-    {!IS_DEMO && <label className="co-switch"><input type="checkbox" checked={on} onChange={(e) => { const v = e.target.checked; setSettings((s) => { s.companyYahoo = v; }); }} /><span><b>Get cash flow, debt and cash from Yahoo Finance</b><br />These figures were checked against real company reports, but Yahoo’s terms do not allow programs to collect its data, and it can stop working at any time. Switching this on is your decision.</span></label>}
+    <YahooSwitch />
     <AsxSwitch />
   </Section>;
 }

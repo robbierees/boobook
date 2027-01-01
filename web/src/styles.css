@@ -1546,7 +1546,7 @@ button.on, button.on:hover:not(:disabled), .toolbar-v button.on, .toolbar-v butt
 .fold { border-top: 1px solid var(--edge); }
 .fold-top { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 6px 0; text-align: left; background: transparent; border: 0; border-radius: 0; } .fold-top:hover:not(:disabled) { background: transparent; } .fold-top:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .fold-mark { flex: none; width: 12px; } .fold-top b { font-weight: 600; } .fold-sum { margin-left: auto; text-align: right; font-weight: 500; }
-.fold-in { display: flex; flex-direction: column; gap: 8px; padding: 0 0 14px 20px; } .fold-in > .card { padding: 0; } .fold-in > .card > .row:first-child:has(> b:only-child), .fold-in > .card > .row:first-child > b:first-child { display: none; }
+.fold-in { display: flex; flex-direction: column; gap: 8px; padding: 0 0 14px 20px; } .fold-in > .card { padding: 0; } .fold-in > .card > .row:first-child:has(> b:only-child), .fold-in > .card:not(.setup) > .row:first-child > b:first-child { display: none; }
 /* the top row stays one row, at any width: what is said elsewhere goes first, then words become signs, then the gaps close */
 @media (min-width: 901px) { .topbar { flex-wrap: nowrap; } .topbar > *, .tb-strip > *, .tb-main > * { flex-shrink: 0; } .topbar .search { flex-shrink: 1; min-width: 0; } .topbar .search input { min-width: 0; } .tb-strip > .spacer { flex: 1 1 0; min-width: 0; } }
 @media (min-width: 901px) and (max-width: 1960px) { .topbar button { padding-left: 9px; padding-right: 9px; } .topbar .seg button { padding-left: 7px; padding-right: 7px; } .topbar .balance, .topbar .feed { padding-left: 6px; padding-right: 6px; } }

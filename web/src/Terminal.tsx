@@ -7,7 +7,8 @@ import { Tick, useSolid } from './plotkit';
 import { ladderSums, spreadWords, type Quote } from '../../shared/homerow';
 import { currenciesFor } from '../../shared/markets';
 import { formatTime } from '../../shared/sessions';
-import { isShareSymbol } from '../../shared/sharelists';
+import { isShareSymbol, shareDigits, shareName, tickerOf } from '../../shared/sharelists';
+import { useShareCloses } from './ShareBits';
 import { get } from './api';
 import { MarketIcon } from './MarketIcon';
 import { planMarket } from './plans';
@@ -32,18 +33,19 @@ const span = (secs: number) => { const m = Math.max(0, Math.round(secs / 60)), d
 interface Hours { hours?: { open: boolean; changes?: number | null } }
 
 export function QuoteBar({ symbol }: { symbol: string }) {
-  const digits = useDigits(symbol), share = isShareSymbol(symbol), replay = useStore((s) => !!s.workspace.replay?.active);
+  const own = useDigits(symbol), share = isShareSymbol(symbol), replay = useStore((s) => !!s.workspace.replay?.active);
   const about = useStore((s) => s.symbols.find((x) => x.name === symbol)?.description), live = useStore((s) => s.prices[symbol]), before = useStore((s) => s.prevClose[symbol]);
+  const day = useShareCloses(share && !replay ? [symbol] : [])[symbol]; // a share has no live price here: its last daily close
   const q = useQuotes([symbol])[symbol], { d } = useLevels(share ? '' : symbol), { d: hrs } = usePoll<Hours>(share ? null : `/api/hours?symbol=${encodeURIComponent(symbol)}`, 60);
   if (replay) return null;
   const L = d && !d.error && d.symbol === symbol ? d : null, at = (n: string) => L?.levels.find((l) => l.name === n)?.price;
-  const price = live ?? L?.price, prev = before || at("Yesterday's close"), ch = price !== undefined && prev ? price - prev : null, dir = ch === null || ch === 0 ? '' : ch > 0 ? 'up' : 'down';
+  const price = live ?? L?.price ?? day?.price, digits = share && price ? shareDigits(price) : own, prev = before || day?.prev || at("Yesterday's close"), ch = price !== undefined && prev ? price - prev : null, dir = ch === null || ch === 0 ? '' : ch > 0 ? 'up' : 'down';
   const hi = at("Today's high"), lo = at("Today's low"), top = hi === undefined ? undefined : Math.max(hi, price ?? hi), low = lo === undefined ? undefined : Math.min(lo, price ?? lo);
   const h = hrs?.hours, left = h?.changes ? h.changes - Date.now() / 1000 : null;
   const cell = (k: string, v: string, cls = '') => <div className={`qb-c ${cls}`}><i>{k}</i><b>{v}</b></div>;
   return (
     <div className="quotebar" onContextMenu={(e) => marketMenu(e, symbol)}>
-      <div className="qb-id"><MarketIcon name={symbol} /><div><b>{symbol.replace(/^\$/, '')}</b><i>{about && about !== symbol ? about : h ? (h.open ? 'Market open' : 'Market closed') : ''}</i></div></div>
+      <div className="qb-id"><MarketIcon name={symbol} /><div><b>{symbol.replace(/^\$/, '')}</b><i>{share ? [shareName(tickerOf(symbol)), 'Last daily close'].filter(Boolean).join(' · ') : about && about !== symbol ? about : h ? (h.open ? 'Market open' : 'Market closed') : ''}</i></div></div>
       <div className={`qb-last ${dir}`}><b><Tick v={price}>{px(price, digits)}</Tick></b><span>{ch === null ? '' : `${signed(ch, digits)}`}<br />{ch === null ? '' : `${signed((ch / prev!) * 100, 2)}%`}</span></div>
       {!share && <>
         {cell('Open', px(at("Today's open"), digits))}

@@ -10,6 +10,7 @@ import { DrillTrack } from './drilltrack';
 import { finishedDays, followUp } from '../shared/drilltrack';
 import { ASX_OFF, isDrill, pickAnns } from '../shared/announcements';
 import { brokerShare } from '../shared/earnings';
+import { bulkList } from './yahoo';
 import { earningsKey, saveKeys, setupStatus } from './setup';
 import { dividendReminders, dividendRows } from '../shared/dividends';
 import type { ShareDetails } from '../shared/sharedetails';
@@ -120,6 +121,9 @@ const company = new CompanySource(DATA);
 const outside = new Outside();
 // The ASX's website is read only when its owner has switched that on: the ASX asks for written permission first.
 for (const reader of [bigScan, shareDetails, company, outside]) reader.asxOn = () => app.settings.asxAuto === true;
+// The same for Yahoo Finance: one switch covers every use of it (shared/yahoo.ts has what the owner is told first).
+for (const reader of [app.shares, bigScan, shareDetails, company, outside]) reader.yahooOn = () => app.settings.companyYahoo === true;
+bigScan.bulk = (list) => bulkList(list);
 // once an hour, what cannot be fetched again later is written down: the week's calendar and the ASX headlines
 const kept = { calendar: new Keepsake('kept-calendar.jsonl', (e) => `${e.time}|${e.currency}|${e.title}`), asx: new Keepsake('kept-asx.jsonl', (a) => `${a.code}|${a.id}`) };
 const writeDown = async () => { try { kept.calendar.add((await app.news.load()).calendar); } catch { /* next hour */ } try { kept.asx.add((await outside.announcements()).rows); } catch { /* next hour */ } };
@@ -696,6 +700,7 @@ async function checkAlerts() {
     }
   } catch (e) { log(`alert check: ${(e as Error).message}`); } finally { checking = false; }
 }
+let handedTried = 0;
 setInterval(() => {
   const ai = app.settings.ai;
   if (!ai.watch || agent.busy() || app.workspace.replay?.active) return;
@@ -718,6 +723,8 @@ setInterval(() => {
       }
     }
   }
+  const handed = agent.watchScreen(); // the screen the Watcher starts from: a whole-market one is read again once a day, so it never works from old prices
+  if (handed && isBigList(handed.universe)) { const b = bigScan.status(handed.universe); if (!b.off && !b.running && Date.now() / 1000 - Math.max(b.at, handedTried) > 20 * 3600) { handedTried = Math.floor(Date.now() / 1000); void bigScan.start(handed.universe).catch((e) => log(`whole-market read for the watcher failed: ${(e as Error).message}`)); } }
   const most = Math.max(1, ai.watchMaxPerDay), used = agent.watchRunsSince(hours.countFrom), released = looksReleased(hours, most);
   if (used >= Math.min(most, released + 2)) return; // one of the AI's own alerts may borrow up to two looks from later in the day
   void checkAlerts();

@@ -44,3 +44,5 @@ export function findShares(text: string, max = 8): [ticker: string, name: string
   return [...out.entries()];
 }
 export const SHARE_TF_NOTE = 'Share charts use free daily prices, so only the D, W and M timeframes work.';
+/** Decimal places for a share price: the ASX moves shares under 10c by a tenth of a cent, and under $2 by half a cent. */
+export const shareDigits = (price: number): number => (price < 0.01 ? 4 : price < 2 ? 3 : 2);

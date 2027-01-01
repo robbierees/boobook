@@ -31,7 +31,7 @@ export function AnnsWidget({ a, face, save }: WidgetProps) {
   const { d, failed, reload } = useLoad<AnnList>(`/api/announcements?show=${show}&asx=${useStore((s) => (s.settings.asxAuto ? 1 : 0))}`, 120);
   const [busy, setBusy] = useState('');
   if (!d) return <div className="wg-note">{failed ? 'Could not load the announcements. It will try again.' : 'Loading the ASX announcements…'}</div>;
-  if (d.note) return <div className="wg wg-scroll asx-off">{face === 'small' ? <AsxLinks /> : <><p>{d.note}</p><AsxLinks /></>}{d.off && face !== 'small' && <><p>Found a result worth following? Add it to the results tracker and Boobook follows the share price for you.</p><AsxSwitch /></>}</div>;
+  if (d.note) return <div className="wg wg-scroll asx-off">{face === 'small' ? <AsxLinks /> : <><p>{d.note}</p><AsxLinks /></>}{d.off && face !== 'small' && <><p>Found a result worth following? Add it to the results tracker and Boobook follows the share price for you.</p><button title="Four short lessons: metres and grade, headlines, resources, and cash" onClick={() => window.dispatchEvent(new CustomEvent('boobook-learn', { detail: 'drill' }))}>How to read a result</button><AsxSwitch /></>}</div>;
   const track = async (r: AnnRow) => {
     setBusy(r.code + r.id);
     await send('POST', '/api/tracker', { entry: { id: `a-${r.code}-${r.id}`, code: r.code, time: r.time, headline: r.headline, url: r.url, sensitive: r.sensitive } }).catch(() => undefined);
@@ -42,7 +42,7 @@ export function AnnsWidget({ a, face, save }: WidgetProps) {
     <div className="wg wg-cq">
       <div className="wg-head">
         <label className="wg-pick"><select aria-label="Which announcements to show" value={show} onChange={(e) => save((x) => { x.opt = { ...x.opt, show: e.target.value }; })}>{SHOWS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
-        <span>{d.rows.length} of {d.total} today and the day before</span>
+        <span>{d.rows.length} of {d.total} today and the day before</span><span className="spacer" /><button title="Four short lessons: metres and grade, headlines, resources, and cash" onClick={() => window.dispatchEvent(new CustomEvent('boobook-learn', { detail: 'drill' }))}>How to read a result</button>
       </div>
       <div className="wg-scroll">
         {d.rows.map((r) => (
@@ -91,6 +91,7 @@ export function TrackerWidget({ a, face, save }: WidgetProps) {
       <div className="wg-head">
         <label className="wg-pick"><select aria-label="Which company to show" value={only} onChange={(e) => save((x) => { x.opt = { ...x.opt, code: e.target.value }; })}><option value="">All companies</option>{codes.map((c) => <option key={c} value={c}>{c}</option>)}</select></label>
         <span>{rows.length} tracked</span><span className="spacer" />
+        <button title="Four short lessons: metres and grade, headlines, resources, and cash" onClick={() => window.dispatchEvent(new CustomEvent('boobook-learn', { detail: 'drill' }))}>How to read a result</button>
         <button onClick={() => { setAdding(!adding); setMsg(''); }}>{adding ? 'Close' : 'Add your own'}</button>
       </div>
       {adding && <AddOwn file={dropped} onDone={async (entry, file) => { if (await put(entry, file)) { setAdding(false); setDropped(null); } }} />}

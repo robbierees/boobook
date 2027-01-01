@@ -27,6 +27,7 @@ export function parseEarnings(body: unknown): Earning[] {
   return out;
 }
 export interface EarningsView {
+  /** the dates come from Yahoo Finance, which is switched off */ yahooOff?: boolean;
   ready: boolean; note?: string; from: string; to: string; total: number; yours: Earning[]; coming: Earning[];
   /** the fifty largest ASX companies, by next reporting date (no key needed) */ asx?: Earning[];
   /** how far the company-by-company look-up has got, while it is still filling in */ loading?: { done: number; of: number };

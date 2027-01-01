@@ -22,7 +22,8 @@ import { rateWords, type BankBoard } from '../shared/banks';
 import type { PairYields, YieldBoard } from '../shared/yields';
 import { against, figure, type ResultsPage } from '../shared/results';
 import { KIND_WORDS, daysAhead, exchangeFor } from '../shared/specialdays';
-import { isBigList, narrow } from '../shared/scans';
+import { applyScreen, isBigList, type Screen } from '../shared/scans';
+import { NUMS, cleanRanges } from '../shared/screener';
 import { isShareSymbol, shareSymbol, tickerOf } from '../shared/sharelists';
 import { alignDays, commonStart, percentSeries, ratioSeries } from '../shared/compare';
 import type { HoldingRow, HoldingTotals } from '../shared/holdings';
@@ -64,6 +65,8 @@ interface Run {
   seen?: Set<string>;
   /** The tools used so far, for the record of a look. */
   steps?: string[];
+  /** The saved screen the user handed to the Watcher: its matches may be looked at too. */
+  screen?: Screen;
   /** A look at one market only: it may not move to another. */
   only?: string;
   /** For a watcher look: what set it off, in a few words. */
@@ -91,7 +94,7 @@ const TOOL_DEFS = [
   { name: 'get_depth', description: "Depth of market for the symbol being looked at: the broker's resting buy and sell quotes near the price, the spread, and which side is heavier. A CFD broker's book is the broker's own liquidity, not the whole market, so treat it as a hint about spread and nearby liquidity only. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_trading_plan', description: "The user's own trading plan (markets, hours, risk per trade, daily limits, the setups they take, their pre-trade checklist and written rules) and how today stands against it. Read it before describing any trade idea. You cannot change it.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_key_levels', description: "The levels traders watch for the symbol being looked at: today's high, low and open, yesterday's high, low and close, this week's and last week's high and low, each with its distance from price, plus the average daily range and how much of it today has already used. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
-  { name: 'screen_markets', description: "The screener: find which markets match plain yes/no rules on one timeframe, using finished candles only. universe is 'favourites' (default), 'all', or a section: Indices, Forex, Metals, Energy, Crypto, 'Shares and other'. It can also be a share list that is not on the broker (daily and weekly only, no chart): shares-us-sectors, shares-world, shares-asx, shares-us, shares-mine, or a whole share market that the user's server scans in the background: shares-asx-all (every ASX share) and shares-us-all (every US share); for those two the result says when the market was last read, and an optional sector (ASX only, for example Materials, Banks, Energy) and min_turnover (average dollars traded a day) narrow it down. Open any share result as a chart with set_chart and $TICKER. rules is a list of rule ids, and a market must match every one (match 'any' = at least one). Rule ids: above-200, below-200, strong-up, strong-down, cross-up, cross-down, golden, death, st-up, st-down, band-start, high-20, low-20, high-100, low-100, strong-run (up 30%+ over 20 candles), near-high (within 5% under the 20-candle high), rsi-low, rsi-high, big-up, big-down, squeeze. Each result has the last close, the change, RSI, the 0 to 100 trend score and every rule the market matched. Not available in replay.", inputSchema: { type: 'object', properties: { tf: { type: 'string', enum: ['15m', '1h', '4h', 'D', 'W'] }, rules: { type: 'array', items: { type: 'string' } }, match: { type: 'string', enum: ['all', 'any'] }, universe: { type: 'string' }, sector: { type: 'string' }, min_turnover: { type: 'number' } }, required: ['tf', 'rules'] } },
+  { name: 'screen_markets', description: "The screener: find which markets match plain yes/no rules and number ranges on one timeframe, using finished candles only. screen = the name of one of the user's saved screens runs that one as it is, and nothing else is needed. filters sets ranges, each [from, to] with null for no limit: " + NUMS.map((n) => `${n.k} (${n.name}${n.unit ? ` in ${n.unit}` : ''}${n.shares ? ', shares only' : ''})`).join(', ') + ". Penny shares are shares-asx-all with close [null, 1]; always look at turnover too, because a share that hardly trades cannot be sold when it matters. universe is 'favourites' (default), 'all', or a section: Indices, Forex, Metals, Energy, Crypto, 'Shares and other'. It can also be a share list that is not on the broker (daily and weekly only, no chart): shares-us-sectors, shares-world, shares-asx, shares-us, shares-mine, or a whole share market that the user's server scans in the background: shares-asx-all (every ASX share) and shares-us-all (every US share); for those two the result says when the market was last read, and an optional sector (ASX only, for example Materials, Banks, Energy) and min_turnover (average dollars traded a day) narrow it down. Open any share result as a chart with set_chart and $TICKER. rules is a list of rule ids, and a market must match every one (match 'any' = at least one). Rule ids: above-200, below-200, strong-up, strong-down, cross-up, cross-down, golden, death, st-up, st-down, band-start, high-20, low-20, high-100, low-100, strong-run (up 30%+ over 20 candles), near-high (within 5% under the 20-candle high), rsi-low, rsi-high, big-up, big-down, squeeze. Each result has the last close, the change, RSI, the 0 to 100 trend score and every rule the market matched. Not available in replay.", inputSchema: { type: 'object', properties: { screen: { type: 'string', description: 'The name of a saved screen' }, filters: { type: 'object', description: 'Ranges, for example {"close":[null,1],"m1":[10,null]}', additionalProperties: { type: 'array' } }, tf: { type: 'string', enum: ['15m', '1h', '4h', 'D', 'W'] }, rules: { type: 'array', items: { type: 'string' } }, match: { type: 'string', enum: ['all', 'any'] }, universe: { type: 'string' }, sector: { type: 'string' }, min_turnover: { type: 'number' } } } },
   { name: 'get_holdings', description: "The shares the user says they own (typed in by hand, nothing is connected to a broker): how many, what they paid, the last daily close, the gain or loss, the last day's move, the 0 to 100 trend score on daily candles and the screener rules each one matches, with totals for each currency. Use it for questions like 'which of my holdings are losing their trend'. Not available in replay.", inputSchema: { type: 'object', properties: {} } },
   { name: 'get_share_details', description: "What a share is and what it pays. For ASX shares (ticker ending .AX): company name, sector, company value, price to earnings, earnings per share, dividend yield, the last dividend with its ex-date, pay date and franking, and the 52-week high and low, from the ASX's own company page. For other shares: name, exchange, currency, 52-week high and low, and the dividends of the last 12 months as a yield. No earnings dates are available. Give the ticker without the $.", inputSchema: { type: 'object', properties: { ticker: { type: 'string' } }, required: ['ticker'] } },
   { name: 'compare_markets', description: "Compare two to four markets over the same period: each one's per cent change from the first candle they all have, and (for exactly two) the first divided by the second now against the start, so you can say which is stronger. A market is a broker symbol or a share written as $TICKER (for example $BHP.AX, $AAPL; shares are D or W only). Finished candles only. Not available in replay.", inputSchema: { type: 'object', properties: { symbols: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4 }, tf: { type: 'string', enum: ['1h', '4h', 'D', 'W'] }, candles: { type: 'integer', minimum: 20, maximum: 500 } }, required: ['symbols'] } },
@@ -192,6 +195,7 @@ This is a WATCH RUN. Nobody is at the screen; you are looking over the user's fa
 - Before you report, call get_history_says on the entry timeframe and put what it says about the spot in your summary, with the count, whether it helps the trade or not. The app sends any fact that leans against the trade along with it.
 - Grade A or B and nothing blocking it: report_setup with the same prices. Only the best set-up of this run reaches the user's phone, so report the best one first and do not pad the list.
 - Grade C, or a set-up that is forming but not ready: set_alert at the measured level where a missing condition would be met, with a note saying which condition to check then. Remove your alerts that no longer make sense.
+- When the user has handed you a screen: call screen_markets with its name. Its matches are candidates only, like everything else here: most are not set-ups. Go to one with watch_market, using the symbol as written. A share (it starts with $) is not at the broker: it has daily and weekly candles only, so look at W and D, take the entry, stop and target from those, and use entry_timeframe D. For a share, check traded_a_day: under about $100,000 a day say plainly that it may be hard to sell, and read get_share_details before you report it.
 - For every market you looked at and decided against, call pass_on_setup once with the main reason, before you move on. This is your journal: it is scored by code and shown to you before later looks, so be exact about what decided it.
 - Most watch runs should report nothing. Never report a set-up to have something to say.
 - Do not use set_chart or toggle_indicator: the user's screen is theirs. You may add drawings for a market you report.
@@ -322,6 +326,18 @@ export class Agent {
     throw new Error('Claude Code is not installed on this computer');
   }
 
+  private findScreen(name: string): Screen | undefined { const want = name.trim().toLowerCase(), all = this.app.settings.screens || []; return all.find((x) => x.id === name || x.name.toLowerCase() === want); }
+  /** What a screen matches right now. */
+  async runScreen(x: Omit<Screen, 'id' | 'name'>) {
+    const big = isBigList(x.universe);
+    if (big && !this.extras) throw new Error('The whole-market scan is not available here.');
+    if (big && x.tf !== 'D' && x.tf !== 'W') throw new Error('Share lists only have daily and weekly candles: use D or W');
+    const r = big ? this.extras!.bigResult(x.universe, x.tf as 'D' | 'W') : await this.app.screen(x.universe, x.tf, x.limit || 40);
+    return { r, rows: applyScreen(r.rows, x) };
+  }
+  /** The screen the user handed to the Watcher, if it still exists. */
+  watchScreen(): Screen | undefined { const id = this.app.settings.ai.watchScreen; return id ? (this.app.settings.screens || []).find((x) => x.id === id) : undefined; }
+
   async start(opts: { prompt: string; analyse: boolean; allowMore: boolean; scheduled?: boolean; watch?: { symbol?: string; reason?: string; /** look for a trade on this market and no other */ focus?: boolean; instant?: { direction: 'long' | 'short'; met: number; of: number } }; brief?: 'day' | 'week' }): Promise<{ ok: boolean; error?: string }> {
     if (this.run) return { ok: false, error: 'The agent is already running' };
     const used = this.app.runsToday();
@@ -337,6 +353,7 @@ export class Agent {
     this.run = run;
     if (opts.watch) run.label = opts.watch.instant ? `Straight away: ${opts.watch.symbol} ${opts.watch.instant.direction} reached ${opts.watch.instant.met} of ${opts.watch.instant.of}` : opts.watch.focus ? `Looking for a trade on ${opts.watch.symbol} only` : opts.watch.symbol ? `AI alert on ${opts.watch.symbol}` : 'Timed look';
     if (opts.watch?.focus && opts.watch.symbol) run.only = opts.watch.symbol;
+    if (opts.watch && !opts.watch.focus && !opts.watch.instant) run.screen = this.watchScreen();
     if (opts.watch?.instant && opts.watch.symbol) run.asked = { symbol: opts.watch.symbol, direction: opts.watch.instant.direction };
     appendLine('ai-runs.jsonl', { id: run.id, time: Math.floor(Date.now() / 1000), mode: run.mode, analyse: opts.analyse, scheduled: !!opts.scheduled, watch: !!opts.watch || undefined, instant: !!opts.watch?.instant || undefined, brief: opts.brief });
 
@@ -349,7 +366,7 @@ export class Agent {
     const userText = opts.brief === 'week' ? 'Write the week in review for my favourite markets.' : opts.brief ? 'Write this morning\'s brief for my favourite markets.' : opts.watch
       ? opts.watch.instant ? `Watch run: the background checklist scan has just graded ${opts.watch.symbol} ${opts.watch.instant.direction.toUpperCase()} at ${opts.watch.instant.met} of ${opts.watch.instant.of} conditions (before reward against risk is counted). Look at THIS market only, do not go through the others. Check get_calendar for it, then see_chart on 4h and 1h for direction and on 15m; the scan works on the 15-minute chart, so enter there unless another chart suits the set-up better; pick the entry, invalidation and target from measured prices on the entry chart; see_chart on it again with them; grade_setup with that entry_timeframe; and report_setup only if it grades high enough AND the picture looks clean. If it does not hold up, call pass_on_setup with the main reason, say why in one line and report nothing.`
       : opts.watch.focus ? `Watch run on ONE market: find the best trade on ${opts.watch.symbol}, or say there is none. ${hours}${hours.includes('SHUT') ? ' So any plan is for after it opens: say that it is shut first, never write that price is moving now, and warn that it can open away from these prices. ' : ' '} Look at no other market. In this order: get_calendar for it; get_key_levels and see_chart on W, D and 4h, to decide which way it is really going and where it is likely to turn; then find_strategy_signals with symbol ${opts.watch.symbol}, which lists every strategy that has fired here and is still alive, each on its own chart, with its card and its measured numbers, and has ICT's set-up check for this market inside it (ict_set_up_check); and grade_setup both ways. For each candidate worth a look, go through its card line by line. Then pick the one you would take over all the others, look at its entry chart with your prices, grade it on that entry_timeframe and report it if it holds up. If none holds up, that is a good answer: set an alert at the level where it would become a trade, and call pass_on_setup twice, once for long and once for short, with the card line or reason that decided it. The user reads your last message, so keep it under 250 words, in this order: take or leave, and why, in plain words; then one short line for EVERY strategy signal the tool listed, with its name, buy or sell, take or leave, and the card line (or your own reason) that decided it; then one line that starts "ICT set-up:" and says what ict_set_up_check found, or why it was not checked; then the price you are waiting for, if there is one. When a card line and a measured number disagree, go by the number. Never say something was not available unless you called it and it refused. Plain words, no jargon.`
-      : (opts.watch.symbol ? `Watch run: your alert on ${opts.watch.symbol} just triggered (${opts.watch.reason || 'no note'}). Re-check that market first, then the rest if worthwhile.` : 'Watch run: look over my favourite markets for high-probability set-ups.')
+      : (opts.watch.symbol ? `Watch run: your alert on ${opts.watch.symbol} just triggered (${opts.watch.reason || 'no note'}). Re-check that market first, then the rest if worthwhile.` : `Watch run: look over my favourite markets for high-probability set-ups.${run.screen ? ` I also keep a screen called "${run.screen.name}" for you: call screen_markets with screen "${run.screen.name}" first and treat its matches as candidates beside rank_setups.` : ''}`)
       : opts.analyse
       ? 'Analyse the chart the user has open, top down (W, D, 4h, 1h, 15m). Remove any of your earlier drawings that no longer apply, draw the clearest measured structures, then summarise.'
       : opts.prompt;
@@ -694,13 +711,11 @@ export class Agent {
       }
       case 'screen_markets': {
         if (replay) return { note: 'The screener looks at live markets, so it is not available during replay.' };
-        const rules = cleanRules(args.rules);
-        const uni = String(args.universe || 'favourites'), tf = String(args.tf || 'D') as Tf, big = isBigList(uni);
-        if (big && !this.extras) return { note: 'The whole-market scan is not available here.' };
-        if (big && tf !== 'D' && tf !== 'W') throw new Error('Share lists only have daily and weekly candles: use D or W');
-        const r = big ? this.extras!.bigResult(uni, tf as 'D' | 'W') : await app.screen(uni, tf, 40);
-        const rows = screenFilter(narrow(r.rows, { sector: typeof args.sector === 'string' ? args.sector : '', minTurnover: Number(args.min_turnover) || 0 }), rules, args.match === 'any' ? 'any' : 'all');
-        return { timeframe: r.tf, universe: r.universe, markets_checked: r.scanned, ...(big ? { last_read: r.scanned ? formatTime(r.at, app.settings.timezone) : 'never: ask the user to press "Scan the whole market now" in the Screener' } : {}), rules_used: rules, matches_found: rows.length, matches: rows.slice(0, 40).map((x) => ({ symbol: x.symbol, name: r.names?.[x.symbol], section: x.section || undefined, close: x.close, change_pct: x.changePct, rsi: x.rsi, trend_score: x.score, matched: x.hits })), note: r.note, problems: r.problems };
+        const named = typeof args.screen === 'string' && args.screen.trim() ? this.findScreen(args.screen) : undefined;
+        if (typeof args.screen === 'string' && args.screen.trim() && !named) throw new Error(`No saved screen of that name. Saved: ${(app.settings.screens || []).map((x) => x.name).join(', ') || 'none'}`);
+        const ask: Omit<Screen, 'id' | 'name'> = named ?? { universe: String(args.universe || 'favourites'), tf: String(args.tf || 'D') as Tf, rules: cleanRules(args.rules), match: args.match === 'any' ? 'any' : 'all', limit: 40, sector: typeof args.sector === 'string' ? args.sector : '', minTurnover: Number(args.min_turnover) || 0, f: cleanRanges(args.filters) };
+        const { r, rows } = await this.runScreen(ask), big = isBigList(ask.universe);
+        return { ...(named ? { saved_screen: named.name } : {}), timeframe: r.tf, universe: r.universe, markets_checked: r.scanned, ...(big ? { last_read: r.scanned ? formatTime(r.at, app.settings.timezone) : 'never: ask the user to press "Read the whole market" in the Screener' } : {}), rules_used: ask.rules, filters_used: ask.f, matches_found: rows.length, matches: rows.slice(0, 40).map((x) => ({ symbol: r.shares ? `$${x.symbol}` : x.symbol, name: r.names?.[x.symbol], section: r.shares ? undefined : x.section || undefined, industry: x.sector, close: x.close, change_pct: x.changePct, week_pct: x.w1, month_pct: x.m1, three_months_pct: x.m3, year_pct: x.y1, rsi: x.rsi, trend_score: x.score, volume_against_usual: x.relVol, traded_a_day: x.turnover, company_value: x.cap, price_to_earnings: x.pe, dividend_yield_pct: x.yieldPct, matched: x.hits })), note: r.note, problems: r.problems };
       }
       case 'get_holdings': {
         if (replay) return { note: 'Holdings are hidden during replay.' };
@@ -817,6 +832,8 @@ export class Agent {
         let hit = fav.find((s) => s.toLowerCase() === asked);
         // with the whole-account scan on, any market the broker lists can be looked at
         if (!hit && this.allMarkets?.on) hit = (await app.feed.symbols()).find((s) => s.name.toLowerCase() === asked)?.name;
+        // a match of the screen the user handed over, including shares the broker does not have
+        if (!hit && run.screen) { const m = (await this.runScreen(run.screen)).r, bare = asked.startsWith('$') ? asked.slice(1) : asked, row = applyScreen(m.rows, run.screen).find((x) => x.symbol.toLowerCase() === bare); if (row) hit = m.shares ? shareSymbol(row.symbol) : row.symbol; }
         if (!hit) throw new Error(this.allMarkets?.on ? 'Not a market on the broker account. Use a symbol from rank_setups.' : `Not one of the user's favourites. Favourites: ${fav.join(', ')}`);
         run.symbol = hit; run.analyses.clear();
         return { ok: true, looking_at: hit };
@@ -832,7 +849,7 @@ export class Agent {
         if (!note) throw new Error('note is required: say what you will check when it triggers');
         const mine = app.alerts.filter((x) => x.owner === 'ai');
         if (mine.filter((x) => x.active).length >= 12) throw new Error('You already have 12 alerts waiting. Remove one that no longer matters first.');
-        const c = await app.closedCandles(run.symbol, '5m', 3), last = c[c.length - 1]?.close;
+        const c = await app.closedCandles(run.symbol, isShareSymbol(run.symbol) ? 'D' : '5m', 3), last = c[c.length - 1]?.close;
         if (last && Math.abs(price - last) / last > 0.2) throw new Error(`That is more than 20% away from the price now (${last}). Use a level from a tool result.`);
         if (mine.some((x) => x.active && x.symbol === run.symbol && x.price === price)) throw new Error('You already have an alert at that price on this market');
         const alert: Alert = { id: `ai-${crypto.randomBytes(5).toString('hex')}`, symbol: run.symbol, kind: 'price', price, note, owner: 'ai', active: true, ...(args.needs === 'close_above' || args.needs === 'close_below' || args.needs === 'candle_done' ? { needs: args.needs } : {}) };

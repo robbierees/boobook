@@ -6,6 +6,7 @@
 // Read-only: this file can only GET the one address built by shareUrl.
 import type { Candle } from '../shared/types';
 import { cleanTicker } from '../shared/sharelists';
+import { YAHOO_OFF } from '../shared/yahoo';
 
 export function shareUrl(ticker: string): string {
   const t = cleanTicker(ticker);
@@ -47,6 +48,7 @@ export async function fetchShare(ticker: string, fetchImpl: typeof fetch = fetch
 
 const KEEP_MS = 30 * 60 * 1000;
 export class SharePrices {
+  /** may Yahoo Finance be read? (Settings, companyYahoo) */ yahooOn: () => boolean = () => true;
   private cache = new Map<string, { at: number; candles: Candle[] }>();
   private busy = new Map<string, Promise<Candle[]>>();
   private last = 0;
@@ -55,6 +57,7 @@ export class SharePrices {
   private async turn() { const wait = Math.max(0, this.last + this.gapMs - this.now()); this.last = this.now() + wait; if (wait) await new Promise((r) => setTimeout(r, wait)); }
   /** Daily candles for one ticker, kept for half an hour. */
   daily(ticker: string): Promise<Candle[]> {
+    if (!this.yahooOn()) return Promise.reject(new Error(YAHOO_OFF));
     shareUrl(ticker); // throws on anything that is not a ticker
     const key = cleanTicker(ticker)!, hit = this.cache.get(key);
     if (hit && this.now() - hit.at < KEEP_MS) return Promise.resolve(hit.candles);

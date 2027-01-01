@@ -4,7 +4,7 @@ import { CARDS } from '../../shared/judgement';
 import { IndicatorAlert, MoveAlert } from './AlertForms';
 import { EditStops, TradeActions, describe } from './TradeActions';
 import { Connections } from './Connections';
-import { isShareSymbol } from '../../shared/sharelists';
+import { isShareSymbol, shareDigits } from '../../shared/sharelists';
 import { AGAIN, ENDS, againWords, endOf } from '../../shared/alerts';
 import { fitPanels, type Alert, type AlertHit } from '../../shared/types';
 import { Fold } from './Fold';
@@ -121,7 +121,7 @@ export function WatchlistPanel() {
       <ListSections names={list} current={current} row={(name) => (
               <div className={`row${name === current ? ' on' : ''}`} onClick={() => setSymbol(name)} onContextMenu={(e) => marketMenu(e, name)}>
                 <b><MarketIcon name={name} />{name.replace(/^\$/, '')}</b>
-                <span className="mono">{prices[name] !== undefined ? prices[name].toFixed(symbols.find((x) => x.name === name)?.digits ?? (isShareSymbol(name) ? 2 : 1)) : closes[name] ? closes[name].price.toFixed(2) : ''}</span>
+                <span className="mono">{prices[name] !== undefined ? prices[name].toFixed(symbols.find((x) => x.name === name)?.digits ?? (isShareSymbol(name) ? 2 : 1)) : closes[name] ? closes[name].price.toFixed(shareDigits(closes[name].price)) : ''}</span>
                 {closes[name] && !(prices[name] !== undefined && prevClose[name]) && (() => { const pc = ((closes[name].price - closes[name].prev) / closes[name].prev) * 100; return <span className={`mono chg-pill ${pc >= 0 ? 'up' : 'down'}`} title="The last daily close against the one before">{pc >= 0 ? '▲' : '▼'} {Math.abs(pc).toFixed(2)}%</span>; })()}
                 {prices[name] !== undefined && prevClose[name] ? (() => { const ch = prices[name] - prevClose[name], pc = (ch / prevClose[name]) * 100; return <span className={`mono chg-pill ${ch >= 0 ? 'up' : 'down'}`} title="Change since the previous day's close">{ch >= 0 ? '▲' : '▼'} {Math.abs(ch).toFixed(symbols.find((x) => x.name === name)?.digits ?? 1)} ({pc >= 0 ? '+' : ''}{pc.toFixed(2)}%)</span>; })() : null}
                 {!symbols.some((x) => x.name === name) && (isShareSymbol(name) ? <span title="A share on free daily prices, not your broker">share</span> : <span className="err">not on this feed</span>)}

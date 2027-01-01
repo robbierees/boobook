@@ -4,7 +4,7 @@ import { Spark } from './PhoneHome';
 import { TrendStrip, useTrends } from './Terminal';
 import { useMemo, useState } from 'react';
 import { SECTIONS, sectionOf } from '../../shared/markets';
-import { isShareSymbol, shareSymbol, findShares } from '../../shared/sharelists';
+import { isShareSymbol, shareDigits, shareSymbol, findShares } from '../../shared/sharelists';
 import { deleteList, newList, renameList, switchList } from '../../shared/watchlists';
 import { ListSections, newCategory } from './ListSections';
 import { MarketIcon } from './MarketIcon';
@@ -38,7 +38,7 @@ export function MarketsRail({ onClose }: { onClose: () => void }) {
   const quote = (name: string): { price: string; pct: number | null } => {
     const p = prices[name], pc = prevClose[name], c = closes[name];
     if (p !== undefined) return { price: p.toFixed(digits(name)), pct: pc ? ((p - pc) / pc) * 100 : null };
-    if (c) return { price: c.price.toFixed(2), pct: c.prev ? ((c.price - c.prev) / c.prev) * 100 : null };
+    if (c) return { price: c.price.toFixed(shareDigits(c.price)), pct: c.prev ? ((c.price - c.prev) / c.prev) * 100 : null };
     return { price: '', pct: null };
   };
   const trends = useTrends();

@@ -12,7 +12,7 @@ describe('scheduled scans', () => {
   it('checks a scan and refuses bad ones in plain words', () => {
     expect(cleanScan(good, 'a')).toMatchObject({ id: 'a', name: 'ASX buys', when: 'weekly', time: '09:30', on: true });
     expect(() => cleanScan({ ...good, name: ' ' }, 'a')).toThrow(/name/);
-    expect(() => cleanScan({ ...good, rules: ['made-up'] }, 'a')).toThrow(/at least one rule/);
+    expect(() => cleanScan({ ...good, rules: ['made-up'] }, 'a')).toThrow(/at least one filter or rule/);
     expect(() => cleanScan({ ...good, time: '25:00' }, 'a')).toThrow(/17:30/);
     expect(() => cleanScan({ ...good, tf: '1h' }, 'a')).toThrow(/daily and weekly/);
     expect(() => cleanScan({ ...good, universe: '../etc' }, 'a')).toThrow(/not known/);
@@ -68,7 +68,7 @@ describe('whole-market share scan', () => {
     expect(st).toMatchObject({ running: false, total: 63, done: 63, kept: 1 });
     const d = big.result('shares-asx-all', 'D'), w = big.result('shares-asx-all', 'W');
     expect(d.rows.map((r) => r.symbol)).toEqual(['BHP.AX']); expect(d.names).toEqual({ 'BHP.AX': 'Bhp Group' }); expect(d.shares).toBe(true); expect(w.rows).toHaveLength(1);
-    expect(d.note).toMatch(/1 shares kept from 63 read \(1 trade too little to matter, 61 had no prices\)/);
+    expect(d.note).toMatch(/1 shares kept out of 63: 1 trade too little to matter and 61 had no prices/);
     await expect(big.start('shares-asx')).rejects.toThrow(/not a whole-market list/);
     expect(turnover([{ time: 1, open: 1, high: 1, low: 1, close: 2, volume: 100 }])).toBe(200);
   });

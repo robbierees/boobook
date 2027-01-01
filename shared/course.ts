@@ -3,13 +3,13 @@
 // It teaches how trading works and how people get hurt. It never says what to buy or sell.
 import type { Candle } from './types';
 
-export type PlayId = 'leverage' | 'candle' | 'trend' | 'floor' | 'spread' | 'orders' | 'stop' | 'gap' | 'hold' | 'size' | 'streak' | 'edge' | 'wait' | 'scam' | 'trade' | 'ready' | 'kind' | 'mind' | 'ride' | 'grow' | 'mix' | 'plan' | 'average' | 'rsi' | 'macd' | 'atr' | 'volume';
+export type PlayId = 'leverage' | 'candle' | 'trend' | 'floor' | 'spread' | 'orders' | 'stop' | 'gap' | 'hold' | 'size' | 'streak' | 'edge' | 'wait' | 'scam' | 'trade' | 'ready' | 'kind' | 'mind' | 'ride' | 'grow' | 'mix' | 'plan' | 'average' | 'rsi' | 'macd' | 'atr' | 'volume' | 'width' | 'cutoff' | 'flags' | 'rung' | 'runway';
 export interface Choice { t: string; ok?: boolean; /** why it is right or wrong */ why: string }
 export type Step =
   | { kind: 'say'; /** the chart or table with the words: see web/src/LearnFigures.tsx */ pic: string; h: string; text: string[]; source?: { name: string; url: string } }
   | { kind: 'play'; h: string; text: string[]; play: PlayId; /** what to do before moving on */ task: string; /** said once it is done */ well: string }
   | { kind: 'ask'; h: string; choices: Choice[] };
-export type Part = 'Before you start' | 'Reading a chart' | 'Indicators' | 'Managing a trade' | 'Trends and investing' | 'Before real money';
+export type Part = 'Before you start' | 'Reading a chart' | 'Indicators' | 'Managing a trade' | 'Trends and investing' | 'Mining shares' | 'Before real money';
 export interface Lesson { id: string; part: Part; name: string; about: string; mins: number; steps: Step[]; /** the one thing to remember */ keep: string }
 
 const CFD_PAGE = { name: 'Moneysmart (ASIC): contracts for difference', url: 'https://moneysmart.gov.au/complex-investment-products/contracts-for-difference-cfds' };
@@ -209,6 +209,41 @@ export const LESSONS: Lesson[] = [
       { t: 'Only the trades that made money', why: 'Losses count too. You need the full record.' },
       { t: 'Nothing, the broker does it', why: 'A broker’s report helps, but the records are your responsibility.' } ] } ] },
 
+  { id: 'drill', part: 'Mining shares', name: 'Reading a drill result', about: 'Metres, grade, depth and true width', mins: 6, keep: 'Ask how long, how rich, how deep, and how wide it really is. One number on its own tells you little.', steps: [
+    { kind: 'say', pic: 'intercept', h: 'One line, four facts', text: ['Small mining companies drill holes and publish what the laboratory found in the rock. In March 2020 Chalice reported the first hole at its Julimar project near Perth. This is that line, taken apart.', 'Length: how many metres of the hole held metal.', 'Grade: how much metal was in that rock, on average.', 'Depth: where it starts. Shallow rock is cheaper to dig up.'], source: { name: 'Mining.com.au: Chalice’s first hole at Julimar', url: 'https://mining.com.au/chalice-gold-mines-intersects-high-grade-ni-cu-pd-sulphide-at-julimar/' } },
+    { kind: 'say', pic: 'grades', h: 'What counts as rich?', text: ['Gold is measured in grams for each tonne of rock. Copper, nickel and zinc are measured as a percentage.', 'In 2021 the average gold mine dug up rock holding 1.29 grams a tonne in an open pit, and 4.15 underground. Going underground costs more, so the rock has to be richer.', 'Those are averages for working mines. A single drill hole says nothing about the rock around it.'], source: { name: 'Kitco: Metals Focus on gold grades', url: 'https://www.kitco.com/news/article/2022-12-02/falling-head-grades-put-pressure-gold-mining-industry-report' } },
+    { kind: 'play', play: 'width', h: 'How wide is it really?', text: ['A hole often cuts through a layer of metal at a slant, so the length in the hole is longer than the layer is thick. The thickness is called the true width. Look for the words “down-hole length, true width not known”.'], task: 'Tilt the hole until the layer is less than half as thick as the length reported.', well: 'The report would say 20 metres in both cases. The layer you would dig up is less than half that.' },
+    { kind: 'ask', h: 'A company reports “40 m at 0.3 g/t gold from 280 m, true width not known”. What do you have?', choices: [
+      { t: 'A big discovery, because 40 metres is long', why: 'Length alone is not enough. The gold is thin and it is deep.' },
+      { t: 'Low-grade rock, deep down, of unknown thickness', ok: true, why: 'Right. It is well under the 1.29 average for open pits, and too deep to reach cheaply.' },
+      { t: 'Proof that there is a mine there', why: 'No single hole can prove that. It takes many holes and then studies.' } ] } ] },
+  { id: 'headline', part: 'Mining shares', name: 'When the headline flatters', about: 'How an average can hide poor rock', mins: 6, keep: 'Take out the best metre and look again. Then look for the holes they did not mention.', steps: [
+    { kind: 'say', pic: 'smear', h: 'One rich metre can carry the rest', text: ['These two holes have the same average. In one, the gold is spread evenly. In the other, nearly all of it sits in a single metre.', 'Under the JORC Code, the reporting rules for Australian mining companies, a short rich section inside a long poor one has to be shown. Look for the word “including”.'], source: { name: 'JORC Code, 2012 edition', url: 'https://jorc.org/docs/jorc_code2012.pdf' } },
+    { kind: 'play', play: 'cutoff', h: 'Write the headline yourself', text: ['Here is one hole, metre by metre. It is an example to practise on. Choose which metres to put in the headline, then take out the best one and see what is left.'], task: 'Make a headline of 10 metres or more, then take out the best metre.', well: 'Nothing in the headline was false. Only the full list of metres shows how it was made.' },
+    { kind: 'say', pic: 'asking', h: 'What to look for in the announcement', text: ['The table at the back matters more than the headline. It should list every hole, including the ones that found nothing.', 'Chalice’s next deep hole was drilled 40 metres further down and did not hit the same solid metal. The company said so. A company that leaves a hole out should explain why.'], source: { name: 'Mining.com.au: Chalice’s next holes at Julimar', url: 'https://mining.com.au/chalice-gold-miness-second-dd-hole-intersects-discovery-zone-at-julimar/' } },
+    { kind: 'play', play: 'flags', h: 'Good sign or warning?', text: ['Read each line from an announcement. Does it help you, or is it a reason to slow down?'], task: 'Go through all seven.', well: 'A warning does not mean the company is hiding something. It means you need the answer before you trust the headline.' },
+    { kind: 'ask', h: 'The headline says 30 m at 5 g/t gold, including 1 m at 140 g/t. What is the other 29 metres like?', choices: [
+      { t: 'About 0.3 g/t', ok: true, why: 'Right. 30 × 5 is 150. Take away 140 and 10 is left, spread over 29 metres.' },
+      { t: 'About 5 g/t, the same as the headline', why: 'The one rich metre holds nearly all of it. Take it out and do the sum again.' },
+      { t: 'You cannot work it out', why: 'You can. Multiply length by grade, take away the rich part, then divide by what is left.' } ] } ] },
+  { id: 'jorc', part: 'Mining shares', name: 'From a hole to a mine', about: 'Resources, reserves, studies and how long it takes', mins: 6, keep: 'A resource is rock that might be worth mining. Only a reserve has been shown to be.', steps: [
+    { kind: 'say', pic: 'rungs', h: 'How sure are they?', text: ['The JORC Code sorts a deposit by how much is known about it. More drilling moves it up.', 'Inferred is the least certain. It can never be turned straight into a reserve.', 'An exploration target is only an idea of what might be there. It has to be given as a range, and it is not a resource.', 'This is the 2012 edition. A new one is being written, so check jorc.org.'], source: { name: 'JORC', url: 'https://jorc.org' } },
+    { kind: 'play', play: 'rung', h: 'Could a mine be planned on it?', text: ['Only Indicated and Measured resources are known well enough to plan a mine on.'], task: 'Sort all six.', well: 'When you see a big total, look at how much of it is only Inferred.' },
+    { kind: 'say', pic: 'studies', h: 'Three studies, each more certain', text: ['A study works out what a mine would cost and earn. The first one, a scoping study, is a rough guess.', 'In August 2023 Chalice published its scoping study. The mine would cost A$1.6 to A$2.3 billion, and the sums used a palladium price of US$2,000 an ounce when it was trading near US$1,250. The shares fell about 25% that day.', 'Always compare the metal price in the study with the price today.'], source: { name: 'Livewire: Chalice and its scoping study', url: 'https://www.livewiremarkets.com/wires/chalice-mining-from-green-metals-darling-to-a-scoping-study-disaster' } },
+    { kind: 'say', pic: 'mines', h: 'Most finds are not mines yet', text: ['MinEx Consulting looked at about 3,500 discoveries made from 1950 to 2013. Fewer than half had become mines.', 'Those that did took 12.4 years on average. Gold took about 10 and copper about 17.', 'It thought the true share would end up somewhat higher, because newer finds had not had time.'], source: { name: 'The Northern Miner: what turns a discovery into a mine?', url: 'https://www.northernminer.com/news/pdac-factors-that-affect-whether-a-discovery-turns-into-a-mine/1002948132/' } },
+    { kind: 'ask', h: 'A company says it has 2 million ounces of gold, all Inferred. What does that mean?', choices: [
+      { t: 'It has 2 million ounces ready to sell', why: 'Nothing has been dug up, and nobody has shown it can be mined at a profit.' },
+      { t: 'It can start building the mine now', why: 'Inferred rock is not known well enough to plan a mine on.' },
+      { t: 'A rough estimate that needs a lot more drilling', ok: true, why: 'Right. Some of it may never make it into a mine plan.' } ] } ] },
+  { id: 'cash', part: 'Mining shares', name: 'Cash, new shares and penny stocks', about: 'Why explorers keep asking for money', mins: 6, keep: 'Check the cash before the drill results. A company with two quarters left will soon be selling new shares.', steps: [
+    { kind: 'say', pic: 'cash', h: 'Find out how long the money lasts', text: ['An explorer has nothing to sell yet, so it lives on cash from shareholders. Every three months it files a cash report called an Appendix 5B.', 'Item 8.7 says how many more quarters the money will last. Under two, the company has to explain what it will do about it.'], source: { name: 'ASX: the Appendix 5B form', url: 'https://asx.com.au/documents/regulation/appendix-5b-01-12-19.pdf' } },
+    { kind: 'play', play: 'runway', h: 'What a raising does to you', text: ['You own 1% of a company with 500 million shares at 4 cents. It sells new shares to pay for drilling, usually below the market price.'], task: 'Raise enough money to last at least four quarters.', well: 'The company is not smaller. You own less of it, and it has to find more for your part to be worth the same.' },
+    { kind: 'say', pic: 'thin', h: 'Cheap shares can trap you', text: ['A share at 2 cents is not cheap because the number is small. What matters is what the whole company is worth, and whether you can sell.', 'Some penny shares trade only a few thousand dollars a day. In Boobook’s screener, check “Traded a day” first.', 'Small shares are also easy to push up. In a pump and dump, people buy quietly, talk the share up online, then sell to everyone who believed them.'], source: { name: 'Moneysmart (ASIC): pump and dump schemes', url: 'https://moneysmart.gov.au/investment-warnings/pump-and-dump-schemes' } },
+    { kind: 'ask', h: 'A chat group says a 1 cent miner will “10x this week”. It trades $6,000 a day. What now?', choices: [
+      { t: 'Buy a little before everyone else does', why: 'The people posting may already own it, and your buying is how they get out.' },
+      { t: 'Leave it, and read the company’s own announcements', ok: true, why: 'Right. With $6,000 a day changing hands, a few people can move the price and you may not be able to sell.' },
+      { t: 'Wait for it to double, to be sure', why: 'A share that is easy to push up is just as easy to drop, and often much faster.' } ] } ] },
+
   { id: 'plan', part: 'Before real money', name: 'A written plan and a journal', about: 'One page to follow, and a record to learn from', mins: 4, keep: 'If it is not written down, it is not a plan.', steps: [
     { kind: 'say', pic: 'plan', h: 'One page is enough', text: ['Write down what you trade, when you get in, when you get out and how much you risk. Someone else should be able to follow it.', 'Keep a journal of every trade. After 30 trades, look for the mistake that costs you most and fix that one first. Boobook keeps both: the plan is under Trading desk, and the journal records each trade.'] },
     { kind: 'play', play: 'plan', h: 'Did they follow the plan?', text: ['The plan: buy only in an uptrend at support, risk 1%, stop for the day after two losses.'], task: 'Judge all five.', well: 'One of the broken ones made money, and it is still a mistake. A journal that only records profit hides that.' },
@@ -268,6 +303,7 @@ export const READY: string[] = [
 ];
 
 export const WORDS: [string, string][] = [
+  ['Appendix 5B', 'The cash report an explorer files every three months. Item 8.7 says how long the money will last.'],
   ['Ask', 'The higher of the two prices. What you pay when you buy.'],
   ['ATR', 'How far a market usually moves in one candle. Short for average true range.'],
   ['Bid', 'The lower of the two prices. What you get when you sell.'],
@@ -276,17 +312,23 @@ export const WORDS: [string, string][] = [
   ['Candle', 'One slice of time on a chart: first price, highest, lowest and last.'],
   ['CFD', 'Contract for difference. You swap the change in price with a broker. You never own the thing itself.'],
   ['Commission', 'A fee some brokers charge for opening and closing a trade.'],
+  ['Cut-off grade', 'The lowest grade counted. Rock below it is left out.'],
   ['Demo account', 'A practice account with pretend money and real prices.'],
-  ['Dividend', 'A share of a company’s profit paid to the people who own it.'],
+  ['Dilution', 'Owning a smaller share of a company because it sold new shares.'],
   ['Divergence', 'Price makes a new high or low but an indicator does not. It can be misleading in a strong trend.'],
+  ['Dividend', 'A share of a company’s profit paid to the people who own it.'],
   ['Drawdown', 'How far an account has dropped from its highest point.'],
   ['EMA', 'Exponential moving average. An average that counts recent candles more.'],
   ['Entry', 'The price where your trade starts.'],
   ['ETF', 'Exchange traded fund. A fund you buy like a share, often holding many companies.'],
   ['Forex (FX)', 'Trading one currency against another, such as the Australian dollar against the US dollar.'],
   ['Franking credit', 'Tax an Australian company has already paid on the profit behind a dividend.'],
+  ['g/t', 'Grams of metal in a tonne of rock. Used for gold and silver.'],
   ['Gap', 'A jump in price with nothing traded in between, often over a weekend.'],
   ['Index', 'One number for a group of shares. AUS200 follows about 200 of the biggest Australian companies.'],
+  ['Inferred', 'The least certain kind of mineral resource. Not enough is known to plan a mine on it.'],
+  ['Intercept', 'A stretch of a drill hole that held metal, with its length and average grade.'],
+  ['JORC Code', 'The rules Australian mining companies follow when they report results, resources and reserves.'],
   ['Leverage', 'Controlling a big trade with a small deposit. It makes wins and losses bigger.'],
   ['Limit order', 'An order to trade only at your price or a better one.'],
   ['Long', 'You bought. You want price to rise.'],
@@ -297,6 +339,7 @@ export const WORDS: [string, string][] = [
   ['Market order', 'Trade now, at whatever the price is.'],
   ['Momentum', 'How quickly price has been moving one way.'],
   ['Moving average', 'The average price over the last so many candles, drawn as a smooth line.'],
+  ['Ore reserve', 'The part of a resource that a study has shown could be mined at a profit.'],
   ['Pip', 'A tiny step in a currency price. On most pairs it is the fourth number after the point.'],
   ['Range', 'Price going sideways between support and resistance.'],
   ['Rebalancing', 'Bringing your mix of investments back to the one you chose.'],
@@ -313,6 +356,7 @@ export const WORDS: [string, string][] = [
   ['Tick volume', 'A count of price changes, used where there is no record of the amount traded.'],
   ['Timeframe', 'How much time each candle covers, such as 15 minutes or a day.'],
   ['Trend', 'The overall direction: up, down or sideways.'],
+  ['True width', 'How thick a layer really is, not how long the slanted hole was inside it.'],
   ['Volatility', 'How much price jumps about.'],
   ['Volume', 'How much was traded in a candle.'],
   ['VWAP', 'The day’s average price, counting busy times more than quiet ones.'],
@@ -416,6 +460,31 @@ export function fitOf(picks: number[]): Fit {
   const order = [...SLOW_FIRST].sort((a, b) => sum[b] - sum[a] || SLOW_FIRST.indexOf(a) - SLOW_FIRST.indexOf(b)), slower = order[0] === 'day' && traits.length >= 2;
   return { best: slower ? order[1] : order[0], next: slower ? 'day' : order[1], traits, notYet: traits.includes('need'), slower };
 }
+
+// ---- mining results ----
+/** The real thickness of a layer, when a hole cuts it at this angle (90 is straight through). */
+export const trueWidth = (length: number, angle: number): number => length * Math.sin((angle * Math.PI) / 180);
+/** An example hole, grams of gold a tonne in each metre from 40 m down. Made up to practise on, and the page says so. */
+export const HOLE = [0.1, 0.2, 0.4, 0.3, 0.6, 0.5, 38, 1.4, 0.7, 0.3, 0.5, 0.2, 0.4, 0.1, 0.1, 0.2], HOLE_TOP = 40;
+/** The average grade of the metres from a to b, with the best one left out if asked (the length left is the metres counted). */
+export function headline(a: number, b: number, noBest = false, hole = HOLE): { m: number; grade: number; best: number } { const v = hole.slice(a, b + 1), best = Math.max(...v), sum = v.reduce((x, y) => x + y, 0), m = v.length - (noBest ? 1 : 0); return { m, grade: m ? (sum - (noBest ? best : 0)) / m : 0, best }; }
+/** Selling new shares: how long the money lasts after, how many shares there are, and what 1% becomes. Money in millions, price in cents. */
+export function raising(cash: number, spend: number, raise: number, cents: number, shares = 500): { quarters: number; shares: number; yours: number } { const more = (raise * 100) / cents; return { quarters: (cash + raise) / spend, shares: shares + more, yours: shares / (shares + more) }; }
+export const FLAGS: { t: string; yes: boolean; why: string }[] = [
+  { t: '“A table of every hole drilled is attached, including five with no significant result.”', yes: true, why: 'You can see the misses as well as the hits.' },
+  { t: '“Visible gold seen in the drill core. Laboratory results are six weeks away.”', yes: false, why: 'Seeing it is not measuring it. Wait for the laboratory.' },
+  { t: '“12 m at 9 g/t gold. True width is estimated at 7 m.”', yes: true, why: 'They have told you how thick it is, not only how long the hole was in it.' },
+  { t: '“25 m at 6 g/t gold equivalent”, with no prices or recoveries given', yes: false, why: 'Several metals have been added together. Without each grade and the prices used, you cannot check the sum.' },
+  { t: '“Results are next door to a 5 million ounce mine.”', yes: false, why: 'Metal on the other side of a fence says little about this side.' },
+  { t: '“Six holes, 50 m apart, all hit the same layer.”', yes: true, why: 'Several holes that agree tell you far more than one good one.' },
+  { t: '“Best hole: 3 m at 60 g/t. Other holes will be reported later.”', yes: false, why: 'Picking out the best one without the rest gives no idea of the whole.' } ];
+export const RUNGS: { t: string; yes: boolean; why: string }[] = [
+  { t: 'Exploration target: 20 to 40 million tonnes', yes: false, why: 'This is an idea to go and test. It is not a resource.' },
+  { t: 'Indicated resource: 8 million tonnes', yes: true, why: 'Indicated is known well enough to plan and study a mine.' },
+  { t: 'Inferred resource: 30 million tonnes', yes: false, why: 'Inferred is too uncertain. It needs more drilling first.' },
+  { t: 'Measured resource: 3 million tonnes', yes: true, why: 'Measured is the best known kind of resource.' },
+  { t: 'One hole with 19 m of good grade', yes: false, why: 'A single hole is only a result. Nobody knows how far it goes.' },
+  { t: 'Probable ore reserve: 6 million tonnes', yes: true, why: 'A reserve has already been through a study that showed it could be mined.' } ];
 
 // ---- trend following and investing ----
 /** The stop after each candle: the lowest price of the last `back` candles before it, and it never moves down. */
