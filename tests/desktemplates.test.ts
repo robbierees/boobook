@@ -60,7 +60,7 @@ describe('market templates', () => {
     expect(deskMarket({ name: 'Oil and energy' })).toBe('Energy');
     expect(deskMarket({ name: 'Crypto' })).toBe('Crypto');
     expect(deskMarket({ name: 'Indices' })).toBe('Indices');
-    expect(deskMarket({ name: 'ASX shares and miners' })).toBe('Shares and other');
+    for (const name of ['ASX shares', 'ASX ETFs', 'ASX shares and miners']) expect(deskMarket({ name })).toBe('Shares and other');
     expect(deskMarket({ name: 'Trading desk' })).toBeNull();
     expect(deskMarket({ name: 'News desk' })).toBeNull();
     expect(deskMarket(null)).toBeNull();

@@ -13,6 +13,7 @@
   .term .topbar .tb-main > button { min-height: 26px; padding: 0 10px; background: transparent; font-weight: 500; } .term .topbar .tb-main > button.on { background: transparent; }
   .term .topbar .wsbar { display: flex; align-items: stretch; height: 38px; min-width: 0; padding: 0; margin: 0 0 0 6px; border: 0; background: transparent; }
   .term .topbar .wsbar > button, .term .topbar .wsbar .menu > button { min-height: 37px; padding: 0 14px; border: 0; border-radius: 0; font-size: 14px; font-weight: 500; background: transparent; box-shadow: none; }
+  .term .topbar .tabs-more { flex: none; min-height: 37px; padding: 0 12px; border: 0; border-radius: 0; font-size: 14px; font-weight: 600; background: transparent; box-shadow: none; }
   .term .topbar .wsbar > button .ico, .term .topbar .wsbar > button svg { display: none; }
   .term .topbar .wsbar > button.on, .term .topbar .wsbar > button.on:hover:not(:disabled) { background: transparent; box-shadow: inset 0 -2px 0 var(--key); font-weight: 600; }
   .term .topbar .tb-strip { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: 0; } .term .topbar .tb-strip > button, .term .topbar .tb-strip > .menu > button { min-height: 28px; padding: 0 10px; background: transparent; font-weight: 500; }

@@ -25,8 +25,10 @@ export const MARKET_TEMPLATES: MarketTemplate[] = [
     boxes: [['charts', 0, 0, 8, 7], ['cot', 8, 0, 4, 5], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['seasons', 0, 7, 5, 5], ['headlines', 5, 7, 3, 5]] },
   { id: 'm-crypto', name: 'Crypto', about: 'Charts, biggest crypto movers, volatility, range used, key levels and headlines', section: 'Crypto', prefer: ['BTCUSD'],
     boxes: [['charts', 0, 0, 8, 7], ['movers', 8, 0, 4, 5, { list: 'Crypto' }], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['levels', 0, 7, 4, 5], ['headlines', 4, 7, 4, 5]] },
-  { id: 'm-asx', name: 'ASX shares and miners', about: 'Charts, share movers, every ASX share and ETF, your results tracker and the ASX announcements', prefer: ['AUS200'],
+  { id: 'm-asx', name: 'ASX shares', about: 'Charts, share movers, every ASX share, your results tracker and the ASX announcements', prefer: ['AUS200'],
     boxes: [['charts', 0, 0, 8, 7], ['movers', 8, 0, 4, 7, { list: 'ex:AU' }], ['asxall', 0, 7, 8, 5], ['anns', 8, 7, 4, 5], ['tracker', 0, 12, 12, 5]] },
+  { id: 'm-etf', name: 'ASX ETFs', about: 'Charts beside every ETF on the ASX', prefer: ['AUS200'],
+    boxes: [['charts', 0, 0, 7, 12], ['asxetfs', 7, 0, 5, 12]] },
 ];
 
 /**

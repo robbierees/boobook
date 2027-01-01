@@ -15,6 +15,7 @@ import { askConfirm, askText, getState, openMenu, set, setWorkspace, toast, useS
 import { COLS, ROWS, arrange, faceOf, freeSpot, moveTo, resizeTo, settle, type Box, type Face } from '../../shared/widgets';
 import { FOLLOWS_MARKET, widgetBody } from './Widgets';
 import { compactBody } from './Compact';
+import { IS_DEMO } from './backend';
 import { MARKET_TEMPLATES, deskMarket, openOn } from '../../shared/desktemplates';
 import { SECTIONS } from '../../shared/markets';
 
@@ -69,7 +70,8 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'yields', name: 'Bond yields', about: 'Two and ten year government yields, and the gap behind the currency pair on your chart.', w: 6, h: 3, rows: 8 },
   { type: 'results', name: 'Results against forecasts', about: 'How far each big economic release beat or missed what was expected, from the official figures.', w: 6, h: 3, rows: 6 },
   { type: 'days', name: 'Special days', about: 'Exchange holidays, early closes, expiry days and index changes coming up.', w: 4, h: 3, rows: 7 },
-  { type: 'asxall', name: 'Every ASX share and ETF', about: 'All of the ASX, about 2,100 shares and ETFs: find one by code, company, price or industry and open its chart.', w: 8, h: 4 },
+  { type: 'asxall', name: 'Every ASX share', about: 'All of the ASX, about 1,700 shares: find one by code, company, price or industry and open its chart.', w: 8, h: 4 },
+  { type: 'asxetfs', name: 'Every ASX ETF', about: 'All of the ETFs on the ASX, about 450: find one by code or name and open its chart.', w: 8, h: 4 },
   { type: 'beforeopen', name: 'Before the open', about: 'Which US sectors moved overnight, the ASX sectors that go with them, and how often it carried over.', w: 8, h: 4, rows: 9 },
   { type: 'handover', name: 'Overnight handover', about: 'What the US did while Sydney, Tokyo or Hong Kong was shut, and how such nights have gone before.', w: 6, h: 3, rows: 7 },
   { type: 'paper', name: 'Paper trades', about: 'Every A and B set-up written down as if taken and scored by code: how many reached target, hit the stop, and which kinds do best. No real orders.', w: 6, h: 4, rows: 9 },
@@ -93,7 +95,7 @@ export const TEMPLATES: { id: string; name: string; about: string; build: () => 
   { id: 'overview', name: 'Market overview', about: 'Account, heat map, scan, open trades and the AI', build: () => [make('account', 12, 1), make('heat', 8, 2), make('ai', 4, 3), make('scan', 4, 1), make('trades', 4, 1)] },
   { id: 'blank', name: 'Blank', about: 'Start empty and add what you want', build: () => [] },
   // One for each kind of market. The layouts are plain data in shared/desktemplates.ts.
-  ...MARKET_TEMPLATES.map((t) => ({ id: t.id, name: t.name, about: t.about, market: true, section: t.section ?? (t.id === 'm-asx' ? 'Shares and other' : undefined), open: () => openOn(t, getState().settings.watchlist, getState().symbols), build: (): AddOn[] => t.boxes.map(([type, x, y, w, h, opt]) => ({ id: uid(), type, x, y, w, h, ...(opt ? { opt: fitList({ ...opt }) } : {}) })) })),
+  ...MARKET_TEMPLATES.map((t) => ({ id: t.id, name: t.name, about: t.about, market: true, section: t.section ?? (t.id === 'm-asx' || t.id === 'm-etf' ? 'Shares and other' : undefined), open: () => t.id === 'm-etf' && getState().settings.companyYahoo && !IS_DEMO ? '$VAS.AX' : openOn(t, getState().settings.watchlist, getState().symbols), build: (): AddOn[] => t.boxes.map(([type, x, y, w, h, opt]) => ({ id: uid(), type, x, y, w, h, ...(opt ? { opt: fitList({ ...opt }) } : {}) })) })),
 ];
 
 const chartsOf = (w: Workspace): ChartSet => ({ layout: w.layout, panels: structuredClone(w.panels), split: w.split });
@@ -116,7 +118,8 @@ export async function newDesk(templateId: string) {
   const id = `d-${uid()}`;
   const open = t.open?.() ?? null;
   setWorkspace((w) => {
-    const charts = open ? { ...chartsOf(w), panels: w.panels.map((p) => ({ ...p, symbol: open })) } : undefined;   // same layout and timeframes, on that market
+    const charts = open ? { ...chartsOf(w), panels: w.panels.map((p, i) => ({ ...p, symbol: open, ...(open.startsWith('$') ? { tf: i ? 'D' as const : 'W' as const } : {}) })), ...(open.startsWith('$') ? { layout: 2 as const } : {}) } : undefined;   // shares and ETFs have no candles under a day, so those open as weekly and daily
+      // same layout and timeframes, on that market
     w.desks = [...(w.desks || []), { id, name: name.slice(0, 30), addons: t.build(), ...(charts ? { charts } : {}), ...(t.section ? { section: t.section } : {}) }].slice(0, 12);
   });
   showDesk(id);

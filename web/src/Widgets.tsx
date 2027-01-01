@@ -477,7 +477,8 @@ function EarningsList({ a, face, save }: WidgetProps) {
 export function widgetBody(p: WidgetProps): React.ReactNode | undefined {
   switch (p.a.type) {
     case 'banks': case 'yields': case 'results': case 'days': case 'handover': case 'beforeopen': return <MacroWidget {...p} />;
-    case 'asxall': return <AsxListWidget />;
+    case 'asxall': return <AsxListWidget key="s" />;
+    case 'asxetfs': return <AsxListWidget key="e" etfs />;
     case 'anns': return <AnnsWidget {...p} />;
     case 'tracker': return <TrackerWidget {...p} />;
     case 'paper': return <PaperWidget {...p} />;

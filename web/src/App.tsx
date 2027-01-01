@@ -41,6 +41,7 @@ import { sizeFor } from '../../shared/money';
 import { marketMenu,
   askConfirm, askText, loadTrades, clearAiDrawings, getState, keepAiDrawing, redo, removeDrawing, set, setAlerts, setSettings, setSymbol, setTf, setWorkspace, startReplay, stepReplay, stopReplay,
   toast, undo, updateDrawing, useStore, lineValueAt, type Tool } from './store';
+import { TabsMore } from './TabsMore';
 
 const TOOLS: { id: Tool; label: string; tip: string; glyph: string; key: string }[] = [
   { id: 'cursor', glyph: '↖', label: 'Select', tip: 'Select and move drawings', key: 'v' },
@@ -295,7 +296,7 @@ export function App() {
   };
   const phone = usePhone();
   const [page, setPage] = useState<'dash' | 'analytics' | 'company' | 'screener' | 'learn' | 'markets' | 'more' | null>(() => (onPhone() ? 'markets' : null)), dash = page === 'dash', setDash = (on: boolean) => setPage(on ? 'dash' : null); // the full-screen pages over the charts
-  useEffect(() => { document.querySelector('.wsbar [role=tab].on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }, [page]); // a narrow screen shows only some of the pages along the top
+  useEffect(() => { document.querySelector('.wsbar [role=tab].on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }, [page, ws?.desk]); // a narrow screen shows only some of the pages along the top
   const [lessonAt, setLesson] = useState(''); // a lesson another screen asked for
   const [anAt, setAnAt] = useState<{ view?: 'open'; n: number }>({ n: 0 }); // the part of Analytics a message asked for
   const closePage = useCallback(() => setPage(null), []);
@@ -449,7 +450,7 @@ export function App() {
           <button className={`not-phone${railOpen ? ' on' : ''}`} title={railOpen ? 'Hide the markets column' : 'Show your favourites and every market beside the charts'} onClick={() => setRailOpen(!railOpen)}>★ Markets</button>
           <NoticeBell where="only-phone" />
         </div>
-        {!phone && <div className="wsbar" role="tablist" aria-label="Pages">{pageTabs}</div>}
+        {!phone && <div className="wsbar" role="tablist" aria-label="Pages">{pageTabs}</div>}{!phone && <TabsMore />}
         <div className="tb-strip">
         {phone && chartTools}
         <i className="tb-sep not-phone" aria-hidden="true" />
