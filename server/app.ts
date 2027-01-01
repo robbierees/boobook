@@ -585,6 +585,15 @@ export class App extends EventEmitter {
   private screenBusy = new Map<string, Promise<ScreenResult>>();
   /** The screener: checks every rule on each market of a list (the favourites, one section, or everything), on one timeframe.
    *  At most `limit` markets a scan, because a broker only hands out a couple of candle requests a second. Kept for 2 minutes. */
+  /** The last answer for a list, kept through a restart, while a new one is worked out behind it. Nothing kept: the same as screen(). */
+  async screenSoon(universe: string, limit = 60): Promise<ScreenResult & { older?: boolean }> {
+    const key = `${this.settings.feedMode}|${universe}|${limit}|${universe === 'favourites' ? this.settings.watchlist.join(',') : ''}`, all = load<Record<string, ScreenResult>>('movers-kept', {}), had = all[key], now = Date.now() / 1000;
+    const next = this.screen(universe, 'D', limit).then((r) => { if (r.rows.length && r !== this.moversSaved.get(key)) { this.moversSaved.set(key, r); const k = Object.entries({ ...load<Record<string, ScreenResult>>('movers-kept', {}), [key]: r }).sort((a, b) => b[1].at - a[1].at).slice(0, 8); save('movers-kept', Object.fromEntries(k)); } return r; });
+    if (!had || now - had.at > 5 * 86400) return next;
+    const quick = await Promise.race([next.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 400))]);
+    return quick ?? { ...had, older: true };
+  }
+  private moversSaved = new Map<string, ScreenResult>();
   screen(universe: string, tf: Tf, limit = 60, fresh = false): Promise<ScreenResult> {
     if (!TFS.includes(tf)) return Promise.reject(new Error('Unknown timeframe'));
     const uni = universe === 'all' || (SECTIONS as readonly string[]).includes(universe) || isShareList(universe) || isExchangeList(universe) ? universe : 'favourites';

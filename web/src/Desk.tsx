@@ -71,7 +71,9 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'results', name: 'Results against forecasts', about: 'How far each big economic release beat or missed what was expected, from the official figures.', w: 6, h: 3, rows: 6 },
   { type: 'days', name: 'Special days', about: 'Exchange holidays, early closes, expiry days and index changes coming up.', w: 4, h: 3, rows: 7 },
   { type: 'asxall', name: 'Every ASX share', about: 'All of the ASX, about 1,700 shares: find one by code, company, price or industry and open its chart.', w: 8, h: 4 },
-  { type: 'asxetfs', name: 'Every ASX ETF', about: 'All of the ETFs on the ASX, about 450: find one by code or name and open its chart.', w: 8, h: 4 },
+  { type: 'asxday', name: 'ASX market summary', about: 'How many shares rose and fell, which industries led, new 52-week highs and lows, and the biggest moves across the whole ASX.', w: 12, h: 2, rows: 5 },
+  { type: 'asxetfs', name: 'Every ASX ETF', about: 'All of the ETFs on the ASX, about 450, grouped by what they hold, with returns, what they pay out, and up to four on one chart.', w: 8, h: 4 },
+  { type: 'divs', name: 'Dividend calendar', about: 'ASX shares about to go ex-dividend, how much they pay, and which payments look like one-offs.', w: 4, h: 4, rows: 9 },
   { type: 'beforeopen', name: 'Before the open', about: 'Which US sectors moved overnight, the ASX sectors that go with them, and how often it carried over.', w: 8, h: 4, rows: 9 },
   { type: 'handover', name: 'Overnight handover', about: 'What the US did while Sydney, Tokyo or Hong Kong was shut, and how such nights have gone before.', w: 6, h: 3, rows: 7 },
   { type: 'paper', name: 'Paper trades', about: 'Every A and B set-up written down as if taken and scored by code: how many reached target, hit the stop, and which kinds do best. No real orders.', w: 6, h: 4, rows: 9 },
@@ -118,7 +120,8 @@ export async function newDesk(templateId: string) {
   const id = `d-${uid()}`;
   const open = t.open?.() ?? null;
   setWorkspace((w) => {
-    const charts = open ? { ...chartsOf(w), panels: w.panels.map((p, i) => ({ ...p, symbol: open, ...(open.startsWith('$') ? { tf: i ? 'D' as const : 'W' as const } : {}) })), ...(open.startsWith('$') ? { layout: 2 as const } : {}) } : undefined;   // shares and ETFs have no candles under a day, so those open as weekly and daily
+    const one = (t.build().find((a) => a.type === 'charts')?.w ?? 12) < 6; // a narrow charts box reads best with one chart
+    const charts = open ? { ...chartsOf(w), panels: w.panels.map((p, i) => ({ ...p, symbol: open, ...(open.startsWith('$') ? { tf: i || one ? 'D' as const : 'W' as const } : {}) })), ...(open.startsWith('$') ? { layout: one ? 1 as const : 2 as const } : {}) } : undefined;   // shares and ETFs have no candles under a day, so those open as weekly and daily
       // same layout and timeframes, on that market
     w.desks = [...(w.desks || []), { id, name: name.slice(0, 30), addons: t.build(), ...(charts ? { charts } : {}), ...(t.section ? { section: t.section } : {}) }].slice(0, 12);
   });

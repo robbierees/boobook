@@ -33,5 +33,5 @@ export function cheapWords(kind: CheapKind, max: number): string {
 /** What the whole-ASX list files exchange traded funds under, in place of an industry. */
 export const ETFS = 'ETFs';
 /** One share in the full list: ticker, company, industry, company value, price, last day's change in %, dollars traded on a usual day. */
-export type AsxRow = [ticker: string, name: string, sector: string | undefined, cap: number | undefined, price: number, pct: number, traded: number];
+export type AsxRow = [ticker: string, name: string, sector: string | undefined, cap: number | undefined, price: number, pct: number, traded: number, /** the last day itself: dollars traded, when, and 1 for a new 52-week high or -1 for a new low */ day?: [value: number, time: number, edge: 1 | -1 | 0]];
 export interface AsxList { at: number; note?: string; rows: AsxRow[] }

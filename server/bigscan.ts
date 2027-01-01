@@ -11,11 +11,13 @@ import { SCREEN_CANDLES, screenOne, type ScreenResult, type ScreenRow } from '..
 import { BIG_LISTS, isBigList } from '../shared/scans';
 import { ASX_OFF } from '../shared/announcements';
 import { cleanTicker } from '../shared/sharelists';
-import { fetchShare, weekly } from './shares';
+import { fetchPaid, fetchShare, weekly } from './shares';
 import { load, save } from './store';
 import { YAHOO_OFF } from '../shared/yahoo';
 import type { Bulk } from './yahoo';
-import type { AsxRow } from '../shared/cheap';
+import { ETFS, type AsxRow } from '../shared/cheap';
+import { backReturn, doubtDay, paidYield } from '../shared/etfs';
+import { sydneyDay } from '../shared/beforeopen';
 
 const LIST_URLS: Record<string, string[]> = {
   // the ASX's company directory (code, name, industry group, listing date, market value) and its older plain list, which also carries funds: the two are merged, and either alone is enough
@@ -58,6 +60,12 @@ export const MIN_BY_LIST: Record<string, number> = { 'shares-asx-all': 20_000, '
 
 interface Kept { at: number; started: number; total: number; done: number; failed: number; thin: number; names: Record<string, string>; D: ScreenRow[]; W: ScreenRow[]; note?: string; /** the whole ASX list, thinly traded shares too */ every?: AsxRow[]; everyAt?: number }
 export interface BigStatus { /** the ASX's list may not be read (Settings, asxAuto) */ off?: string; list: string; name: string; running: boolean; done: number; total: number; at: number; kept: number; note?: string }
+/** A fund's returns with its payments put back in, and what it paid over the year. */
+export function fundFacts(daily: Candle[], paid: { day: string; amount: number }[]): Partial<ScreenRow> {
+  const last = daily[daily.length - 1], doubt = doubtDay(daily, paid), from = doubt ? daily.findIndex((c) => sydneyDay(c.time) >= doubt) : 0, good = from > 0 ? daily.slice(from) : daily, m1 = backReturn(good, 1), y1 = backReturn(good, 12), y5 = backReturn(good, 60);
+  return { doubt, m1, y1, y5, paid: y1 === undefined ? undefined : paidYield(paid, sydneyDay(last.time), last.close) }; // a blank is written too, so the scan's own rougher gain never stands in for it
+}
+const everyRow = (b: Bulk): AsxRow => [b.ticker, b.name, b.sector, b.cap, b.price, b.changePct, Math.round(b.turnover), [b.value ?? 0, b.time, b.edge ?? 0]];
 export class BigScan {
   asxOn: () => boolean = () => true; yahooOn: () => boolean = () => true;
   /** a whole market with company figures in a few requests (server/yahoo.ts); without it the exchanges' own lists are used */ bulk?: (list: string) => Promise<Bulk[]>;
@@ -77,6 +85,12 @@ export class BigScan {
   }
   /** Every share in the list, whether or not it trades enough to be scanned. */
   every(list: string): { at: number; rows: AsxRow[] } { const k = this.kept(list); return { at: k?.everyAt ?? 0, rows: k?.every ?? [] }; }
+  private fresh: Promise<void> | null = null;
+  /** Reads every share's price again without the candles: a dozen requests. Used while the market is open. */
+  again(list: string): Promise<void> {
+    if (!this.bulk || !this.yahooOn() || this.running.has(list) || !this.kept(list)) return Promise.resolve();
+    return (this.fresh ??= this.bulk(list).then((got) => { const k = this.kept(list); if (k && !this.running.has(list)) this.keep.save<Kept>(`bigscan-${list}`, { ...k, every: got.map(everyRow), everyAt: Math.floor(Date.now() / 1000) }); }).finally(() => { this.fresh = null; }));
+  }
   async tickers(list: string): Promise<Listed[]> {
     if (list === 'shares-asx-all' && !this.asxOn()) throw new Error(ASX_OFF);
     const out = new Map<string, Listed>(), asx = list === 'shares-asx-all';
@@ -107,7 +121,7 @@ export class BigScan {
         const facts = new Map<string, Partial<ScreenRow>>(), least = this.bulk ? MIN_BY_LIST[list] ?? MIN_TURNOVER : MIN_TURNOVER; let all: Listed[];
         if (this.bulk) {
           const got = await this.bulk(list), busy = got.filter((b) => b.turnover >= least); thin = got.length - busy.length; all = busy.map((b) => [b.ticker, b.name, b.sector, b.cap]);
-          if (list === 'shares-asx-all') every = { every: got.map((b): AsxRow => [b.ticker, b.name, b.sector, b.cap, b.price, b.changePct, Math.round(b.turnover)]), everyAt: started };
+          if (list === 'shares-asx-all') every = { every: got.map(everyRow), everyAt: started };
           for (const b of busy) facts.set(b.ticker, { ...(b.pe ? { pe: b.pe } : {}), ...(b.pb ? { pb: b.pb } : {}), ...(b.yieldPct ? { yieldPct: b.yieldPct } : {}), ...(b.high52 ? { fromHigh: +Math.max(0, 100 * (1 - b.price / b.high52)).toFixed(1) } : {}), ...(b.low52 ? { fromLow: +Math.max(0, 100 * (b.price / b.low52 - 1)).toFixed(1) } : {}) });
           // the first time, prices and company figures show at once; gains, trend and rules fill in when the candles have been read
           if (!this.kept(list)?.D.some((r) => r.spark)) this.keep.save<Kept>(`bigscan-${list}`, { at: started, started, total: all.length, done: 0, failed: 0, thin, names: Object.fromEntries(busy.map((b) => [b.ticker, b.name])), D: busy.map((b) => ({ symbol: b.ticker, section: b.name, close: b.price, time: b.time, changePct: b.changePct, rsi: null, score: null, atrPct: null, hits: [], ...(b.sector ? { sector: b.sector } : {}), ...(b.cap ? { cap: b.cap } : {}), turnover: b.turnover, ...facts.get(b.ticker) })), W: [], ...every });
@@ -120,13 +134,13 @@ export class BigScan {
             const [t, n, sector, cap] = all[next++];
             await new Promise((r) => setTimeout(r, this.gapMs));
             try {
-              const daily = await fetchShare(t, this.fetchImpl), now = Date.now() / 1000;
+              const fund = sector === ETFS, got = fund ? await fetchPaid(t, this.fetchImpl) : null, daily = got?.daily ?? await fetchShare(t, this.fetchImpl), now = Date.now() / 1000;
               busyInARow = 0;
               const traded = Math.round(turnover(daily));
               if (daily.length < 60 || now - daily[daily.length - 1].time > 10 * 86400 || traded < least) thin++;
               else {
                 const d = screenOne(t, n, daily.slice(-SCREEN_CANDLES), 'D', now), w = screenOne(t, n, weekly(daily).slice(-SCREEN_CANDLES), 'W', now);
-                const extra = { ...(sector ? { sector } : {}), ...(cap ? { cap } : {}), turnover: traded, ...facts.get(t) };
+                const extra = { ...(sector ? { sector } : {}), ...(cap ? { cap } : {}), turnover: traded, ...facts.get(t), ...(got && daily.length ? fundFacts(daily, got.paid) : {}) };
                 if (d) { D.push({ ...d, ...extra }); names[t] = n; } if (w) W.push({ ...w, ...extra });
               }
             } catch (e) {

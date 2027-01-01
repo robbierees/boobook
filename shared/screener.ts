@@ -49,6 +49,8 @@ export interface ScreenRow {
   sector?: string; cap?: number; turnover?: number;
   /** change in per cent over a week, 1, 3 and 6 months, this year so far and a year, where the candles reach back that far */
   w1?: number; m1?: number; m3?: number; m6?: number; ytd?: number; y1?: number;
+  /** ASX funds only: % a year over five years, and what was paid out over the last year as % of the price */
+  /** funds: the last day whose figures do not add up in the source */ doubt?: string; y5?: number; paid?: number;
   /** how far under the year's high and above its low, in per cent */
   fromHigh?: number; fromLow?: number;
   /** the last candle's volume against the 20 before it: 2 = twice as much */

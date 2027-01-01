@@ -17,19 +17,21 @@ export async function newPass(fetchImpl: typeof fetch, now: number): Promise<Pas
   return { at: now, cookie, crumb };
 }
 
-export interface Bulk { ticker: string; name: string; sector?: string; cap?: number; pe?: number; pb?: number; yieldPct?: number; price: number; changePct: number; time: number; turnover: number; high52?: number; low52?: number }
+export interface Bulk { ticker: string; name: string; sector?: string; cap?: number; pe?: number; pb?: number; yieldPct?: number; price: number; changePct: number; time: number; turnover: number; high52?: number; low52?: number; /** dollars traded on the last day */ value?: number; /** 1: the last day set a new 52-week high, -1: a new low. Only for shares listed longer than a year */ edge?: 1 | -1 }
 const pos = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined);
 /** One share from the list, with the figures that cannot be trusted left out. */
 export function bulkRow(q: any, sector?: string): Bulk | null {
   const ticker = cleanTicker(String(q?.symbol || '')), price = pos(q?.regularMarketPrice); if (!ticker || ticker !== q.symbol || !price) return null;
   const turnover = Math.round((pos(q.averageDailyVolume3Month) ?? 0) * price), cap = pos(q.marketCap), same = q.financialCurrency === q.currency, pe = pos(q.trailingPE), pb = pos(q.priceToBook), y = pos(q.dividendYield);
+  const hi = pos(q.fiftyTwoWeekHigh), lo = pos(q.fiftyTwoWeekLow), dayHi = pos(q.regularMarketDayHigh), dayLo = pos(q.regularMarketDayLow), old = pos(q.firstTradeDateMilliseconds) && pos(q.regularMarketTime) && q.regularMarketTime - q.firstTradeDateMilliseconds / 1000 > 366 * 86400;
+  const top = old && hi && lo && hi > lo && dayHi && dayHi >= hi, floor = old && hi && lo && hi > lo && dayLo && dayLo <= lo;
   return {
     ticker, name: String(q.longName || q.shortName || ticker).replace(/\b(Limited|Ltd)\b\.?/g, '').replace(/\s+/g, ' ').trim().replace(/[ .,]+$/, '').slice(0, 60), ...(sector ? { sector } : {}), price, turnover, time: pos(q.regularMarketTime) ?? 0,
     changePct: typeof q.regularMarketChangePercent === 'number' ? +q.regularMarketChangePercent.toFixed(2) : 0,
     // a giant that hardly trades is a wrong share count (seen on small foreign companies listed here), so no value is shown
     ...(cap && !(cap > 5e8 && turnover < cap / 20000) ? { cap: Math.round(cap) } : {}),
     ...(pe && pe < 2000 ? { pe: +pe.toFixed(1) } : {}), ...(pb && same && pb < 1000 ? { pb: +pb.toFixed(2) } : {}), // book value is not turned into the share's currency when the accounts are in another
-    ...(y && y < 60 ? { yieldPct: +y.toFixed(2) } : {}), ...(pos(q.fiftyTwoWeekHigh) ? { high52: q.fiftyTwoWeekHigh } : {}), ...(pos(q.fiftyTwoWeekLow) ? { low52: q.fiftyTwoWeekLow } : {}),
+    ...(y && y < 60 ? { yieldPct: +y.toFixed(2) } : {}), ...(pos(q.fiftyTwoWeekHigh) ? { high52: q.fiftyTwoWeekHigh } : {}), ...(pos(q.fiftyTwoWeekLow) ? { low52: q.fiftyTwoWeekLow } : {}), value: Math.round((pos(q.regularMarketVolume) ?? 0) * price), ...(top !== floor ? { edge: top ? 1 as const : -1 as const } : {}),
   };
 }
 /** A fund's own size and price-to-earnings are not a company's (the size is often for every class of the fund, here and overseas), so neither is shown. */

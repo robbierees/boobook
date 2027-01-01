@@ -39,13 +39,21 @@ export function weekly(daily: Candle[]): Candle[] {
   return out;
 }
 
+/** What a share or fund has paid, by its own calendar day, out of a price answer asked for with events=div. */
+export function paidFrom(body: unknown): { day: string; amount: number }[] {
+  const r = (body as any)?.chart?.result?.[0], off = Number(r?.meta?.gmtoffset) || 0;
+  return (Object.values(r?.events?.dividends || {}) as any[]).filter((x) => x?.date > 0 && x?.amount > 0).map((x) => ({ day: new Date((x.date + off) * 1000).toISOString().slice(0, 10), amount: x.amount as number })).sort((a, b) => a.day.localeCompare(b.day));
+}
 /** One ticker's daily candles straight from the service: no keeping, no pacing. Throws a plain reason on failure. */
-export async function fetchShare(ticker: string, fetchImpl: typeof fetch = fetch): Promise<Candle[]> {
-  const r = await fetchImpl(shareUrl(ticker), { headers: { 'user-agent': 'Mozilla/5.0 (Boobook charts)' }, signal: AbortSignal.timeout(20000) });
+export async function fetchShare(ticker: string, fetchImpl: typeof fetch = fetch): Promise<Candle[]> { return parseShares(await shareBody(shareUrl(ticker), fetchImpl)); }
+/** The same with every payment it has made. */
+export async function fetchPaid(ticker: string, fetchImpl: typeof fetch = fetch): Promise<{ daily: Candle[]; paid: { day: string; amount: number }[] }> { const b = await shareBody(`${shareUrl(ticker)}&events=div`, fetchImpl); return { daily: parseShares(b), paid: paidFrom(b) }; }
+async function shareBody(url: string, fetchImpl: typeof fetch): Promise<unknown> {
+  const r = await fetchImpl(url, { headers: { 'user-agent': 'Mozilla/5.0 (Boobook charts)' }, signal: AbortSignal.timeout(20000) });
   if (r.status === 404) throw new Error('no such ticker');
   if (r.status === 429) throw new Error('the price service is busy, try again in a few minutes');
   if (!r.ok) throw new Error(`the price service answered ${r.status}`);
-  return parseShares(await r.json());
+  return r.json();
 }
 
 const KEEP_MS = 30 * 60 * 1000;

@@ -1,4 +1,6 @@
 import { AsxListWidget } from './AsxList';
+import { AsxDayWidget, DividendsWidget } from './AsxDay';
+import { EtfListWidget } from './EtfList';
 import { YahooSwitch } from './ShareBits';
 import { LookText } from './LookText';
 import { ShowGradeButton, showGrade } from './gradeshow';
@@ -290,7 +292,9 @@ function MoversWidget({ a, face, save }: WidgetProps) {
   const universe = a.opt?.list || 'favourites';
   const symbols = useStore((s) => s.symbols);
   const exchanges = useMemo(() => exchangesIn(symbols.map((s) => s.name)), [symbols]);
-  const { d, failed } = usePoll<ScreenResult & { error?: string }>(`/api/screener?universe=${encodeURIComponent(universe)}&tf=D&limit=60`, 300);
+  const [older, setOlder] = useState(false); // the last answer kept from before, while a new one is worked out
+  const { d, failed } = usePoll<ScreenResult & { error?: string; older?: boolean }>(`/api/screener?universe=${encodeURIComponent(universe)}&tf=D&limit=60&soon=1`, older ? 20 : 300);
+  useEffect(() => { setOlder(!!d?.older); }, [d]);
   const pick = <label className="wg-pick">From <select value={universe} onChange={(e) => save((x) => { x.opt = { ...x.opt, list: e.target.value }; })}><option value="favourites">My favourites</option>{SECTIONS.map((s) => <option key={s} value={s}>{s}</option>)}{exchanges.map((e) => <option key={e} value={exchangeList(e)}>{exchangeListName(exchangeList(e))}</option>)}{SHARE_LISTS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>;
   if (d?.error) return <div className="wg">{pick}<div className="wg-note">{d.error}</div></div>;
   if (!d?.rows) return <div className="wg">{pick}<Wait failed={failed} what="the movers" /></div>;
@@ -302,7 +306,7 @@ function MoversWidget({ a, face, save }: WidgetProps) {
       {face !== 'small' && pick}
       {!up.length && !down.length && <div className="wg-note">{d.scanned ? 'Nothing has moved in this list.' : 'There are no markets in this list. Pick another one above.'}</div>}
       {up.map(row)}{up.length > 0 && down.length > 0 && <hr className="wg-hr" />}{down.map(row)}
-      {face !== 'small' && <div className="wg-foot">Last finished daily candle against the one before, over {d.scanned} markets.</div>}
+      {face !== 'small' && <div className="wg-foot">Last finished daily candle against the one before, over {d.scanned} markets.{d.older ? ' From the last check. A new one is being worked out.' : ''}</div>}
     </div>
   );
 }
@@ -477,8 +481,10 @@ function EarningsList({ a, face, save }: WidgetProps) {
 export function widgetBody(p: WidgetProps): React.ReactNode | undefined {
   switch (p.a.type) {
     case 'banks': case 'yields': case 'results': case 'days': case 'handover': case 'beforeopen': return <MacroWidget {...p} />;
-    case 'asxall': return <AsxListWidget key="s" />;
-    case 'asxetfs': return <AsxListWidget key="e" etfs />;
+    case 'asxall': return <AsxListWidget />;
+    case 'asxetfs': return <EtfListWidget />;
+    case 'asxday': return <AsxDayWidget />;
+    case 'divs': return <DividendsWidget />;
     case 'anns': return <AnnsWidget {...p} />;
     case 'tracker': return <TrackerWidget {...p} />;
     case 'paper': return <PaperWidget {...p} />;

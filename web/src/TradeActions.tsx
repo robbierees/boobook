@@ -19,8 +19,8 @@ export const describe = (p: BotPosition) => `${p.side.toUpperCase()} ${p.volume}
 /** What a move from `from` to `to` is worth on this trade, in the account's own money. Undefined when the exchange rate is not known yet. */
 export const worth = (p: BotPosition, to: number, size = p.volume) => (p.rate ? (to - p.price) * (p.side === 'buy' ? 1 : -1) * size * p.rate : undefined);
 export const cash = (v: number | undefined, currency?: string) => (v === undefined ? '' : `${v >= 0 ? '+' : '-'}${Math.abs(v).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ''}`);
-/** ", about -31.00 AUD" for a sentence about a price; empty when it cannot be worked out. */
-export const about = (p: BotPosition, to: number, size?: number) => { const v = worth(p, to, size); return v === undefined ? '' : `, about ${cash(v, getState().botTrades?.currency)}`; };
+/** ", about −0.31% of your balance (-31.00 AUD)" for a sentence about a price; empty when it cannot be worked out. */
+export const about = (p: BotPosition, to: number, size?: number) => { const v = worth(p, to, size); const b = getState().botTrades, m = cash(v, b?.currency); return v === undefined ? '' : b?.balance ? `, about ${v < 0 ? '−' : '+'}${Math.abs((100 * v) / b.balance).toFixed(2)}% of your balance (${m})` : `, about ${m}`; };
 
 export async function closeTrade(p: BotPosition) {
   const order = p.kind === 'order', px = getState().prices[p.symbol];

@@ -34,7 +34,7 @@ describe('broker shares by exchange', () => {
     expect(knownUniverse('ex:AU')).toBe(true);
   });
   it('the ASX workspace template asks for Australian shares, not every share', () => {
-    const movers = MARKET_TEMPLATES.find((t) => t.id === 'm-asx')!.boxes.find((b) => b[0] === 'movers')!;
-    expect(movers[5]).toEqual({ list: 'ex:AU' });
+    const boxes = MARKET_TEMPLATES.find((t) => t.id === 'm-asx')!.boxes, movers = boxes.filter((b) => b[0] === 'movers');
+    expect(boxes.some((b) => b[0] === 'asxday')).toBe(true); for (const b of movers) expect(b[5]).toEqual({ list: 'ex:AU' }); // the summary reads the ASX only
   });
 });

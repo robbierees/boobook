@@ -11,6 +11,8 @@ import { finishedDays, followUp } from '../shared/drilltrack';
 import { ASX_OFF, isDrill, pickAnns } from '../shared/announcements';
 import { brokerShare } from '../shared/earnings';
 import { bulkList } from './yahoo';
+import { weekly } from './shares';
+import { cleanTicker } from '../shared/sharelists';
 import { earningsKey, saveKeys, setupStatus } from './setup';
 import { dividendReminders, dividendRows } from '../shared/dividends';
 import type { ShareDetails } from '../shared/sharedetails';
@@ -41,6 +43,10 @@ import { dayIn, exchangeFor, tradesOn } from '../shared/specialdays';
 import { ASIA_TIME, PLAN_TIME, planNote, sydneyAt, sydneyDay, sydneyDays, type OpenPlan } from '../shared/beforeopen';
 import { YAHOO_OFF } from '../shared/yahoo';
 import { ETFS, cheapShares, type AsxList, type CheapList } from '../shared/cheap';
+import { asxDayView, type AsxDayView } from '../shared/asxday';
+import { doubtDay, type EtfList } from '../shared/etfs';
+import type { DivList, DivRow } from '../shared/divs';
+import { readDividends } from './divs';
 import { lossCheck } from './pastlosses';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
@@ -343,7 +349,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p.startsWith('/api/macro/')) {
       const sym = String(q.get('symbol')), part = p.slice(11);
-      try { json(res, 200, part === 'banks' ? await macro.banks() : part === 'yields' ? await macro.yields() : part === 'pair' ? await macro.pair(sym) : part === 'results' ? await macro.results() : part === 'handover' ? await app.handover(sym) : part === 'beforeopen' ? await app.beforeOpen() : part === 'cheap' ? cheapList() : part === 'asx' ? asxList() : { error: 'Unknown page' }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
+      try { json(res, 200, part === 'banks' ? await macro.banks() : part === 'yields' ? await macro.yields() : part === 'pair' ? await macro.pair(sym) : part === 'results' ? await macro.results() : part === 'handover' ? await app.handover(sym) : part === 'beforeopen' ? await app.beforeOpen() : part === 'cheap' ? cheapList() : part === 'asx' ? asxList() : part === 'asxday' ? asxToday() : part === 'etfs' ? etfList() : part === 'etfcompare' ? await etfCompare(String(q.get('t') || '')) : part === 'divs' ? dividendList() : { error: 'Unknown page' }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
     }
     if (p === '/api/economy') { try { json(res, 200, await economy(app.settings.economyCountries)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/strength') { try { json(res, 200, await app.strength(String(q.get('tf') || 'D') as Tf)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
@@ -458,6 +464,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/scans' && req.method === 'POST') { try { const b = (await readBody(req)) as any; json(res, 200, { scan: scans.put(b?.scan), scans: scans.list() }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/scans/delete' && req.method === 'POST') { const b = (await readBody(req)) as any; scans.remove(String(b?.id)); json(res, 200, { scans: scans.list() }); return; }
     if (p === '/api/scans/run' && req.method === 'POST') { const b = (await readBody(req)) as any; void scans.run(String(b?.id)).catch(() => undefined); json(res, 200, { started: true }); return; }
+    if (p === '/api/screener' && q.get('soon') === '1') { try { json(res, 200, await app.screenSoon(String(q.get('universe') || 'favourites'))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/screener') { try { json(res, 200, await app.screen(String(url.searchParams.get('universe') || 'favourites'), String(url.searchParams.get('tf') || 'D') as Tf, Number(url.searchParams.get('limit')) || 60, url.searchParams.get('fresh') === '1')); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/scan') { try { json(res, 200, await app.scan()); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/analytics') { try { json(res, 200, await app.analytics(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
@@ -864,7 +871,44 @@ function cheapList(): CheapList {
   return { at: now, ...(day ? { day } : {}), ...(run.running ? { reading: { done: run.done, total: run.total } } : {}), rows: day ? cheapShares(res.rows, day) : [] };
 }
 function asxList(): AsxList { const c = cheapList(), e = bigScan.every('shares-asx-all'); if (c.note) return { at: c.at, rows: [], note: c.note }; // asking also starts the day's read when it is due
-  if (!e.rows.some((r) => r[2] === ETFS) && !bigScan.status('shares-asx-all').running && c.at - cheapTried > 1800) { cheapTried = c.at; void bigScan.start('shares-asx-all').catch((x) => log(`every ASX share: ${(x as Error).message}`)); } return { at: e.at, rows: e.rows }; }
+  if (!(e.rows.some((r) => r[2] === ETFS) && e.rows.some((r) => r[7])) && !bigScan.status('shares-asx-all').running && c.at - cheapTried > 1800) { cheapTried = c.at; void bigScan.start('shares-asx-all').catch((x) => log(`every ASX share: ${(x as Error).message}`)); } return { at: e.at, rows: e.rows }; }
+// the ASX in one look. While Sydney is open the prices are read again every half hour, and only when somebody is looking.
+let dayTried = 0; const dayMade = { at: -1, view: undefined as AsxDayView['view'] };
+function asxToday(): AsxDayView {
+  const l = asxList(); if (l.note) return { at: l.at, note: l.note };
+  const syd = exchangeFor('AUS200')!, day = dayIn(syd.tz, l.at || 1), now = Math.floor(Date.now() / 1000), today = dayIn(syd.tz, now), open = tradesOn(syd, today) && now >= sydneyAt(today, '10:25')! && now < sydneyAt(today, '16:40')!;
+  if (open && now - l.at > 1800 && now - dayTried > 600) { dayTried = now; void bigScan.again('shares-asx-all').catch((e) => log(`ASX prices: ${(e as Error).message}`)); }
+  if (dayMade.at !== l.at) { dayMade.at = l.at; dayMade.view = asxDayView(l.rows); }
+  return { at: l.at, view: dayMade.view, ...(dayMade.view?.day === day && l.at < sydneyAt(day, '16:35')! ? { open: true } : {}) };
+}
+function etfList(): EtfList {
+  const l = asxList(); if (l.note) return { at: l.at, rows: [], note: l.note };
+  const run = bigScan.status('shares-asx-all'), got = new Map(bigScan.result('shares-asx-all', 'D').rows.filter((r) => r.sector === ETFS).map((r) => [r.symbol, r])), ready = [...got.values()].filter((r) => r.paid !== undefined || r.y1 !== undefined);
+  if (got.size && !ready.some((r) => r.paid !== undefined) && !run.running && Date.now() / 1000 - cheapTried > 1800) { cheapTried = Math.floor(Date.now() / 1000); void bigScan.start('shares-asx-all').catch((e) => log(`ETF returns: ${(e as Error).message}`)); } // kept from before returns were worked out
+  return { at: l.at, ...(ready.length ? { day: ready.reduce((m, r) => (sydneyDay(r.time) > m ? sydneyDay(r.time) : m), '') } : {}), ...(run.running ? { reading: { done: run.done, total: run.total } } : {}),
+    rows: l.rows.filter((r) => r[2] === ETFS).map((r) => { const g = got.get(r[0]); return [r[0], r[1], r[4], r[5], r[6], g?.m1 ?? null, g?.y1 ?? null, g?.y5 ?? null, g?.paid ?? null]; }) };
+}
+/** Up to four funds side by side: weekly closes with payments put back in. */
+async function etfCompare(raw: string): Promise<{ lines: { ticker: string; points: [number, number][] }[] }> {
+  const want = [...new Set(raw.split(',').map((t) => cleanTicker(t)).filter((t): t is string => !!t && t.endsWith('.AX')))].slice(0, 4);
+  const rows = bigScan.result('shares-asx-all', 'D').rows;
+  return { lines: await Promise.all(want.map(async (ticker) => {
+    const daily = await app.shares.daily(ticker), doubt = [doubtDay(daily), rows.find((r) => r.symbol === `$${ticker}`)?.doubt].filter((d): d is string => !!d).sort().pop(); // start after any day whose figures do not add up
+    return { ticker, points: weekly(doubt ? daily.filter((c) => sydneyDay(c.time) >= doubt) : daily).map((c): [number, number] => [c.time, +c.close.toPrecision(6)]) };
+  })) };
+}
+// shares about to go ex-dividend: read once a trading day, when somebody looks
+let divBusy = false, divTried = 0;
+function dividendList(): DivList {
+  const c = cheapList(), now = Math.floor(Date.now() / 1000), today = dayIn(exchangeFor('AUS200')!.tz, now); if (c.note) return { at: now, rows: [], note: c.note };
+  const kept = load<{ day: string; at: number; asked: number; rows: DivRow[] } | null>('asx-dividends', null), all = bigScan.result('shares-asx-all', 'D').rows;
+  if (kept?.day !== today && !divBusy && all.length > 50 && now - divTried > 1800) {
+    divBusy = true; divTried = now;
+    void readDividends(all.map((r) => ({ ticker: r.symbol, name: r.section, sector: r.sector, price: r.close, yieldPct: r.yieldPct, turnover: r.turnover })), today)
+      .then((r) => { save('asx-dividends', { day: today, at: Math.floor(Date.now() / 1000), ...r }); log(`dividend dates: ${r.rows.length} coming, ${r.asked} shares read`); }).catch((e) => log(`dividend dates: ${(e as Error).message}`)).finally(() => { divBusy = false; });
+  }
+  return { at: kept?.at ?? 0, ...(divBusy ? { reading: true } : {}), ...(kept ? { asked: kept.asked } : {}), rows: (kept?.rows ?? []).filter((r) => r.ex >= today) };
+}
 // the plan for the day, written down half an hour before Sydney opens. Plain code: no AI run. Nothing is written once the market has opened.
 async function planTick() {
   const syd = exchangeFor('AUS200')!, now = Math.floor(Date.now() / 1000), day = dayIn(syd.tz, now), at = sydneyAt(day, app.settings.openPlanTime || PLAN_TIME);

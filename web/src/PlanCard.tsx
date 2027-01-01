@@ -37,7 +37,7 @@ export function PlanCard({ d }: { d: Drawing }) {
   const side = d.type as Side, buy = side === 'long', name = buy ? 'BUY' : 'SELL';
   const riskPct = useStore((s) => s.riskPct), balance = useStore((s) => s.botTrades?.balance), max = useStore((s) => s.settings.trading?.maxRiskPct ?? 10), trading = useStore((s) => !!s.settings.trading?.enabled);
   const digits = useStore((s) => s.symbols.find((x) => x.name === d.symbol)?.digits ?? 1), live = useStore((s) => s.prices[d.symbol]), alertOn = useStore((s) => planAlertsOn(s.alerts, d.id)), replay = useStore((s) => !!s.workspace.replay?.active);
-  const m = useMoney(d.symbol), [small, setSmall] = useState(() => { const v = localStorage.getItem('cv.planSmall'); return v ? v === '1' : matchMedia('(max-width: 760px)').matches; }), [more, setMore] = useState(false);
+  const m = useMoney(d.symbol), [small, setSmall] = useState(() => { const v = localStorage.getItem('cv.planSmall'); return v ? v === '1' : matchMedia('(max-width: 760px), (max-height: 500px)').matches; }), [more, setMore] = useState(false);
   const p = planOf(d); if (!p) return null;
   const f = (x: number) => x.toFixed(digits), put = (points: Drawing['points']) => updateDrawing(d.id, { points }), move = (part: PlanPart, v: number) => put(movePart(side, d.points, part, v, digits));
   const want = balance !== undefined ? (balance * riskPct) / 100 : undefined, size = sizeFor(want, p.risk, m.rate, m.step), lose = size ? size * p.risk * m.rate! : undefined, make = size ? size * p.reward * m.rate! : undefined, worth = size && live ? size * live * m.rate! : undefined;
