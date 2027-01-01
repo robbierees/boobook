@@ -23,7 +23,7 @@ const memory = (kit: BrokerKit): Memory => { let m = memories.get(kit.session); 
 async function awake(kit: BrokerKit): Promise<void> {
   const ask = async () => {
     try { return await kit.send('POST', '/iserver/auth/status'); }
-    catch (e) { const s = (e as { status?: number }).status; if (s === 401 || s === 403) return {}; if (s === undefined && /Could not reach/.test((e as Error).message)) throw new Error(`The Interactive Brokers gateway is not running on this computer. Start it, then sign in at https://localhost:${port(kit.keys)}`); throw e; }
+    catch (e) { const s = (e as { status?: number }).status; if (s === 401 || s === 403) return {}; if (s === undefined && /Could not reach/.test((e as Error).message)) throw new Error(`The Interactive Brokers gateway is not running on this computer. Start it, then sign in at https://localhost:${port(kit.keys)}. If your Boobook is on a rented server, this connection is not for you: it needs Boobook on your own PC or Mac`); throw e; }
   };
   let s = await ask(); if (s.authenticated) return;
   if (s.connected && !s.competing) { await kit.send('POST', '/iserver/reauthenticate'); for (let i = 0; i < 4 && !s.authenticated; i++) { await nap(1000); s = await ask(); } if (s.authenticated) return; }
@@ -39,7 +39,7 @@ async function shares(kit: BrokerKit): Promise<any[]> { // 30 to a page
 
 export default {
   id: 'ibkr', name: 'Interactive Brokers', by: 'Boobook', docs: 'https://interactivebrokers.github.io/cpwebapi/quickstart',
-  about: 'ASX and US shares and ETFs. Charts, prices and your account. View-only. It needs Interactive Brokers\' free gateway program running on the same computer as Boobook, and you sign in there once a day, so Boobook never sees your password. Live ASX prices need their paid subscription. Without it, prices are 15 to 20 minutes late. Not yet proven on a real account.',
+  about: 'ASX and US shares and ETFs. Charts, prices and your account. View-only. Only for Boobook on your own PC or Mac, not on a rented server. It needs Interactive Brokers\' free gateway program running on that same computer, and you sign in there once a day, so Boobook never sees your password. Live ASX prices need their paid subscription. Without it, prices are 15 to 20 minutes late. Not yet proven on a real account.',
   keys: [
     { id: 'want', label: 'Shares to list', hint: `${WANT}, AAPL.US`, secret: false, optional: true },
     { id: 'port', label: 'Gateway port', hint: '5000 unless you changed it', secret: false, optional: true },

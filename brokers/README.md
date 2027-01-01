@@ -12,7 +12,7 @@ One file per broker. Boobook finds them by itself and shows them in **Settings, 
 | `bitstamp.ts` | Real crypto prices | Prices and charts | Nothing |
 | `capital.ts` | Capital.com | Prices, charts, account, orders | Your login, an API key and its password, from Capital.com's Settings, API integrations (they ask for two-step sign-in first) |
 | `ig.ts` | IG | Prices, charts, account. **Viewing only** | Your login and an API key, from IG: My account, Settings, API keys. The demo account has its own login and key |
-| `ibkr.ts` | Interactive Brokers: ASX and US shares and ETFs | Prices, charts, account. **Viewing only** | Their free gateway program, running on the same computer as Boobook (steps below) |
+| `ibkr.ts` | Interactive Brokers: ASX and US shares and ETFs | Prices, charts, account. **Viewing only** | Their free gateway program, running on the same computer as Boobook, so your own PC or Mac, **not a rented server** (steps below) |
 | `mt5.ts` with `mt5-bridge.py` | Any broker on MetaTrader 5, such as Vantage, Pepperstone or IC Markets | Prices, charts, account, orders | A Windows PC with MetaTrader 5 open, and Python |
 
 Each was written from that company's own published pages and passes every check here against a pretend broker that answers the way those pages show. **None has been proven on a real account yet.** Use a demo account, press **Check this connection**, and tell your AI about anything that fails.
