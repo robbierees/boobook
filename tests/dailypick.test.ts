@@ -73,7 +73,7 @@ describe('the daily pick run', () => {
   it('has its own run for the Asian session, which starts from the US night', async () => {
     const before = agent.lastDailyPick(); agent.run = null; expect(agent.lastDailyPick(true)).toBe(0);
     app.beforeOpen = async () => ({ at: 0, day: '2027-01-05', state: 'trading', rows: [{ id: 'miners', name: 'Miners', us: 'PICK', usName: 'Global miners', move: 3, unit: 1, big: true, trend: 'up', nights: 900, inGap: 50, inAfter: 0, strong: [{ symbol: '$BHP.AX', month: 4 }] }], backdrop: [], problems: [] });
-    expect(await agent.start({ prompt: '', analyse: false, allowMore: false, watch: { daily: true, asia: true } })).toMatchObject({ ok: true }); expect(rules).toContain('FOR THE ASIAN SESSION'); expect(agent.lastDailyPick(true)).toBeGreaterThan(0); expect(agent.lastDailyPick()).toBe(before);
+    expect(await agent.start({ prompt: '', analyse: false, allowMore: false, watch: { daily: true, asia: true } })).toMatchObject({ ok: true }); expect(agent.run.label).toBe('Asian session paper pick'); expect(rules).toContain('FOR THE ASIAN SESSION'); expect(agent.lastDailyPick(true)).toBeGreaterThan(0); expect(agent.lastDailyPick()).toBe(before);
     await expect(agent.callTool('watch_market', { symbol: '$BHP.AX' })).rejects.toThrow(); // not before it has been put forward
     const d = await agent.callTool('get_rates_and_dates', { part: 'before_open' }); expect(d.sectors[0]).toMatchObject({ asx_sector: 'Miners', us_move_pct: 3, with_or_against_trend: 'with' }); expect(await agent.callTool('watch_market', { symbol: '$BHP.AX' })).toMatchObject({ looking_at: '$BHP.AX' });
   });

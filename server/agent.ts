@@ -408,7 +408,7 @@ export class Agent {
       mode: replay ? 'replay' : 'live', cursor: replay?.cursor, watch: !!opts.watch, brief: opts.brief, symbol: opts.watch?.symbol || ws.panels[0].symbol, alias: new Map(), rev: new Map(), analyses: new Map(), n: 0,
     };
     this.run = run;
-    if (opts.watch) run.label = opts.watch.instant ? `Straight away: ${opts.watch.symbol} ${opts.watch.instant.direction} reached ${opts.watch.instant.met} of ${opts.watch.instant.of}` : opts.watch.focus ? `Looking for a trade on ${opts.watch.symbol} only` : opts.watch.symbol ? `AI alert on ${opts.watch.symbol}` : opts.watch.daily ? (opts.watch.asia ? 'Asian session paper pick' : 'Daily paper pick') : 'Timed look'; if (opts.watch?.daily) { run.daily = 'open'; run.asia = opts.watch.asia; }
+    if (opts.watch) run.label = opts.watch.instant ? `Straight away: ${opts.watch.symbol} ${opts.watch.instant.direction} reached ${opts.watch.instant.met} of ${opts.watch.instant.of}` : opts.watch.focus ? `Looking for a trade on ${opts.watch.symbol} only` : opts.watch.daily ? (opts.watch.asia ? 'Asian session paper pick' : 'Daily paper pick') : opts.watch.symbol ? `AI alert on ${opts.watch.symbol}` : 'Timed look'; if (opts.watch?.daily) { run.daily = 'open'; run.asia = opts.watch.asia; }
     if (opts.watch?.symbol && (opts.watch.focus || opts.watch.daily)) run.only = opts.watch.symbol;
     if (opts.watch && !opts.watch.focus && !opts.watch.instant) run.screen = this.watchScreen();
     if (opts.watch && !run.only) {

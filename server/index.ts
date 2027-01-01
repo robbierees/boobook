@@ -610,6 +610,12 @@ const server = http.createServer(async (req, res) => {
       if (!listed) { json(res, 200, { ok: false, error: 'The broker does not list that market' }); return; }
       const r = await agent.start({ prompt: '', analyse: false, allowMore: false, watch: only ? { symbol: only, focus: true } : {} }); json(res, 200, r); return;
     }
+    if (p === '/api/agent/pick' && req.method === 'POST') { // the paper pick, asked for by hand
+      const asia = ((await readBody(req).catch(() => null)) as { asia?: unknown } | null)?.asia === true, only = app.settings.ai.watchOnly;
+      if (app.workspace.replay?.active) { json(res, 200, { ok: false, error: 'Close replay first: a paper pick is made on live prices' }); return; }
+      if (!agent.busy() && !(await agent.pickCanRun())) { json(res, 200, { ok: false, error: !only && gradeScan.on && !gradeScan.status().passes ? 'Your favourites are closed, and the rest of the broker\'s markets are still being read since the last restart. No AI run was used' : 'Nothing it may look at is open now, so no AI run was used' }); return; }
+      const r = await agent.start({ prompt: '', analyse: false, allowMore: false, watch: { daily: true, ...(asia ? { asia: true } : {}), ...(only ? { symbol: only } : {}) } }); log(`${asia ? 'Asian session' : 'daily'} paper pick, asked for by hand: ${r.ok ? 'started' : r.error}`); json(res, 200, r); return;
+    }
     if (p === '/api/agent/stop' && req.method === 'POST') { agent.stop(); json(res, 200, { ok: true }); return; }
     if (p === '/api/agent/reset' && req.method === 'POST') { agent.resetChat(); json(res, 200, { ok: true }); return; }
     if (p.startsWith('/api/')) { json(res, 404, { error: 'not found' }); return; }
