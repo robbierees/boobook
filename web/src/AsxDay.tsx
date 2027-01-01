@@ -30,7 +30,7 @@ export function AsxDayWidget() {
       <div className="ad-split" role="img" aria-label={`${v.up} rose, ${v.same} did not change, ${v.down} fell`}><i className="u" style={{ flexGrow: v.up }} /><i style={{ flexGrow: v.same }} /><i className="d" style={{ flexGrow: v.down }} /></div>
       <div className="ad-nums"><span><b>{n(v.up)}</b> rose</span><span><b>{n(v.same)}</b> no change</span><span><b>{n(v.down)}</b> fell</span></div>
       {edge('touched a 52-week high', v.highN, v.highs)}{edge('touched a 52-week low', v.lowN, v.lows)}
-      <p className="ad-foot">{n(all)} shares traded and {n(v.idle)} did not. Industries and big moves count only shares with $100,000 or more traded that day. ETFs are left out.</p>
+      <p className="ad-foot">{n(all)} shares traded, {n(v.idle)} did not. Industries and moves count shares with $100,000 or more traded. No ETFs.</p>
     </div>
     <div className="ad-b"><h3>Industries <span>how the middle share did</span></h3>{v.sectors.map((s) => <div key={s.name} className="ad-s" title={`${s.up} of ${s.n} rose`}><span>{s.name}</span><div className="ad-bar"><i className={s.typical < 0 ? 'd' : 'u'} style={{ width: `${(50 * Math.abs(s.typical)) / most}%`, [s.typical < 0 ? 'right' : 'left']: '50%' }} /></div><b className={tone(s.typical)}>{pc(s.typical)}</b><em>{s.up} of {s.n} up</em></div>)}</div>
     <div className="ad-c"><div className="ad-pick"><h3>Biggest moves</h3><span className="seg"><button className={dollar ? '' : 'on'} aria-pressed={!dollar} onClick={() => setDollar(false)}>Any price</button><button className={dollar ? 'on' : ''} aria-pressed={dollar} onClick={() => setDollar(true)}>$1 and over</button></span></div><div className="ad-two">{list('Up', m.up)}{list('Down', m.down)}</div></div>

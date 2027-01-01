@@ -24,6 +24,7 @@ describe('market templates', () => {
       expect(tall).toBeLessThanOrEqual(ROWS * 2); expect(area(boxes)).toBe(COLS * tall);                    // anything more starts below it, also with no holes
     });
   }
+  it('asks only for a number of charts the screen can lay out', () => { for (const t of MARKET_TEMPLATES) if (t.tfs) expect([1, 2, 4, 6, 8]).toContain(t.tfs.length); });
   it('starts the movers lists on a list the server knows', () => {
     for (const t of MARKET_TEMPLATES) for (const b of t.boxes) if (b[0] === 'movers') expect(knownUniverse(b[5]!.list)).toBe(true);
   });

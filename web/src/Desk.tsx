@@ -1,7 +1,7 @@
 import { exchangeOf, isExchangeList } from '../../shared/markets';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { fitPanels, type AddOn, type AddOnType, type ChartSet, type Desk, type Workspace } from '../../shared/types';
+import { fitPanels, type AddOn, type AddOnType, type ChartSet, type Desk, type Layout, type Tf, type Workspace } from '../../shared/types';
 import { DrawListPanel } from './DrawList';
 import { HappenedPanel } from './Happened';
 import { HistoryPanel } from './HistorySays';
@@ -91,13 +91,13 @@ function fitList(opt: Record<string, string>): Record<string, string> {
   if (opt.list && isExchangeList(opt.list) && !getState().symbols.some((s) => exchangeOf(s.name) === opt.list.slice(3))) opt.list = opt.list === 'ex:AU' ? 'shares-asx' : 'Shares and other';
   return opt;
 }
-export const TEMPLATES: { id: string; name: string; about: string; build: () => AddOn[]; market?: boolean; /** the kind of market it is about */ section?: string; /** the market its charts should open on, if any */ open?: () => string | null }[] = [
+export const TEMPLATES: { id: string; name: string; about: string; build: () => AddOn[]; market?: boolean; /** opens with one chart on each of these timeframes */ tfs?: Tf[]; /** the kind of market it is about */ section?: string; /** the market its charts should open on, if any */ open?: () => string | null }[] = [
   { id: 'trading', name: 'Trading desk', about: 'Charts, depth, open trades and the orders table', build: () => [make('charts', 8, 3), make('depth', 4, 2), make('trades', 4, 2), make('orders', 8, 1)] },
   { id: 'news', name: 'News desk', about: 'Charts, news coming up, headlines and the heat map', build: () => [make('charts', 8, 3), make('calendar', 4, 2), make('headlines', 4, 2), make('heat', 8, 1)] },
   { id: 'overview', name: 'Market overview', about: 'Account, heat map, scan, open trades and the AI', build: () => [make('account', 12, 1), make('heat', 8, 2), make('ai', 4, 3), make('scan', 4, 1), make('trades', 4, 1)] },
   { id: 'blank', name: 'Blank', about: 'Start empty and add what you want', build: () => [] },
   // One for each kind of market. The layouts are plain data in shared/desktemplates.ts.
-  ...MARKET_TEMPLATES.map((t) => ({ id: t.id, name: t.name, about: t.about, market: true, section: t.section ?? (t.id === 'm-asx' || t.id === 'm-etf' ? 'Shares and other' : undefined), open: () => t.id === 'm-etf' && getState().settings.companyYahoo && !IS_DEMO ? '$VAS.AX' : openOn(t, getState().settings.watchlist, getState().symbols), build: (): AddOn[] => t.boxes.map(([type, x, y, w, h, opt]) => ({ id: uid(), type, x, y, w, h, ...(opt ? { opt: fitList({ ...opt }) } : {}) })) })),
+  ...MARKET_TEMPLATES.map((t) => ({ id: t.id, name: t.name, about: t.about, market: true, tfs: t.tfs, section: t.section ?? (t.id === 'm-asx' || t.id === 'm-etf' ? 'Shares and other' : undefined), open: () => t.id === 'm-etf' && getState().settings.companyYahoo && !IS_DEMO ? '$VAS.AX' : openOn(t, getState().settings.watchlist, getState().symbols), build: (): AddOn[] => t.boxes.map(([type, x, y, w, h, opt]) => ({ id: uid(), type, x, y, w, h, ...(opt ? { opt: fitList({ ...opt }) } : {}) })) })),
 ];
 
 const chartsOf = (w: Workspace): ChartSet => ({ layout: w.layout, panels: structuredClone(w.panels), split: w.split });
@@ -123,6 +123,7 @@ export async function newDesk(templateId: string) {
     const one = (t.build().find((a) => a.type === 'charts')?.w ?? 12) < 6; // a narrow charts box reads best with one chart
     const charts = open ? { ...chartsOf(w), panels: w.panels.map((p, i) => ({ ...p, symbol: open, ...(open.startsWith('$') ? { tf: i || one ? 'D' as const : 'W' as const } : {}) })), ...(open.startsWith('$') ? { layout: one ? 1 as const : 2 as const } : {}) } : undefined;   // shares and ETFs have no candles under a day, so those open as weekly and daily
       // same layout and timeframes, on that market
+    if (charts && t.tfs && !open?.startsWith('$')) { charts.layout = t.tfs.length as Layout; delete charts.split; fitPanels(charts); charts.panels = charts.panels.map((p, i) => ({ ...p, tf: t.tfs![i] ?? p.tf })); }
     w.desks = [...(w.desks || []), { id, name: name.slice(0, 30), addons: t.build(), ...(charts ? { charts } : {}), ...(t.section ? { section: t.section } : {}) }].slice(0, 12);
   });
   showDesk(id);

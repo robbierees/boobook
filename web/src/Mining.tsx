@@ -6,6 +6,7 @@ import { TRACK_FILE_MAX, type FollowUp, type TrackEntry } from '../../shared/dri
 import { formatTime } from '../../shared/sessions';
 import { shareSymbol } from '../../shared/sharelists';
 import { get, send } from './api';
+import { IS_DEMO } from './backend';
 import { lastAnswer } from './remember';
 import { setSymbol, useStore } from './store';
 import { AsxLinks, AsxSwitch } from './ShareBits';
@@ -31,7 +32,7 @@ export function AnnsWidget({ a, face, save }: WidgetProps) {
   const { d, failed, reload } = useLoad<AnnList>(`/api/announcements?show=${show}&asx=${useStore((s) => (s.settings.asxAuto ? 1 : 0))}`, 120);
   const [busy, setBusy] = useState('');
   if (!d) return <div className="wg-note">{failed ? 'Could not load the announcements. It will try again.' : 'Loading the ASX announcements…'}</div>;
-  if (d.note) return <div className="wg wg-scroll asx-off">{face === 'small' ? <AsxLinks /> : <><p>{d.note}</p><AsxLinks /></>}{d.off && face !== 'small' && <><p>Found a result worth following? Add it to the results tracker and Boobook follows the share price for you.</p><button title="Four short lessons: metres and grade, headlines, resources, and cash" onClick={() => window.dispatchEvent(new CustomEvent('boobook-learn', { detail: 'drill' }))}>How to read a result</button><AsxSwitch /></>}</div>;
+  if (d.note) return <div className="wg wg-scroll asx-off">{!d.off && face !== 'small' && <p>{d.note}</p>}<AsxLinks />{d.off && <div className="asx-more"><button title="Four short lessons: metres and grade, headlines, resources, and cash" onClick={() => window.dispatchEvent(new CustomEvent('boobook-learn', { detail: 'drill' }))}>How to read a result</button>{!IS_DEMO && <details><summary>Show them here instead</summary><AsxSwitch /></details>}</div>}</div>;
   const track = async (r: AnnRow) => {
     setBusy(r.code + r.id);
     await send('POST', '/api/tracker', { entry: { id: `a-${r.code}-${r.id}`, code: r.code, time: r.time, headline: r.headline, url: r.url, sensitive: r.sensitive } }).catch(() => undefined);
@@ -109,9 +110,9 @@ export function TrackerWidget({ a, face, save }: WidgetProps) {
             {open === e.id && <Edit e={e} onSave={(x, f) => put(x, f)} onRemove={() => remove(e)} />}
           </div>
         ))}
-        {!rows.length && <div className="wg-foot">Nothing tracked yet. Press Track on an announcement, or press "Add your own" (you can also drop a PDF here).</div>}
+        {!rows.length && <div className="wg-foot">Found a result worth following? Press "Add your own" or drop its PDF here, and Boobook follows the share price from that day.</div>}
       </div>
-      <div className="wg-foot">Price changes are worked out from daily closes, measured from the last close before the announcement could be traded. A dot means that day has not closed yet. Your notes and PDFs stay on your own server.</div>
+      {rows.length > 0 && <div className="wg-foot">Price changes are worked out from daily closes, measured from the last close before the announcement could be traded. A dot means that day has not closed yet. Your notes and PDFs stay on your own server.</div>}
     </div>
   );
 }

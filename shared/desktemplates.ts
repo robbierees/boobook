@@ -1,6 +1,6 @@
 // Ready-made workspaces for one kind of market each. Plain data: which widgets, where, and how big, on the 12-column grid
 // (12 rows to one screen height). To add your own, copy an entry and change the boxes. Everything can be moved afterwards.
-import type { AddOnType } from './types';
+import type { AddOnType, Tf } from './types';
 import { SECTIONS, sectionOf, type Section } from './markets';
 
 /** One widget in a template: type, left column, top row, width, height, and any choices it starts with. */
@@ -11,6 +11,8 @@ export interface MarketTemplate {
   section?: Section;
   /** The usual market for this template, by the names brokers commonly use, best first. */
   prefer?: string[];
+  /** When set, the workspace opens with this many charts, one on each timeframe. */
+  tfs?: Tf[];
   boxes: TemplateBox[];
 }
 
@@ -25,8 +27,8 @@ export const MARKET_TEMPLATES: MarketTemplate[] = [
     boxes: [['charts', 0, 0, 8, 7], ['cot', 8, 0, 4, 5], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['seasons', 0, 7, 5, 5], ['headlines', 5, 7, 3, 5]] },
   { id: 'm-crypto', name: 'Crypto', about: 'Charts, biggest crypto movers, volatility, range used, key levels and headlines', section: 'Crypto', prefer: ['BTCUSD'],
     boxes: [['charts', 0, 0, 8, 7], ['movers', 8, 0, 4, 5, { list: 'Crypto' }], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['levels', 0, 7, 4, 5], ['headlines', 4, 7, 4, 5]] },
-  { id: 'm-asx', name: 'ASX shares', about: 'The market in one look, charts, announcements, every ASX share, dividends coming up and your results tracker', prefer: ['AUS200'],
-    boxes: [['asxday', 0, 0, 12, 5], ['charts', 0, 5, 8, 7], ['anns', 8, 5, 4, 7], ['asxall', 0, 12, 8, 7], ['divs', 8, 12, 4, 7], ['tracker', 0, 19, 12, 5]] },
+  { id: 'm-asx', name: 'ASX shares', about: 'The market in one look, a daily and an hourly chart, every ASX share, dividends coming up, announcements and your results tracker', prefer: ['AUS200'], tfs: ['D', '1h'],
+    boxes: [['asxday', 0, 0, 12, 5], ['charts', 0, 5, 12, 7], ['asxall', 0, 12, 8, 9], ['divs', 8, 12, 4, 9], ['tracker', 0, 21, 8, 3], ['anns', 8, 21, 4, 3]] },
   { id: 'm-etf', name: 'ASX ETFs', about: 'Every ETF on the ASX by what it holds, with returns and a comparison, beside the charts', prefer: ['AUS200'],
     boxes: [['asxetfs', 0, 0, 7, 12], ['charts', 7, 0, 5, 12]] },
 ];
