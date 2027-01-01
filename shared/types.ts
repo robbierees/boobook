@@ -139,6 +139,11 @@ export interface Workspace {
   pins?: DrawingType[];
   penStyle?: Partial<Record<DrawingType, { color?: string; width?: number; dash?: 'dash' | 'dot'; levels?: number[]; run?: boolean }>>;
   keepTool?: boolean;
+  /** Lessons finished in the beginners' course, and whether its tab along the top is put away. */
+  learnt?: string[];
+  hideLearn?: boolean;
+  /** Which way of trading was closest to your answers in the course. */
+  traderKind?: string;
   /** Your own drawings are hidden for now. */
   hideDrawings?: boolean;
   linkCrosshair: boolean;

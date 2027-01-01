@@ -14,6 +14,8 @@ There are three ways to run it. **A rented cloud server is highly recommended:**
 
 **Prefer to let your AI assistant do it?** Open **GIVE-THIS-TO-YOUR-AI.txt**, copy the message inside and paste it to ChatGPT, Gemini, Claude or whichever you use.
 
+**New to trading?** Open **Learn** first. It has 26 short lessons on real, dated charts with pretend money, covering candles, indicators, risk, trend following and investing, a check on what kind of trader you might be, and a simple chart that adds one idea at a time.
+
 ## 1. Install on a Windows PC (about 5 minutes)
 
 1. Nothing to install first. (Boobook needs a program called Node.js. If your PC does not have it, the installer fetches the official one from nodejs.org into the Boobook folder, checks it, and uses that. It does not change anything else on your PC.)

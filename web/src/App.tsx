@@ -229,6 +229,7 @@ function FeedBanner() {
 const ScreenerModal = later(() => import('./Screener'), 'ScreenerModal');
 const AnalyticsPage = later(() => import('./Analytics'), 'AnalyticsPage');
 const CompanyPage = later(() => import('./Company'), 'CompanyPage');
+const LearnPage = later(() => import('./Learn'), 'LearnPage');
 const InsightsModal = later(() => import('./Insights'), 'InsightsModal');
 const LibraryModal = later(() => import('./Library'), 'LibraryModal');
 const MyJournalModal = later(() => import('./MyJournal'), 'MyJournalModal');
@@ -293,7 +294,8 @@ export function App() {
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   };
   const phone = usePhone();
-  const [page, setPage] = useState<'dash' | 'analytics' | 'company' | 'markets' | 'more' | null>(() => (onPhone() ? 'markets' : null)), dash = page === 'dash', setDash = (on: boolean) => setPage(on ? 'dash' : null); // the full-screen pages over the charts
+  const [page, setPage] = useState<'dash' | 'analytics' | 'company' | 'learn' | 'markets' | 'more' | null>(() => (onPhone() ? 'markets' : null)), dash = page === 'dash', setDash = (on: boolean) => setPage(on ? 'dash' : null); // the full-screen pages over the charts
+  useEffect(() => { document.querySelector('.wsbar [role=tab].on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }, [page]); // a narrow screen shows only some of the pages along the top
   const closePage = useCallback(() => setPage(null), []);
   const [aiView, setAiView] = useState<'chat' | 'watch'>('chat');
   // a phone opens on its markets page, and only shows a workspace when you pick one there, so your computer's screen is left as it was
@@ -385,6 +387,7 @@ export function App() {
       { label: 'Playbook', about: 'Strategies the AI knows', fn: open('playbook') },
     ] },
     { name: 'Boobook', items: [
+      { label: 'Learn', about: 'New to trading? Start here', fn: () => setPage('learn') },
       { label: 'Settings', about: 'Trading, alerts, look and AI', fn: open('settings') },
       { label: 'Add-on library', about: 'Ready-made screens and themes', fn: open('library') },
       ...(IS_DEMO ? [] : [{ label: 'Set-up check', about: 'Test everything, and back up', fn: open('setup') }]),
@@ -422,6 +425,7 @@ export function App() {
         <button role="tab" aria-selected={dash} className={dash ? 'on' : ''} title="Your account, every favourite market, open trades and coming news on one screen" onClick={() => setDash(true)}>{ICONS.dash}Dashboard</button>
         <button role="tab" aria-selected={page === 'analytics'} className={page === 'analytics' ? 'on' : ''} title="What is moving, how far a market has gone today, the nearest levels, what you could lose, and how your trades are going" onClick={() => setPage('analytics')}>{ICONS.analytics}Analytics</button>
         <button role="tab" aria-selected={page === 'company'} className={page === 'company' ? 'on' : ''} title="Understand a share: what it earns, how healthy it is, what it costs against its past and similar companies, and its own reports" onClick={() => setPage('company')}>{ICONS.company}Company</button>
+        {(!ws.hideLearn || page === 'learn') && <button role="tab" aria-selected={page === 'learn'} className={page === 'learn' ? 'on' : ''} title="New to trading? Short lessons you learn by doing, with pretend money" onClick={() => setPage('learn')}>{ICONS.learn}Learn</button>}
         {(ws.desks || []).map((d) => (<button key={d.id} role="tab" aria-selected={!page && desk?.id === d.id} className={!page && desk?.id === d.id ? 'on' : ''} onClick={() => { setDash(false); setDeskOpen(true); showDesk(d.id); }}>{d.name}</button>))}
         <Menu label={phone ? '+ New workspace' : <>＋<span className="ws-word">{' Workspace'}</span></>} title="Build your own screen from widgets">{(close) => (<>
           {TEMPLATES.filter((t) => !t.market).map((t) => (<button key={t.id} role="menuitem" onClick={() => { close(); setDash(false); setDeskOpen(true); void newDesk(t.id); }}><span className="tick" /><span><b>{t.name}</b><br />{t.about}</span></button>))}
@@ -431,7 +435,7 @@ export function App() {
   </>;
   const chartBar = !phone && <div className="chartbar">{(!desk || desk.addons.some((a) => a.type === 'charts')) && <>{chartTools}<ReplayBar /></>}{!railOpen && <Ticker where="tabs" />}<span className="spacer" />{desk && <span className="ws-tools" ref={setSlot} />}</div>;
   return (
-    <div className={`app${phone ? '' : ` term${ws.layout === 1 || maxed !== null ? ' one-chart' : ''}`}${sideOpen ? '' : ' side-closed'}${chartUp ? '' : ' ph-nochart'}${page === 'dash' || page === 'analytics' || page === 'company' || desk ? ' ph-tabs' : ''}`}>
+    <div className={`app${phone ? '' : ` term${ws.layout === 1 || maxed !== null ? ' one-chart' : ''}`}${sideOpen ? '' : ' side-closed'}${chartUp ? '' : ' ph-nochart'}${page === 'dash' || page === 'analytics' || page === 'company' || page === 'learn' || desk ? ' ph-tabs' : ''}`}>
       <DemoUi />
       <div className="topbar">
         <div className="tb-main">
@@ -473,6 +477,7 @@ export function App() {
               <button role="menuitem" title="Ready-made workspaces, indicator sets, themes, share lists and more. Install with one click, or share your own" onClick={() => { close(); setModal('library'); }}><span className="tick" />Add-on library</button>
               {!IS_DEMO && <button role="menuitem" title="Test every part of your set-up and see in plain words what is not working. Also: back up or move everything in one file" onClick={() => { close(); setModal('setup'); }}><span className="tick" />Set-up check and backup</button>}
               <button role="menuitem" title="Every keyboard shortcut on one sheet (or press ?)" onClick={() => { close(); setModal('keys'); }}><span className="tick" />Keyboard shortcuts</button>
+              <button role="menuitem" title="Short lessons for people new to trading, and a simple chart" onClick={() => { close(); setPage('learn'); }}><span className="tick" />Learn to trade</button>
               <button role="menuitem" title="A two-minute look at where things are" onClick={() => { close(); setModal('tour'); }}><span className="tick" />Quick tour</button>
             </div>
           </div>
@@ -514,6 +519,7 @@ export function App() {
         {dash && <Dashboard onClose={() => setDash(false)} />}
         {page === 'analytics' && <AnalyticsPage onClose={closePage} />}
         {page === 'company' && <CompanyPage onClose={closePage} />}
+        {page === 'learn' && <LearnPage onClose={closePage} onCharts={() => (phone ? goPhone('charts') : (setPage(null), showDesk(null)))} onPlan={() => setModal('plan')} />}
         {desk ? <DeskView key={desk.id} desk={desk} slot={slot} charts={<div className="center"><SelectedBar /><ChartGrid /></div>} /> : (
         <div className="center-col">
           {!page && chartBar}
@@ -905,6 +911,7 @@ const ICONS: Record<string, React.ReactNode> = {
   undo: ico('M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3'),
   redo: ico('M16 5l4 4-4 4M20 9H10a5 5 0 0 0 0 10h3'),
   company: ico('M4 21V6l8-3v18M12 9l8 3v9M2 21h20M7 9v0M7 13v0M7 17v0M16 15v0M16 18v0'),
+  learn: ico('M12 6c-2-1.6-5-2-9-2v14c4 0 7 .4 9 2 2-1.6 5-2 9-2V4c-4 0-7 .4-9 2zM12 6v14'),
   analytics: ico('M3 21h18M5 17l4-6 4 3 6-9M16 5h3v3'),
   dash: ico('M3 3h8v10H3zM13 3h8v6h-8zM13 11h8v10h-8zM3 15h8v6H3z'),
   ai: ico('M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2zM19 3v4M17 5h4'),
