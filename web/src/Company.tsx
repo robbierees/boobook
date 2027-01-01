@@ -79,7 +79,7 @@ function Figures({ c }: { c: Company }) {
     <Section className="an-a co-half w-4" title="Dividends" answer={c.yieldPct || c.dividend ? undefined : 'No recent dividend.'}>
       <dl className="an-facts"><Fact k="Dividends a year, against the price">{c.yieldPct ? `${c.yieldPct.toFixed(1)}%` : undefined}</Fact><Fact k="Last dividend, each share">{c.dividend ? `${c.dividend.amount.toFixed(3)} ${c.dividend.currency}` : undefined}</Fact><Fact k="Declared as">{c.dividend?.declared}</Fact><Fact k="Tax already paid (franking)">{c.dividend?.frankingPct !== undefined ? `${c.dividend.frankingPct}%` : undefined}</Fact><Fact k="Had to own it before">{c.dividend?.exDate ? au(c.dividend.exDate) : undefined}</Fact><Fact k="Paid on">{c.dividend?.payDate ? au(c.dividend.payDate) : undefined}</Fact></dl>
     </Section>
-    <Section className="an-b co-half w-4" title="Latest announcements" answer={c.news.length ? undefined : c.asxOff ? 'Open them on the ASX’s own site:' : 'Announcements are shown for ASX shares.'}>
+    <Section className="an-b co-half w-4" title="Latest announcements" answer={c.news.length ? undefined : c.asxOff ? 'Open them on the ASX’s own site, or on Market Index:' : 'Announcements are shown for ASX shares.'}>
       {c.asxOff && <AsxLinks code={c.ticker} />}
       <ul className="co-news">{c.news.map((n) => <li key={n.date + n.headline}><span className="mono">{au(n.date)}</span> {n.priceSensitive && <b title="The ASX marked this as likely to move the price">Price sensitive</b>} {n.headline}</li>)}</ul>
     </Section>

@@ -9,9 +9,10 @@ import { saveNote, useNote } from './notes';
 import { askText, setSettings, toast, useStore } from './store';
 
 /** Pages on the ASX's own website, for the person to open. Used wherever the app is not reading that site itself. */
+/** Links for a person to press. Nothing here is fetched: Market Index and the ASX both forbid programs reading their sites. */
 export function AsxLinks({ code }: { code?: string }) {
   const a = (href: string, t: string) => <a href={href} target="_blank" rel="noreferrer">{t}</a>;
-  return <span className="asx-links">{code && a(asxPage(code), `${code.replace('.AX', '')} on the ASX site`)}{a(ANN_LISTS.today, 'Today’s announcements')}{a(ANN_LISTS.previous, 'The day before')}</span>;
+  return <span className="asx-links">{code && a(asxPage(code), `${code.replace('.AX', '')} on the ASX site`)}{a(ANN_LISTS.today, 'Today’s announcements')}{a(ANN_LISTS.previous, 'The day before')}{code ? a(`https://www.marketindex.com.au/asx/${code.replace('.AX', '').toLowerCase()}`, `${code.replace('.AX', '')} on Market Index`) : a('https://www.marketindex.com.au/asx/announcements', 'Market Index')}</span>;
 }
 /** The switch for reading the ASX's website. Off in every new copy. */
 export function AsxSwitch() {
