@@ -195,9 +195,9 @@ function MarketPick({ look }: { look: (s: string) => void }) {
   return <span className="an-pick"><input value={word} onChange={(e) => setWord(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) take(hits[0].name); if (e.key === 'Escape' && word) { e.stopPropagation(); setWord(''); } }} placeholder="Any market" aria-label="Look at any market your broker lists" />{w && <span className="an-hits">{hits.length ? hits.map((s) => <button key={s.name} onClick={() => take(s.name)}><b>{s.name}</b> {s.description}</button>) : <span>No market matches.</span>}</span>}</span>;
 }
 type View = 'all' | 'open' | 'one' | 'mine' | 'tips' | 'rates';
-export function AnalyticsPage({ onClose }: { onClose: () => void }) {
+export function AnalyticsPage({ onClose, start }: { onClose: () => void; start?: View }) {
   const chart = useStore((s) => s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol || 'AUS200'), list = useStore((s) => s.settings.watchlist), tz = useStore((s) => s.settings.timezone), replay = useStore((s) => s.workspace.replay?.active), limit = useStore((s) => s.settings.trading.maxRiskPct);
-  const [view, setView] = useState<View>('all'), [picked, setPicked] = useState<string | null>(null), symbol = picked ?? chart, digits = useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits) ?? 2, live = useStore((s) => s.prices[symbol]), first = useRef(true), page = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<View>(start ?? 'all'), [picked, setPicked] = useState<string | null>(null), symbol = picked ?? chart, digits = useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits) ?? 2, live = useStore((s) => s.prices[symbol]), first = useRef(true), page = useRef<HTMLDivElement>(null);
   const show = (v: View) => { setView(v); page.current?.scrollTo(0, 0); }, look = (s: string) => { setPicked(s); show('one'); };
   useEffect(() => { if (first.current) { first.current = false; return; } setPicked(null); show('one'); }, [chart]); // picking a market in the search box at the top shows it here
   const one = view === 'one' && !replay, m = useLive<MarketAnalytics>(one ? `/api/analytics?symbol=${encodeURIComponent(symbol)}` : null, 60), a = useLive<AccountAnalytics>(view === 'mine' && !replay ? '/api/analytics/account' : null, 60);

@@ -297,6 +297,7 @@ export function App() {
   const [page, setPage] = useState<'dash' | 'analytics' | 'company' | 'screener' | 'learn' | 'markets' | 'more' | null>(() => (onPhone() ? 'markets' : null)), dash = page === 'dash', setDash = (on: boolean) => setPage(on ? 'dash' : null); // the full-screen pages over the charts
   useEffect(() => { document.querySelector('.wsbar [role=tab].on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }, [page]); // a narrow screen shows only some of the pages along the top
   const [lessonAt, setLesson] = useState(''); // a lesson another screen asked for
+  const [anAt, setAnAt] = useState<{ view?: 'open'; n: number }>({ n: 0 }); // the part of Analytics a message asked for
   const closePage = useCallback(() => setPage(null), []);
   const [aiView, setAiView] = useState<'chat' | 'watch'>('chat');
   // a phone opens on its markets page, and only shows a workspace when you pick one there, so your computer's screen is left as it was
@@ -310,7 +311,8 @@ export function App() {
   useEffect(() => { // a buy or sell started from a market's name: bring the charts to the front so the plan can be seen
     const show = () => { setPage(null); setModal(null); if (onPhone()) { setDeskOpen(false); setSideOpen(false); setTradesSheet(false); return; } const w = getState().workspace, on = (w.desks || []).find((d) => d.id === w.desk); if (on && !on.addons.some((a) => a.type === 'charts')) showDesk(null); };
     const company = () => setPage('company'); window.addEventListener('boobook-company', company); const finder = () => setPage('screener'); window.addEventListener('boobook-screener', finder); const lesson = (e: Event) => { setLesson(String((e as CustomEvent).detail || '')); setPage('learn'); }; window.addEventListener('boobook-learn', lesson);
-    window.addEventListener('boobook-charts', show); return () => { window.removeEventListener('boobook-charts', show); window.removeEventListener('boobook-company', company); window.removeEventListener('boobook-screener', finder); window.removeEventListener('boobook-learn', lesson); };
+    const before = () => { setModal(null); setSideOpen(false); setTradesSheet(false); setAnAt((x) => ({ view: 'open', n: x.n + 1 })); setPage('analytics'); }; window.addEventListener('boobook-beforeopen', before);
+    window.addEventListener('boobook-charts', show); return () => { window.removeEventListener('boobook-beforeopen', before); window.removeEventListener('boobook-charts', show); window.removeEventListener('boobook-company', company); window.removeEventListener('boobook-screener', finder); window.removeEventListener('boobook-learn', lesson); };
   }, []);
   const [modal, setModal] = useState<'settings' | 'tools' | 'indicators' | 'playbook' | 'plan' | 'backtest' | 'journal' | 'record' | 'insights' | 'myjournal' | 'library' | 'holdings' | 'compare' | 'setup' | 'growth' | 'size' | 'keys' | 'tour' | null>(null);
 
@@ -519,7 +521,7 @@ export function App() {
         {phone && page === 'markets' && <PhoneMarkets onChart={() => goPhone('charts')} />}
         {phone && page === 'more' && <PhoneMore groups={more} />}
         {dash && <Dashboard onClose={() => setDash(false)} />}
-        {page === 'analytics' && <AnalyticsPage onClose={closePage} />}
+        {page === 'analytics' && <AnalyticsPage key={anAt.n} start={anAt.view} onClose={closePage} />}
         {page === 'company' && <CompanyPage onClose={closePage} />}
         {page === 'screener' && <ScreenerPage onClose={closePage} onChart={() => (phone ? goPhone('charts') : (setPage(null), showDesk(null)))} />}
         {page === 'learn' && <LearnPage start={lessonAt} onStarted={() => setLesson('')} onClose={closePage} onCharts={() => (phone ? goPhone('charts') : (setPage(null), showDesk(null)))} onPlan={() => setModal('plan')} />}

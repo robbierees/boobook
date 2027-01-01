@@ -3,7 +3,7 @@
 // so the index "opens" at the last close), so each sector here is the plain average of its biggest shares, which do.
 import { odds, type Odds } from './analytics';
 import { shared } from './handover';
-import { localDate } from './sessions';
+import { localDate, zonedToUnix } from './sessions';
 import type { Candle } from './types';
 
 export interface LeadSector { id: string; name: string; /** the US fund that stands for it */ us: string; usName: string; /** the ASX's big names in it */ shares: string[]; /** the industry the whole-ASX list files it under */ industry?: string }
@@ -69,7 +69,7 @@ export function trendOf(days: Day[][]): { trend: Trend; month: number } | undefi
 }
 export interface Strong { symbol: string; month?: number | null }
 export interface LeadRow { id: string; name: string; us: string; usName: string; /** last night, % */ move?: number; /** a usual night for it, % */ unit: number; /** at least a usual night */ big: boolean; trend?: Trend; month?: number; side?: Side; nights: number; from?: string; inGap: number; inAfter: number; /** today, once Sydney is open: the jump, and the move since */ gap?: number; since?: number; strong: Strong[]; note?: string }
-export interface BeforeOpen { at: number; note?: string; wait?: boolean; /** the Sydney day this is about */ day?: string; opens?: number; state?: 'waiting' | 'trading'; /** the New York day the moves are from */ usDay?: string; /** New York is trading now, or has not yet */ early?: boolean; rows: LeadRow[]; backdrop: { name: string; symbol: string; pct: number }[]; problems: string[] }
+export interface BeforeOpen { at: number; note?: string; wait?: boolean; /** the Sydney day this is about */ day?: string; opens?: number; state?: 'waiting' | 'trading'; /** the New York day the moves are from */ usDay?: string; /** New York is trading now, or has not yet */ early?: boolean; rows: LeadRow[]; backdrop: { name: string; symbol: string; pct: number }[]; problems: string[]; /** the plan for this day: a draft until it has been written down */ plan?: OpenPlan & { draft: boolean; due?: number } }
 /** One sector's row. `day` is the Sydney day it is about, `last` the one before it. */
 export function leadRow(l: LeadSector, usDays: Day[], shares: { done: Day[]; running?: Day }[], last: string, day: string): LeadRow {
   const m = sectorDays(shares.map((s) => s.done)), all = nightsFor(m, usDays), unit = median(all.map((x) => Math.abs(x.us))), u = overnight(usDays, last, day), big = !!u && Math.abs(u.pct) >= unit, t = trendOf(shares.map((s) => s.done.filter((x) => x.day < day)));
@@ -86,8 +86,8 @@ export function sydneyDays(now: number, trades: (day: string) => boolean): { day
   for (let i = 0; i < 12 && !trades(day); i++) day = step(day, 1); let last = step(day, -1); for (let i = 0; i < 12 && !trades(last); i++) last = step(last, -1); return { day, last };
 }
 /** The strongest of a sector's big shares over the last month, best first. */
-export function strongest(l: LeadSector, days: Day[][], n = 3): { ticker: string; month: number }[] {
-  return l.shares.flatMap((t, i) => { const d = days[i] ?? [], a = d[d.length - 22], b = d[d.length - 1]; return a && b ? [{ ticker: t, month: (b.close / a.close - 1) * 100 }] : []; }).sort((a, b) => b.month - a.month).slice(0, n);
+export function strongest(l: LeadSector, days: Day[][], n = 3, weakest = false): { ticker: string; month: number }[] {
+  return l.shares.flatMap((t, i) => { const d = days[i] ?? [], a = d[d.length - 22], b = d[d.length - 1]; return a && b ? [{ ticker: t, month: (b.close / a.close - 1) * 100 }] : []; }).sort((a, b) => (weakest ? a.month - b.month : b.month - a.month)).slice(0, n);
 }
 const pc = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}%`, list = (x: string[]) => (x.length < 2 ? x.join('') : `${x.slice(0, -1).join(', ')} and ${x[x.length - 1]}`), low = (r: LeadRow) => r.name.toLowerCase();
 /** The night in two or three plain sentences: what was biggest, what goes with its own trend, and what history says about chasing it. */
@@ -98,4 +98,26 @@ export function openWords(d: BeforeOpen): string[] {
   const w = big.filter((x) => standing(x) === 'with'); out.push(w.length ? `Going the same way as the ASX sector’s own trend: ${list(w.map((x) => `${low(x)} (${x.trend})`))}.` : 'None of the big moves goes the same way as the ASX sector’s own trend.');
   const c = big.filter((x) => x.side?.carries); out.push(c.length ? `After a night like this, ${list(c.map(low))} ${c.length > 1 || /s$/.test(low(c[0])) ? 'have' : 'has'} kept going after the open more often than not, by a small amount. For the rest, most of the move has come in the opening jump and what followed was not reliable.` : 'After nights like this, most of the move has come in the opening jump and what followed was not reliable, so chasing it has had no edge.');
   return out;
+}
+
+// ---- the plan, written half an hour before Sydney opens and then left alone ----
+/** One share to watch: what would make it worth a look half an hour in, and what rules it out. Prices are the last session's. */
+export interface PlanShare { symbol: string; close: number; /** the last session's high (or low, going down) */ trigger: number; /** opening beyond this has already used up a usual day */ tooFar: number }
+export interface PlanItem { id: string; name: string; way: 'up' | 'down'; move: number; /** such nights have carried on after the open */ carries: boolean; shares: PlanShare[] }
+export interface OpenPlan { day: string; at: number; words: string[]; items: PlanItem[] }
+/** When it is written and when the Asian session pick is made, by Sydney's clock, so both move with daylight saving. */
+export const PLAN_TIME = '09:30', ASIA_TIME = '10:30';
+const hm = (t: string) => { const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(t.trim()); return m ? [Number(m[1]), Number(m[2])] : undefined; };
+/** A Sydney time of day as Unix seconds, on a Sydney date. */
+export function sydneyAt(day: string, time: string): number | undefined { const c = hm(time), [y, m, d] = day.split('-').map(Number); return c && zonedToUnix(SYD, y, m, d, c[0], c[1]); }
+/** The levels for one share from its finished daily candles, or undefined when they make no sense together. */
+export function planShare(symbol: string, c: Candle[], way: 'up' | 'down'): PlanShare | undefined {
+  const a = c.slice(-15), b = a[a.length - 1]; if (a.length < 15) return undefined; let sum = 0; for (let i = 1; i < a.length; i++) sum += Math.max(a[i].high, a[i - 1].close) - Math.min(a[i].low, a[i - 1].close);
+  const day = sum / (a.length - 1), trigger = way === 'up' ? b.high : b.low, tooFar = way === 'up' ? b.close + day : b.close - day; return day > 0 && (way === 'up' ? tooFar > trigger : tooFar < trigger) ? { symbol, close: b.close, trigger, tooFar } : undefined;
+}
+/** Up to three sectors where a big night agrees with the sector's own trend, the biggest against its usual night first. */
+export const planRows = (rows: LeadRow[]): LeadRow[] => rows.filter((r) => standing(r) === 'with').sort((a, b) => Number(!!b.side?.carries) - Number(!!a.side?.carries) || Math.abs(b.move!) / b.unit - Math.abs(a.move!) / a.unit).slice(0, 3);
+export function planNote(p: OpenPlan): string {
+  const up = p.items.filter((i) => i.way === 'up'), down = p.items.filter((i) => i.way === 'down'), say = (i: PlanItem) => `${i.name.toLowerCase()} (${i.shares.map((s) => s.symbol.replace(/^\$|\.(AX|AU)$/g, '')).join(', ')})`;
+  return p.items.length ? [up.length ? `Watch for strength: ${list(up.map(say))}.` : '', down.length ? `Watch for weakness: ${list(down.map(say))}.` : ''].filter(Boolean).join(' ') : 'Nothing lines up today: no big US move goes with an ASX sector’s own trend. There is no need to trade the open.';
 }

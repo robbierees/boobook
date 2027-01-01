@@ -80,4 +80,10 @@ it('a share opens as a chart on daily and weekly candles, and never touches the 
     await expect(dead.screen('shares-us-sectors', 'D', 60)).rejects.toThrow(/did not answer/);
     await expect(dead.mood('shares-us-sectors', 60)).rejects.toThrow(/did not answer/);
   });
+  it('makes one candle of a day the source sends twice, by the exchange\'s own date', () => {
+    const at = (s: string) => Date.parse(s) / 1000, q = (o: number[], h: number[], l: number[], c: number[], v: number[], ts: number[], off: number) => parseShares({ chart: { result: [{ meta: { gmtoffset: off }, timestamp: ts, indicators: { quote: [{ open: o, high: h, low: l, close: c, volume: v }] } }] } });
+    const syd = q([8.9, 9, 9], [9, 10, 10.2], [8.7, 9, 9], [8.7, 10, 10.1], [41, 3653, 3660], [at('2026-12-29T23:00:00Z'), at('2026-12-30T23:00:00Z'), at('2026-12-31T03:10:14Z')], 39600); // one Sydney day, two UTC dates
+    expect(syd).toHaveLength(2); expect(syd[1]).toEqual({ time: at('2026-12-30T23:00:00Z'), open: 9, high: 10.2, low: 9, close: 10.1, volume: 3660 });
+    expect(weekly(syd)[0].volume).toBe(3701); expect(q([1, 1], [1, 1], [1, 1], [1, 1], [5, 6], [at('2026-12-30T14:30:00Z'), at('2026-12-31T14:30:00Z')], -18000)).toHaveLength(2);
+  });
 });

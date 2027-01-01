@@ -91,7 +91,7 @@ export interface Theme { primary: string; highlight: string; up: string; down: s
 
 /** One add-on (a tile) in a custom workspace. `w` is its width in twelfths of the screen, `h` its height in quarters. */
 export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'screener' | 'strength' | 'seasons' | 'mood' | 'economy' | 'briefs' | 'news' | 'alerts' | 'drawings' | 'ai' | 'history' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher'
-  | 'best' | 'checklist' | 'aipic' | 'looks' | 'sessions' | 'levels' | 'range' | 'plan' | 'size' | 'minichart' | 'movers' | 'journal' | 'notes' | 'corr' | 'vol' | 'costs' | 'cot' | 'earnings' | 'anns' | 'tracker' | 'paper' | 'happened' | 'banks' | 'yields' | 'results' | 'days' | 'handover' | 'beforeopen';
+  | 'best' | 'checklist' | 'aipic' | 'looks' | 'sessions' | 'levels' | 'range' | 'plan' | 'size' | 'minichart' | 'movers' | 'journal' | 'notes' | 'corr' | 'vol' | 'costs' | 'cot' | 'earnings' | 'anns' | 'tracker' | 'paper' | 'happened' | 'banks' | 'yields' | 'results' | 'days' | 'handover' | 'beforeopen' | 'asxall';
 /**
  * One widget on a screen. `x`, `y`, `w`, `h` are cells on a grid 12 columns wide with 12 rows to a screen height (see shared/widgets.ts);
  * a widget saved before dragging existed has no x and y, and its h counts quarter-screens. `symbol` pins it to one market
@@ -216,6 +216,8 @@ export interface Settings {
   economyCountries: string;
   /** Everything from Yahoo Finance: share charts, whole-market share scans, company figures, reporting dates and the VIX. Off until the owner has read shared/yahoo.ts and switched it on. */
   companyYahoo?: boolean;
+  /** When the plan before the ASX opens is written, HH:MM by Sydney's clock. */
+  openPlanTime?: string;
   /** your own saved screens on the Screener page */ screens?: import('./scans').Screen[];
   /** Read the ASX's own website automatically: announcements, company pages and the company list. Off until the owner switches it on: the ASX's terms ask for its written permission first. */
   asxAuto?: boolean;
@@ -303,7 +305,7 @@ export const DEFAULT_SETTINGS: Settings = {
   timezone: 'Australia/Brisbane',
   sessionTimezone: 'Australia/Sydney',
   economyCountries: 'AU,US',
-  companyYahoo: false,
+  companyYahoo: false, openPlanTime: '09:30',
   asxAuto: false,
   shareTickers: '',
   libraryRepo: '',
@@ -388,7 +390,7 @@ export interface PlaybookEntry { id: string; title: string; body: string; update
 export interface Brief { id: string; kind: 'day' | 'week'; time: number; text: string }
 
 /** One in-app notification. `time` is in milliseconds. */
-export interface Notice { id: string; time: number; title: string; body: string; /** stays on screen until closed */ urgent?: boolean; /** what a tap opens: a set-up with its plan */ go?: NoticeGo; /** or the chart events it is about, with what to draw for each */ see?: NoticeSee[] }
+export interface Notice { id: string; time: number; title: string; body: string; /** a tap opens this page */ page?: 'beforeopen'; /** stays on screen until closed */ urgent?: boolean; /** what a tap opens: a set-up with its plan */ go?: NoticeGo; /** or the chart events it is about, with what to draw for each */ see?: NoticeSee[] }
 export interface NoticeSee { symbol: string; tf: Tf; title: string; marks: { type: DrawingType; points: Point[]; label?: string; color?: string; text?: string }[] }
 export interface NoticeGo { /** the entry chart; left out = 15-minute */ tf?: Tf; symbol: string; side: 'long' | 'short'; entry: number; stop: number; target?: number }
 /** Gives a set of charts enough panels for its layout. New ones show the same market on timeframes that are not up yet. */

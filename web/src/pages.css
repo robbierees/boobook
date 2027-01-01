@@ -213,3 +213,13 @@ table.cal { display: table; }
 @container (max-width: 1180px) { .bo-bar { width: 84px; } } @container (max-width: 1120px) { .bo-sx { display: none; } .bo-small { display: block; font-size: 15px; } .bo-small > div { padding: 3px 0; } }
 @container (max-width: 720px) { .bo-bar { display: none; } .bo-x { display: none; } .bo-n { width: auto; } .bo-t :is(th, td) { white-space: normal; } .bo-sh { min-height: 40px; } .bo-back button { flex-basis: 30%; } }
 @container (max-width: 560px) { .bo-live .bo-after { display: none; } .bo-live td:first-child .mc-sub { display: none; } }
+.bo-plan { border: 1px solid var(--rule); } .bo-plan h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 0; padding: 7px 10px; background: var(--strip); font-size: 16px; font-weight: 600; } .bo-plan h3 span { font-size: 14px; font-weight: 400; } .bo-plan > p { margin: 0; padding: 8px 10px; font-size: 14px; }
+.bo-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 1px; overflow: hidden; } .bo-card { padding: 9px 10px; box-shadow: 0 0 0 1px var(--rule); } .bo-card > p { margin: 6px 0 0; font-size: 14px; } .bo-hd { display: flex; justify-content: space-between; gap: 10px; font-size: 15px; } .bo-hd span { font-weight: 600; }
+.bo-ask { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 10px; align-items: start; padding-top: 9px; font-size: 14px; line-height: 1.45; } .bo-ask > div > span { display: block; } .bo-ask .bo-sh { margin: 0; justify-content: space-between; }
+@container (max-width: 400px) { .bo-cards { grid-template-columns: minmax(0, 1fr); } }
+.bo-pick { display: flex; flex-wrap: wrap; gap: 4px 22px; padding: 4px 6px 0; } .bo-cheap .bo-ct td { vertical-align: middle; } .bo-cheap .bo-ct .bo-sh { min-width: 62px; margin: 0 10px 0 0; } .bo-nm { font-size: 14px; }
+@container (max-width: 700px) { .bo-nm { display: none; } .bo-cheap .bo-ct .bo-sh { margin: 0; } }
+.ax { container-type: inline-size; } .ax-top { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 8px; background: #000; font-size: 14px; } .ax-top input { flex: 1 1 170px; max-width: 300px; } .ax-top input, .ax-top select { min-height: 34px; font-size: 14px; }
+.ax-th { padding: 0; min-height: 30px; border: 0; background: none; color: #fff; font: inherit; } .ax-t td { vertical-align: middle; } .ax-t .bo-sh { min-width: 62px; margin: 0 10px 0 0; } .ax-nm { font-size: 14px; } .ax-more { margin: 8px; }
+@container (max-width: 960px) { .ax-i { display: none; } } @container (max-width: 760px) { .ax-x { display: none; } } @container (max-width: 520px) { .ax-nm { display: none; } .ax-t .bo-sh { margin: 0; } }
+.ax-t th { vertical-align: middle; }

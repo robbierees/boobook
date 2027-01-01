@@ -15,6 +15,7 @@ import { fetchShare, weekly } from './shares';
 import { load, save } from './store';
 import { YAHOO_OFF } from '../shared/yahoo';
 import type { Bulk } from './yahoo';
+import type { AsxRow } from '../shared/cheap';
 
 const LIST_URLS: Record<string, string[]> = {
   // the ASX's company directory (code, name, industry group, listing date, market value) and its older plain list, which also carries funds: the two are merged, and either alone is enough
@@ -55,7 +56,7 @@ export const MIN_TURNOVER = 500_000;
 /** ASX penny shares trade far less, so the bar is low there and the screener says when a share is thinly traded. */
 export const MIN_BY_LIST: Record<string, number> = { 'shares-asx-all': 20_000, 'shares-us-all': 500_000 };
 
-interface Kept { at: number; started: number; total: number; done: number; failed: number; thin: number; names: Record<string, string>; D: ScreenRow[]; W: ScreenRow[]; note?: string }
+interface Kept { at: number; started: number; total: number; done: number; failed: number; thin: number; names: Record<string, string>; D: ScreenRow[]; W: ScreenRow[]; note?: string; /** the whole ASX list, thinly traded shares too */ every?: AsxRow[]; everyAt?: number }
 export interface BigStatus { /** the ASX's list may not be read (Settings, asxAuto) */ off?: string; list: string; name: string; running: boolean; done: number; total: number; at: number; kept: number; note?: string }
 export class BigScan {
   asxOn: () => boolean = () => true; yahooOn: () => boolean = () => true;
@@ -74,6 +75,8 @@ export class BigScan {
     if (!k) return { at: Math.floor(Date.now() / 1000), tf, universe: list, scanned: 0, available: 0, rows: [], problems: [], shares: true, names: {}, note: r ? `The first scan is running: ${r.done} of ${r.total} shares read so far.` : 'This list has not been scanned yet. Press "Scan the whole market now". It runs in the background and takes several minutes.' };
     return { at: k.at, tf, universe: list, scanned: k.done, available: k.total, rows: k[tf], problems: [], shares: true, names: k.names, note: `${k[tf].length} shares kept out of ${k[tf].length + k.thin + k.failed}: ${k.thin} trade too little to matter${k.failed ? ` and ${k.failed} had no prices` : ''}.${r ? ` A new scan is running: ${r.done} of ${r.total}.` : ''}${k.note ? ` ${k.note}` : ''}` };
   }
+  /** Every share in the list, whether or not it trades enough to be scanned. */
+  every(list: string): { at: number; rows: AsxRow[] } { const k = this.kept(list); return { at: k?.everyAt ?? 0, rows: k?.every ?? [] }; }
   async tickers(list: string): Promise<Listed[]> {
     if (list === 'shares-asx-all' && !this.asxOn()) throw new Error(ASX_OFF);
     const out = new Map<string, Listed>(), asx = list === 'shares-asx-all';
@@ -99,14 +102,16 @@ export class BigScan {
     this.running.set(list, state);
     return (async () => {
       const started = Math.floor(Date.now() / 1000), names: Record<string, string> = {}, D: ScreenRow[] = [], W: ScreenRow[] = [];
-      let failed = 0, thin = 0, busyInARow = 0, note: string | undefined;
+      let failed = 0, thin = 0, busyInARow = 0, note: string | undefined, every: Pick<Kept, 'every' | 'everyAt'> = {};
       try {
         const facts = new Map<string, Partial<ScreenRow>>(), least = this.bulk ? MIN_BY_LIST[list] ?? MIN_TURNOVER : MIN_TURNOVER; let all: Listed[];
         if (this.bulk) {
           const got = await this.bulk(list), busy = got.filter((b) => b.turnover >= least); thin = got.length - busy.length; all = busy.map((b) => [b.ticker, b.name, b.sector, b.cap]);
+          if (list === 'shares-asx-all') every = { every: got.map((b): AsxRow => [b.ticker, b.name, b.sector, b.cap, b.price, b.changePct, Math.round(b.turnover)]), everyAt: started };
           for (const b of busy) facts.set(b.ticker, { ...(b.pe ? { pe: b.pe } : {}), ...(b.pb ? { pb: b.pb } : {}), ...(b.yieldPct ? { yieldPct: b.yieldPct } : {}), ...(b.high52 ? { fromHigh: +Math.max(0, 100 * (1 - b.price / b.high52)).toFixed(1) } : {}), ...(b.low52 ? { fromLow: +Math.max(0, 100 * (b.price / b.low52 - 1)).toFixed(1) } : {}) });
           // the first time, prices and company figures show at once; gains, trend and rules fill in when the candles have been read
-          if (!this.kept(list)?.D.some((r) => r.spark)) this.keep.save<Kept>(`bigscan-${list}`, { at: started, started, total: all.length, done: 0, failed: 0, thin, names: Object.fromEntries(busy.map((b) => [b.ticker, b.name])), D: busy.map((b) => ({ symbol: b.ticker, section: b.name, close: b.price, time: b.time, changePct: b.changePct, rsi: null, score: null, atrPct: null, hits: [], ...(b.sector ? { sector: b.sector } : {}), ...(b.cap ? { cap: b.cap } : {}), turnover: b.turnover, ...facts.get(b.ticker) })), W: [] });
+          if (!this.kept(list)?.D.some((r) => r.spark)) this.keep.save<Kept>(`bigscan-${list}`, { at: started, started, total: all.length, done: 0, failed: 0, thin, names: Object.fromEntries(busy.map((b) => [b.ticker, b.name])), D: busy.map((b) => ({ symbol: b.ticker, section: b.name, close: b.price, time: b.time, changePct: b.changePct, rsi: null, score: null, atrPct: null, hits: [], ...(b.sector ? { sector: b.sector } : {}), ...(b.cap ? { cap: b.cap } : {}), turnover: b.turnover, ...facts.get(b.ticker) })), W: [], ...every });
+          else if (every.every) this.keep.save<Kept>(`bigscan-${list}`, { ...this.kept(list)!, ...every });
         } else all = await this.tickers(list);
         state.total = all.length;
         let next = 0;
@@ -134,7 +139,7 @@ export class BigScan {
         await Promise.all(Array.from({ length: this.lanes }, worker)); // a few at a time: quick enough, and gentle on a free service
         if (state.stop && !note) note = 'The scan was stopped early.';
         D.sort((x, y) => x.symbol.localeCompare(y.symbol)); W.sort((x, y) => x.symbol.localeCompare(y.symbol));
-        if (D.length || !this.kept(list)) this.keep.save<Kept>(`bigscan-${list}`, { at: Math.floor(Date.now() / 1000), started, total: state.total, done: state.done, failed, thin, names, D, W, note });
+        if (D.length || !this.kept(list)) this.keep.save<Kept>(`bigscan-${list}`, { at: Math.floor(Date.now() / 1000), started, total: state.total, done: state.done, failed, thin, names, D, W, note, ...every });
       } finally { this.running.delete(list); }
       return this.status(list);
     })();

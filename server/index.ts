@@ -38,6 +38,9 @@ import { alertsWaiting, Watch } from './watch';
 import { alertReady } from '../shared/wake';
 import { lookHours, looksReleased, pickDue } from '../shared/looks';
 import { dayIn, exchangeFor, tradesOn } from '../shared/specialdays';
+import { ASIA_TIME, PLAN_TIME, planNote, sydneyAt, sydneyDay, sydneyDays } from '../shared/beforeopen';
+import { YAHOO_OFF } from '../shared/yahoo';
+import { cheapShares, type AsxList, type CheapList } from '../shared/cheap';
 import { lossCheck } from './pastlosses';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
@@ -331,7 +334,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/library') { try { json(res, 200, await communityPacks(app.settings.libraryRepo, fetch, Date.now(), q.get('fresh') === '1')); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p.startsWith('/api/macro/')) {
       const sym = String(q.get('symbol')), part = p.slice(11);
-      try { json(res, 200, part === 'banks' ? await macro.banks() : part === 'yields' ? await macro.yields() : part === 'pair' ? await macro.pair(sym) : part === 'results' ? await macro.results() : part === 'handover' ? await app.handover(sym) : part === 'beforeopen' ? await app.beforeOpen() : { error: 'Unknown page' }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
+      try { json(res, 200, part === 'banks' ? await macro.banks() : part === 'yields' ? await macro.yields() : part === 'pair' ? await macro.pair(sym) : part === 'results' ? await macro.results() : part === 'handover' ? await app.handover(sym) : part === 'beforeopen' ? await app.beforeOpen() : part === 'cheap' ? cheapList() : part === 'asx' ? asxList() : { error: 'Unknown page' }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
     }
     if (p === '/api/economy') { try { json(res, 200, await economy(app.settings.economyCountries)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/strength') { try { json(res, 200, await app.strength(String(q.get('tf') || 'D') as Tf)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
@@ -828,13 +831,33 @@ let pickShutLogged = 0;
 async function pickTick() {
   const ai = app.settings.ai, now = Math.floor(Date.now() / 1000);
   if (agent.busy() || app.workspace.replay?.active) return;
-  const syd = exchangeFor('AUS200')!, asia = !!ai.asiaPick && pickDue(ai.asiaPickTime || '10:30', app.settings.timezone, now, agent.lastDailyPick(true)) && tradesOn(syd, dayIn(syd.tz, now)); // the Asian one waits for a day Sydney trades
+  const syd = exchangeFor('AUS200')!, asia = !!ai.asiaPick && pickDue(ai.asiaPickTime || ASIA_TIME, syd.tz, now, agent.lastDailyPick(true)) && tradesOn(syd, dayIn(syd.tz, now)); // the Asian one waits for a day Sydney trades
   if (!asia && !(ai.dailyPick && pickDue(ai.dailyPickTime, app.settings.timezone, now, agent.lastDailyPick()))) return;
   if (!(await agent.pickCanRun())) { if (now - pickShutLogged > 4 * 3600) { pickShutLogged = now; log('daily paper pick: nothing it may look at is open, so no look was used'); } return; }
   if (agent.busy()) return;
   const r = await agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: { daily: true, ...(asia ? { asia: true } : {}), ...(ai.watchOnly ? { symbol: ai.watchOnly } : {}) } }); log(`${asia ? 'Asian session' : 'daily'} paper pick: ${r.ok ? 'started' : r.error}`);
 }
 setInterval(() => { void pickTick().catch((e) => log(`daily paper pick: ${(e as Error).message}`)); }, 60000).unref();
+
+// cheap ASX shares: from the whole-market read, which is made again once Sydney has closed and its prices have settled
+let cheapTried = 0;
+function cheapList(): CheapList {
+  const now = Math.floor(Date.now() / 1000), syd = exchangeFor('AUS200')!; if (app.settings.companyYahoo !== true) return { at: now, rows: [], note: YAHOO_OFF };
+  const { last } = sydneyDays(now, (d) => tradesOn(syd, d)), s = bigScan.status('shares-asx-all'), settled = sydneyAt(last, '16:45')!, res = bigScan.result('shares-asx-all', 'D');
+  if (!s.off && !s.running && s.at < settled && now >= settled && now - cheapTried > 1800) { cheapTried = now; void bigScan.start('shares-asx-all').then((r) => log(`cheap shares: whole ASX read, ${r.kept} kept`)).catch((e) => log(`cheap shares: ${(e as Error).message}`)); }
+  const run = bigScan.status('shares-asx-all'), day = res.rows.some((r) => r.relVol !== undefined) ? res.rows.reduce((m, r) => (sydneyDay(r.time) > m ? sydneyDay(r.time) : m), '') : '';
+  return { at: now, ...(day ? { day } : {}), ...(run.running ? { reading: { done: run.done, total: run.total } } : {}), rows: day ? cheapShares(res.rows, day) : [] };
+}
+function asxList(): AsxList { const c = cheapList(), e = bigScan.every('shares-asx-all'); if (c.note) return { at: c.at, rows: [], note: c.note }; // asking also starts the day's read when it is due
+  if (!e.rows.length && !bigScan.status('shares-asx-all').running && c.at - cheapTried > 1800) { cheapTried = c.at; void bigScan.start('shares-asx-all').catch((x) => log(`every ASX share: ${(x as Error).message}`)); } return { at: e.at, rows: e.rows }; }
+// the plan for the day, written down half an hour before Sydney opens. Plain code: no AI run. Nothing is written once the market has opened.
+async function planTick() {
+  const syd = exchangeFor('AUS200')!, now = Math.floor(Date.now() / 1000), day = dayIn(syd.tz, now), at = sydneyAt(day, app.settings.openPlanTime || PLAN_TIME);
+  if (at && now >= at - 3600 && now < at && tradesOn(syd, day)) cheapList(); // so the cheap shares are ready by then
+  if (app.settings.companyYahoo !== true || !at || now < at || now >= sydneyAt(day, syd.open)! || !tradesOn(syd, day) || app.openPlans.some((p) => p.day === day)) return;
+  const p = await app.writePlan(day); if (!p) return; log(`plan before the open: written, ${p.items.length} sectors`); watch.notices.add('Your plan before the ASX opens', `${planNote(p)}`, `openplan:${day}`, false, undefined, undefined, undefined, 'beforeopen');
+}
+setInterval(() => { void planTick().catch((e) => log(`plan before the open: ${(e as Error).message}`)); }, 60000).unref();
 
 // optional once-a-day run before the ASX open (off unless switched on in Settings)
 let lastDaily = '';

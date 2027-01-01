@@ -1,4 +1,5 @@
 import { SURE, type AiCall, type CallGroup } from '../../shared/aijournal';
+import { ASIA_TIME, sydneyAt, sydneyDay } from '../../shared/beforeopen';
 import { EXTRA_REFS } from '../../shared/references';
 import { formatTime } from '../../shared/sessions';
 import { TF_SECONDS } from '../../shared/timeframes';
@@ -15,7 +16,7 @@ const move = (from: number, to: number) => { const p = (100 * (to - from)) / fro
 
 /** The one trade a day the AI has to name on paper, and how those have gone. */
 export function DailyPick({ digits }: { digits: (symbol: string) => number }) {
-  const on = useStore((s) => s.settings.ai.dailyPick === true), at = useStore((s) => s.settings.ai.dailyPickTime || '18:00'), early = useStore((s) => s.settings.ai.asiaPick === true), earlyAt = useStore((s) => s.settings.ai.asiaPickTime || '10:30'), tz = useStore((s) => s.settings.timezone), fired = useStore((s) => s.fired?.key);
+  const on = useStore((s) => s.settings.ai.dailyPick === true), at = useStore((s) => s.settings.ai.dailyPickTime || '18:00'), early = useStore((s) => s.settings.ai.asiaPick === true), earlySyd = useStore((s) => s.settings.ai.asiaPickTime || ASIA_TIME), tz = useStore((s) => s.settings.timezone), earlyUnix = sydneyAt(sydneyDay(Date.now() / 1000), earlySyd), earlyAt = earlyUnix ? formatTime(earlyUnix, tz, false) : earlySyd, fired = useStore((s) => s.fired?.key);
   const { d } = usePoll<View>('/api/aijournal', 60), list = d?.daily ?? [], all = d?.groups.find((g) => g.key === 'daily'), asia = d?.groups.find((g) => g.key === 'daily-asia'), by = d?.groups.filter((g) => g.key.startsWith('strat:')) ?? [], sure = d?.groups.filter((g) => g.key.startsWith('sure:')) ?? [];
   const score = (g: CallGroup) => `${g.win} won, ${g.loss} lost${g.expired ? `, ${g.expired} timed out` : ''}${g.missed ? `, ${g.missed} missed` : ''}${g.open ? `, ${g.open} running` : ''}${g.avgPct !== null ? `. Average ${g.avgPct > 0 ? '+' : ''}${g.avgPct}% of the amount risked` : ''}`;
   const one = list[0], rest = list.slice(1);
@@ -34,7 +35,7 @@ export function DailyPick({ digits }: { digits: (symbol: string) => number }) {
     <Fold id="pick" title="The AI's daily paper pick" sum={!on && !early ? 'Off' : one ? `${one.symbol} ${one.direction} · ${HOW[one.own?.status ?? one.same.status]}` : `First one at ${early ? earlyAt : at}`}>
       {d?.note ? <div className="note">{d.note}</div> : <>
         <label className="row" style={{ flexWrap: 'nowrap' }}><input type="checkbox" style={{ flexShrink: 0 }} checked={on} onChange={(e) => { const yes = e.target.checked; setSettings((s) => { s.ai.dailyPick = yes; }); }} /> Name one paper trade each weekday at {at}</label>
-        <label className="row" style={{ flexWrap: 'nowrap' }}><input type="checkbox" style={{ flexShrink: 0 }} checked={early} onChange={(e) => { const yes = e.target.checked; setSettings((s) => { s.ai.asiaPick = yes; }); }} /> And one for the Asian session at {earlyAt}, starting from what the US did overnight</label>
+        <label className="row" style={{ flexWrap: 'nowrap' }}><input type="checkbox" style={{ flexShrink: 0 }} checked={early} onChange={(e) => { const yes = e.target.checked; setSettings((s) => { s.ai.asiaPick = yes; }); }} /> And one for the Asian session at {earlyAt}, half an hour after the ASX opens (it moves with Sydney’s daylight saving)</label>
         {!one && <div className="note">{on || early ? 'No pick yet.' : 'Switch it on and the AI has to name its best trade once a day, so it builds a record of its own to learn from.'} Each one uses one AI run a day.</div>}
         {one && card(one, true)}
         {all && <div className="dp-sum"><b>All daily picks</b> {score(all)}{all.win + all.loss < 20 ? '. Too few to judge yet.' : ''}</div>}

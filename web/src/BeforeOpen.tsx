@@ -1,10 +1,11 @@
 // "Before the open": Wall Street's night by sector, beside the ASX sector that goes with it. Full size in Analytics, and a widget.
-import { openWords, standing, type BeforeOpen, type LeadRow } from '../../shared/beforeopen';
+import { openWords, standing, type BeforeOpen, type LeadRow, type PlanShare } from '../../shared/beforeopen';
 import { isShareSymbol, tickerOf } from '../../shared/sharelists';
 import { YAHOO_OFF } from '../../shared/yahoo';
 import type { Face } from '../../shared/widgets';
 import { Section, useLive, Waiting } from './analyticsKit';
 import { IS_DEMO } from './backend';
+import { CheapShares } from './CheapShares';
 import { YahooSwitch } from './ShareBits';
 import { setSymbol, useStore } from './store';
 
@@ -14,6 +15,8 @@ const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-AU'
 const WAY = { up: 'Trending up', down: 'Trending down', sideways: 'Sideways' };
 /** One bar either side of a middle line, all rows on one scale. */
 const Bar = ({ v, top }: { v: number; top: number }) => <span className="bo-bar" aria-hidden="true"><i className={v < 0 ? 'neg' : ''} style={{ width: `${Math.min(50, (Math.abs(v) / top) * 50)}%`, [v < 0 ? 'right' : 'left']: '50%' }} /></span>;
+const clock = (t: number, tz: string) => new Date(t * 1000).toLocaleTimeString('en-AU', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).replace(' ', '');
+const px = (v: number) => v.toFixed(v < 2 ? 3 : 2);
 const after = (r: LeadRow) => (!r.big ? 'Quieter than usual' : !r.side ? '' : r.side.carries ? `Kept going ${r.side.went.pct}% of the time` : `Not reliable (${r.side.went.pct ?? '?'}%)`);
 
 export function BeforeOpenPanel({ face = 'large' }: { face?: Face }) {
@@ -24,9 +27,14 @@ export function BeforeOpenPanel({ face = 'large' }: { face?: Face }) {
   const rows = face === 'small' ? d.rows.filter((r) => r.big).slice(0, 4) : d.rows, top = Math.max(1, ...d.rows.map((r) => Math.abs(r.move ?? 0))), live = d.state === 'trading', words = openWords(d);
   const open = (s: string) => { setSymbol(s); window.dispatchEvent(new Event('boobook-charts')); };
   const shares = (r: LeadRow) => r.strong.map((s) => <button key={s.symbol} className="bo-sh" title={`Open ${code(s.symbol)} on the chart`} onClick={() => open(s.symbol)}><b>{code(s.symbol)}</b>{s.month != null && <span className={Math.abs(s.month) < 0.5 ? '' : tone(s.month)}>{pct(s.month, 0)}</span>}</button>);
+  const ask = (s: PlanShare, way: 'up' | 'down') => <div key={s.symbol} className="bo-ask"><button className="bo-sh" title={`Open ${code(s.symbol)} on the chart`} onClick={() => open(s.symbol)}><b>{code(s.symbol)}</b><span>{px(s.close)}</span></button><div><span><b>Worth a look</b> if it holds {way === 'up' ? 'above' : 'below'} {px(s.trigger)}</span><span><b>Leave it</b> if it opens {way === 'up' ? 'above' : 'below'} {px(s.tooFar)}, or goes back {way === 'up' ? 'under' : 'over'} {px(s.close)}</span></div></div>;
   return <div className="mc bo">
-    <p className="mc-say"><b>{d.day && day(d.day)}</b>{d.opens && <>. Sydney {live ? 'opened' : 'opens'} at {new Date(d.opens * 1000).toLocaleTimeString('en-AU', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).replace(' ', '')} your time.</>}{d.early && ' New York is still trading, so these can change.'}</p>
+    <p className="mc-say"><b>{d.day && day(d.day)}</b>{d.opens && <>. Sydney {live ? 'opened' : 'opens'} at {clock(d.opens, tz)} your time.</>}{d.early && ' New York is still trading, so these can change.'}</p>
     {d.note && <p className="mc-note">{d.note}</p>}
+    {d.plan && face !== 'small' && <section className="bo-plan"><h3>The plan<span>{d.plan.draft ? (live ? 'Not written before the open today' : d.plan.due ? `Draft. Written down at ${clock(d.plan.due, tz)}, then it does not change` : 'Draft') : `Written at ${clock(d.plan.at, tz)}, before the open`}</span></h3>
+      {d.plan.items.length === 0 ? <p>Nothing lines up: no big US move goes with an ASX sector’s own trend. There is no need to trade the open.</p> : <><div className="bo-cards">{d.plan.items.map((i) => <div key={i.id} className="bo-card"><div className="bo-hd"><b>{i.name}</b><span className={i.way}>{i.way === 'up' ? 'Watch for strength' : 'Watch for weakness'}</span></div>{i.shares.map((s) => ask(s, i.way))}{i.way === 'down' && <p>Only useful if you can sell short. Otherwise it is a sector to stay out of.</p>}</div>)}</div>
+        <p>Wait half an hour after the open, then check. These are levels to look at, not tested signals, and not advice.</p></>}</section>}
+    {face === 'large' && <CheapShares />}
     {words.length > 0 && <ul className="bo-words">{words.map((w) => <li key={w}>{w}</li>)}</ul>}
     {face !== 'small' && d.backdrop.length > 0 && <div className="bo-back" role="group" aria-label="Since Sydney closed">{d.backdrop.map((b) => <button key={b.symbol} onClick={() => open(b.symbol)}><span>{b.name}</span><b className={tone(b.pct)}>{pct(b.pct)}</b></button>)}<span className="bo-cap">since Sydney last closed</span></div>}
     {rows.some((r) => r.move !== undefined) && <table className={`co-table mc-t bo-t${live ? " bo-live" : ""}`}><thead><tr><th>ASX sector</th><th>US overnight</th><th className="bo-x">Own trend</th>{live && <><th>Opening jump</th><th>Since the open</th></>}<th className="bo-x">Opened the same way</th><th className="bo-after">After the open</th><th className="bo-sx">Strongest this month</th></tr></thead>
@@ -43,5 +51,5 @@ export function BeforeOpenPanel({ face = 'large' }: { face?: Face }) {
   </div>;
 }
 export function BeforeOpenPage() {
-  return <div className="an-gridwrap mc-page"><Section className="an-e w-12" title="Before the open: what the US did, and what it usually means here" foot={<>Each US sector is a large fund that holds it. Each ASX sector is the plain average of its biggest shares, because the official sector indices have no true opening price. The pairs were chosen by what the funds hold, not by which ones fitted best. History is every trading day both markets have in the last ten years. “A night like this” means a US move at least as big as its usual one, in the same direction. “Kept going” means the sector closed beyond its open in the same direction. It is only marked as a real tendency when it is well beyond luck, worth more than 0.1% on average, and still there in both the older and the newer half of those nights. Days where the free source only repeats an old opening price are left out, so today’s jump can be blank. The averages are before costs. “Own trend” compares the sector with its 20 and 50-day averages. Amber rows are a big US move in the same direction as the ASX sector’s own trend. Share prices are free daily ones and can be half an hour behind. It tells you where to look first, not what to buy.</>}><BeforeOpenPanel /></Section></div>;
+  return <div className="an-gridwrap mc-page"><Section className="an-e w-12" title="Before the open: what the US did, and what it usually means here" foot={<>Each US sector is a large fund that holds it. Each ASX sector is the plain average of its biggest shares, because the official sector indices have no true opening price. The pairs were chosen by what the funds hold, not by which ones fitted best. History is every trading day both markets have in the last ten years. “A night like this” means a US move at least as big as its usual one, in the same direction. “Kept going” means the sector closed beyond its open in the same direction. It is only marked as a real tendency when it is well beyond luck, worth more than 0.1% on average, and still there in both the older and the newer half of those nights. Days where the free source only repeats an old opening price are left out, so today’s jump can be blank. The averages are before costs. “Own trend” compares the sector with its 20 and 50-day averages. Amber rows are a big US move in the same direction as the ASX sector’s own trend. Share prices are free daily ones and can be half an hour behind. The plan takes up to three sectors where a big US move agrees with the ASX sector’s own trend, and two shares from each. “Worth a look” is beyond the last session’s high (or low). “Leave it” is an open more than a usual day’s range away from the last close, because the move has then mostly gone. It tells you where to look first, not what to buy.</>}><BeforeOpenPanel /></Section></div>;
 }

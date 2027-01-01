@@ -40,6 +40,7 @@ function openEvent(e: NoticeSee) {
 }
 /** A tap on a message: its market comes up and, for a set-up, on its entry chart with the entry, stop and target drawn. Nothing is ever sent from here. */
 export async function openNotice(n: Notice, which = 0) {
+  if (n.page === 'beforeopen') { window.dispatchEvent(new Event('boobook-beforeopen')); return; }
   if (n.see?.length) { openEvent(n.see[Math.min(which, n.see.length - 1)]); return; }
   const symbol = n.go?.symbol ?? noticeSymbol(n, getState().symbols); if (!symbol) return;
   const go = n.go, s0 = getState();

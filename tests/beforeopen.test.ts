@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { LEADS, daysOf, leadRow, nightsFor, openWords, overnight, sectorDays, sideOf, standing, strongest, sydneyDays, trendOf, type BeforeOpen, type Day } from '../shared/beforeopen';
+import { ASIA_TIME, LEADS, PLAN_TIME, planNote, planRows, planShare, sydneyAt, daysOf, leadRow, nightsFor, openWords, overnight, sectorDays, sideOf, standing, strongest, sydneyDays, trendOf, type BeforeOpen, type Day } from '../shared/beforeopen';
+import { pickDue } from '../shared/looks';
 import { exchangeFor, tradesOn } from '../shared/specialdays';
 import type { Candle } from '../shared/types';
 
@@ -49,5 +50,24 @@ describe('before the open', () => {
     const row = (name: string, move: number, big: boolean, o = {}) => ({ id: name, name, us: '', usName: '', move, unit: 1, big, nights: 900, inGap: 0, inAfter: 0, strong: [], ...o }), b = (rows: any[]): BeforeOpen => ({ at: 0, rows, backdrop: [], problems: [], state: 'waiting' });
     const w = openWords(b([row('Miners', 3.5, true, { trend: 'up', side: { carries: false } }), row('Technology', -1.4, true, { trend: 'up', side: { carries: false } })])).join(' ');
     expect(w).toContain('miners +3.5%'); expect(w).toContain('technology −1.4%'); expect(w).toContain('own trend: miners (up)'); expect(w).toContain('no edge'); expect(openWords(b([row('Miners', 0.1, false)]))[0]).toContain('quiet night'); expect(openWords(b([]))).toEqual([]);
+  });
+  it('writes the plan at 8:30 in Brisbane in summer and 9:30 in winter, and picks an hour later', () => {
+    const bris = (u: number) => new Date(u * 1000 + 36000000).toISOString().slice(0, 16);
+    expect(bris(sydneyAt('2027-01-04', PLAN_TIME)!)).toBe('2027-01-04T08:30'); expect(bris(sydneyAt('2027-07-05', PLAN_TIME)!)).toBe('2027-07-05T09:30');
+    expect(bris(sydneyAt('2027-04-02', PLAN_TIME)!)).toBe('2027-04-02T08:30'); expect(bris(sydneyAt('2027-04-05', PLAN_TIME)!)).toBe('2027-04-05T09:30'); // clocks go back on 4 April
+    expect(bris(sydneyAt('2027-10-01', PLAN_TIME)!)).toBe('2027-10-01T09:30'); expect(bris(sydneyAt('2027-10-05', PLAN_TIME)!)).toBe('2027-10-05T08:30'); // and forward on 3 October
+    for (const [d, at] of [['2027-01-04', '09:30'], ['2027-07-05', '10:30']]) { const u = T(`${d}T${at}:00+10:00`); expect(pickDue(ASIA_TIME, 'Australia/Sydney', u - 60, 0)).toBe(false); expect(pickDue(ASIA_TIME, 'Australia/Sydney', u, 0)).toBe(true); }
+    expect(sydneyAt('2027-01-04', 'later')).toBeUndefined();
+  });
+  it('sets the levels from finished days, and leaves out a share when they make no sense', () => {
+    const d = Array.from({ length: 20 }, (_, i): Candle => ({ time: i * 86400, open: 100, high: 101, low: 99, close: 100.5, volume: 1 }));
+    expect(planShare('A', d, 'up')).toEqual({ symbol: 'A', close: 100.5, trigger: 101, tooFar: 102.5 }); expect(planShare('A', d, 'down')).toEqual({ symbol: 'A', close: 100.5, trigger: 99, tooFar: 98.5 });
+    expect(planShare('A', d.slice(0, 10), 'up')).toBeUndefined(); expect(planShare('A', [...d.slice(0, 19), { ...d[19], high: 140, close: 100 }], 'up')).toBeUndefined();
+  });
+  it('plans only for big nights that agree with the sector, three at most, and says so when there are none', () => {
+    const row = (name: string, move: number, trend: 'up' | 'down', carries = false, big = true) => ({ id: name, name, us: '', usName: '', move, unit: 1, big, trend, side: { carries } as any, nights: 900, inGap: 0, inAfter: 0, strong: [] });
+    expect(planRows([row('Miners', 3, 'up'), row('Banks', -1.2, 'down'), row('Gold', 1.1, 'up', true), row('Tech', -2, 'up'), row('Retail', -1.5, 'down'), row('Food', 0.2, 'up', false, false)]).map((r) => r.name)).toEqual(['Gold', 'Miners', 'Retail']);
+    const item = (name: string, way: 'up' | 'down', symbol: string) => ({ id: name, name, way, move: 1, carries: false, shares: [{ symbol, close: 1, trigger: 1, tooFar: 1 }] });
+    expect(planNote({ day: '', at: 0, words: [], items: [item('Miners', 'up', 'BHP.AU'), item('Banks', 'down', '$NAB.AX')] })).toBe('Watch for strength: miners (BHP). Watch for weakness: banks (NAB).'); expect(planNote({ day: '', at: 0, words: [], items: [] })).toContain('no need to trade');
   });
 });

@@ -17,12 +17,14 @@ export function shareUrl(ticker: string): string {
 export function parseShares(body: unknown): Candle[] {
   const r = (body as any)?.chart?.result?.[0], q = r?.indicators?.quote?.[0], adj = r?.indicators?.adjclose?.[0]?.adjclose;
   if (!r || !Array.isArray(r.timestamp) || !q) throw new Error(String((body as any)?.chart?.error?.description || 'no prices in the answer').slice(0, 80));
-  const out: Candle[] = [], num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
+  const off = Number(r.meta?.gmtoffset) || 0, day = (t: number) => Math.floor((t + off) / 86400), out: Candle[] = [], num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
   for (let i = 0; i < r.timestamp.length; i++) {
     const o = q.open?.[i], h = q.high?.[i], l = q.low?.[i], c = q.close?.[i];
     if (!num(o) || !num(h) || !num(l) || !num(c) || !num(r.timestamp[i])) continue;
     const k = num(adj?.[i]) ? adj[i] / c : 1;
-    out.push({ time: r.timestamp[i], open: o * k, high: h * k, low: l * k, close: c * k, volume: typeof q.volume?.[i] === 'number' ? q.volume[i] : 0 });
+    const x = { time: r.timestamp[i], open: o * k, high: h * k, low: l * k, close: c * k, volume: typeof q.volume?.[i] === 'number' ? q.volume[i] : 0 }, was = out[out.length - 1];
+    // until the next trading day Yahoo can send the newest day twice: once as a candle and once as a live price. It is one day, so the two are made one.
+    if (was && day(was.time) === day(x.time)) { was.high = Math.max(was.high, x.high); was.low = Math.min(was.low, x.low); was.close = x.close; was.volume = Math.max(was.volume, x.volume); } else out.push(x);
   }
   return out;
 }
