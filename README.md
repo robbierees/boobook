@@ -152,8 +152,10 @@ Treat the token like a password. To cancel it, press **Revoke** on the same OAND
 
 ## 3a. Our own indicators
 
-Three of our own sit at the top of the Indicators window. They show you what price has done; you make the call. We tested following each one blindly against picking at random, on years of past candles, and none did better, so treat them as things to read and not as signals.
+Five of our own sit at the top of the Indicators window. They show you what price has done; you make the call. We tested following the last three blindly against picking at random, on years of past candles, and none did better, so treat them as things to read and not as signals.
 
+- **Push:** bars under the chart. Above the middle buyers are pushing price, below it sellers are, and taller is stronger. A bright bar is a candle that is big for that time of day. Press **Watch how Push works** to see it played on your own chart's candles.
+- **Breaks and retests:** what price did after closing through each recent high and low: came back, retest held, or kept going.
 - **Trend agreement:** one line, green when this chart and the slower ones all point up, red when they all point down, white when they disagree.
 - **Held levels:** support and resistance zones with their record, such as "held 5 of 6", counted on where candles closed and not on touches.
 - **Day stretch:** how far today has gone from its open beside what was normal by the same hour over the last 60 days.

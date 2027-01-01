@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, useMemo } from 'react';
 import { noteFor, saveNote } from './notes';
 import { NoteTag, ShareTag } from './ShareBits';
 import { isShareSymbol, shareDigits, shareName, tickerOf } from '../../shared/sharelists';
-import { CandlestickSeries, LineSeries, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type LineWidth, type Logical, type UTCTimestamp } from 'lightweight-charts';
+import { CandlestickSeries, HistogramSeries, LineSeries, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type LineWidth, type Logical, type UTCTimestamp } from 'lightweight-charts';
 import { bricksFor, brickWords, boxFor, isBrick } from '../../shared/charttypes';
 import { addSkin, candleItem, ownStyle, type SkinLook, type SkinSeries } from './skins';
 import type { Candle, Drawing, Point, Tf } from '../../shared/types';
@@ -20,8 +20,8 @@ import { thin } from '../../shared/shapes';
 import { flags, type Flag } from '../../shared/newsmarks';
 import { CandleTimer } from './candleTimer';
 import { PriceTag } from './backend';
-import type { BoxOut, LevelOut, MarkOut, SegmentOut } from '../../shared/indicators/api';
-import { defaultParams, wholeParams } from '../../shared/indicators/api';
+import type { BoxOut, LevelOut, LineOut, MarkOut, SegmentOut } from '../../shared/indicators/api';
+import { defaultParams, drawnOnce, wholeParams } from '../../shared/indicators/api';
 import type { Analysis } from '../../shared/engine';
 import type { Outlook } from '../../shared/engine/outlook';
 import { fetchCandles, get, onMessage, send } from './api';
@@ -123,7 +123,7 @@ export function ChartPane({ index }: { index: number }) {
   const rawRef = useRef<Candle[]>([]);
   const timerRef = useRef<CandleTimer | null>(null);
   const tickAt = useRef(0); // when a live price for this chart last came in
-  const indSeries = useRef(new Map<string, ISeriesApi<'Line'>>());
+  const indSeries = useRef(new Map<string, ISeriesApi<'Line'> | ISeriesApi<'Histogram'>>());
   const subSig = useRef('');
   const levelsRef = useRef<LevelOut[]>([]);
   const aim = useRef<Point | null>(null);
@@ -747,7 +747,7 @@ export function ChartPane({ index }: { index: number }) {
     let cancelled = false;
     const key = viewKey.current;
     if (loadedKey.current !== key) return; // the new market's candles are still loading: wait for them, never draw from the old market's
-    const on = indicators.filter((i) => i.visible && PLUGINS[i.plugin]).filter((i, k, all) => i.plugin !== 'support-resistance' || all.findIndex((z) => z.plugin === i.plugin) === k); // the levels once, however many copies are saved
+    const on = drawnOnce(indicators.filter((i) => PLUGINS[i.plugin])); // extra copies of the levels or of our own set are not drawn again
     (async () => {
       const need = new Map<Tf, number>();
       for (const i of on) for (const t of PLUGINS[i.plugin].needs?.({ ...defaultParams(PLUGINS[i.plugin]), ...i.params }, panel.tf) || []) need.set(t, Math.max(need.get(t) || 0, PLUGINS[i.plugin].needsCount || (t === 'D' || t === 'W' ? 400 : 1500)));
@@ -762,7 +762,7 @@ export function ChartPane({ index }: { index: number }) {
         otherRef.current.set(t, { at: Date.now(), count, data, symbol: panel.symbol });
       }
       if (cancelled || viewKey.current !== key || !chartRef.current) return;
-      const wanted = new Map<string, { color: string; pane: number; points: { time: number; value: number }[]; dashed?: boolean; guides?: number[]; title: string }>();
+      const wanted = new Map<string, { color: string; pane: number; points: LineOut['points']; dashed?: boolean; bars?: LineOut['bars']; guides?: number[]; title: string }>();
       const levels: LevelOut[] = [];
       const boxes: BoxOut[] = [];
       const segments: SegmentOut[] = [];
@@ -776,7 +776,7 @@ export function ChartPane({ index }: { index: number }) {
         } catch { continue; }
         let pane = 0;
         if (out.lines?.some((l) => l.pane === 'sub')) { subIds.push(i.id); pane = subIds.length; }
-        for (const l of out.lines || []) wanted.set(`${i.id}:${l.name}`, { color: l.color, pane: l.pane === 'sub' ? pane : 0, points: l.points, dashed: l.dashed, guides: out.guides, title: l.title ?? l.name });
+        for (const l of out.lines || []) wanted.set(`${i.id}:${l.name}`, { color: l.color, pane: l.pane === 'sub' ? pane : 0, points: l.points, dashed: l.dashed, bars: l.bars, guides: out.guides, title: l.title ?? l.name });
         levels.push(...(out.levels || []));
         boxes.push(...(out.boxes || []));
         segments.push(...(out.segments || []));
@@ -794,12 +794,14 @@ export function ChartPane({ index }: { index: number }) {
       for (const [k, w] of wanted) {
         let s = indSeries.current.get(k);
         if (!s) {
-          s = chart.addSeries(LineSeries, { color: w.color, lineWidth: 1.5 as LineWidth, lineStyle: w.dashed ? 2 : 0, priceLineVisible: false, lastValueVisible: w.pane > 0, crosshairMarkerVisible: false, title: w.pane > 0 ? w.title : '' }, w.pane);
+          const fixed = w.bars;
+          s = fixed ? chart.addSeries(HistogramSeries, { color: w.color, base: 0, priceLineVisible: false, lastValueVisible: w.pane > 0, title: w.title, priceFormat: { type: 'price', precision: 0, minMove: 1 }, autoscaleInfoProvider: () => ({ priceRange: { minValue: fixed[0], maxValue: fixed[1] } }) }, w.pane)
+            : chart.addSeries(LineSeries, { color: w.color, lineWidth: 1.5 as LineWidth, lineStyle: w.dashed ? 2 : 0, priceLineVisible: false, lastValueVisible: w.pane > 0, crosshairMarkerVisible: false, title: w.pane > 0 ? w.title : '' }, w.pane);
           if (w.pane > 0) for (const g of w.guides || []) s.createPriceLine({ price: g, color: '#888888', lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: '' });
           indSeries.current.set(k, s);
         } else s.applyOptions({ color: w.color });
         const places = isBrick(styleRef.current) ? new Set(candles.map((k) => k.time)) : null; // on a price-built chart a point between bricks would open a gap in it
-        s.setData((places ? w.points.filter((p) => places.has(p.time)) : w.points).map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
+        s.setData((places ? w.points.filter((p) => places.has(p.time)) : w.points).map((p) => ({ time: p.time as UTCTimestamp, value: p.value, ...(w.bars && p.color ? { color: p.color } : {}) })));
       }
       const panes = chart.panes();
       for (let p = 1; p < panes.length; p++) panes[p].setHeight(Math.max(70, Math.round((wrapRef.current?.clientHeight || 400) * 0.18)));
@@ -886,17 +888,17 @@ export function ChartPane({ index }: { index: number }) {
     }
     // indicator line segments (automatic trend lines)
     let run: { x: number; y: number; slope: number } | null = null, ended: number | null = null; // where the line being drawn first comes into view: its name goes there
-    const tagsWanted: { x: number; y: number; slope: number; text: string }[] = []; // written after the price labels, so neither sits on the other
+    const tagsWanted: { x: number; y: number; slope: number; text: string; under?: boolean }[] = []; // written after the price labels, so neither sits on the other
     for (const g of cleanRef.current ? [] : segmentsRef.current) {
       const xa = v.x(g.from.time), ya = v.y(g.from.price), xb = v.x(g.to.time), yb = v.y(g.to.price);
       if (xa === null || ya === null || xb === null || yb === null || xb === xa) continue;
       const slope = (yb - ya) / (xb - xa), xe = g.extend ? v.w : xb, ye = ya + slope * (xe - xa);
-      if (ended !== xa) run = null; ended = xb; if (!run && xe > 4) { const x = Math.max(4, xa); run = { x, y: ya + slope * (x - xa), slope }; }
+      if (ended !== xa || g.alone) run = null; ended = xb; if (!run && xe > 4) { const x = Math.max(4, xa); run = { x, y: ya + slope * (x - xa), slope }; }
       ctx.strokeStyle = g.color; ctx.lineWidth = g.width ?? 1.25;
       if (g.dashed) { ctx.setLineDash([9, 6]); ctx.lineDashOffset = xa * Math.hypot(1, slope); } // carried on from piece to piece, so many short pieces still read as one dashed line
       ctx.beginPath(); ctx.moveTo(xa, ya); ctx.lineTo(xe, ye); ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0;
       ctx.fillStyle = g.color; if (!g.noDots) for (const [x, y] of [[xa, ya], [xb, yb]]) { ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill(); }
-      if (g.label && run && !tagsWanted.some((q) => q.text === g.label && Math.abs(q.y - run!.y) < 1)) tagsWanted.push({ ...run, text: g.label }); // once, even when the same line is saved twice
+      if (g.label && run && !tagsWanted.some((q) => q.text === g.label && Math.abs(q.y - run!.y) < 1)) tagsWanted.push({ ...run, text: g.label, under: g.under }); // once, even when the same line is saved twice
     }
     // indicator marks (candlestick patterns, counts): an arrow on the candle, with its text when there is room
     if (!cleanRef.current && marksRef.current.length) {
@@ -953,7 +955,7 @@ export function ChartPane({ index }: { index: number }) {
       const w = ctx.measureText(l.txt).width; write(l.txt, Math.max(3, Math.min(l.x1 + 4, v.w - w - 4)), l.y < 14 ? l.y + 13 : l.y - 4, w);
     }
     for (const t of tagsWanted) {
-      const w = ctx.measureText(t.text).width, x0 = Math.max(4, t.x), away = t.slope < 0 ? [14, -6] : [-6, 14];
+      const w = ctx.measureText(t.text).width, x0 = Math.max(4, t.x), away = t.under || t.slope < 0 ? [14, -6] : [-6, 14];
       const free = (x: number, y: number) => y > 11 && y < v.h - 2 && !plates.some((q) => Math.abs(q.y - y) < 14 && x < q.x + q.w + 7 && x + w + 7 > q.x);
       // beside the line where it comes into view if there is room, on its other side if not, then further along it
       for (let x = x0, k = 0; k < 60 && x < v.w - w - 6; k++, x += 12) {

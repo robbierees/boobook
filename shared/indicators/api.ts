@@ -20,8 +20,10 @@ export interface LineOut {
   title?: string;
   color: string;
   pane: 'main' | 'sub';
-  points: { time: number; value: number }[];
+  points: { time: number; value: number; /** this bar's own colour */ color?: string; /** a word about this candle, for the AI */ note?: string }[];
   dashed?: boolean;
+  /** Draw it as bars from zero instead of a line, on a scale that always runs between these two numbers. */
+  bars?: [number, number];
 }
 
 /** A horizontal level drawn from `from` to `to` (Unix seconds; `to` missing = up to the latest bar). */
@@ -40,7 +42,14 @@ export interface LevelOut {
 export interface BoxOut { top: number; bottom: number; from: number; to?: number; label: string; color: string; midline?: boolean; border?: boolean; dashed?: boolean; faded?: boolean }
 
 /** A straight line between two chart points; `extend` carries it on to the right edge. */
-export interface SegmentOut { from: { time: number; price: number }; to: { time: number; price: number }; extend?: boolean; color: string; label: string; /** leave out the dots at the two ends (for a line built from many short pieces) */ noDots?: boolean; /** a line only two swings have made so far */ dashed?: boolean; /** thickness, 1.25 unless said */ width?: number }
+/** Our own set. Each needs to be on the charts only once. */
+export const OUR_OWN = ['push', 'breaks-retests', 'trend-agreement', 'held-levels', 'day-stretch'];
+/** What is worth drawing: switched on, and each of our own once however many identical copies are saved (the same goes for the levels, whatever their settings). */
+export function drawnOnce<T extends { plugin: string; visible: boolean; params?: Record<string, unknown> }>(all: T[]): T[] {
+  const same = (a: T, b: T) => a.plugin === b.plugin && (a.plugin === 'support-resistance' || (OUR_OWN.includes(a.plugin) && JSON.stringify(a.params) === JSON.stringify(b.params)));
+  return all.filter((i) => i.visible).filter((i, k, on) => on.findIndex((z) => z === i || same(z, i)) === k);
+}
+export interface SegmentOut { from: { time: number; price: number }; to: { time: number; price: number }; extend?: boolean; color: string; label: string; /** leave out the dots at the two ends (for a line built from many short pieces) */ noDots?: boolean; /** a line only two swings have made so far */ dashed?: boolean; /** thickness, 1.25 unless said */ width?: number; /** put the name under the line rather than over it */ under?: boolean; /** a line of its own, never the next piece of the one before it */ alone?: boolean }
 
 /** A small mark on one candle (a candlestick pattern, a count): an arrow with a short text, above or below the candle. */
 export interface MarkOut { time: number; price: number; text: string; color: string; above: boolean }

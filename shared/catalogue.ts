@@ -48,9 +48,9 @@ const r = (v: number) => (Math.abs(v) >= 100 ? Math.round(v * 100) / 100 : Numbe
  */
 export function readableOutput(out: IndicatorOutput, last: number, time: (t: number) => string | number): Record<string, unknown> {
   const res: Record<string, unknown> = {};
-  const lines = new Map<string, { time: number; value: number }[]>(); // a line split into stretches is one line to a reader
+  const lines = new Map<string, { time: number; value: number; note?: string }[]>(); // a line split into stretches is one line to a reader
   for (const l of out.lines || []) { const k = l.title || l.name; lines.set(k, [...(lines.get(k) || []), ...l.points]); }
-  if (lines.size) res.lines = [...lines].slice(0, 12).map(([name, pts]) => ({ name, values: pts.filter((p) => Number.isFinite(p.value)).sort((a, b) => a.time - b.time).slice(-last).map((p) => ({ t: time(p.time), v: r(p.value) })) }));
+  if (lines.size) res.lines = [...lines].slice(0, 12).map(([name, pts]) => ({ name, values: pts.filter((p) => Number.isFinite(p.value)).sort((a, b) => a.time - b.time).slice(-last).map((p) => ({ t: time(p.time), v: r(p.value), ...(p.note ? { note: p.note } : {}) })) }));
   if (out.guides?.length) res.guide_levels = out.guides;
   if (out.levels?.length) res.levels = out.levels.slice(-12).map((l) => ({ label: l.label, price: r(l.price), from: time(l.from) }));
   if (out.boxes?.length) res.zones = out.boxes.slice(-10).map((b) => ({ label: b.label, top: r(b.top), bottom: r(b.bottom), from: time(b.from), ...(b.to != null ? { to: time(b.to) } : { still_open: true }), ...(b.faded ? { already_tested: true } : {}) }));

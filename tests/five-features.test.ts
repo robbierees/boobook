@@ -6,7 +6,7 @@ import path from 'node:path';
 import { aggregate, barEnd, baseOf, bucketStart, closedOnly, isAnyTf, isMade, readTf, showsOn, sortTfs, TF_SECONDS } from '../shared/timeframes';
 import { endOf } from '../shared/alerts';
 import { flags, newsMarks } from '../shared/newsmarks';
-import { dividers, gridFor, keepSplit, moveDivider, tracks } from '../shared/grid';
+import { dividers, gridFor, keepSplit, moveDivider, stackTwo, tracks } from '../shared/grid';
 import { TFS, fitPanels, type Candle, type PanelState, type Tf } from '../shared/types';
 
 const utc = (s: string) => Date.parse(`${s}Z`) / 1000, iso = (t: number) => new Date(t * 1000).toISOString().slice(0, 16);
@@ -101,8 +101,16 @@ describe('news flags', () => {
   });
 });
 
+describe('two charts', () => {
+  const p = (...tfs: string[]) => tfs.map((tf) => ({ symbol: 'X', tf: tf as Tf })), pick = (tfs: string[], at: number) => stackTwo(p(...tfs), at).slice(0, 2).map((i) => tfs[i]);
+  it('sit one above the other, the slower one on top, with the chart being worked on always there', () => {
+    expect(gridFor(2, 1900, 950)).toEqual([1, 2]); expect(pick(['W', 'D', '1h', '15m'], 3)).toEqual(['1h', '15m']); expect(pick(['W', 'D', '1h', '15m'], 1)).toEqual(['W', 'D']); expect(pick(['W', 'D', '1h', '15m'], 0)).toEqual(['W', 'D']);
+    expect(pick(['30m', '15m', '4h'], 1)).toEqual(['4h', '15m']); expect(pick(['5m', '5m'], 1)).toEqual(['5m', '5m']);
+  });
+  it('are the same market when there is a choice, and no chart is lost', () => { const q = [{ symbol: 'Y', tf: '1h' as Tf }, { symbol: 'X', tf: '4h' as Tf }, { symbol: 'X', tf: '15m' as Tf }]; expect(stackTwo(q, 2)).toEqual([1, 2, 0]); expect([...stackTwo(p('W', 'D', '1h', '15m'), 3)].sort()).toEqual([0, 1, 2, 3]); });
+});
 describe('six and eight charts', () => {
-  it('go whichever way round suits the space', () => { expect(gridFor(6, 1900, 950)).toEqual([3, 2]); expect(gridFor(6, 1240, 1150)).toEqual([2, 3]); expect(gridFor(8, 2400, 1100)).toEqual([4, 2]); expect(gridFor(8, 1240, 1150)).toEqual([2, 4]); expect([1, 2, 4].map((n) => gridFor(n as 1, 1000, 500))).toEqual([[1, 1], [2, 1], [2, 2]]); expect(gridFor(6, 0, 0)).toEqual([3, 2]); });
+  it('go whichever way round suits the space', () => { expect(gridFor(6, 1900, 950)).toEqual([3, 2]); expect(gridFor(6, 1240, 1150)).toEqual([2, 3]); expect(gridFor(8, 2400, 1100)).toEqual([4, 2]); expect(gridFor(8, 1240, 1150)).toEqual([2, 4]); expect([1, 2, 4].map((n) => gridFor(n as 1, 1000, 500))).toEqual([[1, 1], [1, 2], [2, 2]]); expect(gridFor(6, 0, 0)).toEqual([3, 2]); });
   it('dividers keep their place, keep their distance and even out again', () => {
     expect(dividers(1, undefined, 0.5)).toEqual([]); expect(dividers(2, undefined, 0.3)).toEqual([0.3]); expect(dividers(3, [0.2, 0.6], 0.5)).toEqual([0.2, 0.6]); expect(dividers(4, [0.2, 0.6], 0.5)).toEqual([0.25, 0.5, 0.75]);
     expect(moveDivider([0.25, 0.5, 0.75], 1, 0.95)[1]).toBeCloseTo(0.65); expect(moveDivider([0.5], 0, 0)).toEqual([0.15]); expect(tracks([0.25, 0.5])).toContain('0.5000fr');

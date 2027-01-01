@@ -28,7 +28,7 @@ import { DEFAULT_RULE, SETUPS, type BacktestResult, type BacktestRule, type BtSt
 import { SECTIONS, sectionOf } from '../../shared/markets';
 import type { Analysis } from '../../shared/engine';
 import type { FeedMode, IndicatorInstance } from '../../shared/types';
-import { defaultParams } from '../../shared/indicators/api';
+import { OUR_OWN, defaultParams } from '../../shared/indicators/api';
 import { formatTime } from '../../shared/sessions';
 import { get, send } from './api';
 import { lastAnswer } from './remember';
@@ -606,10 +606,12 @@ export function IndicatorsModal({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const [find, setFind] = useState('');
+  const [show, setShow] = useState(false);
   const change = (id: string, fn: (i: IndicatorInstance) => void) => setWorkspace((w) => { const i = w.indicators.find((x) => x.id === id); if (i) fn(i); });
+  const once = (id: string) => id === 'support-resistance' || id === 'trendlines' || OUR_OWN.includes(id);
   const add = (plugin: string, params: Record<string, unknown>, tag = plugin) => {
     // a second copy of these would only draw the same lines again, so + shows the one already there
-    const have = ws.indicators.find((i) => i.plugin === plugin); if (have && (plugin === 'support-resistance' || plugin === 'trendlines')) { setWorkspace((w) => { for (const i of w.indicators) if (i.id === have.id) i.visible = true; }); setOpenId(have.id); return; }
+    const have = ws.indicators.find((i) => i.plugin === plugin); if (have && once(plugin)) { toast(`${PLUGINS[plugin].name} is on your charts`); setWorkspace((w) => { for (const i of w.indicators) if (i.id === have.id) i.visible = true; }); setOpenId(have.id); return; }
     const id = `${tag}-${Date.now().toString(36)}`; setWorkspace((w) => { w.indicators.push({ id, plugin, params: params as IndicatorInstance['params'], visible: true }); }); setOpenId(id); };
   const remove = (id: string) => setWorkspace((w) => { w.indicators = w.indicators.filter((x) => x.id !== id); });
   const lib = Object.values(PLUGINS).filter((p) => !find.trim() || `${p.name} ${IND_INFO[p.id]?.[1] || p.about || ''}`.toLowerCase().includes(find.trim().toLowerCase()));
@@ -617,10 +619,12 @@ export function IndicatorsModal({ onClose }: { onClose: () => void }) {
   const item = (p: (typeof lib)[number]) => (
     <button key={p.id} className="ind-item" onClick={() => add(p.id, defaultParams(p))} title={`Add ${p.name} to your charts`}>
       <span><b>{p.name}</b>{count(p.id) > 0 && <i className="ind-count">{count(p.id)} added</i>}<br /><span>{IND_INFO[p.id]?.[1] || p.about || ''}</span></span>
-      <span className="ind-plus">+</span>
+      <span className="ind-plus">{once(p.id) && count(p.id) > 0 ? '✓' : '+'}</span>
     </button>);
+  const how = <button className="ind-how" onClick={() => setShow(true)}>▶ Watch how Push works</button>;
   const count = (id: string) => ws.indicators.filter((i) => i.plugin === id).length;
   const shown = ws.indicators.filter((i) => i.visible).length;
+  if (show) return <PushShow onClose={() => setShow(false)} />;
   return (
     <div className="modal-back" onMouseDown={onClose}>
       <div className="modal ind-modal" onMouseDown={(e) => e.stopPropagation()}>
@@ -629,7 +633,7 @@ export function IndicatorsModal({ onClose }: { onClose: () => void }) {
           <div className="ind-lib">
             <div className="ind-h">Add an indicator</div>
             <input className="ind-find" placeholder="Search indicators" value={find} onChange={(e) => setFind(e.target.value)} />
-            {!searching && <div className="ind-group"><span className="lab">Our own</span>{['trend-agreement', 'held-levels', 'day-stretch'].flatMap((id) => PLUGINS[id] ? [item(PLUGINS[id])] : [])}</div>}
+            {!searching && <div className="ind-group"><span className="lab">Our own</span>{OUR_OWN.flatMap((id) => PLUGINS[id] ? [item(PLUGINS[id]), ...(id === 'push' ? [<div key="how">{how}</div>] : [])] : [])}</div>}
             {!searching && <div className="ind-group"><span className="lab">Popular</span>{POPULAR.flatMap((id) => PLUGINS[id] ? [item(PLUGINS[id])] : [])}</div>}
             {!searching && <div className="ind-h" style={{ marginTop: 12 }}>Everything, by type</div>}
             {IND_GROUPS.map((g) => { const items = lib.filter((p) => (IND_INFO[p.id]?.[0] || p.group || 'Other') === g); if (!items.length) return null; return searching
@@ -661,6 +665,7 @@ export function IndicatorsModal({ onClose }: { onClose: () => void }) {
                     {p.params.length > 0 && <button onClick={() => setOpenId(open ? null : i.id)}>{open ? 'Done' : 'Settings'}</button>}
                     <button className="danger" aria-label={`Remove ${p.name}`} title="Remove" onClick={() => remove(i.id)}>✕</button>
                   </div>
+                  {i.plugin === 'push' && how}
                   {open && (
                     <div className="ind-params">
                       {p.params.map((d) => (
@@ -697,6 +702,7 @@ export function IndicatorsModal({ onClose }: { onClose: () => void }) {
 
 // ---------------- Bot trade journal ----------------
 import type { Bucket, Breakdown, JournalEntry } from '../../shared/journal';
+import { PushShow } from './PushShow';
 interface JournalData { entries: JournalEntry[]; closed: number; open: number; overall: Bucket | null; groups: Breakdown[]; practice: boolean }
 // ---------------- AI track record ----------------
 import { verdictFor, type ScoreGroup } from '../../shared/scoring';

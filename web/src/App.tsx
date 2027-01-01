@@ -26,7 +26,7 @@ import { formatTime, zonedToUnix } from '../../shared/sessions';
 import { ChartPane } from './ChartPane';
 import { TfButtons, TfMenu } from './TfBar';
 import { DrawListPanel } from './DrawList';
-import { dividers, gridFor, keepSplit, moveDivider, tracks } from '../../shared/grid';
+import { dividers, gridFor, stackTwo, keepSplit, moveDivider, tracks } from '../../shared/grid';
 import { PlanLines, PlanModal } from './Plan';
 import { HappenedPanel } from './Happened';
 import { HistoryPanel } from './HistorySays';
@@ -95,7 +95,7 @@ function SymbolSearch({ home, onPick, commands, ask }: { /** on the phone's mark
 /** A small drop-down menu for the top bar. Closes on a click outside or Esc. */
 /** A small picture of a screen split into so many charts. */
 function GridPic({ n }: { n: Layout }) {
-  const [c, r] = n === 1 ? [1, 1] : n === 2 ? [2, 1] : [n / 2, 2];
+  const [c, r] = n === 1 ? [1, 1] : n === 2 ? [1, 2] : [n / 2, 2];
   return <svg className="grid-pic" viewBox="0 0 20 16" aria-hidden="true"><rect x="1" y="1" width="18" height="14" rx="2" />{Array.from({ length: c - 1 }, (_, i) => <path key={i} d={`M${1 + (18 * (i + 1)) / c} 1V15`} />)}{r > 1 && <path d="M1 8H19" />}</svg>;
 }
 function Menu({ label, title, bare, children }: { label: React.ReactNode; title?: string; /** no arrow after it */ bare?: boolean; children: (close: () => void) => React.ReactNode }) {
@@ -851,16 +851,19 @@ export function sessionOpen(tz: string, from: number, to: number, now: Date): bo
   return day !== 'Sat' && day !== 'Sun' && hour >= from && hour < to;
 }
 
-/** Changes how many charts show. The chart you were working on always stays on screen; going back to more charts puts it back in its place. */
-let movedFrom: number | null = null;
+/** Changes how many charts show. The chart you were working on always stays on screen; going back to more charts puts every chart back in its place. */
+let moved: { desk: string | null | undefined; order: number[] } | null = null;
 function setLayout(n: Layout) {
-  const { active, workspace } = getState(), swap = (a: number, b: number) => setWorkspace((w) => { const t = w.panels[a]; w.panels[a] = w.panels[b]; w.panels[b] = t; });
-  setWorkspace((w) => fitPanels({ layout: n, panels: w.panels }));
-  let at = Math.min(active, workspace.layout - 1);
-  if (movedFrom !== null && movedFrom < n) { swap(0, movedFrom); if (at === 0) at = movedFrom; else if (at === movedFrom) at = 0; movedFrom = null; }
-  if (at >= n) { if (movedFrom !== null) swap(0, movedFrom); swap(0, at); movedFrom = at; at = 0; }
+  const { active, workspace } = getState(); let at = Math.min(active, workspace.layout - 1);
+  setWorkspace((w) => {
+    fitPanels({ layout: n, panels: w.panels });
+    const show = (order: number[]) => { w.panels = order.map((i) => w.panels[i]).concat(w.panels.slice(order.length)); at = order.indexOf(at); };
+    if (moved && moved.desk === w.desk && moved.order.length <= w.panels.length) { const was = moved.order; show(was.map((_, i) => was.indexOf(i))); }
+    const all = w.panels.map((_, i) => i), order = n === 2 ? stackTwo(w.panels, at) : at >= n ? [at, ...all.slice(1, at), 0, ...all.slice(at + 1)] : null;
+    if (order) show(order); moved = order && { desk: w.desk, order };
+    w.layout = n;
+  });
   set({ maxPane: null, active: at });
-  setWorkspace((w) => { w.layout = n; });
 }
 
 /** The strip along the bottom: connection, which trading sessions are open, open trades, AI runs and the clock. */
