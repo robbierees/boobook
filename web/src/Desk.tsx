@@ -69,7 +69,7 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'yields', name: 'Bond yields', about: 'Two and ten year government yields, and the gap behind the currency pair on your chart.', w: 6, h: 3, rows: 8 },
   { type: 'results', name: 'Results against forecasts', about: 'How far each big economic release beat or missed what was expected, from the official figures.', w: 6, h: 3, rows: 6 },
   { type: 'days', name: 'Special days', about: 'Exchange holidays, early closes, expiry days and index changes coming up.', w: 4, h: 3, rows: 7 },
-  { type: 'asxall', name: 'Every ASX share', about: 'All of the ASX, about 1,800 shares: find one by code, company, price or industry and open its chart.', w: 8, h: 4 },
+  { type: 'asxall', name: 'Every ASX share and ETF', about: 'All of the ASX, about 2,100 shares and ETFs: find one by code, company, price or industry and open its chart.', w: 8, h: 4 },
   { type: 'beforeopen', name: 'Before the open', about: 'Which US sectors moved overnight, the ASX sectors that go with them, and how often it carried over.', w: 8, h: 4, rows: 9 },
   { type: 'handover', name: 'Overnight handover', about: 'What the US did while Sydney, Tokyo or Hong Kong was shut, and how such nights have gone before.', w: 6, h: 3, rows: 7 },
   { type: 'paper', name: 'Paper trades', about: 'Every A and B set-up written down as if taken and scored by code: how many reached target, hit the stop, and which kinds do best. No real orders.', w: 6, h: 4, rows: 9 },

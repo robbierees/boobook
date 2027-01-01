@@ -19,7 +19,7 @@ export interface CheapList { at: number; /** the trading day the prices are from
 /** Shares under $1 that rose 5% or more on twice their usual volume, or are in an up-trend. Only ones whose last candle is from `day`, so a halted share is left out. */
 export function cheapShares(rows: ScreenRow[], day: string): CheapShare[] {
   return rows.flatMap((r) => {
-    if (!(r.close > 0 && r.close < 1) || sydneyDay(r.time) !== day || r.relVol === undefined) return []; const traded = r.turnover ?? 0;
+    if (!(r.close > 0 && r.close < 1) || r.sector === ETFS || sydneyDay(r.time) !== day || r.relVol === undefined) return []; const traded = r.turnover ?? 0;
     const jump = r.changePct >= 5 && r.relVol >= 2 && traded * r.relVol >= 50_000, trend = (r.score ?? 0) >= 60 && (r.m1 ?? 0) >= 10 && traded >= 50_000;
     return jump || trend ? [{ symbol: `$${r.symbol}`, name: r.section, close: r.close, pct: r.changePct, vol: r.relVol, traded, step: (100 * priceStep(r.close)) / r.close, ...(r.m1 !== undefined ? { month: r.m1 } : {}), ...(r.sector ? { sector: r.sector } : {}), jump, trend }] : [];
   });
@@ -30,6 +30,8 @@ export function cheapWords(kind: CheapKind, max: number): string {
   const p = CHEAP_PAST[kind][max], u = CHEAP_USUAL[max], n = p.n.toLocaleString('en-AU');
   return kind === 'jump' ? `Chasing these at the open has usually lost. Out of ${n} days like this, the next one closed above its open ${p.up}% of the time and below it ${p.down}%.` : `A trend has not helped the day after. Out of ${n} days like this, the next one closed above its open ${p.up}% of the time and below it ${p.down}%. On any day it is ${u.up}% and ${u.down}%.`;
 }
+/** What the whole-ASX list files exchange traded funds under, in place of an industry. */
+export const ETFS = 'ETFs';
 /** One share in the full list: ticker, company, industry, company value, price, last day's change in %, dollars traded on a usual day. */
 export type AsxRow = [ticker: string, name: string, sector: string | undefined, cap: number | undefined, price: number, pct: number, traded: number];
 export interface AsxList { at: number; note?: string; rows: AsxRow[] }

@@ -32,8 +32,13 @@ describe('Yahoo behind one switch', () => {
   });
   it('reads each industry, then the rest, and keeps each share once', async () => {
     const all = Array.from({ length: 60 }, (_, i) => q({ symbol: `A${i}.AX` })); let n = 0;
-    const fake = (async (u: string, o: any) => { if (/fc\.yahoo/.test(u)) return new Response('', { headers: { 'set-cookie': 'A=1; Path=/' } }); if (/getcrumb/.test(u)) return new Response('abc'); n++; const g = /Basic Materials/.test(o.body); return new Response(JSON.stringify({ finance: { result: [{ total: g ? 1 : 60, quotes: g ? all.slice(0, 1) : /"sector"/.test(o.body) ? [] : all }] } })); }) as any;
-    const r = await bulkList('shares-asx-all', fake, 0); expect(r).toHaveLength(60); expect(r.find((x) => x.ticker === 'A0.AX')!.sector).toBe('Mining and materials'); expect(r[5].sector).toBeUndefined(); expect(n).toBe(12);
+    const fake = (async (u: string, o: any) => { if (/fc\.yahoo/.test(u)) return new Response('', { headers: { 'set-cookie': 'A=1; Path=/' } }); if (/getcrumb/.test(u)) return new Response('abc'); n++; const g = /Basic Materials/.test(o.body); return new Response(JSON.stringify({ finance: { result: [{ total: g ? 1 : 60, quotes: g ? all.slice(0, 1) : /"sector"|"ETF"/.test(o.body) ? [] : all }] } })); }) as any;
+    const r = await bulkList('shares-asx-all', fake, 0); expect(r).toHaveLength(60); expect(r.find((x) => x.ticker === 'A0.AX')!.sector).toBe('Mining and materials'); expect(r[5].sector).toBeUndefined(); expect(n).toBe(14); // and the funds: one list, and the ones that list misses
+  });
+  it('files ASX funds as ETFs, also those the source calls shares, without a company value', async () => {
+    const shares = [...Array.from({ length: 60 }, (_, i) => q({ symbol: `A${i}.AX` })), q({ symbol: 'BBOZ.AX', longName: 'Betashares Australian Equities Strong Bear Currency Hedged Complex ETF' }), q({ symbol: 'PAXX.AX', longName: 'Platinum Asia Fund (Quoted Managed Hedge Fund)' }), q({ symbol: 'GOLD.AX', longName: 'Global X Physical Gold Structured' }), q({ symbol: 'STR.AX', longName: 'Structured Monitoring Products Limited' })];
+    const fake = (async (u: string, o: any) => { if (/fc\.yahoo/.test(u)) return new Response('', { headers: { 'set-cookie': 'A=1; Path=/' } }); if (/getcrumb/.test(u)) return new Response('abc'); if (/v7\/finance\/quote/.test(u)) return new Response(JSON.stringify({ quoteResponse: { result: [q({ symbol: 'PMGOLD.AX', longName: 'Perth Mint Gold Structured Product' })] } })); const list = /"ETF"/.test(o.body) ? [q({ symbol: 'VAS.AX', longName: 'Vanguard Australian Shares Index ETF' })] : /"sector"/.test(o.body) ? [] : shares; return new Response(JSON.stringify({ finance: { result: [{ total: list.length, quotes: list }] } })); }) as any;
+    const r = await bulkList('shares-asx-all', fake, 0), f = r.filter((x) => x.sector === 'ETFs'); expect(f.map((x) => x.ticker).sort()).toEqual(['BBOZ.AX', 'GOLD.AX', 'PAXX.AX', 'PMGOLD.AX', 'VAS.AX']); expect(f.some((x) => x.cap || x.pe || x.pb)).toBe(false); expect(r.find((x) => x.ticker === 'STR.AX')!.sector).toBeUndefined();
   });
 });
 describe('filters and saved screens', () => {

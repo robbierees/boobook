@@ -1,6 +1,7 @@
 // The one door to Yahoo Finance's list pages: a visitor cookie with its "crumb", and the whole-market list with company figures.
 // Yahoo's terms and its robots file ask programs to stay away, so nothing here runs until the owner has read that and switched it on (Settings, companyYahoo).
 // Checked against the live service on 1/1/2027. A page is 250 shares; asking by industry group is the only way to learn the group.
+import { ETFS } from '../shared/cheap';
 import { cleanTicker } from '../shared/sharelists';
 
 export const HEAD = { 'user-agent': 'Mozilla/5.0 (Boobook charts)', accept: 'application/json' };
@@ -31,6 +32,12 @@ export function bulkRow(q: any, sector?: string): Bulk | null {
     ...(y && y < 60 ? { yieldPct: +y.toFixed(2) } : {}), ...(pos(q.fiftyTwoWeekHigh) ? { high52: q.fiftyTwoWeekHigh } : {}), ...(pos(q.fiftyTwoWeekLow) ? { low52: q.fiftyTwoWeekLow } : {}),
   };
 }
+/** A fund's own size and price-to-earnings are not a company's (the size is often for every class of the fund, here and overseas), so neither is shown. */
+const fund = ({ cap: _, pe: __, pb: ___, ...b }: Bulk): Bulk => ({ ...b, sector: ETFS });
+/** The source files some funds as ordinary shares: geared and bear ones, the metal ones, and the managed funds that trade like an ETF. */
+const FUND_NAME = /\b(ETF|ETP|ETC)\b|\bStructured( Product)?$|\bManaged( Hedge)? Fund\b/i;
+/** Funds its list leaves out, asked for by name. */
+const MISSED = ['PMGOLD.AX'];
 const GROUPS = ['Basic Materials', 'Communication Services', 'Consumer Cyclical', 'Consumer Defensive', 'Energy', 'Financial Services', 'Healthcare', 'Industrials', 'Real Estate', 'Technology', 'Utilities'];
 /** Yahoo's group names in plainer words. */
 const PLAIN: Record<string, string> = { 'Basic Materials': 'Mining and materials', 'Communication Services': 'Media and telecoms', 'Consumer Cyclical': 'Retail, travel and cars', 'Consumer Defensive': 'Food and household', 'Financial Services': 'Banks and finance', Healthcare: 'Health', 'Real Estate': 'Property', Energy: 'Oil, gas, coal and uranium' };
@@ -42,17 +49,22 @@ export async function bulkList(list: string, fetchImpl: typeof fetch = fetch, ga
   const pass = await newPass(fetchImpl, Date.now()), out = new Map<string, Bulk>(), eq = (k: string, v: string): Op => ({ operator: 'EQ', operands: [k, v] });
   const where = places.length === 1 ? eq('exchange', places[0]) : { operator: 'OR', operands: places.map((p) => eq('exchange', p)) };
   const busy = list === 'shares-us-all' ? [{ operator: 'GT', operands: ['avgdailyvol3m', 20000] }] : [];
-  const read = async (ops: Op[], sector?: string) => {
+  const read = async (ops: Op[], sector?: string, quoteType = 'EQUITY') => {
     for (let offset = 0, total = 1; offset < total && offset < 9750; offset += 250) {
       if (gapMs) await new Promise((r) => setTimeout(r, gapMs));
-      const r = await fetchImpl(`https://query2.finance.yahoo.com/v1/finance/screener?crumb=${encodeURIComponent(pass.crumb)}`, { method: 'POST', headers: { ...HEAD, cookie: pass.cookie, 'content-type': 'application/json' }, signal: AbortSignal.timeout(20000), body: JSON.stringify({ offset, size: 250, sortField: 'ticker', sortType: 'ASC', quoteType: 'EQUITY', userId: '', userIdType: 'guid', query: { operator: 'AND', operands: ops } }) });
+      const r = await fetchImpl(`https://query2.finance.yahoo.com/v1/finance/screener?crumb=${encodeURIComponent(pass.crumb)}`, { method: 'POST', headers: { ...HEAD, cookie: pass.cookie, 'content-type': 'application/json' }, signal: AbortSignal.timeout(20000), body: JSON.stringify({ offset, size: 250, sortField: 'ticker', sortType: 'ASC', quoteType, userId: '', userIdType: 'guid', query: { operator: 'AND', operands: ops } }) });
       if (!r.ok) throw new Error(`Yahoo answered ${r.status}`);
       const page = ((await r.json()) as any)?.finance?.result?.[0]; total = Number(page?.total) || 0;
-      for (const q of page?.quotes || []) { const b = bulkRow(q, sector); if (b && !out.get(b.ticker)?.sector) out.set(b.ticker, b); }
+      for (const q of page?.quotes || []) { const b = bulkRow(q, sector); if (b && (quoteType === 'ETF' || (list === 'shares-asx-all' && FUND_NAME.test(String(q.longName || q.shortName || '').trim())))) out.set(b.ticker, fund(b)); else if (b && !out.get(b.ticker)?.sector) out.set(b.ticker, b); }
     }
   };
   for (const g of GROUPS) await read([where, ...busy, eq('sector', g)], PLAIN[g] ?? g);
   await read([where, ...busy]); // the ones no group is given for
+  if (list === 'shares-asx-all') {
+    await read([where], undefined, 'ETF');
+    const r = await fetchImpl(`https://query2.finance.yahoo.com/v7/finance/quote?symbols=${MISSED.join(',')}&crumb=${encodeURIComponent(pass.crumb)}`, { headers: { ...HEAD, cookie: pass.cookie }, signal: AbortSignal.timeout(20000) });
+    for (const q of (r.ok ? ((await r.json()) as any)?.quoteResponse?.result : null) || []) { const b = bulkRow(q); if (b) out.set(b.ticker, fund(b)); }
+  }
   if (out.size < 50) throw new Error('Yahoo’s list came back almost empty');
   return [...out.values()];
 }

@@ -6,7 +6,7 @@ import { SECTIONS, isExchangeList } from './markets';
 import { isShareList } from './sharelists';
 
 export const BIG_LISTS: { id: string; name: string; about: string }[] = [
-  { id: 'shares-asx-all', name: 'Every ASX share', about: 'Every company on the Australian share market that trades enough to matter.' },
+  { id: 'shares-asx-all', name: 'Every ASX share and ETF', about: 'Every company and ETF on the Australian share market that trades enough to matter.' },
   { id: 'shares-us-all', name: 'Every US share', about: 'Every company on the US share markets that trades enough to matter.' },
 ];
 export const isBigList = (u: string): boolean => BIG_LISTS.some((l) => l.id === u);

@@ -40,7 +40,7 @@ import { lookHours, looksReleased, pickDue } from '../shared/looks';
 import { dayIn, exchangeFor, tradesOn } from '../shared/specialdays';
 import { ASIA_TIME, PLAN_TIME, planNote, sydneyAt, sydneyDay, sydneyDays, type OpenPlan } from '../shared/beforeopen';
 import { YAHOO_OFF } from '../shared/yahoo';
-import { cheapShares, type AsxList, type CheapList } from '../shared/cheap';
+import { ETFS, cheapShares, type AsxList, type CheapList } from '../shared/cheap';
 import { lossCheck } from './pastlosses';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
@@ -864,7 +864,7 @@ function cheapList(): CheapList {
   return { at: now, ...(day ? { day } : {}), ...(run.running ? { reading: { done: run.done, total: run.total } } : {}), rows: day ? cheapShares(res.rows, day) : [] };
 }
 function asxList(): AsxList { const c = cheapList(), e = bigScan.every('shares-asx-all'); if (c.note) return { at: c.at, rows: [], note: c.note }; // asking also starts the day's read when it is due
-  if (!e.rows.length && !bigScan.status('shares-asx-all').running && c.at - cheapTried > 1800) { cheapTried = c.at; void bigScan.start('shares-asx-all').catch((x) => log(`every ASX share: ${(x as Error).message}`)); } return { at: e.at, rows: e.rows }; }
+  if (!e.rows.some((r) => r[2] === ETFS) && !bigScan.status('shares-asx-all').running && c.at - cheapTried > 1800) { cheapTried = c.at; void bigScan.start('shares-asx-all').catch((x) => log(`every ASX share: ${(x as Error).message}`)); } return { at: e.at, rows: e.rows }; }
 // the plan for the day, written down half an hour before Sydney opens. Plain code: no AI run. Nothing is written once the market has opened.
 async function planTick() {
   const syd = exchangeFor('AUS200')!, now = Math.floor(Date.now() / 1000), day = dayIn(syd.tz, now), at = sydneyAt(day, app.settings.openPlanTime || PLAN_TIME);
