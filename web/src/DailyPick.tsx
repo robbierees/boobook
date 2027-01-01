@@ -15,15 +15,15 @@ const move = (from: number, to: number) => { const p = (100 * (to - from)) / fro
 
 /** The one trade a day the AI has to name on paper, and how those have gone. */
 export function DailyPick({ digits }: { digits: (symbol: string) => number }) {
-  const on = useStore((s) => s.settings.ai.dailyPick === true), at = useStore((s) => s.settings.ai.dailyPickTime || '18:00'), tz = useStore((s) => s.settings.timezone), fired = useStore((s) => s.fired?.key);
-  const { d } = usePoll<View>('/api/aijournal', 60), list = d?.daily ?? [], all = d?.groups.find((g) => g.key === 'daily'), by = d?.groups.filter((g) => g.key.startsWith('strat:')) ?? [], sure = d?.groups.filter((g) => g.key.startsWith('sure:')) ?? [];
+  const on = useStore((s) => s.settings.ai.dailyPick === true), at = useStore((s) => s.settings.ai.dailyPickTime || '18:00'), early = useStore((s) => s.settings.ai.asiaPick === true), earlyAt = useStore((s) => s.settings.ai.asiaPickTime || '10:30'), tz = useStore((s) => s.settings.timezone), fired = useStore((s) => s.fired?.key);
+  const { d } = usePoll<View>('/api/aijournal', 60), list = d?.daily ?? [], all = d?.groups.find((g) => g.key === 'daily'), asia = d?.groups.find((g) => g.key === 'daily-asia'), by = d?.groups.filter((g) => g.key.startsWith('strat:')) ?? [], sure = d?.groups.filter((g) => g.key.startsWith('sure:')) ?? [];
   const score = (g: CallGroup) => `${g.win} won, ${g.loss} lost${g.expired ? `, ${g.expired} timed out` : ''}${g.missed ? `, ${g.missed} missed` : ''}${g.open ? `, ${g.open} running` : ''}${g.avgPct !== null ? `. Average ${g.avgPct > 0 ? '+' : ''}${g.avgPct}% of the amount risked` : ''}`;
   const one = list[0], rest = list.slice(1);
   const card = (c: AiCall, full: boolean) => {
     const p = c.own, tf = c.same.tf ?? '15m', st = p?.status ?? c.same.status, n = digits(c.symbol), key = `pick-${c.id}`;
     return (
       <div key={c.id} className="dp">
-        <div className="row wrap"><b><MarketIcon name={c.symbol} />{c.symbol}</b><span className={`dirpill ${c.direction === 'long' ? 'buy' : 'sell'}`}>{c.direction.toUpperCase()}</span><span>{tf} chart</span><span className="spacer" /><b className={st === 'win' ? 'up' : st === 'loss' ? 'down' : ''}>{HOW[st]}{p?.r !== undefined ? ` ${p.r > 0 ? '+' : ''}${Math.round(p.r * 100)}% of the risk` : ''}</b></div>
+        <div className="row wrap"><b><MarketIcon name={c.symbol} />{c.symbol}</b><span className={`dirpill ${c.direction === 'long' ? 'buy' : 'sell'}`}>{c.direction.toUpperCase()}</span><span>{tf} chart{c.asia ? ', Asian session' : ''}</span><span className="spacer" /><b className={st === 'win' ? 'up' : st === 'loss' ? 'down' : ''}>{HOW[st]}{p?.r !== undefined ? ` ${p.r > 0 ? '+' : ''}${Math.round(p.r * 100)}% of the risk` : ''}</b></div>
         <div><b>{strategyWord(c.strategy, d?.names)}</b>{c.sure ? `. ${SURE[c.sure]}` : ''}</div>
         {full && p && <div className="dp-px"><span>Entry<b className="mono">{p.entry.toFixed(n)}</b></span><span>Wrong at<b className="mono">{p.stop.toFixed(n)}</b><i>{move(p.entry, p.stop)}</i></span><span>Target<b className="mono">{p.target.toFixed(n)}</b><i>{move(p.entry, p.target)}</i></span></div>}
         <div>{full || c.note.length < 150 ? c.note : `${c.note.slice(0, 150)}…`}</div>
@@ -31,17 +31,19 @@ export function DailyPick({ digits }: { digits: (symbol: string) => number }) {
       </div>);
   };
   return (
-    <Fold id="pick" title="The AI's daily paper pick" sum={!on ? 'Off' : one ? `${one.symbol} ${one.direction} · ${HOW[one.own?.status ?? one.same.status]}` : `First one at ${at}`}>
+    <Fold id="pick" title="The AI's daily paper pick" sum={!on && !early ? 'Off' : one ? `${one.symbol} ${one.direction} · ${HOW[one.own?.status ?? one.same.status]}` : `First one at ${early ? earlyAt : at}`}>
       {d?.note ? <div className="note">{d.note}</div> : <>
-        <label className="row" style={{ flexWrap: 'nowrap' }}><input type="checkbox" checked={on} onChange={(e) => { const yes = e.target.checked; setSettings((s) => { s.ai.dailyPick = yes; }); }} /> Name one paper trade each weekday at {at}</label>
-        {!one && <div className="note">{on ? 'No pick yet.' : 'Switch it on and the AI has to name its best trade once a day, so it builds a record of its own to learn from.'} It uses one AI run a day.</div>}
+        <label className="row" style={{ flexWrap: 'nowrap' }}><input type="checkbox" style={{ flexShrink: 0 }} checked={on} onChange={(e) => { const yes = e.target.checked; setSettings((s) => { s.ai.dailyPick = yes; }); }} /> Name one paper trade each weekday at {at}</label>
+        <label className="row" style={{ flexWrap: 'nowrap' }}><input type="checkbox" style={{ flexShrink: 0 }} checked={early} onChange={(e) => { const yes = e.target.checked; setSettings((s) => { s.ai.asiaPick = yes; }); }} /> And one for the Asian session at {earlyAt}, starting from what the US did overnight</label>
+        {!one && <div className="note">{on || early ? 'No pick yet.' : 'Switch it on and the AI has to name its best trade once a day, so it builds a record of its own to learn from.'} Each one uses one AI run a day.</div>}
         {one && card(one, true)}
         {all && <div className="dp-sum"><b>All daily picks</b> {score(all)}{all.win + all.loss < 20 ? '. Too few to judge yet.' : ''}</div>}
+        {asia && <div><b>Asian session only</b> {score(asia)}</div>}
         {sure.length > 0 && sure.map((g) => <div key={g.key}><b>{g.label}</b> {score(g)}</div>)}
         {by.length > 0 && <><div className="dp-sum"><b>By strategy</b></div>{by.map((g) => <div key={g.key}><b>{strategyWord(g.label, d?.names)}</b> {score(g)}</div>)}</>}
         {rest.length > 0 && <div className="dp-sum"><b>Earlier picks</b></div>}
         {rest.map((c) => card(c, false))}
-        <div className="note">Paper only: no order is ever sent and nothing goes to your phone. Plain code scores each pick at the AI&apos;s own prices, with the spread taken off. The AI reads this record before every look. The time is under Settings, AI agent.</div>
+        <div className="note">Paper only: no order is ever sent and nothing goes to your phone. Plain code scores each pick at the AI&apos;s own prices, with the spread taken off. The AI reads this record before every look. The times are under Settings, AI agent.</div>
       </>}
     </Fold>);
 }

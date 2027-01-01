@@ -8,6 +8,7 @@ import { EXCHANGES, KIND_WORDS, dayIn, daysAhead, exchangeFor } from '../../shar
 import { YIELD_COUNTRIES, pairCountries, type PairYields, type YieldBoard } from '../../shared/yields';
 import { Plot, Section, useLive, Waiting } from './analyticsKit';
 import { Series } from './plotkit';
+import { BeforeOpenPanel } from './BeforeOpen';
 import { useStore } from './store';
 import type { Face } from '../../shared/widgets';
 import type { AddOn } from '../../shared/types';
@@ -145,6 +146,7 @@ export function MacroPart({ symbol }: { symbol: string }) {
 /** The widgets. `opt` remembers which index or market was picked. */
 export function MacroWidget({ a, face, symbol, save }: { a: AddOn; face: Face; symbol: string; save: (fn: (x: AddOn) => void) => void }) {
   const { first } = usePair(symbol), replay = useStore((s) => s.workspace.replay?.active), set = (k: string, v: string) => save((x) => { x.opt = { ...x.opt, [k]: v }; }); if (replay) return <div className="wg-note">Hidden during replay, because it would give away the date.</div>;
+  if (a.type === 'beforeopen') return <div className="wg mc-wg"><BeforeOpenPanel face={face} /></div>;
   const night = a.opt?.market && HANDOVER.includes(a.opt.market) ? a.opt.market : HANDOVER.includes(symbol) ? symbol : 'AUS200';
   return <div className="wg mc-wg">{a.type === 'banks' ? <Banks face={face} /> : a.type === 'results' ? <Results face={face} /> : a.type === 'yields' ? <><Yields face={face} />{first && face !== 'small' && <PairGap symbol={first} face={face === 'large' ? 'medium' : 'small'} />}</> : a.type === 'days' ? <>{face !== 'small' && <Pick label="Which index" value={a.opt?.ex ?? ''} list={EX} on={(v) => set('ex', v)} />}<Days face={face} ex={a.opt?.ex || undefined} /></> : <>{face !== 'small' && <Pick label="Which market" value={night} list={HANDOVER.map((x) => [x, x])} on={(v) => set('market', v)} />}<Night symbol={night} face={face} /></>}</div>;
 }

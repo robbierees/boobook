@@ -475,7 +475,7 @@ function EarningsList({ a, face, save }: WidgetProps) {
 /** The new widgets by type. `Desk.tsx` draws the frame around whichever one this returns. */
 export function widgetBody(p: WidgetProps): React.ReactNode | undefined {
   switch (p.a.type) {
-    case 'banks': case 'yields': case 'results': case 'days': case 'handover': return <MacroWidget {...p} />;
+    case 'banks': case 'yields': case 'results': case 'days': case 'handover': case 'beforeopen': return <MacroWidget {...p} />;
     case 'anns': return <AnnsWidget {...p} />;
     case 'tracker': return <TrackerWidget {...p} />;
     case 'paper': return <PaperWidget {...p} />;

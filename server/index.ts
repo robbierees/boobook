@@ -37,6 +37,7 @@ import { checkPlan } from '../shared/plan';
 import { alertsWaiting, Watch } from './watch';
 import { alertReady } from '../shared/wake';
 import { lookHours, looksReleased, pickDue } from '../shared/looks';
+import { dayIn, exchangeFor, tradesOn } from '../shared/specialdays';
 import { lossCheck } from './pastlosses';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
@@ -330,7 +331,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/library') { try { json(res, 200, await communityPacks(app.settings.libraryRepo, fetch, Date.now(), q.get('fresh') === '1')); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p.startsWith('/api/macro/')) {
       const sym = String(q.get('symbol')), part = p.slice(11);
-      try { json(res, 200, part === 'banks' ? await macro.banks() : part === 'yields' ? await macro.yields() : part === 'pair' ? await macro.pair(sym) : part === 'results' ? await macro.results() : part === 'handover' ? await app.handover(sym) : { error: 'Unknown page' }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
+      try { json(res, 200, part === 'banks' ? await macro.banks() : part === 'yields' ? await macro.yields() : part === 'pair' ? await macro.pair(sym) : part === 'results' ? await macro.results() : part === 'handover' ? await app.handover(sym) : part === 'beforeopen' ? await app.beforeOpen() : { error: 'Unknown page' }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
     }
     if (p === '/api/economy') { try { json(res, 200, await economy(app.settings.economyCountries)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/strength') { try { json(res, 200, await app.strength(String(q.get('tf') || 'D') as Tf)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
@@ -826,10 +827,12 @@ setInterval(() => {
 let pickShutLogged = 0;
 async function pickTick() {
   const ai = app.settings.ai, now = Math.floor(Date.now() / 1000);
-  if (!ai.dailyPick || agent.busy() || app.workspace.replay?.active || !pickDue(ai.dailyPickTime, app.settings.timezone, now, agent.lastDailyPick())) return;
+  if (agent.busy() || app.workspace.replay?.active) return;
+  const syd = exchangeFor('AUS200')!, asia = !!ai.asiaPick && pickDue(ai.asiaPickTime || '10:30', app.settings.timezone, now, agent.lastDailyPick(true)) && tradesOn(syd, dayIn(syd.tz, now)); // the Asian one waits for a day Sydney trades
+  if (!asia && !(ai.dailyPick && pickDue(ai.dailyPickTime, app.settings.timezone, now, agent.lastDailyPick()))) return;
   if (!(await agent.pickCanRun())) { if (now - pickShutLogged > 4 * 3600) { pickShutLogged = now; log('daily paper pick: nothing it may look at is open, so no look was used'); } return; }
   if (agent.busy()) return;
-  const r = await agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: ai.watchOnly ? { daily: true, symbol: ai.watchOnly } : { daily: true } }); log(`daily paper pick: ${r.ok ? 'started' : r.error}`);
+  const r = await agent.start({ prompt: '', analyse: false, allowMore: false, scheduled: true, watch: { daily: true, ...(asia ? { asia: true } : {}), ...(ai.watchOnly ? { symbol: ai.watchOnly } : {}) } }); log(`${asia ? 'Asian session' : 'daily'} paper pick: ${r.ok ? 'started' : r.error}`);
 }
 setInterval(() => { void pickTick().catch((e) => log(`daily paper pick: ${(e as Error).message}`)); }, 60000).unref();
 

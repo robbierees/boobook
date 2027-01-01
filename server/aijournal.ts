@@ -10,7 +10,7 @@ import { gradeMarket } from './grade';
 import { load, log, save } from './store';
 
 const KEEP = 1500, AGAIN = 4 * 3600;
-export interface Decision { runId: string; symbol: string; direction: 'long' | 'short'; picked: boolean; reason?: PassReason; note?: string; entry?: number; stop?: number; target?: number; /** the entry chart; left out = 15-minute */ tf?: EntryTf; /** the once-a-day pick */ daily?: boolean; strategy?: string; sure?: Sure }
+export interface Decision { runId: string; symbol: string; direction: 'long' | 'short'; picked: boolean; reason?: PassReason; note?: string; entry?: number; stop?: number; target?: number; /** the entry chart; left out = 15-minute */ tf?: EntryTf; /** the once-a-day pick */ daily?: boolean; asia?: boolean; strategy?: string; sure?: Sure }
 
 export class AiJournal {
   private list: AiCall[];
@@ -20,7 +20,7 @@ export class AiJournal {
     const nums = (...n: unknown[]) => n.every((x) => Number.isFinite(x));
     return (Array.isArray(raw) ? raw : []).filter((c: any): c is AiCall => c && typeof c.id === 'string' && typeof c.symbol === 'string' && c.symbol.length < 40 && (c.direction === 'long' || c.direction === 'short') && typeof c.picked === 'boolean' && nums(c.at)
       && c.same && ['open', 'win', 'loss', 'expired'].includes(c.same.status) && nums(c.same.entry, c.same.stop, c.same.target, c.same.risk, c.same.from) && c.same.risk > 0 && (c.same.tf === undefined || isEntryTf(c.same.tf))
-      && (!c.own || nums(c.own.entry, c.own.stop, c.own.target))).slice(-KEEP).map((c) => ({ ...c, note: String(c.note || '').slice(0, 400), daily: c.daily === true || undefined, strategy: typeof c.strategy === 'string' ? c.strategy.slice(0, 60) : undefined, sure: c.sure && c.sure in SURE ? c.sure : undefined, ...(c.picked ? {} : { reason: c.reason && c.reason in PASS_REASONS ? c.reason : 'unsaid' }) }));
+      && (!c.own || nums(c.own.entry, c.own.stop, c.own.target))).slice(-KEEP).map((c) => ({ ...c, note: String(c.note || '').slice(0, 400), daily: c.daily === true || undefined, asia: c.asia === true || undefined, strategy: typeof c.strategy === 'string' ? c.strategy.slice(0, 60) : undefined, sure: c.sure && c.sure in SURE ? c.sure : undefined, ...(c.picked ? {} : { reason: c.reason && c.reason in PASS_REASONS ? c.reason : 'unsaid' }) }));
   }
   private store() { this.list = this.list.slice(-KEEP); save(this.key, this.list); }
   all() { return this.list; }
@@ -45,7 +45,7 @@ export class AiJournal {
     const same = openPaper({ symbol: d.symbol, section: sectionOf(d.symbol), direction: d.direction, ...g, m15, h1, at, tf: d.tf });
     if (!same) return null;
     const own = ownPlan(d.direction, m15[m15.length - 1].close, d.entry, d.stop, d.target);
-    return { id: crypto.randomUUID(), runId: d.runId, at: Math.floor(at), symbol: d.symbol, direction: d.direction, picked: d.picked, ...(d.daily ? { daily: true, strategy: String(d.strategy || 'none').slice(0, 60), sure: d.sure } : {}), ...(d.picked ? {} : { reason: d.reason && (AI_REASONS.includes(d.reason) || d.reason === 'before') ? d.reason : 'unsaid' }), note: String(d.note || '').replace(/\s+/g, ' ').trim().slice(0, 400), same, ...(own ? { own } : {}) };
+    return { id: crypto.randomUUID(), runId: d.runId, at: Math.floor(at), symbol: d.symbol, direction: d.direction, picked: d.picked, ...(d.daily ? { daily: true, ...(d.asia ? { asia: true } : {}), strategy: String(d.strategy || 'none').slice(0, 60), sure: d.sure } : {}), ...(d.picked ? {} : { reason: d.reason && (AI_REASONS.includes(d.reason) || d.reason === 'before') ? d.reason : 'unsaid' }), note: String(d.note || '').replace(/\s+/g, ' ').trim().slice(0, 400), same, ...(own ? { own } : {}) };
   }
 
   /** Score what is still running. A few markets at a time, each at most every half hour. */

@@ -91,7 +91,7 @@ export interface Theme { primary: string; highlight: string; up: string; down: s
 
 /** One add-on (a tile) in a custom workspace. `w` is its width in twelfths of the screen, `h` its height in quarters. */
 export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'screener' | 'strength' | 'seasons' | 'mood' | 'economy' | 'briefs' | 'news' | 'alerts' | 'drawings' | 'ai' | 'history' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher'
-  | 'best' | 'checklist' | 'aipic' | 'looks' | 'sessions' | 'levels' | 'range' | 'plan' | 'size' | 'minichart' | 'movers' | 'journal' | 'notes' | 'corr' | 'vol' | 'costs' | 'cot' | 'earnings' | 'anns' | 'tracker' | 'paper' | 'happened' | 'banks' | 'yields' | 'results' | 'days' | 'handover';
+  | 'best' | 'checklist' | 'aipic' | 'looks' | 'sessions' | 'levels' | 'range' | 'plan' | 'size' | 'minichart' | 'movers' | 'journal' | 'notes' | 'corr' | 'vol' | 'costs' | 'cot' | 'earnings' | 'anns' | 'tracker' | 'paper' | 'happened' | 'banks' | 'yields' | 'results' | 'days' | 'handover' | 'beforeopen';
 /**
  * One widget on a screen. `x`, `y`, `w`, `h` are cells on a grid 12 columns wide with 12 rows to a screen height (see shared/widgets.ts);
  * a widget saved before dragging existed has no x and y, and its h counts quarter-screens. `symbol` pins it to one market
@@ -270,7 +270,7 @@ export interface Settings {
     /** Keep every look by itself on this one market. Empty = the best of the favourites. */
     watchOnly: string;
     /** The sectors every look stays inside (shared/watchsectors.ts). Empty = everywhere. */ watchSectors?: string[];
-    /** One AI look a day that must name its best trade, on paper only, so it builds a record of its own picks. */ dailyPick?: boolean; /** HH:MM, display timezone */ dailyPickTime?: string;
+    /** One AI look a day that must name its best trade, on paper only, so it builds a record of its own picks. */ dailyPick?: boolean; /** HH:MM, display timezone */ dailyPickTime?: string; /** A second one for the Asian session, starting from what Wall Street did overnight. */ asiaPick?: boolean; asiaPickTime?: string;
     /** the saved screen whose matches the Watcher also looks through: its id, or '' */ watchScreen?: string;
     /** Wake the AI straight away when the background scan grades a market high enough to be sent. */
     watchInstant: boolean;
@@ -322,7 +322,7 @@ export const DEFAULT_SETTINGS: Settings = {
   alertVolume: 0.6,
   push: { enabled: false, topic: '', alerts: true, news: true, scanEvents: false, digest: true, digestTime: '08:00', backupUrl: '' },
   trading: { enabled: false, maxRiskPct: 1, maxOpen: 3, others: false },
-  ai: { watchOnly: '', model: 'sonnet', provider: 'claude', otherUrl: 'https://api.openai.com/v1', otherModel: 'gpt-4o', maxDrawingsPerChart: 6, brief: false, briefTime: '08:30', weekReview: false, dailyRun: false, dailyRunTime: '09:30', dailyRunSymbol: 'AUS200', maxRunsPerDay: 20, webAccess: true, watch: false, watchEveryMinutes: 60, watchMaxPerDay: 6, watchFrom: '07:00', watchTo: '23:00', watchInstant: true, watchInstantPerDay: 8, dailyPick: false, dailyPickTime: '18:00' },
+  ai: { watchOnly: '', model: 'sonnet', provider: 'claude', otherUrl: 'https://api.openai.com/v1', otherModel: 'gpt-4o', maxDrawingsPerChart: 6, brief: false, briefTime: '08:30', weekReview: false, dailyRun: false, dailyRunTime: '09:30', dailyRunSymbol: 'AUS200', maxRunsPerDay: 20, webAccess: true, watch: false, watchEveryMinutes: 60, watchMaxPerDay: 6, watchFrom: '07:00', watchTo: '23:00', watchInstant: true, watchInstantPerDay: 8, dailyPick: false, dailyPickTime: '18:00', asiaPick: false, asiaPickTime: '10:30' },
   grade: { sendFrom: 'A', allMarkets: true, trendHigh: true, trendMid: true, structure: true, value: true, reference: true, confluence: true, trigger: true, session: true, reward: true },
   engine: { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2 },
   scoring: { horizonBars: 20, targetR: 1, baselineSamples: 20 },

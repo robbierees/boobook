@@ -28,7 +28,7 @@ export interface OwnPlan {
 export interface AiCall {
   id: string; runId: string; at: number; symbol: string; direction: 'long' | 'short';
   picked: boolean; reason?: PassReason; note: string;
-  /** the once-a-day pick it has to make, on paper only */ daily?: boolean;
+  /** the once-a-day pick it has to make, on paper only */ daily?: boolean; /** the one made for the Asian session */ asia?: boolean;
   /** the published strategy it says it used: its id in the library, or 'none' */ strategy?: string;
   /** how good it thought the trade was, said before the result was known */ sure?: Sure;
   same: PaperTrade; own?: OwnPlan;
@@ -96,6 +96,7 @@ export function callGroups(calls: AiCall[]): CallGroup[] {
   if (own(no).length) out.push(group('passed-own', 'Turned down, at its own prices', own(no)));
   const day = calls.filter((c) => c.daily), at = (l: AiCall[]) => l.map((c) => c.own ?? c.same); // the daily pick always has its own prices
   if (day.length) out.push(group('daily', 'Daily paper pick', at(day)));
+  const early = day.filter((c) => c.asia); if (early.length) out.push(group('daily-asia', 'Daily picks made for the Asian session', at(early)));
   for (const k of Object.keys(SURE) as Sure[]) { const l = day.filter((c) => c.sure === k); if (l.length) out.push(group(`sure:${k}`, SURE[k], at(l))); }
   for (const k of [...new Set(day.map((c) => c.strategy ?? 'none'))].sort()) out.push(group(`strat:${k}`, k, at(day.filter((c) => (c.strategy ?? 'none') === k))));
   for (const k of Object.keys(PASS_REASONS) as PassReason[]) { const l = no.filter((c) => c.reason === k); if (l.length) out.push(group(`why:${k}`, PASS_REASONS[k], l.map((c) => c.same))); }

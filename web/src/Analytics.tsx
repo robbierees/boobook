@@ -1,6 +1,7 @@
 // The Analytics page: five questions about the market in front of you and the trades you have on, each answered in a sentence,
 // drawn, and shown with how many past days it rests on. Plain words first; how it is worked out is folded away under each. All the sums are in shared/analytics.ts.
 import { MacroPart } from './Macro';
+import { BeforeOpenPage } from './BeforeOpen';
 import { useEffect, useRef, useState } from 'react';
 import { FEW, WEEKS, bucketName, type AccountAnalytics, type LevelOdds, type MarketAnalytics, type Odds, type OpenRisk, type RangeLeft, type TradeDot, type TradeSet, type Unusual } from '../../shared/analytics';
 import { formatTime } from '../../shared/sessions';
@@ -193,7 +194,7 @@ function MarketPick({ look }: { look: (s: string) => void }) {
   const hits = w ? all.filter((s) => !s.name.startsWith('$') && (s.name.toUpperCase().includes(w) || (s.description || '').toUpperCase().includes(w))).sort((a, b) => Number(b.name.toUpperCase().startsWith(w)) - Number(a.name.toUpperCase().startsWith(w)) || a.name.length - b.name.length).slice(0, 10) : [], take = (s: string) => { setWord(''); look(s); };
   return <span className="an-pick"><input value={word} onChange={(e) => setWord(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) take(hits[0].name); if (e.key === 'Escape' && word) { e.stopPropagation(); setWord(''); } }} placeholder="Any market" aria-label="Look at any market your broker lists" />{w && <span className="an-hits">{hits.length ? hits.map((s) => <button key={s.name} onClick={() => take(s.name)}><b>{s.name}</b> {s.description}</button>) : <span>No market matches.</span>}</span>}</span>;
 }
-type View = 'all' | 'one' | 'mine' | 'tips' | 'rates';
+type View = 'all' | 'open' | 'one' | 'mine' | 'tips' | 'rates';
 export function AnalyticsPage({ onClose }: { onClose: () => void }) {
   const chart = useStore((s) => s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol || 'AUS200'), list = useStore((s) => s.settings.watchlist), tz = useStore((s) => s.settings.timezone), replay = useStore((s) => s.workspace.replay?.active), limit = useStore((s) => s.settings.trading.maxRiskPct);
   const [view, setView] = useState<View>('all'), [picked, setPicked] = useState<string | null>(null), symbol = picked ?? chart, digits = useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits) ?? 2, live = useStore((s) => s.prices[symbol]), first = useRef(true), page = useRef<HTMLDivElement>(null);
@@ -207,7 +208,7 @@ export function AnalyticsPage({ onClose }: { onClose: () => void }) {
   return (
     <div className="dash an" role="region" aria-label="Analytics" ref={page}>
       <div className="an-top">
-        <div className="seg an-views" role="group" aria-label="What to look at">{([['all', 'All markets'], ['one', 'One market'], ['rates', 'Rates and dates'], ['mine', 'My trades'], ['tips', '15 models']] as [View, string][]).map(([v, t]) => <button key={v} className={view === v ? 'on' : ''} aria-pressed={view === v} onClick={() => show(v)}>{t}</button>)}</div>
+        <div className="seg an-views" role="group" aria-label="What to look at">{([['all', 'All markets'], ['open', 'Before the open'], ['one', 'One market'], ['rates', 'Rates and dates'], ['mine', 'My trades'], ['tips', '15 models']] as [View, string][]).map(([v, t]) => <button key={v} className={view === v ? 'on' : ''} aria-pressed={view === v} onClick={() => show(v)}>{t}</button>)}</div>
         {(view === 'one' || view === 'tips') && !replay && <><h1>{symbol}</h1><span className="mono an-live">{live !== undefined ? live.toFixed(digits) : ''}</span>
           <div className="an-markets" role="group" aria-label="Market">{markets.map((s) => <button key={s} className={s === symbol ? 'on' : ''} aria-pressed={s === symbol} onClick={() => setPicked(s)}>{s}</button>)}</div>
           <MarketPick look={view === 'tips' ? setPicked : look} />
@@ -231,6 +232,7 @@ export function AnalyticsPage({ onClose }: { onClose: () => void }) {
             <ProfileMore symbol={symbol} />
           </More>}
         </div>}
+        {view === 'open' && <BeforeOpenPage />}
         {view === 'rates' && <MacroPart symbol={chart} />}
         {view === 'tips' && <TipsPart symbol={symbol} digits={digits} />}
         {view === 'mine' && <div className="an-gridwrap an-mine">{a ? (a.error ? <Section className="an-e w-4" title="What could I lose right now?" answer={a.error} /> : <><RiskPart d={a} limit={limit} /><BadDayPart d={a.bad ?? null} c={a.currency} /><TradesPart d={a} who="mine" /><More what="Every finished trade as a dot, how you handled them, and the paper trades."><HandledPart d={a} /><TradesPart d={a} who="paper" /></More></>) : <Section className="an-e w-4" title="What could I lose right now?"><Waiting /></Section>}</div>}

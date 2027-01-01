@@ -12,7 +12,9 @@ import { goodSince, type Audit } from '../shared/historyaudit';
 import { askWords, bookOf, countAfter, justNow, kindsFor, tapeOf, LEADS, type Ask, type Book, type HappenedPage } from '../shared/happened';
 import { RELEASES, releaseTimes } from '../shared/releases';
 import { HANDOVER, LEAD, handoverNow, pastOf, type Handover } from '../shared/handover';
-import { exchangeFor } from '../shared/specialdays';
+import { exchangeFor, lastSessions, tradesOn } from '../shared/specialdays';
+import { BACKDROP, LEADS as SECTORS, byMove, daysOf, leadRow, overnight, strongest, sydneyDays, type BeforeOpen } from '../shared/beforeopen';
+import { YAHOO_OFF } from '../shared/yahoo';
 import { cashHours } from '../shared/opens';
 import type { HistoryStatus } from './deephistory';
 import { dayTrends, levelFact, momentsFact, monthFact, rangeFact, spotOdds, study, type Frame, type HistorySays, type Study } from '../shared/historysays';
@@ -826,6 +828,27 @@ export class App extends EventEmitter {
       const past = await this.kept(`nights|${this.settings.feedMode}|${symbol}`, 12 * 3600, async () => { const from = now - 5 * 365.25 * 86400, [x, y] = [await this.bookFor(symbol, from), await this.bookFor(LEAD, from)]; if (!x || !y) throw new Error('wait'); return pastOf(x, y, from); }).catch((err) => { if ((err as Error).message === 'wait') return undefined; throw err; });
       return past ? { ...live, ...past } : { ...live, wait: past === undefined, note: past === null ? 'There are not enough past nights to count yet.' : 'The count of past nights fills in once this market\u2019s history has been collected.' };
     });
+  }
+  private lastOpen: BeforeOpen | null = null;
+  /** What each US sector did overnight against the ASX sector that goes with it (shared/beforeopen.ts). Yahoo's daily prices, so it follows that switch. */
+  async beforeOpen(): Promise<BeforeOpen> {
+    const now = Math.floor(Date.now() / 1000), base: BeforeOpen = { at: now, rows: [], backdrop: [], problems: [] }; if (this.settings.companyYahoo !== true) return { ...base, note: YAHOO_OFF };
+    const job = this.kept('beforeopen', 240, async (): Promise<BeforeOpen> => {
+      const syd = exchangeFor('AUS200')!, { day, last } = sydneyDays(now, (d) => tradesOn(syd, d)), names = new Set((await this.feed.symbols().catch(() => [])).map((s) => s.name)), problems: string[] = [];
+      const get = async (t: string) => { try { return await this.shares.daily(t); } catch { problems.push(t.replace('.AX', '')); return []; } };
+      const rows = await Promise.all(SECTORS.map(async (l) => {
+        const [us, ...sh] = await Promise.all([get(l.us), ...l.shares.map(get)]), u = daysOf(us, 'us', now), s = sh.map((c) => daysOf(c, 'asx', now)), live = u.running && u.running.day >= last && u.running.day < day ? [...u.done, u.running] : u.done;
+        return { early: live !== u.done, usDay: overnight(live, last, day)?.day, row: { ...leadRow(l, live, s, last, day), strong: strongest(l, s.map((x) => x.done)).map((x) => { const own = x.ticker.replace('.AX', '.AU'); return { symbol: names.has(own) ? own : `$${x.ticker}`, month: x.month }; }) } };
+      }));
+      if (problems.length > 30) throw new Error('The share-price source is not answering. It will try again.');
+      const close = lastSessions(syd, now, (open) => { const d = localDate(syd.tz, open); return zonedToUnix(syd.tz, d.y, d.m, d.d, 16, 0); }).find((x) => x.close <= now)?.close, backdrop: BeforeOpen['backdrop'] = [];
+      if (close) await Promise.all(BACKDROP.map(async (b) => { const symbol = b.symbols.find((x) => names.has(x)); if (!symbol) return; try { const c = await this.candles(symbol, '15m', now + 60, 700, false, true), was = c.filter((x) => x.time + 900 <= close).pop(), end = c[c.length - 1]; if (was && end && close - was.time < 6 * 3600) backdrop.push({ name: b.name, symbol, pct: (end.close / was.close - 1) * 100 }); } catch { /* left out */ } }));
+      backdrop.sort((a, b) => BACKDROP.findIndex((x) => x.name === a.name) - BACKDROP.findIndex((x) => x.name === b.name));
+      const [y, m, d] = day.split('-').map(Number), opens = zonedToUnix(syd.tz, y, m, d, 10, 0), any = rows.find((r) => r.usDay);
+      return (this.lastOpen = { at: now, day, opens, state: now >= opens ? 'trading' : 'waiting', usDay: any?.usDay, early: rows.some((r) => r.early), rows: rows.map((r) => r.row).sort(byMove), backdrop, problems, ...(any ? {} : { note: 'Wall Street has not traded since Sydney last closed, so there is nothing to carry over yet.' }) });
+    });
+    const old = this.lastOpen; if (old && now - old.at < 3600 && old.day === sydneyDays(now, (d) => tradesOn(exchangeFor('AUS200')!, d)).day) { const quick = await Promise.race([job, new Promise<null>((r) => setTimeout(() => r(null), 1500))]).catch(() => null); job.catch(() => undefined); return quick ?? old; } // about 80 prices are read, so the last answer is shown while a new one is made
+    return job;
   }
   /** Every past visit to support and resistance on one market (shared/historysays.ts). Heavy, so it is kept for an hour. */
   private historyStudy(symbol: string, frame: Frame): Promise<Study | null> {

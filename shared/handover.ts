@@ -25,7 +25,7 @@ export function nightsOf(local: Book, us: Book, from: number): Night[] {
   }
   return out;
 }
-const shared = (a: number[], b: number[]) => { const n = a.length, m = (x: number[]) => x.reduce((s, v) => s + v, 0) / n, p = m(a), q = m(b); let ab = 0, aa = 0, bb = 0; for (let i = 0; i < n; i++) { ab += (a[i] - p) * (b[i] - q); aa += (a[i] - p) ** 2; bb += (b[i] - q) ** 2; } return aa && bb ? (ab * ab) / (aa * bb) * 100 : 0; };
+export const shared = (a: number[], b: number[]) => { const n = a.length, m = (x: number[]) => x.reduce((s, v) => s + v, 0) / n, p = m(a), q = m(b); let ab = 0, aa = 0, bb = 0; for (let i = 0; i < n; i++) { ab += (a[i] - p) * (b[i] - q); aa += (a[i] - p) ** 2; bb += (b[i] - q) ** 2; } return aa && bb ? (ab * ab) / (aa * bb) * 100 : 0; };
 export function bandsOf(n: Night[]): Band[] {
   return BANDS.map((_, i) => { const l = n.filter((x) => bandOf(x.us) === i), avg = (f: (x: Night) => number) => (l.length ? l.reduce((s, x) => s + f(x), 0) / l.length : 0), way = i < 2 ? -1 : 1; return { n: l.length, gap: avg((x) => x.gap), day: avg((x) => x.day), ...(i === 2 ? {} : { opened: odds(l.filter((x) => x.gap * way > 0).length, l.length), went: odds(l.filter((x) => x.day * way > 0).length, l.length) }) }; });
 }
