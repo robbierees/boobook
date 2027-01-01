@@ -82,7 +82,11 @@ export interface State {
 let state = { goTo: null, newsMarks: [], dayRange: {}, notices: [], noticeSeen: 0, popups: [], ready: false, linkUp: false, active: 3, tool: 'cursor', icon: '⭐', drafted: 0, askAi: '', selected: null, focusTrade: null, pastTrade: null, fired: null, gradeShow: null, crosshair: null, showMeasures: false, showOutlook: false, clean: false, dialog: null, menu: null, orderFor: null, riskPct: Math.max(0.05, Math.min(10, Number(localStorage.getItem('cv.riskPct')) || 1)), maxPane: null, calendar: [], agent: { busy: false, log: [], runsToday: 0 }, toasts: [], prevClose: {}, playbook: [], plan: DEFAULT_PLAN, aiNotes: [], botTrades: null, feedEpoch: 0, undo: [], redo: [], prices: {} } as unknown as State;
 const subs = new Set<() => void>();
 export const getState = () => state;
-export function set(patch: Partial<State>) { state = { ...state, ...patch }; for (const s of subs) s(); }
+export function set(patch: Partial<State>) {
+  state = { ...state, ...patch };
+  const n = state.workspace?.panels?.length; if (n && state.active >= n) state.active = n - 1; // a saved layout with fewer charts than the one last clicked on used to leave a black screen
+  for (const s of subs) s();
+}
 export function useStore<T>(sel: (s: State) => T): T {
   return useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb); }, () => sel(state));
 }

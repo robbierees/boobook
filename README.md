@@ -150,6 +150,14 @@ OANDA uses its own market names, such as `EUR_USD` and `AU200_AUD`. Boobook's us
 
 Treat the token like a password. To cancel it, press **Revoke** on the same OANDA page.
 
+## 3a. Our own indicators
+
+Three of our own sit at the top of the Indicators window. They show you what price has done; you make the call. We tested following each one blindly against picking at random, on years of past candles, and none did better, so treat them as things to read and not as signals.
+
+- **Trend agreement:** one line, green when this chart and the slower ones all point up, red when they all point down, white when they disagree.
+- **Held levels:** support and resistance zones with their record, such as "held 5 of 6", counted on where candles closed and not on touches.
+- **Day stretch:** how far today has gone from its open beside what was normal by the same hour over the last 60 days.
+
 ## 3b. Trend-following tools
 
 For people who trade trends on daily and weekly charts (the Australian chartist style: get in when a trend proves itself, stay in until it actually ends), the **Indicators** button has a trend-following set under **Trend**:

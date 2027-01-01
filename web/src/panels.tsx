@@ -629,6 +629,7 @@ export function IndicatorsModal({ onClose }: { onClose: () => void }) {
           <div className="ind-lib">
             <div className="ind-h">Add an indicator</div>
             <input className="ind-find" placeholder="Search indicators" value={find} onChange={(e) => setFind(e.target.value)} />
+            {!searching && <div className="ind-group"><span className="lab">Our own</span>{['trend-agreement', 'held-levels', 'day-stretch'].flatMap((id) => PLUGINS[id] ? [item(PLUGINS[id])] : [])}</div>}
             {!searching && <div className="ind-group"><span className="lab">Popular</span>{POPULAR.flatMap((id) => PLUGINS[id] ? [item(PLUGINS[id])] : [])}</div>}
             {!searching && <div className="ind-h" style={{ marginTop: 12 }}>Everything, by type</div>}
             {IND_GROUPS.map((g) => { const items = lib.filter((p) => (IND_INFO[p.id]?.[0] || p.group || 'Other') === g); if (!items.length) return null; return searching
