@@ -216,7 +216,7 @@ Both paths call the same `callTool` in `server/agent.ts`, so a tool you add ther
 
 - **free crypto prices** with no account at all (`server/feed/crypto.ts`, Binance's public market data, view only). It is also the smallest example of a price source: about 170 lines, one allow-list of four read-only addresses, candles over REST and live candles over a WebSocket.
 
-- **Capital.com**, **IG** (viewing only) and **MetaTrader 5** (any broker that offers it): ready-made files in `brokers/`, written from each company's own pages and **not yet proven on a real account**. `brokers/README.md` says what each needs;
+- **Capital.com**, **IG** and **Interactive Brokers** (both viewing only) and **MetaTrader 5** (any broker that offers it): ready-made files in `brokers/`, written from each company's own pages and **not yet proven on a real account**. `brokers/README.md` says what each needs;
 
 - **Bitstamp**: real crypto prices with no account, as a drop-in file (`brokers/bitstamp.ts`). It is the smallest complete example of a broker file.
 

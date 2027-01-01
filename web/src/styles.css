@@ -1720,3 +1720,6 @@ th, td { border: 0; border-bottom: 1px solid var(--edge); padding: 9px 10px; } t
 .set-modal .own-ai-asked { list-style: none; margin: 6px 0 0; padding: 0; color: #fff; line-height: 1.6; } .own-ai-asked span { font-variant-numeric: tabular-nums; margin-right: 8px; }
 /* before a person has chosen their own checklist */
 .your-rules { display: grid; gap: 8px; padding: 10px; color: #ffffff; line-height: 1.45; max-width: 68ch; }
+.import-trades { display: grid; gap: 8px; } .import-trades summary { cursor: pointer; color: #ffffff; } .import-trades .scr-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; } .import-trades .scr-row label { display: inline-flex; gap: 6px; align-items: center; }
+.import-file { display: grid; gap: 6px; padding: 8px 0; border-top: 1px solid var(--rule); } .import-trades input[type=checkbox] { width: 18px; height: 18px; }
+.import-tick { display: inline-flex; gap: 10px; align-items: center; cursor: pointer; } @media (max-width: 640px) { .cards-phone tr:nth-child(even) td { background: none; } }

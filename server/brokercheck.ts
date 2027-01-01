@@ -5,6 +5,7 @@ import { TFS, type BotPosition, type Candle, type Tf } from '../shared/types';
 import { TF_SECONDS } from '../shared/timeframes';
 import { isOwn } from '../shared/orders';
 import { BrokerFeed, brokerAllows, type BrokerFetch } from './feed/broker';
+import { hereFetch, ownProgram } from './feed/herefetch';
 import { hashOf, markPassed, ownFeed } from './brokers';
 
 type Say = Omit<BrokerCheckItem, 'id' | 'name'>;
@@ -17,14 +18,14 @@ const AI = 'Copy this line to the AI that wrote the file and ask it to fix it.';
 
 /** Counts what is really sent, so "nothing was sent" is seen and not assumed. */
 function watched(id: string, o: CheckOpts) {
-  const sent: string[] = []; const real: BrokerFetch = o.fetch || ((u, i) => (globalThis as any).fetch(u, i));
+  const sent: string[] = []; const real: BrokerFetch = o.fetch || ((u, i) => (ownProgram(u) ? hereFetch(u, i) : (globalThis as any).fetch(u, i)));
   const f = (o.make || ownFeed)(id, (u, i) => { sent.push(`${i.method} ${new URL(u).pathname}`); return real(u, i); });
   return { feed: f, orders: () => sent.filter((x) => { const [m, p] = x.split(' '); return !f.file || !brokerAllows(f.file, m, p, false); }).length };
 }
 async function connect(feed: BrokerFeed): Promise<Say> {
-  const t = Date.now(); await feed.start(); await until(() => ['live', 'login-expired', 'down'].includes(feed.status().state), 25000); const s = feed.status();
+  const t = Date.now(); await feed.start(); await until(() => ['live', 'login-expired', 'down'].includes(feed.status().state) || (!!feed.file?.outside && !!feed.status().detail && feed.status().state === 'reconnecting'), 25000); const s = feed.status();
   if (s.state === 'live') return ok(`Connected in ${((Date.now() - t) / 1000).toFixed(1)} seconds.`);
-  return bad(s.detail || 'It did not connect within 25 seconds.', s.state === 'login-expired' ? 'Check the details you typed above, and that you picked the right account type.' : AI);
+  return bad(s.detail || 'It did not connect within 25 seconds.', feed.file?.outside ? 'Do that, then press Check again.' : s.state === 'login-expired' ? 'Check the details you typed above, and that you picked the right account type.' : AI);
 }
 async function runner(c: BrokerCheck, o: CheckOpts, steps: [string, string, () => Promise<Say>][], stopAt: string[]) {
   for (const [id, name, run] of steps) {

@@ -13,6 +13,7 @@ import { NOT_OURS, OWN_LABEL, OrderUnknown, isOwn, type AmendChange, type OrderP
 import { TFS, type BotDeal, type BotTrades, type Candle, type Depth, type FeedStatus, type SymbolInfo, type Tf } from '../../shared/types';
 import { TF_SECONDS, barEnd, bucketStart } from '../../shared/timeframes';
 import { RateLimiter, type Urgency } from './allowlist';
+import { hereFetch, isThisComputer as isHere, ownProgram } from './herefetch';
 import type { Feed } from './types';
 
 export interface BrokerKey { /** what the file calls it: kit.keys.<id> */ id: string; label: string; hint?: string; /** false = shown while typing (an account number) */ secret?: boolean; optional?: boolean; /** a fixed choice, the first is the default */ options?: string[] }
@@ -23,7 +24,7 @@ export interface BrokerMarket {
   /** sizes, in units */ min?: number; max?: number; step?: number; /** units in one lot */ lot?: number;
   /** anything this file needs about it later, such as the broker's own code for it. Read it back with kit.market(symbol).own */ own?: Record<string, string>;
 }
-export interface BrokerPrice { symbol: string; bid: number; ask: number; /** last traded price, when candles are built from trades */ last?: number; /** false while this market is shut */ open?: boolean }
+export interface BrokerPrice { symbol: string; bid: number; ask: number; /** last traded price, when candles are built from trades */ last?: number; /** false while this market is shut */ open?: boolean; /** true when the broker says this price is delayed (15 to 20 minutes). It is shown as late and never drawn as a live candle */ late?: boolean }
 export interface BrokerTrade { id: string; kind: 'position' | 'order'; symbol: string; side: 'buy' | 'sell'; volume: number; price: number; stopLoss?: number; takeProfit?: number; /** Unix seconds */ openedAt: number; orderType?: 'limit' | 'stop'; /** the tag this order was sent with */ label?: string; /** for an open trade: the id of the waiting order it came from, so Boobook still knows it as its own */ fromOrder?: string; trailing?: boolean }
 export interface BrokerAccount { /** true only when the broker itself says this is a practice account */ demo: boolean; balance: number; currency: string; openProfit?: number; trades: BrokerTrade[]; /** finished trades, newest last */ closed?: Omit<BotDeal, 'symbol'>[] & { symbol: string }[]; /** true when the account keeps one trade per market */ netting?: boolean }
 export interface BrokerOrder { type: 'market' | 'limit' | 'stop'; symbol: string; side: 'buy' | 'sell'; volume: number; entry: number; stopLoss: number; takeProfit: number; digits: number; /** send this as the order's tag, so Boobook can tell its own trades from yours */ tag: string }
@@ -53,6 +54,8 @@ export interface BrokerFile {
   /** true when the broker only lets you read so much price history a week. Boobook then keeps what it has read, never asks for the same candle twice, and only reads the charts you open */ scarce?: boolean;
   /** the headers for every request, such as the key */ headers?: (kit: BrokerKit, request: { method: string; path: string }) => Record<string, string>;
   /** signs in and keeps the token in kit.session. Called when connecting, and once more if the broker says the session has ended */ signIn?: (kit: BrokerKit) => Promise<void>;
+  /** for a broker where you sign in to its own program, not here: what to tell the person to do. Boobook then waits and keeps trying, instead of stopping */ outside?: (keys: Record<string, string>) => string;
+  /** asked once a minute while connected, for a broker that ends a quiet session */ beat?: (kit: BrokerKit) => Promise<void>;
   /** the broker's name for each timeframe it has. Any left out are built from smaller ones */ timeframes: Partial<Record<Tf, string>>;
   /** most candles in one answer */ maxCandles?: number;
   /** which price its candles are made of */ candlesFrom?: 'mid' | 'bid' | 'last';
@@ -73,7 +76,6 @@ export interface BrokerFile {
 }
 
 const MONEY = /withdraw|transfer|deposit|payment|payout|beneficiar|wire/i, ORDERISH = /order|position|trade|deal|execut/i;
-const isHere = (host: string) => /^(127\.0\.0\.1|localhost|\[::1\])$/.test(host);
 const ruleOf = (r: string) => { const m = String(r).match(/^(GET|POST|PUT|PATCH|DELETE) (\/[^\s?#]*)$/); return m && { method: m[1], path: new RegExp(`^${m[2].split('*').map((x) => x.replace(/[.+^${}()|[\]\\]/g, '\\$&')).join('[^/]+')}$`), text: m[2] }; };
 export function brokerAllows(b: BrokerFile, method: string, path: string, orders: boolean): boolean {
   if (/\.\.|\/\/|[?#\\\s]/.test(path) || (method !== 'GET' && MONEY.test(path))) return false;
@@ -121,15 +123,15 @@ export class BrokerFeed extends EventEmitter implements Feed {
   private last = new Map<string, BrokerPrice & { at: number }>(); private lastTick = 0; private wasLive = false;
   private candleLimit = new RateLimiter(2); private otherLimit = new RateLimiter(5);
   private minuteLimit: RateLimiter | null = null;
-  private timer: NodeJS.Timeout | null = null; private flow: AbortController | null = null; private flowFor = ''; private flowBusy = false; private nextTry = 0; private wait = 2000; private polled = 0; private polling = false;
+  private timer: NodeJS.Timeout | null = null; private flow: AbortController | null = null; private flowFor = ''; private flowBusy = false; private nextTry = 0; private wait = 2000; private polled = 0; private polling = false; private beatAt = 0;
   private kind: 'demo' | 'live' | undefined; private home = '';
   private fetchImpl: BrokerFetch; private now: () => number;
-  constructor(private d: BrokerDeps) { super(); this.mode = `own-${d.id}`; this.fetchImpl = d.fetch || ((u, i) => (globalThis as any).fetch(u, i)); this.now = d.now || Date.now; }
+  constructor(private d: BrokerDeps) { super(); this.mode = `own-${d.id}`; this.fetchImpl = d.fetch || ((u, i) => (ownProgram(u) ? hereFetch(u, i) : (globalThis as any).fetch(u, i))); this.now = d.now || Date.now; }
 
   get viewOnly() { return !(this.b?.orders?.length && (this.testing || this.d.proven())); }
   get file(): BrokerFile | null { return this.b; }
   private set(s: FeedStatus['state'], detail = '') { detail = this.hide(detail); if (this.state === s && this.detail === detail) return; this.state = s; this.detail = detail; this.emit('status'); }
-  status(): FeedStatus { const seen = [...this.watched()].map((s) => this.last.get(s)).filter(Boolean); return { mode: this.mode, name: this.b?.name || this.d.name, state: this.state, detail: this.detail, lastTickAt: this.lastTick, marketOpen: !seen.length || seen.some((p) => p!.open !== false), stale: false }; }
+  status(): FeedStatus { const seen = [...this.watched()].map((s) => this.last.get(s)).filter(Boolean); return { ...(seen.some((p) => p!.late) ? { late: true } : {}), mode: this.mode, name: this.b?.name || this.d.name, state: this.state, detail: this.detail, lastTickAt: this.lastTick, marketOpen: !seen.length || seen.some((p) => p!.open !== false), stale: false }; }
   /** Keys and session tokens never appear in anything shown or logged. */
   private hide(text: string): string { for (const v of [...Object.values(this.keys), ...Object.values(this.session)]) if (String(v).length >= 5) text = text.split(String(v)).join('•••'); return text; }
   private async run<T>(fn: () => Promise<T>): Promise<T> { try { return await fn(); } catch (e) { if (e instanceof Error) { e.message = this.hide(e.message); throw e; } throw new Error(this.hide(String(e))); } }
@@ -152,6 +154,7 @@ export class BrokerFeed extends EventEmitter implements Feed {
     if (r.status === 401 && this.signing) throw new BrokerError(`${b.name} did not accept the sign-in details`, 401);
     if (r.status === 401) { // the session or key was refused: sign in once more (or read the keys again), then stop
       if (again) { try { this.keys = { ...this.d.keys() }; await this.signIn(); } catch { /* said below */ } return this.ask(method, path, body, query, wait, false, locked); }
+      if (b.outside) throw new Error(b.outside(this.keys));
       this.set('login-expired', `${b.name} refused the login. Check the details in Settings, Connections`); this.flow?.abort(); throw new Error('LOGIN EXPIRED');
     }
     const text = await r.text(); let out: any = text; try { out = text ? JSON.parse(text) : {}; } catch { /* not JSON */ }
@@ -211,6 +214,7 @@ export class BrokerFeed extends EventEmitter implements Feed {
     const t = this.now(); if (t < this.nextTry) return;
     if (!this.markets_.size) { await this.connect(); return; }
     if (!this.b!.scarce) for (const k of this.subs.keys()) if (t - (this.read.get(k) || 0) > 120000) void this.refresh(k);
+    if (this.b!.beat && t - this.beatAt >= 60000) { this.beatAt = t; try { await this.run(() => this.b!.beat!(this.kit)); } catch (e) { this.beatAt = 0; this.trouble(e); return; } if (this.stopped) return; if (this.state !== 'live') this.up(); }
     const list = [...this.watched()].sort(); if (this.b!.stream) { this.stream(list); return; }
     if (!list.length || this.polling || t - this.polled < (this.b!.every || 2) * 1000) return;
     this.polling = true; this.polled = t;
@@ -300,12 +304,13 @@ export class BrokerFeed extends EventEmitter implements Feed {
     if (!p || !real(p.bid) || !real(p.ask) || p.bid <= 0 || p.ask <= 0 || !this.markets_.has(p.symbol)) return;
     const at = this.now(), was = this.last.get(p.symbol), m = this.market(p.symbol), of = (x: BrokerPrice) => (this.b!.candlesFrom === 'bid' ? x.bid : this.b!.candlesFrom === 'last' && real(x.last) ? x.last : Number(((x.bid + x.ask) / 2).toFixed(m.digits)));
     this.last.set(p.symbol, { ...p, at }); if (p.open === false) return; this.lastTick = at;
+    if (p.late) { if (!was || of(was) !== of(p)) this.emit('tick', p.symbol, of(p)); return; } // a late price belongs to a candle 20 minutes ago: the candles are read again every two minutes instead
     const price = of(p), same = !!was && of(was) === price, told = new Set<string>();
     for (const k of this.subs.keys()) {
       const [symbol, tf] = k.split('|') as [string, Tf]; let hit = false; try { hit = this.market(symbol).symbol === p.symbol; } catch { /* not this one */ } if (!hit) continue;
       if (!same && !told.has(symbol)) { told.add(symbol); this.emit('tick', symbol, price); }
       const c = this.cur.get(k); if (!c) { void this.refresh(k); continue; }
-      if (at / 1000 >= barEnd(c.time, tf)) { void this.refresh(k); continue; } // a new candle has begun: the broker says where
+      if (at / 1000 >= barEnd(c.time, tf)) { if (at / 1000 - barEnd(c.time, tf) < 60 || at - (this.read.get(k) || 0) > 30000) void this.refresh(k); continue; } // a new candle has begun: the broker says where
       if (same) continue; const next = { ...c, high: Math.max(c.high, price), low: Math.min(c.low, price), close: price }; this.cur.set(k, next); this.emit('bar', symbol, tf, next);
     }
   }

@@ -1,4 +1,4 @@
-// Holdings tracker: the shares you own and what you paid, typed in by hand. Nothing connects to a broker.
+// Holdings tracker: the shares you own and what you paid, typed in by hand or brought in from a broker's file. Nothing connects to a broker.
 import type { Candle } from './types';
 import { SCREEN_CANDLES, screenOne } from './screener';
 import { cleanTicker, shareName } from './sharelists';
@@ -38,7 +38,7 @@ export function exitFor(h: Holding, daily: Candle[], now: number): ExitNow | nul
   const hit = last.close < price, awayPct = Number((((last.close - price) / last.close) * 100).toFixed(1));
   return { price, hit, at: last.time, awayPct, text: hit ? `The last finished day closed at ${last.close.toFixed(2)}, below your exit of ${price.toFixed(2)} (${what}).` : `Exit at ${price.toFixed(2)} (${what}), ${awayPct}% under the last finished close of ${last.close.toFixed(2)}.` };
 }
-export const HOLDINGS_MAX = 60;
+export const HOLDINGS_MAX = 100;
 /** Checks one holding typed on the screen. Throws a plain-English reason if it cannot be used. */
 export function cleanHolding(raw: unknown, id: string): Holding {
   const r = (raw || {}) as any, ticker = cleanTicker(String(r.ticker || '').replace(/^\$/, ''));
@@ -51,6 +51,18 @@ export function cleanHolding(raw: unknown, id: string): Holding {
   const rule = EXIT_RULES.find((x) => x.id === r.rule);
   const ruleValue = rule ? Math.min(rule.max, Math.max(rule.min, Number(r.ruleValue) || rule.def)) : undefined;
   return { id, ticker, qty, cost, bought, note, ...(rule ? { rule: rule.id, ruleValue } : {}) };
+}
+/** Adds holdings read from a file. A share already listed is replaced, keeping its note and exit rule. All or nothing: one bad row and nothing changes. */
+export function mergeHoldings(all: Holding[], raw: unknown, newId: () => string): Holding[] {
+  const rows = Array.isArray(raw) ? raw.slice(0, HOLDINGS_MAX + 1) : []; if (!rows.length) throw new Error('Tick at least one holding to add.');
+  let out = [...all];
+  for (const x of rows) {
+    const t = String((x as any)?.ticker || ''), old = out.find((h) => h.ticker === cleanTicker(t)); let h: Holding;
+    try { h = cleanHolding({ ...x, note: old?.note, rule: old?.rule, ruleValue: old?.ruleValue }, old ? old.id : newId()); } catch (e) { throw new Error(`${t || 'One row'}: ${(e as Error).message} Nothing was added.`); }
+    out = old ? out.filter((y) => y.ticker !== h.ticker || y.id === old.id).map((y) => (y.id === old.id ? h : y)) : [...out, h];
+  }
+  if (out.length > HOLDINGS_MAX) throw new Error(`You can track up to ${HOLDINGS_MAX} holdings, and this would make ${out.length}. Untick some. Nothing was added.`);
+  return out;
 }
 /** The money a ticker is priced in, read from its ending. A guess good enough to stop Australian and US dollars being added together. */
 export const currencyOf = (ticker: string): string => (ticker.endsWith('.AX') ? 'AUD' : ticker.endsWith('.L') ? 'GBp' : ticker.endsWith('.TO') ? 'CAD' : ticker.endsWith('.NZ') ? 'NZD' : ticker.includes('.') ? ticker.split('.').pop()! : 'USD');

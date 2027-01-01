@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { LineSeries, createChart, type IChartApi, type UTCTimestamp } from 'lightweight-charts';
 import { BACKUP_PARTS, type Backup } from '../../shared/backup';
 import { alignDays, commonStart, percentSeries, ratioSeries, type LinePoint } from '../../shared/compare';
+import { ImportTrades } from './ImportTrades';
 import { EXIT_RULES, type ExitRule, type HistoryPoint, type HoldingRow, type HoldingTotals } from '../../shared/holdings';
 import type { DividendRow } from '../../shared/dividends';
 import { downloadCsv } from './csv';
@@ -40,7 +41,7 @@ export function HoldingsModal({ onClose }: { onClose: () => void }) {
   const add = async () => { if (take(await send<HoldingsData>('POST', '/api/holdings', { holding: f }))) setF({ ticker: '', qty: '', cost: '', bought: '', note: '', rule: f.rule, ruleValue: f.ruleValue }); };
   return (
     <Modal title="Holdings" onClose={onClose}>
-      <div className="note">The shares you own and what you paid, typed in by hand. Nothing here connects to a broker, and nothing is bought or sold. Prices are free daily closes, so today's move shows after the market shuts.</div>
+      <div className="note">The shares you own and what you paid. Bring them in from a file your broker gives you, or type them in. Nothing here connects to a broker, and nothing is bought or sold. Prices are free daily closes, so today's move shows after the market shuts.</div>
       {d && d.totals.length > 0 && (
         <div className="hold-totals">
           {d.totals.map((t) => (
@@ -65,7 +66,7 @@ export function HoldingsModal({ onClose }: { onClose: () => void }) {
                   <td data-label="Last close" className="mono">{r.last === null ? '—' : money(r.last)}</td>
                   <td data-label="Day" className={`mono ${(r.dayPct ?? 0) >= 0 ? 'up' : 'down'}`}>{r.dayPct === null ? '—' : signed(r.dayPct, '%')}</td>
                   <td data-label="Value" className="mono">{r.value === null ? '—' : `${money(r.value)} ${r.currency}`}</td>
-                  <td data-label="Gain or loss" className={`mono ${(r.gain ?? 0) >= 0 ? 'up' : 'down'}`}>{r.gain === null ? r.problem : `${signed(r.gain)} (${signed(r.gainPct ?? 0, '%')})`}</td>
+                  <td data-label="Gain or loss" className={r.gain === null ? '' : `mono ${r.gain >= 0 ? 'up' : 'down'}`}>{r.gain === null ? r.problem : `${signed(r.gain)} (${signed(r.gainPct ?? 0, '%')})`}</td>
                   <td data-label="Trend">{r.trend}{r.score !== null ? ` · ${r.score}` : ''}{r.hits.includes('above-200') ? ' · above its 200 average' : r.score !== null ? ' · below its 200 average' : ''}</td>
                   <td data-label="Exit rule" onClick={(e) => e.stopPropagation()} style={{ cursor: 'default' }}>
                     <select aria-label={`Exit rule for ${r.ticker}`} value={r.rule || ''} onChange={(e) => setRule(r, e.target.value)}><option value="">No rule</option>{EXIT_RULES.map((x) => <option key={x.id} value={x.id} title={x.about}>{x.name}</option>)}</select>
@@ -83,9 +84,10 @@ export function HoldingsModal({ onClose }: { onClose: () => void }) {
         </div>
       )}
       {d && d.rows.length > 0 && <HoldingsMore currencies={d.totals.map((t) => t.currency)} stamp={d.at} />}
-      {d && !d.rows.length && <div className="note">Nothing yet. Add your first holding below.</div>}
+      {d && !d.rows.length && <div className="note">Nothing yet. Bring in a file from your broker, or add your first holding by hand.</div>}
+      {d && <ImportTrades<HoldingsData> have={d.rows} onDone={take} />}
       <div className="card">
-        <b>Add a holding</b>
+        <b>Add one by hand</b>
         <div className="scr-row">
           <label>Ticker <input value={f.ticker} placeholder="BHP.AX or AAPL" size={10} onChange={(e) => setF({ ...f, ticker: e.target.value })} /></label>
           <label>How many <input value={f.qty} inputMode="decimal" size={7} onChange={(e) => setF({ ...f, qty: e.target.value })} /></label>

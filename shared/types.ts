@@ -378,6 +378,7 @@ export interface FeedStatus {
   state: 'connecting' | 'live' | 'reconnecting' | 'down' | 'login-expired' | 'stopped';
   detail?: string;
   lastTickAt: number; // ms epoch
+  /** the broker says its prices are delayed by 15 to 20 minutes */ late?: boolean;
   marketOpen: boolean;
   openSince?: number; // ms epoch: when the watched markets last opened, so the first quiet seconds after a daily break do not count as a fault
   stale: boolean;

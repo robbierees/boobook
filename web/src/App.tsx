@@ -467,7 +467,7 @@ export function App() {
             <div className="menu-group" role="group" aria-label="My money">
               <b>My money</b>
               <button role="menuitem" title="How many to buy or sell so a stop-out loses only what you chose to risk" onClick={() => { close(); setModal('size'); }}><span className="tick" />Position size</button>
-              {!IS_DEMO && <button role="menuitem" title="The shares you own and what you paid: value, gain or loss and trend. Typed in by hand, nothing connects to a broker" onClick={() => { close(); setModal('holdings'); }}><span className="tick" />Holdings</button>}
+              {!IS_DEMO && <button role="menuitem" title="The shares you own and what you paid: value, gain or loss and trend. Bring them in from your broker's file or type them in" onClick={() => { close(); setModal('holdings'); }}><span className="tick" />Holdings</button>}
               {!IS_DEMO && <button role="menuitem" title="Your account balance over time, the worst dip, month by month, and your own journal's results" onClick={() => { close(); setModal('growth'); }}><span className="tick" />Account growth</button>}
               <button role="menuitem" title="Your own rules: markets, hours, risk and daily limits. Every order from the chart is checked against them" onClick={() => { close(); setModal('plan'); }}><span className="tick" />Trading plan</button>
             </div>
@@ -493,7 +493,7 @@ export function App() {
         {phone && <ReplayBar />}
         <span className="spacer" />
         {botTrades?.balance !== undefined && <span className="balance" title={IS_DEMO ? "A practice balance, so you can try the order ticket at real prices. No order is ever sent." : "The bot account's balance (closed trades only; open trades are not counted until they close). View only."}>{botTrades.accountKind === 'pretend' ? 'Practice balance' : botTrades.accountKind === 'live' ? 'Balance (LIVE)' : 'Balance (demo)'} <b className="mono">{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
-        <span className={`feed ${realHere(panel.symbol) ? (realUp ? 'live' : 'ctrader') : status.mode} ${realHere(panel.symbol) && !realUp ? 'down' : status.state}`} title={realHere(panel.symbol) ? 'Real live prices from Bitstamp' : status.detail}><i />{realHere(panel.symbol) ? (realUp ? 'REAL PRICES' : 'PRICES STOPPED') : status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${FEED_NAME[status.mode] || status.name || 'cTrader'}: ${status.state}`}</span>
+        <span className={`feed ${realHere(panel.symbol) ? (realUp ? 'live' : 'ctrader') : status.mode} ${realHere(panel.symbol) && !realUp ? 'down' : status.state}`} title={realHere(panel.symbol) ? 'Real live prices from Bitstamp' : status.late ? 'These prices are 15 to 20 minutes late. Your broker sends live ones only with a paid subscription.' : status.detail}><i />{realHere(panel.symbol) ? (realUp ? 'REAL PRICES' : 'PRICES STOPPED') : status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? (status.late ? '20 MIN LATE' : 'Live') : `${FEED_NAME[status.mode] || status.name || 'cTrader'}: ${status.state}`}</span>
         <i className="tb-sep not-phone" aria-hidden="true" />
         <NoticeBell where="not-phone" />
         <button onClick={() => setModal('settings')} title="Settings" aria-label="Settings"><span className="tb-wide">Settings</span><span className="tb-narrow" aria-hidden="true">⚙</span></button>

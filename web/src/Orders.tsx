@@ -79,7 +79,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
                     <td className="mono" data-l="Now">{px !== undefined ? px.toFixed(n) : '…'}</td>
                     <td data-l={tab === 'open' ? 'Result' : 'Away'} className={`mono ${tab === 'open' && move !== null ? (move >= 0 ? 'pos' : 'neg') : ''}`}>{money !== undefined && !!trades?.balance && <><b title="Per cent of your balance">{signed((money / trades.balance) * 100)}%</b> </>}{money !== undefined && <span>{cash(money, trades?.currency)} </span>}{move === null ? '…' : <span title="In price points">{tab === 'open' ? signed(move, n) : move.toFixed(n)}</span>}</td>
                     <td className="ord-tr">{tab === 'open' && <Track p={p} px={px} />}</td>
-                    <td className="mono">{formatTime(p.openedAt, tz)}</td>
+                    <td className="mono">{p.openedAt ? formatTime(p.openedAt, tz) : '—'}</td>
                     <td>{can && tradingOn ? (<span className="row trade-acts">
                       <TradeActions p={p} />
                       <button title="Type a new stop or target" onClick={() => setEdit(edit === p.id ? null : p.id)}>{edit === p.id ? 'Leave as is' : 'Change'}</button>

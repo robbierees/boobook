@@ -29,7 +29,7 @@ import { brokerList, findBrokers, forgetBrokerKeys, saveBrokerKeys } from './bro
 import { checkBroker, checkOrders } from './brokercheck';
 import type { BrokerCheck } from '../shared/brokers';
 import { BACKUP_PARTS, readBackup, settingsForBackup, settingsFromBackup, type Backup } from '../shared/backup';
-import { HOLDINGS_MAX, cleanHolding, holdingRows, type Holding } from '../shared/holdings';
+import { HOLDINGS_MAX, cleanHolding, holdingRows, mergeHoldings, type Holding } from '../shared/holdings';
 import { BigScan } from './bigscan';
 import { Scans } from './scans';
 import { isBigList } from '../shared/scans';
@@ -470,6 +470,7 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { json(res, 200, { error: (e as Error).message }); }
       return;
     }
+    if (p === '/api/holdings/import' && req.method === 'POST') { try { const b = (await readBody(req)) as any; save('holdings', mergeHoldings(load<Holding[]>('holdings', []), b?.holdings, () => `h-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`)); json(res, 200, await holdingsView()); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/holdings/delete' && req.method === 'POST') { const b = (await readBody(req)) as any; save('holdings', load<Holding[]>('holdings', []).filter((h) => h.id !== String(b?.id))); json(res, 200, await holdingsView()); return; }
     if (p === '/api/scans' && req.method === 'GET') { json(res, 200, { scans: scans.list(), phone: !!app.settings.push.enabled, timezone: app.settings.timezone }); return; }
     if (p === '/api/scans' && req.method === 'POST') { try { const b = (await readBody(req)) as any; json(res, 200, { scan: scans.put(b?.scan), scans: scans.list() }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
