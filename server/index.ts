@@ -397,17 +397,18 @@ const server = http.createServer(async (req, res) => {
         for (const [k, label] of BACKUP_PARTS) {
           const v = backup.parts[k];
           if (v === undefined || !want.has(k)) continue;
+          let lost = 0;
           try {
             if (k === 'settings') app.setState('settings', { ...settingsFromBackup(v, app.settings), tokenFile: app.settings.tokenFile });
-            else if (k === 'myjournal') { for (const e of (v as unknown[]).slice(0, 2000).reverse()) { try { myJournal.put(e); } catch { /* one bad entry does not stop the rest */ } } }
+            else if (k === 'myjournal') { for (const e of (v as unknown[]).slice(0, 2000).reverse()) { try { myJournal.put(e); } catch { lost++; /* one bad entry does not stop the rest */ } } }
             else if (k === 'paper') paper.restore(v as unknown[]);
             else if (k === 'aijournal') aiJournal.restore(v);
-            else if (k === 'drilltrack') { for (const e of (v as unknown[]).slice(0, 500).reverse()) { try { drillTrack.put(e); } catch { /* one bad entry does not stop the rest */ } } }
-            else if (k === 'scans') { for (const old of scans.list()) scans.remove(old.id); for (const x of (v as any[]).slice(0, 12)) { try { scans.put({ ...x, id: undefined }); } catch { /* skip a bad or surplus one */ } } }
-            else if (k === 'holdings') { const out: Holding[] = []; for (const x of (v as any[]).slice(0, HOLDINGS_MAX)) { try { out.push(cleanHolding(x, `h-${Date.now().toString(36)}${out.length}`)); } catch { /* skip a bad one */ } } save('holdings', out); }
+            else if (k === 'drilltrack') { for (const e of (v as unknown[]).slice(0, 500).reverse()) { try { drillTrack.put(e); } catch { lost++; /* one bad entry does not stop the rest */ } } }
+            else if (k === 'scans') { for (const old of scans.list()) scans.remove(old.id); for (const x of (v as any[]).slice(0, 12)) { try { scans.put({ ...x, id: undefined }); } catch { lost++; /* skip a bad or surplus one */ } } }
+            else if (k === 'holdings') { const out: Holding[] = []; for (const x of (v as any[]).slice(0, HOLDINGS_MAX)) { try { out.push(cleanHolding(x, `h-${Date.now().toString(36)}${out.length}`)); } catch { lost++; /* skip a bad one */ } } save('holdings', out); }
             else if (k === 'marketNotes') save('marketNotes', cleanNotes(v));
             else app.setState(k, v);
-            done.push(label);
+            done.push(label); if (lost) skipped.push(`${lost} ${lost === 1 ? 'entry' : 'entries'} in ${label} that could not be read`);
           } catch (e) { skipped.push(`${label} (${(e as Error).message.slice(0, 80)})`); }
         }
         log(`backup restored: ${done.length} parts, ${skipped.length} skipped`);

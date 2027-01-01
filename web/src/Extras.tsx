@@ -260,8 +260,8 @@ export function SetupModal({ onClose }: { onClose: () => void }) {
   const restore = async () => {
     const r = await send<{ done?: string[]; skipped?: string[]; error?: string }>('POST', '/api/backup/restore', { backup: file, parts: want });
     if (r.error) { setMsg(r.error); return; }
-    setMsg(`Brought in: ${(r.done || []).join(', ') || 'nothing'}.${r.skipped?.length ? ` Skipped: ${r.skipped.join(', ')}.` : ''} Reloading…`);
-    window.setTimeout(() => location.reload(), 1800);
+    setMsg(`Brought in: ${(r.done || []).join(', ') || 'nothing'}.${r.skipped?.length ? ` Not brought in: ${r.skipped.join(', ')}. Read this, then reload the page to see the rest.` : ' Reloading…'}`);
+    if (!r.skipped?.length) window.setTimeout(() => location.reload(), 1800);
   };
   if (IS_DEMO) return <Modal title="Set-up check and backup" onClose={onClose}><div className="note">This checks your own copy of Boobook and backs it up, so it has nothing to do on the try-it site.</div></Modal>;
   return (
@@ -282,7 +282,7 @@ export function SetupModal({ onClose }: { onClose: () => void }) {
       </div>
       <div className="card">
         <b>Back up or move everything</b>
-        <div className="note">One file with your settings, theme, workspaces, drawings, alerts, templates, trading plan, playbook, journal, scheduled scans and holdings. It never holds keys, your broker login or your private phone channel. Journal chart pictures stay behind.</div>
+        <div className="note">One file with your settings, theme, workspaces, drawings, alerts, templates, trading plan, playbook, journal, scheduled scans and holdings. It never holds keys, your broker login or your private phone channel. Journal chart pictures, uploaded PDFs, comparison lists and any broker file or code of your own stay behind. Moving to a rented server? SERVER-GUIDE.md has the steps.</div>
         <div className="scr-row"><button className="primary" onClick={download}>Download a backup file</button><label className="btn">Bring in a backup file <input type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ''; }} /></label></div>
         {file && (
           <div className="sched">

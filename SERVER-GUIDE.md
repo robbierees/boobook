@@ -143,6 +143,62 @@ In Boobook, open **Settings**:
 
 Your keys are saved in `/var/lib/boobook/keys.env` on your server, readable only by Boobook.
 
+## Moving from your PC or Mac to the server
+
+Already using Boobook at home? You do not start again. One file carries your set-up across, and you do not need an AI to do it.
+
+**Interactive Brokers?** Stay on your own PC or Mac. That connection does not suit a rented server.
+
+**1. On your PC or Mac,** open Boobook, then **Tools, Set-up check and backup**, and press **Download a backup file**. It holds no keys, but it does hold your journal and holdings, so keep it private.
+
+**2. Install Boobook on the server** with Steps 1 to 5 above, and open your new private link in the browser on that same PC or Mac.
+
+**3. In the new Boobook,** open **Tools, Set-up check and backup**, press **Bring in a backup file**, choose the file, and press **Bring in the ticked parts**. The page reloads with your set-up. If anything could not be brought in, it says so.
+
+**4. Connect your broker and AI again** (Step 6). Switch phone alerts on again in Settings, Phone notifications. Trading stays off until you switch it on in Settings, Trading.
+
+**5. Check it.** Look at a chart you drew on, your alerts and your holdings. When you are happy, **stop the old copy** so you do not get alerts twice. Keep its folder until you are sure.
+
+| Comes across in the file | Does not, so set it up again |
+|---|---|
+| Settings, theme, markets you starred | Broker login and AI key |
+| Workspaces, drawings, alerts, templates | Phone alerts |
+| Trading plan, playbook, notes | The Trading switch |
+| Journal, holdings, paper trades, scheduled scans | Chart pictures in the journal, PDFs you uploaded, and your Compare markets list |
+| What the AI remembers, and its own journal | Price history, which fills itself in again |
+
+**Only if you, or your AI, added a broker file.** It is in the `data` folder, inside `brokers`, in your Boobook folder. In PowerShell or Terminal, go to your Boobook folder and copy it up, using your file's name:
+
+```powershell
+scp data/brokers/NAME.ts root@YOUR_IP:
+```
+
+Then, signed in to the server:
+
+```bash
+sudo install -D -o boobook -g boobook -m 600 NAME.ts /var/lib/boobook/brokers/NAME.ts && sudo chown boobook:boobook /var/lib/boobook/brokers && sudo systemctl restart boobook
+```
+
+It appears in Settings, Connections. Type its keys in again there.
+
+**Only if you, or your AI, changed Boobook's own code.** Send your own folder instead of the GitHub zip. In your Boobook folder on the PC or Mac:
+
+```powershell
+tar -czf my-boobook.tgz --exclude=./node_modules --exclude=./data --exclude=./dist --exclude=./runtime --exclude=./my-boobook.tgz .
+```
+
+```powershell
+scp my-boobook.tgz root@YOUR_IP:
+```
+
+Then on the server, in place of the three commands in Step 4:
+
+```bash
+mkdir -p my-boobook && tar -xzf my-boobook.tgz -C my-boobook && sudo bash my-boobook/install-server.sh
+```
+
+Your keys are in the `data` folder, which those commands leave out.
+
 ## Looking after it
 
 All of these are typed on the server, after `ssh root@YOUR_IP`.
