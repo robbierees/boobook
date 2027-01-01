@@ -48,9 +48,9 @@ printf "Start Boobook by itself whenever you sign in to this computer, so it is 
 read -r a || a=n
 if [ "$a" = "y" ]; then node start.mjs --autostart; fi
 
-chmod +x "Start Boobook.command" 2>/dev/null || true
+chmod +x "Mac - Start Boobook.command" 2>/dev/null || true
 echo ""
 echo "Done. Opening Boobook now, on real crypto prices. The README shows how to connect your broker."
-echo "Next time: open http://127.0.0.1:4780 in your browser, or double-click \"Start Boobook\" in this folder."
+echo "Next time: open http://127.0.0.1:4780 in your browser, or double-click \"Mac - Start Boobook\" in this folder."
 echo "Tip: in Chrome or Edge, press the Install button at the right of the address bar to get Boobook as its own app with its own icon."
 node start.mjs

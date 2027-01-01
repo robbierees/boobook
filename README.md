@@ -20,9 +20,13 @@ There are three ways to run it. **A rented cloud server is highly recommended:**
 
 1. Nothing to install first. (Boobook needs a program called Node.js. If your PC does not have it, the installer fetches the official one from nodejs.org into the Boobook folder, checks it, and uses that. It does not change anything else on your PC.)
 2. Get the Boobook folder onto your PC, somewhere you will keep it (for example `C:\Boobook`):
-   - **From GitHub:** open https://github.com/robbierees/boobook , press the green **Code** button, then **Download ZIP**, and unzip it. The folder is called `boobook-main`. You do not need a GitHub account.
+   - **From GitHub:** open https://github.com/robbierees/boobook , press the green **Code** button, then **Download ZIP**, and unzip it: open your Downloads folder, click the zip once, press **Extract all**, then **Extract**. Open the `boobook-main` folder, and the `boobook-main` folder inside it. You do not need a GitHub account.
    - **From a zip you were sent:** unzip it. The folder is called `Boobook`.
-3. Double-click **Install Boobook.cmd**. It downloads what the app needs, builds it, and **opens Boobook in your browser** on **real, live crypto prices** from Binance's public data. No login and no key, and nothing can be traded on them. That is the whole install.
+3. Double-click **Install Boobook** (not the one that starts with "Mac"). Windows warns about any program from the internet that has no paid-for certificate, and Boobook has none:
+   - if the box says **"The publisher could not be verified"**, press **Run**;
+   - if it is blue and says **"Windows protected your PC"**, press **More info**, then **Run anyway**.
+
+   Only do this for a copy you got from the address above. It downloads what the app needs, builds it, and **opens Boobook in your browser** on **real, live crypto prices** from Binance's public data. No login and no key, and nothing can be traded on them. That is the whole install.
 
 **Opening it again later** (pick whichever suits you):
 
@@ -36,7 +40,7 @@ To close it completely, open a terminal in the Boobook folder and run `npm stop`
 
 1. Nothing to install first: if your Mac has no Node.js, the installer fetches the official one into the Boobook folder.
 2. Get the Boobook folder (GitHub: green **Code** button, **Download ZIP**, then double-click the zip to unzip it). Move the folder somewhere you will keep it, for example Documents.
-3. **Easiest:** double-click **Install Boobook.command** in the folder. (If the Mac says it cannot be opened, right-click it and choose **Open**.) Then skip to "Opening it again later". Or do it by hand: open **Terminal** (press Cmd+Space, type `Terminal`, press Return).
+3. **Easiest:** double-click **Mac - Install Boobook** in the folder. (If the Mac says it cannot be opened, right-click it and choose **Open**. On newer Macs: **System Settings**, **Privacy & Security**, scroll down, **Open Anyway**.) Then skip to "Opening it again later". Or do it by hand: open **Terminal** (press Cmd+Space, type `Terminal`, press Return).
 4. Type `cd ` (the letters c and d, then a space), **drag the Boobook folder onto the Terminal window**, and press Return.
 5. Type this and press Return:
 

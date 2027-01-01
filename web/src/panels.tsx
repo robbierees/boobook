@@ -893,7 +893,7 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
         {location.protocol === 'https:'
           ? <><div className="note">Everything saves automatically on your cloud computer, with backup copies. Only your signed-in email can open this address.</div>
             <form method="post" action="/auth/logout"><button type="submit">Sign out on this device</button></form></>
-          : <div className="note">Everything saves automatically on this PC (folder: my-charts\data), with backup copies in data\backups.</div>}
+          : <div className="note">Everything saves automatically on this computer, in the <b>data</b> folder inside your Boobook folder, with backup copies in <b>data/backups</b>.</div>}
         <div className="note">Charts are drawn with TradingView Lightweight Charts™. Copyright (c) 2025 TradingView, Inc. <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" style={{ color: '#ffffff' }}>https://www.tradingview.com/</a> The 3D views are drawn with three.js, MIT licence, copyright 2010-2026 three.js authors.</div>
         <div className="note">Company reports are opened with PDF.js by Mozilla, under the Apache License 2.0.</div>
         </div></div>

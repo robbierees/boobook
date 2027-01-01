@@ -84,7 +84,9 @@ function autostart(on) {
   say(on ? `Done. Boobook will start by itself when you sign in to this computer. Then just open ${url}` : 'Done. Boobook no longer starts by itself.');
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// The folder may be reached through a link (a Downloads or Documents folder moved to another drive, for example), so compare where both really are.
+const real = (f) => { try { return fs.realpathSync.native(f); } catch { return path.resolve(f); } };
+if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) {
   if (args.includes('--stop')) await stop();
   else if (args.includes('--autostart')) autostart(true);
   else if (args.includes('--autostart-off')) autostart(false);

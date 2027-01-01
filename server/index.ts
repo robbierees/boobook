@@ -948,4 +948,4 @@ setInterval(() => {
   agent.start({ prompt: '', analyse: true, allowMore: false, scheduled: true }).then((r) => log(`daily AI run: ${r.ok ? 'started' : r.error}`));
 }, 20000).unref();
 
-server.listen(PORT, HOST, () => log(PUBLIC ? `my-charts running for https://${PUBLIC.host} (sign-in required; listening on ${HOST}:${PORT} only)` : `my-charts running at http://${HOST}:${PORT} (this PC only)`));
+server.listen(PORT, HOST, () => log(PUBLIC ? `Boobook running for https://${PUBLIC.host} (sign-in required; listening on ${HOST}:${PORT} only)` : `Boobook running at http://${HOST}:${PORT} (this PC only)`));

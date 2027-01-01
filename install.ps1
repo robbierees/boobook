@@ -39,13 +39,16 @@ Write-Host 'Downloading what the app needs (a few minutes the first time)...'
 npm install --no-fund --no-audit
 if ($LASTEXITCODE -ne 0) { Write-Host 'The download failed. Check your internet connection and run this again.' -ForegroundColor Red; exit 1 }
 Write-Host 'Building the app...'
-npm run build
+npm run build --silent -- --logLevel error
 if ($LASTEXITCODE -ne 0) { Write-Host 'The build failed.' -ForegroundColor Red; exit 1 }
 
 if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
   $a = Read-Host 'Add Claude Code so the AI panel works? (y/n)'
   if ($a -eq 'y') { npm install -g '@anthropic-ai/claude-code'; if ($LASTEXITCODE -ne 0) { Write-Host 'Claude Code did not install. The charts still work; see the README to add it later.' -ForegroundColor Yellow } }
 }
+
+# Windows marks every downloaded file and would ask "are you sure?" each time Boobook is started. You have just said yes to this folder, so clear the mark on the one file that starts it.
+try { Unblock-File -LiteralPath (Join-Path $PSScriptRoot 'Start Boobook.cmd') } catch { }
 
 $a = Read-Host 'Start Boobook by itself whenever you sign in to this PC, so it is always ready? (y/n)'
 if ($a -eq 'y') { node start.mjs --autostart }
