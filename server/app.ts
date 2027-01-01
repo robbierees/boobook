@@ -23,6 +23,7 @@ import type { Urgency } from './feed/allowlist';
 import { dotsOf, edge, elapsedOf, excursion, handling, levelOdds, marketTz, openRisk, rangeLeft, sameClock, splitDays, unusual, type AccountAnalytics, type MarketAnalytics, type OpenRisk, type TradeDot, type TradeSet } from '../shared/analytics';
 import { badDay, tripOdds, whatIf, type BadDay, type BeforeTrade, type TripOdds, type WhatIf } from '../shared/before';
 import { profile, type Profile } from '../shared/profile';
+import { groupMarkets, type HourBar, type HourGroups } from '../shared/hours';
 import type { JournalEntry } from '../shared/myjournal';
 import type { PaperTrade } from '../shared/paper';
 import { withToday } from '../shared/today';
@@ -782,6 +783,16 @@ export class App extends EventEmitter {
       if (gone < 3600) return { ...base, unusual: unusual(quarters, marketTz(symbol)), note: 'The day has only just begun. The rest fills in after its first hour.' };
       return { ...base, unusual: unusual(quarters, marketTz(symbol)), range: rangeLeft(hours, gone), rangeTo: hours[hours.length - 1].start + gone, levels: levelOdds(hours, daily, w, gone) };
     });
+  }
+  private hourBook = new Map<string, { at: number; tz: string; byHour: HourBar[] }>(); private hourRun: Promise<void> | null = null;
+  /** When each group of markets moves, hour by hour (shared/hours.ts). Reading 24 markets takes a while, so it answers with what is ready and says `more`. Kept half a day. */
+  async hourGroups(): Promise<HourGroups> {
+    const all = (await this.feed.symbols()).map((s) => ({ name: s.name, section: sectionOf(s.name, s.description) as string })), picks = groupMarkets(all, this.settings.watchlist), now = Date.now() / 1000, id = (s: string) => `${this.settings.feedMode}|${s}`, due = picks.flatMap((g) => g.markets).filter((s) => { const b = this.hourBook.get(id(s)); return !b || now - b.at > 12 * 3600; });
+    if (due.length && !this.hourRun) this.hourRun = this.each(due, async (s) => {
+      try { const c = (await this.marketProfile(s)).profile?.clock; this.hourBook.set(id(s), { at: Date.now() / 1000, tz: c?.tz ?? 'UTC', byHour: c?.byHour ?? [] }); }
+      catch { if (!this.hourBook.has(id(s))) this.hourBook.set(id(s), { at: Date.now() / 1000 - 12 * 3600 + 600, tz: 'UTC', byHour: [] }); } // could not be read: left out, and tried again in ten minutes
+    }, 2).finally(() => { this.hourRun = null; });
+    return { groups: picks.map((g) => ({ id: g.id, name: g.name, of: g.markets.length, markets: g.markets.flatMap((symbol) => { const b = this.hourBook.get(id(symbol)); return b?.byHour.length ? [{ symbol, tz: b.tz, byHour: b.byHour }] : []; }) })), ...(this.hourRun ? { more: true } : {}) };
   }
   /** The deeper read-out of one market: how big its days are, what follows certain days, and when it moves (shared/profile.ts). */
   async marketProfile(symbol: string): Promise<{ profile: Profile | null; note?: string }> {

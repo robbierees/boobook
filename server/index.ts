@@ -482,6 +482,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/scan') { try { json(res, 200, await app.scan()); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/analytics') { try { json(res, 200, await app.analytics(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/analytics/profile') { try { json(res, 200, await app.marketProfile(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/analytics/hours') { try { json(res, 200, await app.hourGroups()); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/analytics/markets') { try { json(res, 200, await marketBook.view(gradeScan.on)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/analytics/before') { try { json(res, 200, await app.before({ symbol: String(q.get('symbol')), side: q.get('side') === 'sell' ? 'sell' : 'buy', entry: Number(q.get('entry')), stop: Number(q.get('stop')), target: Number(q.get('target')), size: Number(q.get('size')) || undefined, hold: q.get('hold') === 'week' ? 'week' : 'day' })); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/analytics/row') { json(res, 200, { row: marketBook.row(String(q.get('symbol'))) ?? null }); return; }

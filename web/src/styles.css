@@ -1723,3 +1723,7 @@ th, td { border: 0; border-bottom: 1px solid var(--edge); padding: 9px 10px; } t
 .import-trades { display: grid; gap: 8px; } .import-trades summary { cursor: pointer; color: #ffffff; } .import-trades .scr-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; } .import-trades .scr-row label { display: inline-flex; gap: 6px; align-items: center; }
 .import-file { display: grid; gap: 6px; padding: 8px 0; border-top: 1px solid var(--rule); } .import-trades input[type=checkbox] { width: 18px; height: 18px; }
 .import-tick { display: inline-flex; gap: 10px; align-items: center; cursor: pointer; } @media (max-width: 640px) { .cards-phone tr:nth-child(even) td { background: none; } }
+/* When price moves: a bar for each hour */
+.hr-busy { fill: var(--blue); } .hr-rest { fill: #3b4a6b; } .hr-now { fill: var(--key); } .an-key i.hr-busy { background: var(--blue); } .an-key i.hr-rest { background: #3b4a6b; } .an-key i.hr-now { background: var(--key); height: 4px; border-radius: 0; }
+.hr-v { font-weight: 600; } .hr { width: 100%; } .hr-say { margin: 2px 0 8px; font-size: 16px; line-height: 1.45; text-wrap: pretty; } .wg .hr-say { font-size: 14px; } .hr .an-key { margin-bottom: 4px; font-size: 14px; }
+.hr-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 22px 32px; width: 100%; } .hr-groups > div { min-width: 0; }

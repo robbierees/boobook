@@ -8,6 +8,7 @@ import { scanSet } from '../../shared/yourai';
 import { ShowGradeButton, showGrade } from './gradeshow';
 import { MarketIcon } from './MarketIcon';
 import { PaperWidget } from './Paper';
+import { HoursWidget } from './Hours';
 import { deskMarket } from '../../shared/desktemplates';
 import { onceEach, type MarketsView } from '../../shared/profile';
 import { holidayOn } from '../../shared/specialdays';
@@ -35,7 +36,7 @@ import { marketMenu, setSymbol, useStore } from './store';
 export interface WidgetProps { a: AddOn; face: Face; symbol: string; save: (fn: (a: AddOn) => void) => void }
 /** Widgets that show one market. They follow the chart unless pinned from their title bar. */
 import { MacroWidget } from './Macro';
-export const FOLLOWS_MARKET: AddOnType[] = ['checklist', 'aipic', 'levels', 'range', 'size', 'minichart', 'vol', 'costs', 'cot'];
+export const FOLLOWS_MARKET: AddOnType[] = ['checklist', 'aipic', 'levels', 'range', 'size', 'minichart', 'vol', 'hours', 'costs', 'cot'];
 
 // Two widgets asking the same thing (key levels and the day's range, say) share one request, and an answer is reused for 20 seconds.
 const asked = new Map<string, { at: number; p: Promise<unknown> }>();
@@ -519,6 +520,7 @@ export function widgetBody(p: WidgetProps): React.ReactNode | undefined {
     case 'journal': return <JournalWidget {...p} />;
     case 'notes': return <NotesWidget {...p} />;
     case 'corr': return <CorrWidget {...p} />;
+    case 'hours': return <HoursWidget symbol={p.symbol} face={p.face} />;
     case 'vol': return <VolWidget {...p} />;
     case 'costs': return <CostsWidget {...p} />;
     case 'cot': return <CotWidget {...p} />;

@@ -4,6 +4,7 @@ import type { Candle } from './types';
 import { atr, sma } from './indicators/math';
 import { FEW, dailyCorrelation, odds, quantile, splitDays, type Odds } from './analytics';
 import { exchangeOf } from './markets';
+import type { HourBar } from './hours';
 import { tzOffsetSeconds } from './sessions';
 
 const pctMoves = (d: Candle[]) => d.slice(1).map((c, i) => ({ time: c.time, pct: d[i].close > 0 ? 100 * (c.close / d[i].close - 1) : NaN })).filter((x) => Number.isFinite(x.pct));
@@ -20,7 +21,7 @@ export interface Profile {
   /** how big its days are, over the last year */ vol: { line: { time: number; pct: number }[]; now: number; rank?: number; usual: number };
   /** every day's change, close to close */ moves: { n: number; bins: { from: number; to: number; n: number }[]; bad: number; good: number; worst: { time: number; pct: number }; best: { time: number; pct: number }; last: { time: number; pct: number } };
   /** what the NEXT day did after days like these, beside any day at all */ after: { name: string; now: boolean; up: Odds; any: number; differs: boolean }[];
-  /** movement by weekday (0 = Sunday) and hour on the market's own clock. 1 = an average hour. */ clock?: { tz: string; hours: number[]; cells: { day: number; hour: number; x: number; n: number }[]; busiest: number; quietest: number };
+  /** movement by weekday (0 = Sunday) and hour on the market's own clock. 1 = an average hour. */ clock?: { tz: string; /** every weekday together, 1 = an average hour */ byHour: HourBar[]; /** an average hour as a share of an average day */ base: number; hours: number[]; cells: { day: number; hour: number; x: number; n: number }[]; busiest: number; quietest: number };
 }
 export function profile(daily: Candle[], hourly: Candle[], tz: string): Profile | null {
   const mv = pctMoves(daily), vols = dayPct(daily); if (mv.length < 100 || vols.length < 60) return null;
@@ -56,7 +57,7 @@ function clock(h1: Candle[], daily: Candle[], tz: string): Profile['clock'] {
   }
   const base = mean([...hours.values()].flat()), keep = [...hours].filter(([, v]) => v.length >= FEW).map(([h, v]) => ({ h, x: mean(v) })); if (keep.length < 4 || !(base > 0)) return undefined;
   const sorted = [...keep].sort((x, y) => y.x - x.x);
-  return { tz, hours: keep.map((k) => k.h).sort((x, y) => x - y), cells: [...cells].filter(([, v]) => v.length >= FEW).map(([k, v]) => { const [day, hour] = k.split('|').map(Number); return { day, hour, x: mean(v) / base, n: v.length }; }), busiest: sorted[0].h, quietest: sorted[sorted.length - 1].h };
+  return { tz, hours: keep.map((k) => k.h).sort((x, y) => x - y), cells: [...cells].filter(([, v]) => v.length >= FEW).map(([k, v]) => { const [day, hour] = k.split('|').map(Number); return { day, hour, x: mean(v) / base, n: v.length }; }), byHour: keep.map((k) => ({ hour: k.h, x: k.x / base, n: hours.get(k.h)!.length })).sort((x, y) => x.hour - y.hour), base, busiest: sorted[0].h, quietest: sorted[sorted.length - 1].h };
 }
 
 // ---------------- every market side by side ----------------

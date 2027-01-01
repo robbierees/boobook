@@ -64,6 +64,7 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'notes', name: 'Notes', about: 'A plain sticky note, saved as you type.', w: 3, h: 1, rows: 4 },
   { type: 'corr', name: 'Correlation grid', about: 'Which of your favourites move together, so two trades are not secretly one.', w: 4, h: 2, rows: 6 },
   { type: 'vol', name: 'Volatility gauge', about: 'How jumpy this market is against its own past, and the VIX fear index.', w: 3, h: 2, rows: 5 },
+  { type: 'hours', name: 'When price moves', about: 'The busy and quiet hours for this market, in your time, and when the next busy stretch starts.', w: 6, h: 2, rows: 6 },
   { type: 'costs', name: 'Spread', about: 'The spread right now: what it costs to get in and out, as a price and as a per cent.', w: 3, h: 2, rows: 5 },
   { type: 'anns', name: 'ASX announcements', about: "Opens the ASX's announcement pages. If the ASX has given you permission to read its site, it lists them here instead: drill and assay results, price-sensitive ones, or just your shares.", w: 6, h: 4, rows: 9 },
   { type: 'banks', name: 'Central banks', about: 'All eight big central banks: the rate now, the last change, and a countdown to the next decision.', w: 6, h: 3, rows: 7 },
