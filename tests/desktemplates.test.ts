@@ -19,8 +19,9 @@ describe('market templates', () => {
       for (const b of boxes) { expect(ADDON_TYPES, b.type).toContain(b.type); expect(b.x).toBeGreaterThanOrEqual(0); expect(b.x + b.w).toBeLessThanOrEqual(COLS); expect(b.w).toBeGreaterThanOrEqual(2); }
       // settling an already tidy screen moves nothing: so nothing overlaps and there are no gaps above a widget
       expect(settle(boxes).map((b) => [b.x, b.y, b.w, b.h])).toEqual(boxes.map((b) => [b.x, b.y, b.w, b.h]));
-      expect(Math.max(...boxes.map((b) => b.y + b.h))).toBe(ROWS);                       // fills exactly one screen
-      const cells = boxes.reduce((n, b) => n + b.w * b.h, 0); expect(cells).toBe(COLS * ROWS);   // with no holes
+      const first = boxes.filter((b) => b.y < ROWS), tall = Math.max(...boxes.map((b) => b.y + b.h)), area = (l: typeof boxes) => l.reduce((n, b) => n + b.w * b.h, 0);
+      expect(Math.max(...first.map((b) => b.y + b.h))).toBe(ROWS); expect(area(first)).toBe(COLS * ROWS);   // the first screen is exactly full, with no holes
+      expect(tall).toBeLessThanOrEqual(ROWS * 2); expect(area(boxes)).toBe(COLS * tall);                    // anything more starts below it, also with no holes
     });
   }
   it('starts the movers lists on a list the server knows', () => {

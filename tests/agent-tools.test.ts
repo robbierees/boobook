@@ -23,7 +23,7 @@ beforeAll(async () => {
 
 describe('AI agent chart tools', () => {
   it('offers chart tools only', () => {
-    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'find_ict_setups', 'find_strategy_signals', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_history_says', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_models', 'get_my_journal', 'get_news', 'get_outlook', 'get_past_losses', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'get_what_happened_after', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'pass_on_setup', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'see_strategy_example', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
+    expect(agent.toolDefs().map((t: any) => t.name).sort()).toEqual(['add_drawing', 'compare_markets', 'delete_note', 'edit_drawing', 'find_ict_setups', 'find_strategy_signals', 'get_analytics', 'get_bot_journal', 'get_bot_trades', 'get_calendar', 'get_context', 'get_currency_strength', 'get_depth', 'get_history_says', 'get_holdings', 'get_key_levels', 'get_market_mood', 'get_models', 'get_my_journal', 'get_news', 'get_outlook', 'get_past_losses', 'get_rates_and_dates', 'get_scan', 'get_seasons', 'get_share_details', 'get_time_stats', 'get_trading_plan', 'get_what_happened_after', 'grade_setup', 'list_alerts', 'list_knowledge', 'list_library', 'pass_on_setup', 'rank_markets', 'rank_setups', 'read_candles', 'read_drawings', 'read_indicator', 'read_knowledge', 'read_measures', 'remove_alert', 'remove_drawing', 'report_setup', 'run_backtest', 'save_note', 'screen_markets', 'see_chart', 'see_strategy_example', 'set_alert', 'set_chart', 'toggle_indicator', 'watch_market']);
   });
 
   it('refuses every tool call when no run is active, and checks the one-run token', async () => {
@@ -155,6 +155,12 @@ describe('AI agent chart tools', () => {
     } finally { vi.useRealTimers(); }
   }, 60000);
 
+  it('reads rates and dates with their own dates, and never in replay', async () => {
+    const was = agent.extras; agent.extras = { macro: { banks: async () => ({ at: 1, problems: [], rows: [{ id: 'rba', name: 'Reserve Bank of Australia', short: 'RBA', currency: 'AUD', rateName: 'Cash rate', page: '', now: { rate: 4.85, asOf: '2026-12-31', source: 'RBA' }, next: 1801971000, steps: [] }] }) } } as any;
+    agent.run = fakeRun(); expect((await agent.callTool('get_rates_and_dates', { part: 'banks' })).banks[0]).toMatchObject({ bank: 'Reserve Bank of Australia', rate: '4.85%', as_of: '2026-12-31' });
+    const d = await agent.callTool('get_rates_and_dates', { part: 'special_days' }); expect(Array.isArray(d.days)).toBe(true); expect(await agent.callTool('get_rates_and_dates', { part: 'handover' })).toHaveProperty('symbol');
+    agent.run = fakeRun({ mode: 'replay', cursor: Math.floor(Date.now() / 1000) - 86400 }); expect(Object.keys(await agent.callTool('get_rates_and_dates', { part: 'banks' }))).toEqual(['note']); agent.extras = was;
+  });
   it('puts past losses in front of the AI when it grades a set-up, and never in replay', async () => {
     agent.run = fakeRun(); agent.losses = async (symbol: string, side: string) => pastLosses({ symbol, section: 'Indices', side: side as any, trendD: 'down', now: 1e9 }, [1, 2, 3].map((i) => ({ symbol, section: 'Indices', side: 'long' as const, at: 1e9 - i * 86400, won: false, trendD: 'down' as const, pct: -i / 10 })));
     const g = await agent.callTool('grade_setup', { direction: 'long' }); expect(g.past_losses.losing_trades_in_a_row_now).toBe(3); expect(g.past_losses.warnings[0]).toMatch(/3 losing trades in a row/);

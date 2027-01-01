@@ -61,9 +61,9 @@ describe('check my set-up', () => {
   const good: CheckDeps = {
     feed: () => ({ mode: 'ctrader', state: 'live', stale: false, marketOpen: true }), symbols: async () => 1700, candles: async () => 50,
     ai: () => ({ provider: 'claude', keySaved: true, runsToday: 2, maxPerDay: 20, otherUrl: '' }), news: async () => ({ calendar: 30, headlines: 80, errors: [] }), phone: () => ({ enabled: true, hasTopic: true }),
-    shares: async () => 2500, economy: async () => ({ ok: ['RBA', 'FRED', 'World Bank'], failed: [] }), exchangeLists: async () => 2000, library: async () => 1, disk: () => undefined, trading: () => false,
+    shares: async () => 2500, economy: async () => ({ ok: ['RBA', 'FRED', 'World Bank'], failed: [] }), exchangeLists: async () => ({ which: 'ASX', n: 2000 }), macro: async () => ({ banks: 8, yields: 5, problems: [] }), library: async () => 1, disk: () => undefined, trading: () => false,
   };
-  it('says everything is working when it is', async () => { const r = await runCheckup(good); expect(r.items).toHaveLength(12); expect(r.items.every((i) => i.state === 'ok')).toBe(true); expect(r.summary).toBe('Everything is working.'); });
+  it('says everything is working when it is', async () => { const r = await runCheckup(good); expect(r.items).toHaveLength(13); expect(r.items.every((i) => i.state === 'ok')).toBe(true); expect(r.summary).toBe('Everything is working.'); });
   it('names what is broken and how to fix it, and one failure never stops the rest', async () => {
     const r = await runCheckup({ ...good, feed: () => ({ mode: 'ctrader', state: 'login-expired', stale: false, marketOpen: true }), shares: async () => { throw new Error('the price service answered 503'); }, phone: () => ({ enabled: false, hasTopic: false }), trading: () => true, disk: () => { throw new Error('EACCES'); } });
     const by = Object.fromEntries(r.items.map((i) => [i.id, i]));

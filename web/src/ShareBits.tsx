@@ -1,11 +1,23 @@
 // Small share pieces used around the app: the details tag on a share chart, and last closes for shares kept in a watchlist.
 import { useEffect, useState } from 'react';
+import { ANN_LISTS, asxPage } from '../../shared/announcements';
 import { bigMoney, detailLine, type ShareDetails } from '../../shared/sharedetails';
 import { isShareSymbol, shareName, tickerOf } from '../../shared/sharelists';
 import { fetchCandles, get } from './api';
 import { IS_DEMO } from './backend';
 import { saveNote, useNote } from './notes';
-import { askText, toast } from './store';
+import { askText, setSettings, toast, useStore } from './store';
+
+/** Pages on the ASX's own website, for the person to open. Used wherever the app is not reading that site itself. */
+export function AsxLinks({ code }: { code?: string }) {
+  const a = (href: string, t: string) => <a href={href} target="_blank" rel="noreferrer">{t}</a>;
+  return <span className="asx-links">{code && a(asxPage(code), `${code.replace('.AX', '')} on the ASX site`)}{a(ANN_LISTS.today, 'Today’s announcements')}{a(ANN_LISTS.previous, 'The day before')}</span>;
+}
+/** The switch for reading the ASX's website. Off in every new copy. */
+export function AsxSwitch() {
+  const on = useStore((s) => s.settings.asxAuto === true); if (IS_DEMO) return null;
+  return <label className="co-switch"><input type="checkbox" checked={on} onChange={(e) => { const v = e.target.checked; setSettings((s) => { s.asxAuto = v; }); }} /><span><b>Read the ASX’s website automatically</b><br />Brings in announcements, company pages and the list of every ASX company. The ASX’s terms do not allow programs to read its site without its written permission, so switch this on only once you have that. Without it you get links instead.</span></label>;
+}
 
 const detailCache = new Map<string, ShareDetails | null>();
 /** The tag in a share chart's header: name, sector, company value and yield. Click it for the full details. */
@@ -41,6 +53,7 @@ export function ShareTag({ symbol }: { symbol: string }) {
             {row('Franking', d.lastDividend?.frankingPct !== undefined ? `${d.lastDividend.frankingPct}%` : undefined)}
             {row('Dividends in the last year', d.dividendsLastYear)}
             {row('52-week high', d.high52?.toFixed(2))}{row('52-week low', d.low52?.toFixed(2))}
+            {/\.AX$/.test(ticker) && !d.announcements && <AsxLinks code={ticker} />}
             {d.announcements && d.announcements.length > 0 && (<>
               <div><b>Latest company announcements</b></div>
               {d.announcements.map((n, i) => <div key={i} className="ann"><span className="mono">{n.date.split('-').reverse().join('/')}</span> {n.priceSensitive ? <b title="Marked price sensitive by the exchange">⚑ </b> : null}{n.headline}</div>)}

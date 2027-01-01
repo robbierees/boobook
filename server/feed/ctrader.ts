@@ -352,7 +352,8 @@ export class CTraderFeed extends EventEmitter implements Feed {
 
   async history(symbol: string, tf: Tf, to: number, count: number, urgent: Urgency = false): Promise<Candle[]> {
     const s = this.symbolsByName.get(symbol);
-    if (!s || this.state !== 'live') throw new Error(this.state === 'login-expired' ? 'LOGIN EXPIRED' : 'Feed not connected');
+    if (this.state !== 'live') throw new Error(this.state === 'login-expired' ? 'LOGIN EXPIRED' : 'Feed not connected');
+    if (!s) throw new Error(`Your broker has no market called ${symbol}.${/^[A-Z0-9]+\.AX$/i.test(symbol) ? ` Search for $${symbol} instead.` : ''}`);
     await this.ensureDigits(symbol);
     count = Math.min(count, urgent === false ? 4000 : 1000); // the history database asks for bigger pages, so it needs fewer of them
     if (tf === '2h') return this.twoHourHistory(symbol, to, count, urgent);

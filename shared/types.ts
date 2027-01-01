@@ -91,7 +91,7 @@ export interface Theme { primary: string; highlight: string; up: string; down: s
 
 /** One add-on (a tile) in a custom workspace. `w` is its width in twelfths of the screen, `h` its height in quarters. */
 export type AddOnType = 'charts' | 'favourites' | 'markets' | 'depth' | 'scan' | 'screener' | 'strength' | 'seasons' | 'mood' | 'economy' | 'briefs' | 'news' | 'alerts' | 'drawings' | 'ai' | 'history' | 'outlook' | 'measure' | 'heat' | 'trades' | 'calendar' | 'headlines' | 'account' | 'scores' | 'orders' | 'watcher'
-  | 'best' | 'checklist' | 'aipic' | 'looks' | 'sessions' | 'levels' | 'range' | 'plan' | 'size' | 'minichart' | 'movers' | 'journal' | 'notes' | 'corr' | 'vol' | 'costs' | 'cot' | 'earnings' | 'anns' | 'tracker' | 'paper' | 'happened';
+  | 'best' | 'checklist' | 'aipic' | 'looks' | 'sessions' | 'levels' | 'range' | 'plan' | 'size' | 'minichart' | 'movers' | 'journal' | 'notes' | 'corr' | 'vol' | 'costs' | 'cot' | 'earnings' | 'anns' | 'tracker' | 'paper' | 'happened' | 'banks' | 'yields' | 'results' | 'days' | 'handover';
 /**
  * One widget on a screen. `x`, `y`, `w`, `h` are cells on a grid 12 columns wide with 12 rows to a screen height (see shared/widgets.ts);
  * a widget saved before dragging existed has no x and y, and its h counts quarter-screens. `symbol` pins it to one market
@@ -216,6 +216,8 @@ export interface Settings {
   economyCountries: string;
   /** Cash flow, debt and cash held on the Company page, from Yahoo Finance. Off until the owner switches it on: Yahoo's terms bar automatic collection. */
   companyYahoo?: boolean;
+  /** Read the ASX's own website automatically: announcements, company pages and the company list. Off until the owner switches it on: the ASX's terms ask for its written permission first. */
+  asxAuto?: boolean;
   /** The user's own share list for the screener and mood read-out: tickers as Yahoo Finance writes them, e.g. BHP.AX, AAPL. */
   shareTickers: string;
   /** Where the add-on library's shared shelf lives: a public GitHub repository, owner/name. Empty = the official one. */
@@ -298,6 +300,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sessionTimezone: 'Australia/Sydney',
   economyCountries: 'AU,US',
   companyYahoo: false,
+  asxAuto: false,
   shareTickers: '',
   libraryRepo: '',
   sessionOpen: '10:00',

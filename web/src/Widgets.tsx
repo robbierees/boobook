@@ -26,6 +26,7 @@ import { marketMenu, setSymbol, useStore } from './store';
 /** What every widget is handed: itself, how much room it has, the market it shows, and a way to save its own choices. */
 export interface WidgetProps { a: AddOn; face: Face; symbol: string; save: (fn: (a: AddOn) => void) => void }
 /** Widgets that show one market. They follow the chart unless pinned from their title bar. */
+import { MacroWidget } from './Macro';
 export const FOLLOWS_MARKET: AddOnType[] = ['checklist', 'aipic', 'levels', 'range', 'size', 'minichart', 'vol', 'costs', 'cot'];
 
 // Two widgets asking the same thing (key levels and the day's range, say) share one request, and an answer is reused for 20 seconds.
@@ -471,6 +472,7 @@ function EarningsList({ a, face, save }: WidgetProps) {
 /** The new widgets by type. `Desk.tsx` draws the frame around whichever one this returns. */
 export function widgetBody(p: WidgetProps): React.ReactNode | undefined {
   switch (p.a.type) {
+    case 'banks': case 'yields': case 'results': case 'days': case 'handover': return <MacroWidget {...p} />;
     case 'anns': return <AnnsWidget {...p} />;
     case 'tracker': return <TrackerWidget {...p} />;
     case 'paper': return <PaperWidget {...p} />;

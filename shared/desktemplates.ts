@@ -15,18 +15,18 @@ export interface MarketTemplate {
 }
 
 export const MARKET_TEMPLATES: MarketTemplate[] = [
-  { id: 'm-forex', name: 'Forex', about: 'Charts, currency strength, sessions clock, spread, news coming up and positioning', section: 'Forex', prefer: ['EURUSD', 'AUDUSD'],
-    boxes: [['charts', 0, 0, 7, 7], ['strength', 7, 0, 5, 7], ['sessions', 0, 7, 3, 5], ['costs', 3, 7, 2, 5], ['calendar', 5, 7, 3, 5], ['cot', 8, 7, 4, 5]] },
-  { id: 'm-indices', name: 'Indices', about: 'Charts, key levels, volatility and the fear index, range used, market mood and news coming up', section: 'Indices', prefer: ['US500', 'SPX500', 'AUS200'],
-    boxes: [['charts', 0, 0, 8, 7], ['levels', 8, 0, 4, 5], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['mood', 0, 7, 4, 5], ['calendar', 4, 7, 4, 5]] },
+  { id: 'm-forex', name: 'Forex', about: 'Charts, currency strength, central banks, bond yields, sessions clock, spread, news coming up and positioning', section: 'Forex', prefer: ['EURUSD', 'AUDUSD'],
+    boxes: [['charts', 0, 0, 7, 7], ['strength', 7, 0, 5, 7], ['sessions', 0, 7, 3, 5], ['costs', 3, 7, 2, 5], ['calendar', 5, 7, 3, 5], ['cot', 8, 7, 4, 5], ['banks', 0, 12, 6, 7], ['yields', 6, 12, 6, 7]] },
+  { id: 'm-indices', name: 'Indices', about: 'Charts, key levels, volatility and the fear index, range used, market mood, news coming up, the overnight handover and special days', section: 'Indices', prefer: ['US500', 'SPX500', 'AUS200'],
+    boxes: [['charts', 0, 0, 8, 7], ['levels', 8, 0, 4, 5], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['mood', 0, 7, 4, 5], ['calendar', 4, 7, 4, 5], ['handover', 0, 12, 8, 7], ['days', 8, 12, 4, 7]] },
   { id: 'm-metals', name: 'Gold and metals', about: 'Charts, positioning, volatility, range used, seasons and headlines', section: 'Metals', prefer: ['XAUUSD', 'GOLD'],
     boxes: [['charts', 0, 0, 8, 7], ['cot', 8, 0, 4, 5], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['seasons', 0, 7, 5, 5], ['headlines', 5, 7, 3, 5]] },
   { id: 'm-energy', name: 'Oil and energy', about: 'Charts, positioning, volatility, range used, seasons and headlines', section: 'Energy', prefer: ['SpotCrude', 'XTIUSD', 'USOIL', 'WTI', 'SpotBrent', 'XBRUSD'],
     boxes: [['charts', 0, 0, 8, 7], ['cot', 8, 0, 4, 5], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['seasons', 0, 7, 5, 5], ['headlines', 5, 7, 3, 5]] },
   { id: 'm-crypto', name: 'Crypto', about: 'Charts, biggest crypto movers, volatility, range used, key levels and headlines', section: 'Crypto', prefer: ['BTCUSD'],
     boxes: [['charts', 0, 0, 8, 7], ['movers', 8, 0, 4, 5, { list: 'Crypto' }], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['levels', 0, 7, 4, 5], ['headlines', 4, 7, 4, 5]] },
-  { id: 'm-asx', name: 'ASX shares and miners', about: 'Charts, ASX announcements with drill results, your results tracker and share movers', prefer: ['AUS200'],
-    boxes: [['charts', 0, 0, 7, 7], ['anns', 7, 0, 5, 7], ['tracker', 0, 7, 8, 5], ['movers', 8, 7, 4, 5, { list: 'ex:AU' }]] },
+  { id: 'm-asx', name: 'ASX shares and miners', about: 'Charts, share movers, your results tracker and the ASX announcements', prefer: ['AUS200'],
+    boxes: [['charts', 0, 0, 8, 7], ['movers', 8, 0, 4, 7, { list: 'ex:AU' }], ['tracker', 0, 7, 8, 5], ['anns', 8, 7, 4, 5]] },
 ];
 
 /**

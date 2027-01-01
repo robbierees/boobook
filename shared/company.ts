@@ -24,7 +24,7 @@ export interface Company {
   /** a bank or insurer: debt and cash flow mean something else there */ lender: boolean;
   compared: number; clashes: Clash[];
   news: { date: string; headline: string; priceSensitive: boolean; url?: string }[];
-  sources: string[]; missing: string[]; yahoo: boolean;
+  sources: string[]; missing: string[]; yahoo: boolean; /** an ASX share shown without reading the ASX's website */ asxOff?: boolean;
 }
 
 const fin = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);

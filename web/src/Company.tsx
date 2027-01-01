@@ -6,6 +6,7 @@ import { isShareSymbol, shareSymbol, tickerOf } from '../../shared/sharelists';
 import { Plot, Section, Waiting, useLive } from './analyticsKit';
 import { get } from './api';
 import { IS_DEMO } from './backend';
+import { AsxLinks, AsxSwitch } from './ShareBits';
 import { later } from './later';
 import { setSettings, setSymbol, useStore } from './store';
 
@@ -38,10 +39,10 @@ function Search({ pick }: { pick: (ticker: string) => void }) {
 function CountingOn({ c }: { c: Company }) {
   const was = middle(c.past.flatMap((p) => (p.pe && p.pe < 60 ? [p.pe] : []))), start = Math.round(Math.min(25, Math.max(8, was ?? 15)));
   const [growth, setGrowth] = useState(5), [want, setWant] = useState(9), [after, setAfter] = useState(start);
-  if (!c.price || !c.eps || c.eps <= 0) return <Section className="an-full" title="What is the price counting on?" answer="This needs a profit to work from, and the company did not make one over the latest 12 months. Look at how much cash it holds and how fast it is spending it instead." />;
+  if (!c.price || !c.eps || c.eps <= 0) return <Section className="an-full w-8" title="What is the price counting on?" answer="This needs a profit to work from, and the company did not make one over the latest 12 months. Look at how much cash it holds and how fast it is spending it instead." />;
   const payout = Math.min(1, Math.max(0, ((c.yieldPct ?? 0) / 100) * (c.price / c.eps))), base = { eps: c.eps, want, later: after, payout }, need = growthNeeded(c.price, base), worth = worthNow({ ...base, growth }), gap = (worth / c.price - 1) * 100;
   const dial = (label: string, v: number, set: (n: number) => void, lo: number, hi: number, unit: string, about: string) => <label className="co-dial"><span>{label}<b className="mono">{v}{unit}</b></span><input type="range" min={lo} max={hi} step={1} value={v} onChange={(e) => set(+e.target.value)} /><small>{about}</small></label>;
-  return <Section className="an-full" title="What is the price counting on?"
+  return <Section className="an-full w-8" title="What is the price counting on?"
     answer={need === null ? 'With these choices no sensible growth rate fits today’s price.' : <>At {price(c.price)} {c.priceIn}, profit has to {need >= 0 ? 'grow' : 'shrink no faster than'} about <b>{one(Math.abs(need))}% a year for {YEARS_OUT} years</b> for you to make {want}% a year.</>}
     foot={<>This starts from the latest profit for each share ({price(c.eps)} {c.priceIn}), grows it at your rate for {YEARS_OUT} years, adds the dividends at today’s share of profit ({Math.round(payout * 100)}%), and sells at the price to earnings you choose. All of it is brought back to today at the return you want. Small changes to your choices move the answer a lot, and a company at a high or low point of its cycle will look wrong. It is a calculator, not a forecast or advice.</>}>
     <div className="co-calc"><div>{dial('Profit grows each year by', growth, setGrowth, -10, 30, '%', 'Your own guess. Compare it with the growth above.')}{dial('You want to make each year', want, setWant, 4, 20, '%', 'What would make the risk worth it to you.')}{dial('Later, people pay', after, setAfter, 5, 50, '× profit', was ? `Its own middle figure at past year ends was ${one(was)}.` : 'The price to earnings when you sell.')}</div>
@@ -52,33 +53,34 @@ function CountingOn({ c }: { c: Company }) {
 function Figures({ c }: { c: Company }) {
   const y = c.years, last = y[y.length - 1], cur = c.moneyIn, m = (n: number | undefined) => (n === undefined ? undefined : big(n, cur)), spare = y.some((x) => freeCash(x) !== undefined), was = c.past.flatMap((p) => (p.pe ? [p.pe] : [])), debts = y.some((x) => x.debt !== undefined), peers = c.peers.flatMap((p) => (p.pe ? [p.pe] : []));
   return <>
-    <Section className="an-a" title="In plain words" foot={<>These sentences are put together by plain code from the figures on this page, not by the AI.</>}>
+    <Section className="an-a w-3" title="In plain words" foot={<>These sentences are put together by plain code from the figures on this page, not by the AI.</>}>
       <ul className="co-words">{plainWords(c).map((w) => <li key={w}>{w}</li>)}</ul>{c.about && <details className="co-about"><summary>What the company does</summary><p>{c.about}</p></details>}
     </Section>
-    <Section className="an-b" title="What it sells and what it keeps" answer={undefined} foot={<>Each bar is one financial year, in {cur}.{c.accountsIn !== cur ? ` The company writes its accounts in ${c.accountsIn}. Each year is changed to ${cur} at that year’s average exchange rate, so part of any rise or fall can be the currency.` : ''} Profit is after tax and includes one-off gains and losses.</>}>
+    <Section className="an-b w-5" title="What it sells and what it keeps" answer={undefined} foot={<>Each bar is one financial year, in {cur}.{c.accountsIn !== cur ? ` The company writes its accounts in ${c.accountsIn}. Each year is changed to ${cur} at that year’s average exchange rate, so part of any rise or fall can be the currency.` : ''} Profit is after tax and includes one-off gains and losses.</>}>
       <div className="co-pair"><Bars name="Sales" rows={of(y, (x) => x.sales)} /><Bars name="Profit" rows={of(y, (x) => x.profit)} /></div>
     </Section>
-    <Section className={c.lender ? 'an-full' : 'an-a co-half'} title="Is it healthy?" answer={c.lender ? 'Banks and insurers borrow and lend for a living, so their debt and cash flow are not a warning sign and are left out here.' : undefined} foot={<>Debt includes leases, such as shops and offices it rents for years. Cash includes term deposits. Spare cash is the cash from the business less what it spent on equipment and buildings.</>}>
-      {last?.assets === undefined && <p className="co-line">What it owns and owes is not shown: the ASX does not say which currency those totals are in, so they could be wrong. Yahoo Finance or the company’s own report has them.</p>}
+    <Section className={c.lender ? 'an-full w-4' : 'an-a co-half w-4'} title="Is it healthy?" answer={c.lender ? 'Banks and insurers borrow and lend for a living, so their debt and cash flow are not a warning sign and are left out here.' : undefined} foot={<>Debt includes leases, such as shops and offices it rents for years. Cash includes term deposits. Spare cash is the cash from the business less what it spent on equipment and buildings.</>}>
+      {last?.assets === undefined && !c.asxOff && <p className="co-line">What it owns and owes is not shown: the ASX does not say which currency those totals are in, so they could be wrong. Yahoo Finance or the company’s own report has them.</p>}
       {!c.lender && <dl className="an-facts"><Fact k="Owns in total">{m(last?.assets)}</Fact><Fact k="Owes in total">{m(last?.liabilities)}</Fact><Fact k="Debt, with leases">{m(last?.debt)}</Fact><Fact k={FIELD_WORDS.cash}>{m(last?.cash)}</Fact></dl>}
       {c.lender && <dl className="an-facts"><Fact k="Owns in total">{m(last?.assets)}</Fact><Fact k="Owes in total">{m(last?.liabilities)}</Fact></dl>}
     </Section>
-    {!c.lender && <Section className="an-b co-half" title="Where the cash goes" answer={spare || debts ? undefined : 'Cash flow and debt are not available for this company yet. See “Where this comes from” below.'} foot={<>A company can show a profit and still run short of cash. Below the line means it spent more than it brought in.</>}>
+    {!c.lender && <Section className="an-b co-half w-4" title="Where the cash goes" answer={spare || debts ? undefined : 'Cash flow and debt are not available for this company yet. See “Where this comes from” below.'} foot={<>A company can show a profit and still run short of cash. Below the line means it spent more than it brought in.</>}>
       <div className="co-pair">{spare && <Bars name="Spare cash" rows={of(y, freeCash)} />}{debts && <Bars name="Debt, with leases" rows={of(y, (x) => x.debt)} />}</div>
     </Section>}
-    <Section className="an-a co-half co-wide" title="Dear or cheap against its past?" answer={c.pe ? <>You pay <b>{one(c.pe)}</b> times the latest 12 months’ profit.</> : 'It made no profit over the latest 12 months, so there is no price to earnings.'} foot={<>Price to earnings is the share price divided by a year’s profit for each share. The past bars use the price and that year’s profit on the last day of each financial year. A high figure can mean dear, or that people expect growth. There are only {was.length} past figures here, so treat it as a guide.</>}>
+    <Section className={`an-a co-half co-wide ${c.lender ? 'w-8' : 'w-4'}`} title="Dear or cheap against its past?" answer={c.pe ? <>You pay <b>{one(c.pe)}</b> times the latest 12 months’ profit.</> : 'It made no profit over the latest 12 months, so there is no price to earnings.'} foot={<>Price to earnings is the share price divided by a year’s profit for each share. The past bars use the price and that year’s profit on the last day of each financial year. A high figure can mean dear, or that people expect growth. There are only {was.length} past figures here, so treat it as a guide.</>}>
       <Bars name="Price to earnings" rows={[...c.past.map((p) => ({ label: p.end.slice(0, 4), v: p.pe, none: 'loss' })), { label: 'Now', v: c.pe ?? null, none: 'loss' }]} say={one} change={false} />
     </Section>
-    <Section className="an-b co-half co-wide" title="Against similar companies" answer={!c.peers.length ? 'Similar companies are only available for ASX shares.' : c.pe && peers.length >= 3 ? <>It is priced {c.pe > middle(peers)! * 1.1 ? 'above' : c.pe < middle(peers)! * 0.9 ? 'below' : 'close to'} the middle of these, which is <b>{one(middle(peers)!)}</b>.</> : undefined} foot={<>The five companies closest in size in the ASX’s “{c.peerGroup}” group. That is a broad group, so some can be in quite a different business.</>}>
+    <Section className="an-b co-half co-wide w-4" title="Against similar companies" answer={!c.peers.length ? (c.asxOff ? 'Similar companies come from the ASX’s own list, which is switched off. See “Where this comes from” below.' : 'Similar companies are only available for ASX shares.') : c.pe && peers.length >= 3 ? <>It is priced {c.pe > middle(peers)! * 1.1 ? 'above' : c.pe < middle(peers)! * 0.9 ? 'below' : 'close to'} the middle of these, which is <b>{one(middle(peers)!)}</b>.</> : undefined} foot={<>The five companies closest in size in the ASX’s “{c.peerGroup}” group. That is a broad group, so some can be in quite a different business.</>}>
       {c.peers.length > 0 && <div className="co-scroll"><table className="co-table"><thead><tr><th>Company</th><th>Value</th><th>Price to earnings</th><th>Dividend</th><th>Keeps as profit</th><th>Sales growth</th></tr></thead><tbody>
         {[{ ticker: c.ticker, name: c.name, value: c.value, pe: c.pe, yieldPct: c.yieldPct, margin: last?.sales && last.profit !== undefined ? (last.profit / last.sales) * 100 : undefined, growth: grew(c) }, ...c.peers].map((p, i) => <tr key={p.ticker} className={i ? '' : 'on'}><td><b>{p.name}</b> {p.ticker.replace('.AX', '')}</td><td>{p.value ? short(p.value) : '–'}</td><td>{p.pe ? one(p.pe) : 'loss'}</td><td>{p.yieldPct ? `${one(p.yieldPct)}%` : '–'}</td><td>{p.margin !== undefined ? `${p.margin.toFixed(0)}%` : '–'}</td><td>{p.growth !== undefined ? `${p.growth.toFixed(0)}%` : '–'}</td></tr>)}
       </tbody></table></div>}
     </Section>
     <CountingOn key={c.ticker} c={c} />
-    <Section className="an-a co-half" title="Dividends" answer={c.yieldPct || c.dividend ? undefined : 'No recent dividend.'}>
+    <Section className="an-a co-half w-4" title="Dividends" answer={c.yieldPct || c.dividend ? undefined : 'No recent dividend.'}>
       <dl className="an-facts"><Fact k="Dividends a year, against the price">{c.yieldPct ? `${c.yieldPct.toFixed(1)}%` : undefined}</Fact><Fact k="Last dividend, each share">{c.dividend ? `${c.dividend.amount.toFixed(3)} ${c.dividend.currency}` : undefined}</Fact><Fact k="Declared as">{c.dividend?.declared}</Fact><Fact k="Tax already paid (franking)">{c.dividend?.frankingPct !== undefined ? `${c.dividend.frankingPct}%` : undefined}</Fact><Fact k="Had to own it before">{c.dividend?.exDate ? au(c.dividend.exDate) : undefined}</Fact><Fact k="Paid on">{c.dividend?.payDate ? au(c.dividend.payDate) : undefined}</Fact></dl>
     </Section>
-    <Section className="an-b co-half" title="Latest announcements" answer={c.news.length ? undefined : 'Announcements are shown for ASX shares.'}>
+    <Section className="an-b co-half w-4" title="Latest announcements" answer={c.news.length ? undefined : c.asxOff ? 'Open them on the ASX’s own site:' : 'Announcements are shown for ASX shares.'}>
+      {c.asxOff && <AsxLinks code={c.ticker} />}
       <ul className="co-news">{c.news.map((n) => <li key={n.date + n.headline}><span className="mono">{au(n.date)}</span> {n.priceSensitive && <b title="The ASX marked this as likely to move the price">Price sensitive</b>} {n.headline}</li>)}</ul>
     </Section>
   </>;
@@ -87,19 +89,20 @@ const grew = (c: Company) => { const y = c.years, a = y[y.length - 2]?.sales, b 
 
 function FromPart({ c }: { c: Company }) {
   const on = useStore((s) => s.settings.companyYahoo === true), clash = c.clashes.slice(-6);
-  return <Section className="an-full" title="Where this comes from" answer={c.compared ? <>{c.compared} figures were given by two sources. {c.clashes.length ? <><b>{c.compared - c.clashes.length}</b> agree and <b>{c.clashes.length}</b> do not.</> : 'They all agree.'}</> : undefined}>
+  return <Section className="an-full w-12" title="Where this comes from" answer={c.compared ? <>{c.compared} figures were given by two sources. {c.clashes.length ? <><b>{c.compared - c.clashes.length}</b> agree and <b>{c.clashes.length}</b> do not.</> : 'They all agree.'}</> : undefined}>
     <p className="co-line">Sources: {c.sources.join(', ') || 'none'}.</p>
     {clash.length > 0 && <ul className="co-news">{clash.map((x) => <li key={x.end + x.field}>{FIELD_WORDS[x.field]} {x.end.slice(0, 4)}: {x.a} says {big(x.av, c.accountsIn)}, {x.b} says {big(x.bv, c.accountsIn)}. This page uses {x.a}. The company’s own report has the final say.</li>)}</ul>}
     <ul className="co-news">{c.missing.map((x) => <li key={x}>{x}</li>)}</ul>
     {!IS_DEMO && <label className="co-switch"><input type="checkbox" checked={on} onChange={(e) => { const v = e.target.checked; setSettings((s) => { s.companyYahoo = v; }); }} /><span><b>Get cash flow, debt and cash from Yahoo Finance</b><br />These figures were checked against real company reports, but Yahoo’s terms do not allow programs to collect its data, and it can stop working at any time. Switching this on is your decision.</span></label>}
+    <AsxSwitch />
   </Section>;
 }
 
 export function CompanyPage({ onClose }: { onClose: () => void }) {
-  const chart = useStore((s) => s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol || ''), yahoo = useStore((s) => s.settings.companyYahoo === true), replay = useStore((s) => !!s.workspace.replay?.active);
+  const chart = useStore((s) => s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol || ''), yahoo = useStore((s) => s.settings.companyYahoo === true), asx = useStore((s) => s.settings.asxAuto === true), replay = useStore((s) => !!s.workspace.replay?.active);
   const [picked, setPicked] = useState<string | null>(() => { try { return localStorage.getItem('boobook-company'); } catch { return null; } }), fromChart = isShareSymbol(chart) ? tickerOf(chart) : /^[A-Z0-9]{3,4}\.AU$/.test(chart) ? chart.replace(/\.AU$/, '.AX') : null, [ticker, setTicker] = useState(fromChart ?? picked ?? 'BHP.AX'), page = useRef<HTMLDivElement>(null);
   const pick = (t: string) => { setTicker(t); setPicked(t); try { localStorage.setItem('boobook-company', t); } catch { /* private browsing */ } page.current?.scrollTo(0, 0); };
-  const c = useLive<Company>(replay ? null : `/api/company?ticker=${encodeURIComponent(ticker)}&y=${yahoo ? 1 : 0}`, 3600);
+  const c = useLive<Company>(replay ? null : `/api/company?ticker=${encodeURIComponent(ticker)}&y=${yahoo ? 1 : 0}&a=${asx ? 1 : 0}`, 3600);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);
   const ok = c && !c.error ? c : null;
   return <div className="dash an co" role="region" aria-label="Company" ref={page}>
@@ -108,7 +111,7 @@ export function CompanyPage({ onClose }: { onClose: () => void }) {
     {replay ? <div className="an-note">This page shows today’s figures, so it is hidden during replay.</div> : <div className="an-gridwrap">
       {!c && <Section className="an-full" title={`Reading ${ticker}`} answer="Collecting the accounts, the price and similar companies. The first time takes a few seconds."><Waiting rows={6} /></Section>}
       {c?.error && <div className="an-note">{c.error}</div>}
-      {ok && (ok.years.length ? <Figures c={ok} /> : <div className="an-note">No yearly figures are available for this share.</div>)}
+      {ok && (ok.years.length ? <Figures c={ok} /> : <div className="an-note">{ok.asxOff && !yahoo ? <><p>Yearly figures for ASX companies need one of the two switches below. You can also add the company’s own report and read it here.</p><AsxLinks code={ticker} /></> : 'No yearly figures are available for this share.'}</div>)}
       <ReportPart key={ticker} ticker={ticker} company={ok} />
       {ok && <FromPart c={ok} />}
       <div className="an-note">Information only, not advice. Figures are from past accounts and can be corrected later. Check anything that matters in the company’s own report.</div>

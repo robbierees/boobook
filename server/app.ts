@@ -8,9 +8,12 @@ import { MY_SHARES, SHARE_TF_NOTE, isShareList, isShareSymbol, shareTickers, tic
 import type { Depth } from '../shared/types';
 import { correlation, lastMoveAtr, recentEvents, timeStats, trendOf, type ScanEvent, type TimeStats, type Trend } from '../shared/engine/scan';
 import { levelEvents, levelsFor } from '../shared/engine/reallevels';
-import type { Audit } from '../shared/historyaudit';
+import { goodSince, type Audit } from '../shared/historyaudit';
 import { askWords, bookOf, countAfter, justNow, kindsFor, tapeOf, LEADS, type Ask, type Book, type HappenedPage } from '../shared/happened';
 import { RELEASES, releaseTimes } from '../shared/releases';
+import { HANDOVER, LEAD, handoverNow, pastOf, type Handover } from '../shared/handover';
+import { exchangeFor } from '../shared/specialdays';
+import { cashHours } from '../shared/opens';
 import type { HistoryStatus } from './deephistory';
 import { dayTrends, levelFact, momentsFact, monthFact, rangeFact, spotOdds, study, type Frame, type HistorySays, type Study } from '../shared/historysays';
 import { mergeCandles, withLiveBar } from '../shared/timeframes';
@@ -34,7 +37,7 @@ import { cleanPlan, checkPlan, localClock, losingRun, type TradingPlan, type Pla
 import { halfSize, isUnknown, NOT_OURS, type AmendChange, type OrderPlan, OWN_LABEL, canManage, isOwn, checkAmend, planOrder, type OrderCheck, type OrderRequest } from '../shared/orders';
 import { TF_SECONDS, aggregate, barEnd, baseOf, bucketStart, closedOnly, isAnyTf, isMade } from '../shared/timeframes';
 import { ictKind } from './ict';
-import { formatTime, isChangeover, marketOpenAt, marketState, openSpells, type MarketHoliday, type MarketState } from '../shared/sessions';
+import { formatTime, localDate, zonedToUnix, isChangeover, marketOpenAt, marketState, openSpells, type MarketHoliday, type MarketState } from '../shared/sessions';
 import { analyse, type Analysis } from '../shared/engine';
 import { baselineFor, scoreCall, winRate, type Outcome } from '../shared/scoring';
 import { atr as atrCalc } from '../shared/indicators/math';
@@ -780,20 +783,20 @@ export class App extends EventEmitter {
   pastCalendar: () => { title: string; currency: string; time: number }[] = () => [];
   private books = new Map<string, { at: number; book: Promise<Book | null> }>();
   /** One market's whole history, ready to count. Big, so only the last few are held. */
-  private bookFor(symbol: string): Promise<Book | null> {
-    const kept = this.settings.feedMode !== 'mock' && this.deep ? this.deep.state(symbol) : undefined, k = `${this.settings.feedMode}|${symbol}|${kept?.at ?? 0}`, hit = this.books.get(k), now = Date.now() / 1000;
+  private bookFor(symbol: string, /** judge the history on the days from here on, for a count that uses nothing older */ since?: number): Promise<Book | null> {
+    const kept = this.settings.feedMode !== 'mock' && this.deep ? this.deep.state(symbol) : undefined, k = `${this.settings.feedMode}|${symbol}|${kept?.at ?? 0}${since !== undefined && kept?.audit && !kept.audit.ok ? '|late' : ''}`, hit = this.books.get(k), now = Date.now() / 1000;
     if (hit && now - hit.at < 600) return hit.book;
     const build = async (): Promise<Book | null> => {
       const info = (await this.feed.symbols()).find((s) => s.name === symbol), parts: Candle[][] = []; let daily: Candle[] = [], bad: number[] = [];
       if (this.deep && this.settings.feedMode !== 'mock') {
-        if (!kept?.audit) { this.deep.want(symbol); return null; } if (!kept.audit.ok) return null; bad = kept.audit.bad; daily = this.deep.daily(symbol);
+        if (!kept?.audit) { this.deep.want(symbol); return null; } if (!kept.audit.ok && !(since !== undefined && goodSince(kept.audit, since))) return null; bad = kept.audit.bad; daily = this.deep.daily(symbol);
         for (const y of this.deep.years(symbol)) { parts.push(this.deep.year(symbol, y)); await new Promise((r) => setTimeout(r, 0)); }
         const end = parts.length ? parts[parts.length - 1].slice(-1)[0]?.time ?? 0 : 0, fresh = await this.closedCandles(symbol, '15m', Math.min(1000, Math.max(20, Math.ceil((now - end) / 900) + 5)), undefined, true).catch(() => []);
         if (fresh.length && fresh[0].time <= end) { parts.push(fresh); daily = mergeCandles(daily, await this.closedCandles(symbol, 'D', 10, undefined, true).catch(() => [])); } // it must join on, or there would be a hole
       } else { parts.push(await this.deepCandles(symbol, '15m', 20000, undefined, true)); daily = await this.closedCandles(symbol, 'D', 1000, undefined, true); }
       return bookOf(symbol, info?.description ?? '', tapeOf(parts), daily, bad);
     };
-    const book = build(); this.books.delete(k); this.books.set(k, { at: now, book }); while (this.books.size > 4) this.books.delete(this.books.keys().next().value!);
+    const book = build(); this.books.delete(k); this.books.set(k, { at: now, book }); while (this.books.size > 6) this.books.delete(this.books.keys().next().value!);
     book.then((b) => { if (!b) this.books.delete(k); }, () => this.books.delete(k)); return book;
   }
   /** The other markets a question can start from: the ones with a history that passed its checks. */
@@ -812,6 +815,17 @@ export class App extends EventEmitter {
     const lead = q.kind === 'other' ? await this.bookFor(q.what!) : undefined; if (lead === null) return { ...base, audit, wait: true, note: `${q.what}\u2019s history is being collected first.` };
     const found = await this.kept(`happened|${symbol}|${JSON.stringify(q)}|${b.x.t[b.x.t.length - 1]}`, 600, async () => countAfter(b, q, lead, one(q.what)));
     return { ...base, audit, kinds, leads, now, words: askWords(q, symbol, one(q.what)?.name), result: found };
+  }
+  /** What Wall Street did while an Asian share market was shut, and how such nights have gone before (shared/handover.ts). */
+  async handover(symbol: string): Promise<Handover> {
+    const base: Handover = { symbol, at: Math.floor(Date.now() / 1000), usName: LEAD }, e = exchangeFor(symbol), hours = cashHours(symbol); if (!HANDOVER.includes(symbol) || !e || !hours) return { ...base, note: `The overnight handover covers ${HANDOVER.join(', ')}.` };
+    const listed = (await this.feed.symbols()).map((s) => s.name), gone = [symbol, LEAD].find((x) => !listed.includes(x)); if (gone) return { ...base, note: `Your broker has no market called ${gone}, which this needs.` };
+    return this.kept(`handover|${symbol}`, 55, async () => {
+      const now = Date.now() / 1000, recent = (s: string) => this.candles(s, '15m', Math.floor(now) + 60, 900, false, true).then((c) => bookOf(s, '', tapeOf([c]), [])), [a, b] = await Promise.all([recent(symbol), recent(LEAD)]);
+      const closeAt = (open: number) => { const d = localDate(e.tz, open), [h, m] = hours.close(open).split(':').map(Number); return zonedToUnix(e.tz, d.y, d.m, d.d, h, m); }, live = handoverNow(a, b, e, now, closeAt); if (live.note) return live;
+      const past = await this.kept(`nights|${this.settings.feedMode}|${symbol}`, 12 * 3600, async () => { const from = now - 5 * 365.25 * 86400, [x, y] = [await this.bookFor(symbol, from), await this.bookFor(LEAD, from)]; if (!x || !y) throw new Error('wait'); return pastOf(x, y, from); }).catch((err) => { if ((err as Error).message === 'wait') return undefined; throw err; });
+      return past ? { ...live, ...past } : { ...live, wait: past === undefined, note: past === null ? 'There are not enough past nights to count yet.' : 'The count of past nights fills in once this market\u2019s history has been collected.' };
+    });
   }
   /** Every past visit to support and resistance on one market (shared/historysays.ts). Heavy, so it is kept for an hour. */
   private historyStudy(symbol: string, frame: Frame): Promise<Study | null> {

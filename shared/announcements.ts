@@ -4,6 +4,9 @@ import { zonedToUnix } from './sessions';
 
 export interface Ann { id: string; code: string; /** when it was released, unix seconds */ time: number; headline: string; /** the ASX's own "price sensitive" mark */ sensitive: boolean; url: string; pages: number | null }
 export const ANN_LISTS = { today: 'https://www.asx.com.au/asx/v2/statistics/todayAnns.do', previous: 'https://www.asx.com.au/asx/v2/statistics/prevBusDayAnns.do' } as const;
+/** For people to open themselves. Nothing here is read by the app. */
+export const asxPage = (code: string) => `https://www.asx.com.au/markets/company/${encodeURIComponent(code.replace(/\.AX$/, ''))}`;
+export const ASX_OFF = 'Reading the ASX’s website automatically is switched off, because the ASX asks for its written permission first. You can open its pages yourself.';
 export const annUrl = (id: string) => `https://www.asx.com.au/asx/v2/statistics/displayAnnouncement.do?display=pdf&idsId=${id.replace(/\D/g, '')}`;
 
 const text = (h: string) => h.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();

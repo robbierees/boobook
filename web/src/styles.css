@@ -790,7 +790,7 @@ body { overscroll-behavior: none; }
 }
 
 /* ---- the public try-it copy only */
-.banner.demo { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px; padding: 5px 10px; font-size: 14px; font-weight: 500; color: #ffffff; background: linear-gradient(90deg, #0b1f4d, #10306e, #0b1f4d); border-bottom: 1px solid var(--blue); }
+.banner.demo { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px; padding: 5px 10px; font-size: 14px; font-weight: 500; color: #ffffff; background: #11141a; border-bottom: 1px solid #262b35; }
 .banner.demo button { min-height: 30px; padding: 2px 12px; font-size: 14px; }
 .demo-box .row { justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .demo-box textarea { width: 100%; resize: vertical; }

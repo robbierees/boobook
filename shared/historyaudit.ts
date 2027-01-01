@@ -14,6 +14,8 @@ export interface Audit {
   version: number;
 }
 export const AUDIT_VERSION = 2;
+/** Good enough to count from when only the days since a date are used: the same 95 in 100, judged on those days alone. */
+export const goodSince = (a: Audit, since: number): boolean => { const days = ((a.to - Math.max(since, a.from)) / DAY) * (5 / 7); return days >= 60 && a.bad.filter((t) => t >= since).length <= days * 0.05 && a.broken <= a.candles * 0.0001; };
 export const sound = (c: Candle) => c.low > 0 && c.high >= c.low && c.open >= c.low && c.open <= c.high && c.close >= c.low && c.close <= c.high && [c.open, c.high, c.low, c.close].every(Number.isFinite);
 
 /** Give it the daily candles, then the 15-minute ones in order, a piece at a time. */

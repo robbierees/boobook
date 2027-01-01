@@ -8,6 +8,7 @@
 import type { Candle } from '../shared/types';
 import { SCREEN_CANDLES, screenOne, type ScreenResult, type ScreenRow } from '../shared/screener';
 import { BIG_LISTS, isBigList } from '../shared/scans';
+import { ASX_OFF } from '../shared/announcements';
 import { cleanTicker } from '../shared/sharelists';
 import { fetchShare, weekly } from './shares';
 import { load, save } from './store';
@@ -50,14 +51,15 @@ export const turnover = (daily: Candle[]): number => { const d = daily.slice(-20
 export const MIN_TURNOVER = 500_000;
 
 interface Kept { at: number; started: number; total: number; done: number; failed: number; thin: number; names: Record<string, string>; D: ScreenRow[]; W: ScreenRow[]; note?: string }
-export interface BigStatus { list: string; name: string; running: boolean; done: number; total: number; at: number; kept: number; note?: string }
+export interface BigStatus { /** the ASX's list may not be read (Settings, asxAuto) */ off?: string; list: string; name: string; running: boolean; done: number; total: number; at: number; kept: number; note?: string }
 export class BigScan {
+  asxOn: () => boolean = () => true;
   private running = new Map<string, { done: number; total: number; stop: boolean }>();
   constructor(private fetchImpl: typeof fetch = fetch, private gapMs = 220, private keep: { load: typeof load; save: typeof save } = { load, save }, private lanes = 3) {}
   private kept(list: string): Kept | null { return this.keep.load<Kept | null>(`bigscan-${list}`, null); }
   status(list: string): BigStatus {
     const k = this.kept(list), r = this.running.get(list);
-    return { list, name: BIG_LISTS.find((l) => l.id === list)?.name || list, running: !!r, done: r ? r.done : k?.done ?? 0, total: r ? r.total : k?.total ?? 0, at: k?.at ?? 0, kept: k?.D.length ?? 0, note: k?.note };
+    return { ...(list === 'shares-asx-all' && !this.asxOn() ? { off: ASX_OFF } : {}), list, name: BIG_LISTS.find((l) => l.id === list)?.name || list, running: !!r, done: r ? r.done : k?.done ?? 0, total: r ? r.total : k?.total ?? 0, at: k?.at ?? 0, kept: k?.D.length ?? 0, note: k?.note };
   }
   /** What the screener shows for a whole-market list: the rows kept from the last scan. */
   result(list: string, tf: 'D' | 'W'): ScreenResult {
@@ -66,6 +68,7 @@ export class BigScan {
     return { at: k.at, tf, universe: list, scanned: k.done, available: k.total, rows: k[tf], problems: [], shares: true, names: k.names, note: `${k[tf].length} shares kept from ${k.done} read (${k.thin} trade too little to matter, ${k.failed} had no prices).${r ? ` A new scan is running: ${r.done} of ${r.total}.` : ''}${k.note ? ` ${k.note}` : ''}` };
   }
   async tickers(list: string): Promise<Listed[]> {
+    if (list === 'shares-asx-all' && !this.asxOn()) throw new Error(ASX_OFF);
     const out = new Map<string, Listed>(), asx = list === 'shares-asx-all';
     let problem = '';
     for (const url of LIST_URLS[list] || []) {

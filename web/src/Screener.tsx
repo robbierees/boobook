@@ -11,6 +11,7 @@ import { get, send } from './api';
 import { IS_DEMO } from './backend';
 import { BIG_LISTS, TOP_STEPS, TURNOVER_STEPS, isBigList, narrow, sectorsIn, type SavedScan } from '../../shared/scans';
 import { bigMoney } from '../../shared/sharedetails';
+import { AsxSwitch } from './ShareBits';
 import { marketMenu, setSymbol, setTf, useStore } from './store';
 import { isShareList, shareMenu, shareSymbol } from '../../shared/sharelists';
 
@@ -148,7 +149,7 @@ export function ScreenerModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-interface BigStatus { list: string; name: string; running: boolean; done: number; total: number; at: number; kept: number; note?: string; error?: string }
+interface BigStatus { list: string; name: string; running: boolean; done: number; total: number; at: number; kept: number; note?: string; error?: string; off?: string }
 /** The controls for a whole-market list: start, progress and stop. */
 function BigBar({ list, onDone }: { list: string; onDone: () => void }) {
   const tz = useStore((s) => s.settings.timezone);
@@ -161,6 +162,7 @@ function BigBar({ list, onDone }: { list: string; onDone: () => void }) {
   }, [list]);
   if (!st) return null;
   if (st.error) return <div className="scr-row"><span className="err">{st.error}</span></div>;
+  if (st.off) return <div className="scr-row asx-off"><p>{st.off} “ASX shares (50 largest)” works without it, and so does your own share list.</p><AsxSwitch /></div>;
   const go = (what: 'start' | 'stop') => send<BigStatus>('POST', `/api/bigscan/${what}`, { list }).then((x) => what === 'start' && setSt(x)).catch(() => undefined);
   return (
     <div className="scr-row">

@@ -8,7 +8,7 @@ import { amendOf } from '../shared/orders';
 import { isNoticeId } from './notices';
 import { DrillTrack } from './drilltrack';
 import { finishedDays, followUp } from '../shared/drilltrack';
-import { isDrill, pickAnns } from '../shared/announcements';
+import { ASX_OFF, isDrill, pickAnns } from '../shared/announcements';
 import { brokerShare } from '../shared/earnings';
 import { earningsKey, saveKeys, setupStatus } from './setup';
 import { dividendReminders, dividendRows } from '../shared/dividends';
@@ -63,8 +63,10 @@ import { App, accountAnalytics, isTf } from './app';
 import { marketModels, tradeModels, wideModels } from './models';
 import { Agent } from './agent';
 import { economy } from './economy';
+import { Macro } from './macro';
+import { bankMarks } from '../shared/banks';
 import { MyJournal } from './myjournal';
-import { DATA, ROOT, appendLine, load, log, readLines, save } from './store';
+import { DATA, ROOT, appendLine, load, log, readLines, save, saveCache } from './store';
 import { alertHistory } from './alerts';
 import { newsMarks } from '../shared/newsmarks';
 import { askOf } from '../shared/happened';
@@ -105,6 +107,7 @@ function cleanNotes(raw: unknown): Record<string, string> {
   for (const [k, v] of Object.entries(raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}).slice(0, 300)) { const t = String(v ?? '').replace(/[\u0000-\u0008\u000b-\u001f<>]/g, '').trim().slice(0, 300); if (t && k.length <= 40) out[k] = t; }
   return out;
 }
+const withBanks = (list: ReturnType<typeof newsMarks>) => [...list, ...bankMarks(list)].sort((a, b) => a.time - b.time);
 const localDay = () => { const d = localDate(app.settings.timezone, Date.now() / 1000); return `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}`; };
 async function dividendView() {
   const list = load<Holding[]>('holdings', []), details: Record<string, ShareDetails | string> = {};
@@ -115,10 +118,15 @@ const bigScan = new BigScan();
 const shareDetails = new ShareDetailSource();
 const company = new CompanySource(DATA);
 const outside = new Outside();
+// The ASX's website is read only when its owner has switched that on: the ASX asks for written permission first.
+for (const reader of [bigScan, shareDetails, company, outside]) reader.asxOn = () => app.settings.asxAuto === true;
 // once an hour, what cannot be fetched again later is written down: the week's calendar and the ASX headlines
 const kept = { calendar: new Keepsake('kept-calendar.jsonl', (e) => `${e.time}|${e.currency}|${e.title}`), asx: new Keepsake('kept-asx.jsonl', (a) => `${a.code}|${a.id}`) };
 const writeDown = async () => { try { kept.calendar.add((await app.news.load()).calendar); } catch { /* next hour */ } try { kept.asx.add((await outside.announcements()).rows); } catch { /* next hour */ } };
 setTimeout(writeDown, 120_000).unref(); setInterval(writeDown, 3_600_000).unref();
+// rates, yields and results (server/macro.ts). Results are looked for every minute; nothing is asked for unless a release is due.
+const macro = new Macro({ load: () => load('macro', null), save: (s) => saveCache('macro', s), kept: () => readLines('kept-calendar.jsonl'), candles: (s, tf, to, n) => app.candles(s, tf, to, n) });
+setInterval(() => { void macro.look().catch(() => undefined); }, 60_000).unref();
 const drillTrack = new DrillTrack();
 /** Shares that count as the user's: starred, held, or traded through the broker (starred or open now). Written Yahoo's way: BHP.AX, AAPL. */
 async function myShares(): Promise<string[]> {
@@ -128,7 +136,7 @@ async function myShares(): Promise<string[]> {
   for (const sym of [...app.settings.watchlist, ...open]) { const x = brokerShare(sym); if (x) t.push(x); }
   return [...new Set(t)];
 }
-agent.extras = { bigResult: (l, tf) => bigScan.result(l, tf), holdings: () => holdingsView(), details: (t) => shareDetails.details(t), note: (sym) => load<Record<string, string>>('marketNotes', {})[sym] };
+agent.extras = { bigResult: (l, tf) => bigScan.result(l, tf), holdings: () => holdingsView(), details: (t) => shareDetails.details(t), macro: { banks: () => macro.banks(), yields: () => macro.yields(), pair: (s) => macro.pair(s), results: () => macro.results() }, note: (sym) => load<Record<string, string>>('marketNotes', {})[sym] };
 /** One list on one timeframe, for a scheduled scan. A whole-market list is read again first if it is more than 20 hours old. */
 const scans = new Scans(async (u, tf) => {
   if (!isBigList(u)) return app.screen(u, tf, 150, true);
@@ -242,7 +250,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (p === '/api/alerts/history' && req.method === 'GET') { json(res, 200, { list: alertHistory() }); return; }
-    if (p === '/api/newsmarks') { json(res, 200, { list: newsMarks(readLines('kept-calendar.jsonl'), (await app.news.load()).calendar) }); return; }
+    if (p === '/api/newsmarks') { json(res, 200, { list: withBanks(newsMarks(readLines('kept-calendar.jsonl'), (await app.news.load()).calendar)) }); return; }
     if (p === '/api/quotes') { json(res, 200, app.latestQuotes(String(q.get('symbols') || '').split(','))); return; }
     if (p === '/api/symbols') { json(res, 200, await app.feed.symbols()); return; }
     if (p === '/api/candles') {
@@ -276,6 +284,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/announcements') {
       const show = (['drill', 'sensitive', 'mine', 'all'] as const).find((x) => x === q.get('show')) ?? 'drill';
+      if (!outside.asxOn()) { json(res, 200, { show, total: 0, readAt: 0, rows: [], off: true, note: ASX_OFF }); return; }
       try {
         const a = await outside.announcements(), tracked = new Set(drillTrack.list().map((e) => e.id));
         const rows = pickAnns(a.rows, show, show === 'mine' ? await myShares() : []);
@@ -314,6 +323,10 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/levels') { try { json(res, 200, await app.levels(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/mood') { try { json(res, 200, await app.mood(String(q.get('universe') || 'favourites'), Number(q.get('limit')) || 60)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/library') { try { json(res, 200, await communityPacks(app.settings.libraryRepo, fetch, Date.now(), q.get('fresh') === '1')); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p.startsWith('/api/macro/')) {
+      const sym = String(q.get('symbol')), part = p.slice(11);
+      try { json(res, 200, part === 'banks' ? await macro.banks() : part === 'yields' ? await macro.yields() : part === 'pair' ? await macro.pair(sym) : part === 'results' ? await macro.results() : part === 'handover' ? await app.handover(sym) : { error: 'Unknown page' }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
+    }
     if (p === '/api/economy') { try { json(res, 200, await economy(app.settings.economyCountries)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/strength') { try { json(res, 200, await app.strength(String(q.get('tf') || 'D') as Tf)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/seasons') { try { json(res, 200, await app.seasonsFor(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
@@ -331,7 +344,8 @@ const server = http.createServer(async (req, res) => {
         phone: () => ({ enabled: !!app.settings.push.enabled, hasTopic: !!app.settings.push.topic, lastError: watch.lastPushError, queued: watch.queued(), backup: !!app.settings.push.backupUrl }),
         shares: async () => (await app.shares.candles('SPY', 'D')).length,
         economy: async () => { const e = await economy(app.settings.economyCountries || 'AU,US'); const src = e.sources || []; return { ok: src.filter((x) => x.ok).map((x) => x.name), failed: src.filter((x) => !x.ok).map((x) => x.name) }; },
-        exchangeLists: async () => (await bigScan.tickers('shares-asx-all')).length,
+        exchangeLists: async () => { const asx = bigScan.asxOn(); return { which: asx ? 'ASX' : 'US', n: (await bigScan.tickers(asx ? 'shares-asx-all' : 'shares-us-all')).length }; },
+        macro: async () => { const [b, y] = await Promise.all([macro.banks(), macro.yields()]); return { banks: b.rows.filter((r) => r.now).length, yields: y.rows.length, problems: [...b.problems, ...y.problems] }; },
         library: async () => (await communityPacks(app.settings.libraryRepo)).packs.length,
         disk: () => { save('checkup', { at: Date.now() }); },
         trading: () => !!app.settings.trading.enabled,

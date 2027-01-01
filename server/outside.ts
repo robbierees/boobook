@@ -1,7 +1,7 @@
 // Two public figures fetched from outside and kept for a while: the weekly positioning report and the fear index. Read-only, no keys.
 import { contractsFor, cotUrl, cotView, parseCot, volView, type CotContract, type CotView, type VolView } from '../shared/positioning';
 import { parseShares } from './shares';
-import { ANN_LISTS, parseAnns, type Ann } from '../shared/announcements';
+import { ANN_LISTS, ASX_OFF, parseAnns, type Ann } from '../shared/announcements';
 import { companyAhead, companyUrl, earningsUrl, earningsView, parseCompany, parseEarnings, type Earning, type EarningsView } from '../shared/earnings';
 
 const HEAD = { 'user-agent': 'Mozilla/5.0 (Boobook charts)', accept: 'application/json' };
@@ -9,6 +9,7 @@ export interface PositioningAnswer { symbol: string; rows: (CotContract & { view
 export class Outside {
   private cot = new Map<string, { at: number; view: CotView | null }>();
   private vix: { at: number; v: { level: number; view: VolView | null } | null } | null = null;
+  /** may the ASX's website be read? (Settings, asxAuto) */ asxOn: () => boolean = () => true;
   constructor(private fetchImpl: typeof fetch = fetch, private now: () => number = Date.now) {}
   private async json(url: string): Promise<unknown> {
     const r = await this.fetchImpl(url, { headers: HEAD, signal: AbortSignal.timeout(20000) });
@@ -34,6 +35,7 @@ export class Outside {
    * Today's list is kept for 90 seconds, yesterday's for an hour. When the ASX cannot be read, `problem` says so and what was last read is returned.
    */
   async announcements(): Promise<{ rows: Ann[]; readAt: number; problem?: string }> {
+    if (!this.asxOn()) throw new Error(ASX_OFF);
     let problem: string | undefined;
     for (const [which, keep] of [['today', 90_000], ['previous', 3_600_000]] as const) {
       const hit = this.anns[which];

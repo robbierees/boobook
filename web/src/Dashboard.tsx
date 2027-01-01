@@ -189,7 +189,7 @@ function MarketTable({ go, rows }: { go: Go; rows: Map<string, MarketRow> }) {
 function GroupTable({ go, rows, loading }: { go: Go; rows: MarketRow[]; loading: boolean }) {
   const groups = SECTIONS.map((name) => { const all = rows.filter((r) => r.section === name), live = onceEach(all.filter((r) => r.usedPct !== undefined)).sort((a, b) => b.dayPct - a.dayPct); return { name, n: all.length, live, up: live.filter((r) => r.dayPct > 0).length }; }).filter((g) => g.n);
   const one = (r: MarketRow | undefined) => (r ? <button className="dk-name dk-end" title={`Open ${r.symbol} on the charts`} onClick={() => go(r.symbol)}>{r.symbol}<span className={tone(r.dayPct)}>{pc(r.dayPct, 2)}</span></button> : '–');
-  return <section className="tp"><h3>Every group today</h3>{groups.length ? <table className="tt dk-groups"><thead><tr><th>Group</th><th title="Markets trading when they were last read today, out of all of them. A dash means shut, or not read yet">Trading today</th><th className="c-share"><span className="not-phone">Share going </span>up</th><th>Biggest rise</th><th>Biggest fall</th></tr></thead><tbody>{groups.map((g) => { const best = g.live[0], worst = g.live[g.live.length - 1], pct = g.live.length ? Math.round((100 * g.up) / g.live.length) : 0; return (
+  return <section className="tp"><h3>Every group today</h3>{groups.length > 0 && groups.every((g) => !g.live.length) ? <p>No market has traded yet today, or they are all shut. This fills in once they open.</p> : groups.length ? <table className="tt dk-groups"><thead><tr><th>Group</th><th title="Markets trading when they were last read today, out of all of them. A dash means shut, or not read yet">Trading today</th><th className="c-share"><span className="not-phone">Share going </span>up</th><th>Biggest rise</th><th>Biggest fall</th></tr></thead><tbody>{groups.map((g) => { const best = g.live[0], worst = g.live[g.live.length - 1], pct = g.live.length ? Math.round((100 * g.up) / g.live.length) : 0; return (
     <tr key={g.name}><td>{g.name}</td><td>{g.live.length ? `${g.live.length} of ${g.n}` : '–'}</td>
       <td className="c-share">{g.name === 'Forex' ? <span title="A pair going up is another currency going down, so pairs have no up or down as a group. See the currencies list."><span className="not-phone">see currencies</span></span> : g.live.length > 0 && <span className="dk-split" role="img" aria-label={`${pct}% up`}><b>{pct}%</b><i><u style={{ width: `${pct}%` }} /></i></span>}</td>
       <td>{one(best && best.dayPct > 0 ? best : undefined)}</td><td>{one(worst && worst.dayPct < 0 ? worst : undefined)}</td></tr>); })}</tbody></table> : <p>{loading ? 'Reading the markets…' : 'No markets read yet.'}</p>}</section>;
@@ -221,12 +221,12 @@ export function Dashboard({ onClose }: { onClose: () => void }) {
           <div className="trades-dock dk-trades"><OrdersPanel /></div>
           <GroupTable go={go} rows={good} loading={!book} />
         </div>
-        <div className="dk-side termcol">
+        <div className="dk-side termcol"><div className="dk-mid">
           <section className="tp"><h3>Moving most today <span>{book?.rows?.length ? `${book.rows.filter((r) => r.usedPct !== undefined).length.toLocaleString('en-AU')} of ${book.rows.length.toLocaleString('en-AU')} read today` : ''}</span></h3>
             {moving.length ? <table className="tt dk-moving"><thead><tr><th>Market</th><th>Today</th><th title="Today’s change against this market’s own normal day. 1 is a full normal day’s move">Times normal</th></tr></thead><tbody>{moving.map((r) => <tr key={r.symbol} onClick={() => go(r.symbol)} onContextMenu={(e) => marketMenu(e, r.symbol)}><td><button className="dk-name"><MarketIcon name={r.symbol} />{r.symbol}</button></td><td className={tone(r.dayPct)}>{pc(r.dayPct, 2)}</td><td>{Math.abs(r.move).toFixed(1)}</td></tr>)}</tbody></table> : <p>{!book ? 'Reading the markets…' : book.error || 'Nothing out of the ordinary, or the markets are shut.'}</p>}
           </section>
           {ccy.length > 2 && <section className="tp"><h3>Currencies this month <span>strongest first</span></h3>{ccy.map((x) => <div key={x.name} className="dk-ccy" title={`${x.name}: stronger in ${x.up} of ${x.n} pairs over 20 days`}><b>{x.name}</b><span><u className={x.strength >= 0 ? 'good' : 'bad'} style={{ width: `${(Math.abs(x.strength) / most) * 50}%`, [x.strength >= 0 ? 'left' : 'right']: '50%' }} /></span><span>{Math.abs(x.strength) < 0.3 ? 'flat' : x.strength > 0 ? 'up' : 'down'}</span></div>)}</section>}
-          <NewsTables rows={8} />
+          </div><div className="dk-news"><NewsTables rows={8} /></div>
         </div>
       </div>
     </div>

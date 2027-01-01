@@ -8,10 +8,11 @@ import { shareSymbol } from '../../shared/sharelists';
 import { get, send } from './api';
 import { lastAnswer } from './remember';
 import { setSymbol, useStore } from './store';
+import { AsxLinks, AsxSwitch } from './ShareBits';
 import type { WidgetProps } from './Widgets';
 
 interface AnnRow extends Ann { drill: boolean; tracked: boolean }
-interface AnnList { show: AnnShow; total: number; readAt: number; rows: AnnRow[]; problem?: string; note?: string }
+interface AnnList { show: AnnShow; total: number; readAt: number; rows: AnnRow[]; problem?: string; note?: string; off?: boolean }
 interface Tracked extends TrackEntry { after: FollowUp | null }
 
 /** Loads a list now and every so often, with a way to load it again straight after a change. */
@@ -27,10 +28,10 @@ const pct = (v: number | null | undefined) => (v == null ? <span className="mono
 
 export function AnnsWidget({ a, face, save }: WidgetProps) {
   const show = (SHOWS.find(([k]) => k === a.opt?.show)?.[0] ?? 'drill') as AnnShow, tz = useStore((s) => s.settings.timezone);
-  const { d, failed, reload } = useLoad<AnnList>(`/api/announcements?show=${show}`, 120);
+  const { d, failed, reload } = useLoad<AnnList>(`/api/announcements?show=${show}&asx=${useStore((s) => (s.settings.asxAuto ? 1 : 0))}`, 120);
   const [busy, setBusy] = useState('');
   if (!d) return <div className="wg-note">{failed ? 'Could not load the announcements. It will try again.' : 'Loading the ASX announcements…'}</div>;
-  if (d.note) return <div className="wg-note">{d.note}</div>;
+  if (d.note) return <div className="wg wg-scroll asx-off">{face === 'small' ? <AsxLinks /> : <><p>{d.note}</p><AsxLinks /></>}{d.off && face !== 'small' && <><p>Found a result worth following? Add it to the results tracker and Boobook follows the share price for you.</p><AsxSwitch /></>}</div>;
   const track = async (r: AnnRow) => {
     setBusy(r.code + r.id);
     await send('POST', '/api/tracker', { entry: { id: `a-${r.code}-${r.id}`, code: r.code, time: r.time, headline: r.headline, url: r.url, sensitive: r.sensitive } }).catch(() => undefined);

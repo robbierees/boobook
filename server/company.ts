@@ -11,6 +11,8 @@ import { parseAsxList, type Listed } from './bigscan';
 const ASX = 'https://asx.api.markitdigital.com/asx-research/1.0/companies', HEAD = { 'user-agent': 'Mozilla/5.0 (Boobook charts)', accept: 'application/json' };
 const DAY = 86400000, KEEP = 6 * 3600000, MAX_PDF = 45_000_000, SHELF = 12;
 const LENDER = /\bbank|insurance|financial services/i;
+/** Banks and insurers whose names do not say so, for when the ASX's own industry group is not read. */
+const ASX_LENDERS = new Set(['ANZ', 'MQG', 'SUN', 'IAG', 'MPL', 'NHF', 'AMP', 'CGF', 'JDO', 'MYS', 'HLI', 'PPM', 'LFG', 'RMC']);
 export interface ReportLink { id: string; title: string; year?: string; host: string }
 interface Found { site?: string; page?: string; links: (ReportLink & { url: string })[]; note?: string }
 
@@ -47,6 +49,7 @@ export function pickReports(links: { url: string; text: string }[]): { url: stri
 }
 
 export class CompanySource {
+  /** may the ASX's website be read? (Settings, asxAuto) */ asxOn: () => boolean = () => true;
   private cache = new Map<string, { at: number; data: Company }>(); private busy = new Map<string, Promise<Company>>(); private lists = new Map<string, { at: number; v: Listed[] }>(); private found = new Map<string, { at: number; v: Found }>(); private reading = new Map<string, Promise<string>>();
   constructor(private dir: string, private fetchImpl: typeof fetch = fetch, private now: () => number = Date.now, private lookup: (host: string) => Promise<string[]> = async (h) => (await dns.lookup(h, { all: true })).map((x) => x.address)) {}
   private async json(url: string, head = HEAD): Promise<any> { const r = await this.fetchImpl(url, { headers: head, signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error(r.status === 404 ? 'no such company' : `the service answered ${r.status}`); return r.json(); }
@@ -54,7 +57,7 @@ export class CompanySource {
 
   about(raw: string, yahoo: boolean): Promise<Company> {
     const ticker = cleanTicker(String(raw).replace(/^\$/, '')); if (!ticker) return Promise.reject(new Error('That does not look like a share.'));
-    const key = `${ticker}|${yahoo}`, hit = this.cache.get(key); if (hit && this.now() - hit.at < KEEP) return Promise.resolve(hit.data);
+    const key = `${ticker}|${yahoo}|${this.asxOn()}`, hit = this.cache.get(key); if (hit && this.now() - hit.at < KEEP) return Promise.resolve(hit.data);
     let job = this.busy.get(key); if (!job) { job = this.gather(ticker, yahoo).then((data) => { if (this.cache.size > 200) this.cache.clear(); this.cache.set(key, { at: this.now(), data }); return data; }).finally(() => this.busy.delete(key)); this.busy.set(key, job); }
     return job;
   }
@@ -73,7 +76,7 @@ export class CompanySource {
     const fx = await this.maybe(this.prices(`${accountsIn}${priceIn}=X`)); if (!fx?.closes.length) return [];
     return pastPe(years, n, p.closes, (t) => { let c: { time: number; close: number } | undefined; for (const x of fx.closes) { if (x.time > t) break; c = x; } return c && t - c.time < 12 * 86400 ? c.close : undefined; });
   }
-  private async gather(ticker: string, yahoo: boolean): Promise<Company> { const code = asxCode(ticker); return code ? this.asx(ticker, code, yahoo) : this.other(ticker, yahoo); }
+  private async gather(ticker: string, yahoo: boolean): Promise<Company> { const code = asxCode(ticker); return code && this.asxOn() ? this.asx(ticker, code, yahoo) : this.other(ticker, yahoo); }
   private yahoo = async (ticker: string, on: boolean) => (on ? this.maybe(this.json(yahooUrl(ticker, this.now() / 1000)).then(yahooYears)) : null);
 
   private async asx(ticker: string, code: string, on: boolean): Promise<Company> {
@@ -93,7 +96,7 @@ export class CompanySource {
       sources: ['ASX company page', ...(y?.years.length && same ? ['Yahoo Finance'] : [])], missing, yahoo: on,
     };
   }
-  private async listed(): Promise<Listed[]> { let l = this.lists.get('asx'); if (!l || this.now() - l.at > DAY) { const r = await this.maybe(this.fetchImpl(`${ASX}/directory/file`, { headers: HEAD, signal: AbortSignal.timeout(20000) }).then((x) => (x.ok ? x.text() : ''))); if (r) this.lists.set('asx', (l = { at: this.now(), v: parseAsxList(r) })); } return l?.v ?? []; }
+  private async listed(): Promise<Listed[]> { if (!this.asxOn()) return []; let l = this.lists.get('asx'); if (!l || this.now() - l.at > DAY) { const r = await this.maybe(this.fetchImpl(`${ASX}/directory/file`, { headers: HEAD, signal: AbortSignal.timeout(20000) }).then((x) => (x.ok ? x.text() : ''))); if (r) this.lists.set('asx', (l = { at: this.now(), v: parseAsxList(r) })); } return l?.v ?? []; }
   /** Every ASX company, and the best-known US ones, by code or name. */
   async search(text: string): Promise<{ ticker: string; name: string }[]> {
     const q = text.trim().replace(/^\$/, '').toLowerCase(); if (q.length < 2) return []; const hits = (await this.listed()).filter((x) => x[0].toLowerCase().startsWith(q) || x[1].toLowerCase().includes(q)).sort((a, b) => Number(b[0].toLowerCase() === `${q}.ax`) - Number(a[0].toLowerCase() === `${q}.ax`) || (b[3] ?? 0) - (a[3] ?? 0)).slice(0, 8).map((x) => ({ ticker: x[0], name: x[1] }));
@@ -119,13 +122,14 @@ export class CompanySource {
   private async other(ticker: string, on: boolean): Promise<Company> {
     const p = await this.prices(ticker), priceIn = String(p.meta.currency || 'USD'), usd = priceIn === 'USD', [id, y] = await Promise.all([usd ? this.maybe(this.cik(ticker)) : null, this.yahoo(ticker, on)]);
     const facts = id ? await this.maybe(this.json(`https://data.sec.gov/api/xbrl/companyfacts/CIK${id.cik.padStart(10, '0')}.json`)) : null, filed = facts ? usYears(facts) : [], theirs = !filed.length || !y?.currency || y.currency === 'USD' ? y?.years ?? [] : [], both = join(filed, theirs), accountsIn = filed.length ? 'USD' : y?.currency || priceIn;
+    const code = asxCode(ticker), aud = !code || accountsIn === 'AUD' ? both.years : inMoney(both.years, await this.rates(accountsIn)), years = aud ?? []; // an ASX company is shown in Australian dollars or not at all
     const last = both.years[both.years.length - 1], price = real(p.meta.regularMarketPrice), past = await this.past(both.years, accountsIn, priceIn, p), n = last ? sharesNow(both.years, p.splits).get(last.end) : undefined, eps = n && last?.profit !== undefined && accountsIn === priceIn ? last.profit / n : undefined, raw = price && eps && eps > 0 ? price / eps : undefined, sane = raw !== undefined && raw > 0.5 && raw < 5000, yearsN = theirs[theirs.length - 1]?.shares;
     const agree = !filed.length || !n || !yearsN || Math.abs(Math.log(n / yearsN)) < 0.2, good = sane && agree, value = price && n && agree ? price * n : undefined; // two very different share counts mean several kinds of share: then no price to earnings is better than a wrong one
-    const sic = Number(id?.sub?.sic), missing = [...(usd && !filed.length ? ['The official US accounts could not be found for this company just now.'] : []), ...(!on ? ['Debt comes from Yahoo Finance, which you can switch on below.'] : []), ...(!agree ? ['This company has more than one kind of share, so price to earnings is left out.'] : []), 'Similar companies are only shown for ASX shares.', 'What analysts expect is not shown: no free, dependable source was found.'];
-    if (!both.years.length && !on) missing.unshift('No yearly figures were found without Yahoo Finance.');
+    const sic = Number(id?.sub?.sic), name = String(id?.sub?.name || p.meta.longName || ticker).slice(0, 80), paid = code ? years[years.length - 1]?.paid : last?.paid, missing = [...(code ? ['The ASX’s own figures are off: company value, similar companies and announcements are on its page.'] : []), ...(!aud ? ['The exchange rates could not be read just now, so the yearly figures are left out. Try again in a few minutes.'] : []), ...(usd && !filed.length ? ['The official US accounts could not be found for this company just now.'] : []), ...(!on ? [code ? 'Yearly sales, profit, cash and debt come from Yahoo Finance, which you can switch on below.' : 'Debt comes from Yahoo Finance, which you can switch on below.'] : []), ...(!agree ? ['This company has more than one kind of share, so price to earnings is left out.'] : []), ...(code ? [] : ['Similar companies are only shown for ASX shares.']), 'What analysts expect is not shown: no free, dependable source was found.'];
+    if (!code && !both.years.length && !on) missing.unshift('No yearly figures were found without Yahoo Finance.');
     return {
-      ticker, name: String(id?.sub?.name || p.meta.longName || ticker).slice(0, 80), sector: id?.sub?.sicDescription || undefined, exchange: p.meta.fullExchangeName, priceIn, accountsIn, moneyIn: accountsIn, price, value, pe: good ? raw : undefined, eps: agree ? eps : undefined, yieldPct: value && last?.paid ? (last.paid / value) * 100 : undefined,
-      years: both.years, filed: both.years, past: agree ? past.filter((x) => x.pe === null || (x.pe > 0.5 && x.pe < 5000)) : [], peers: [], lender: sic >= 6000 && sic < 6500, compared: both.compared, clashes: both.clashes, news: [], sources: [...(filed.length ? ['Official US accounts (SEC)'] : []), ...(theirs.length ? ['Yahoo Finance'] : [])], missing, yahoo: on,
+      ticker, name, ...(code ? { asxOff: true } : {}), sector: id?.sub?.sicDescription || undefined, exchange: p.meta.fullExchangeName, priceIn, accountsIn, moneyIn: code ? 'AUD' : accountsIn, price, value, pe: good ? raw : undefined, eps: agree ? eps : undefined, yieldPct: value && paid ? (paid / value) * 100 : undefined,
+      years, filed: both.years, past: agree ? past.filter((x) => x.pe === null || (x.pe > 0.5 && x.pe < 5000)) : [], peers: [], lender: (sic >= 6000 && sic < 6500) || (!!code && (LENDER.test(name) || ASX_LENDERS.has(code))), compared: both.compared, clashes: both.clashes, news: [], sources: [...(filed.length ? ['Official US accounts (SEC)'] : []), ...(theirs.length ? ['Yahoo Finance'] : [])], missing, yahoo: on,
     };
   }
 
@@ -152,6 +156,7 @@ export class CompanySource {
   }
   private async find(raw: string): Promise<Found> {
     const ticker = cleanTicker(String(raw).replace(/^\$/, '')), code = ticker && asxCode(ticker); if (!ticker || !code) return { links: [], note: 'Company sites are looked up for ASX shares. For other shares, add the report yourself.' };
+    if (!this.asxOn()) return { links: [], note: 'Download the report from the ASX’s page for this company, or from the company’s own site, and add it here.' };
     const hit = this.found.get(ticker); if (hit && this.now() - hit.at < DAY) return hit.v;
     const site = webSite((await this.maybe(this.json(`${ASX}/${code}/about`)))?.data?.websiteUrl); if (!site) return { links: [], note: 'The ASX gives no website for this company.' };
     const v: Found = { site, links: [] };

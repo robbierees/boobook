@@ -1,5 +1,6 @@
 // The Analytics page: five questions about the market in front of you and the trades you have on, each answered in a sentence,
 // drawn, and shown with how many past days it rests on. Plain words first; how it is worked out is folded away under each. All the sums are in shared/analytics.ts.
+import { MacroPart } from './Macro';
 import { useEffect, useRef, useState } from 'react';
 import { FEW, WEEKS, bucketName, type AccountAnalytics, type LevelOdds, type MarketAnalytics, type Odds, type OpenRisk, type RangeLeft, type TradeDot, type TradeSet, type Unusual } from '../../shared/analytics';
 import { formatTime } from '../../shared/sessions';
@@ -26,7 +27,7 @@ function UnusualPart({ u, tz, digits }: { u: Unusual; tz: string; digits: number
   const size = (x: number) => (x >= 1.5 ? 'much bigger than usual' : x >= 1.12 ? 'a little bigger than usual' : x > 0.88 ? 'about its usual size' : x > 0.67 ? 'a little smaller than usual' : 'much smaller than usual');
   const word = !u.last ? null : u.last.range >= 1.5 || (u.last.rank >= 90 && u.last.range >= 1.1) ? 'busier than usual' : u.last.range <= 0.67 || (u.last.rank <= 10 && u.last.range <= 0.9) ? 'quieter than usual' : 'about normal';
   return (
-    <Section className="an-a" title="Is it busy or quiet?"
+    <Section className="an-a w-4" title="Is it busy or quiet?"
       answer={u.last ? <>The last hour was <b>{word}</b>.{u.day && <> The day so far is <b>{size(u.day.range)}</b>.</>}</> : 'The first full hour of the day is not finished yet.'}
       foot={<>{u.last && <>The last hour moved {times(u.last.range)} what it usually does at this time, busier than on {u.last.rank}% of past days. </>}The blue bars are today, the line is the usual. Compared with {u.sessions} past days at the same clock time in {u.tz.split('/')[1].replace('_', ' ')}. Times shown are yours. Activity is price updates from your broker, not shares or contracts traded.</>}>
       <div className="an-key"><span><i className="k-now over" />Above usual</span><span><i className="k-now" />Below usual</span><span><i className="k-usual" />Usual</span><span className="an-read mono">{pick ? `${formatTime(pick.time, tz, false)}  usual ${pick.usual.toFixed(digits)}${pick.now !== undefined ? `, today ${pick.now.toFixed(digits)} (${times(pick.usual > 0 ? pick.now / pick.usual : 0)})` : ''}` : u.last ? `Price updates ${times(u.last.volume)} usual` : ''}</span></div>
@@ -49,10 +50,10 @@ function UnusualPart({ u, tz, digits }: { u: Unusual; tz: string; digits: number
 const where = (p: number) => (p >= 80 ? 'near today’s high' : p >= 60 ? 'in the upper part of today' : p > 40 ? 'in the middle of today' : p > 20 ? 'in the lower part of today' : 'near today’s low');
 function RangePart({ r, candles, digits }: { r: RangeLeft; candles: Candle[] | null; digits: number }) {
   const p = (v: number) => v.toFixed(digits), H = 260;
-  if (!r.up || !r.down) return <Section className="an-b" title="How far has it moved today?" answer={`It has moved ${r.usedPct}% of a normal day’s distance and is ${where(r.place)}. Only ${r.n} of the last ${r.days} days looked like this at this hour, too few to say what usually came next. An unusual day is a reason for care.`} />;
+  if (!r.up || !r.down) return <Section className="an-b w-4" title="How far has it moved today?" answer={`It has moved ${r.usedPct}% of a normal day’s distance and is ${where(r.place)}. Only ${r.n} of the last ${r.days} days looked like this at this hour, too few to say what usually came next. An unusual day is a reason for care.`} />;
   const up = r.up, down = r.down;
   return (
-    <Section className="an-b" title="How far has it moved today?"
+    <Section className="an-b w-4" title="How far has it moved today?"
       answer={<>It has moved <b>{r.usedPct}%</b> of a normal day’s distance and is <b>{where(r.place)}</b>. On {r.n} similar past days it later made a new high on <b>{roughly(up.any)}</b> and a new low on <b>{roughly(down.any)}</b>.</>}
       foot={<>The {r.n} most similar of the last {r.days} days: about this much movement by this hour, with price at about the same place in the day. {r.inside}% of them stayed between {p(down.farAt)} and {p(up.farAt)} on both sides. The rest went beyond, news days most of all. A past range, not a forecast.</>}>
       <Plot height={H} label={`Usual further range today: high up to ${p(up.midAt)}, 8 days in 10 up to ${p(up.farAt)}; low down to ${p(down.midAt)}, 8 in 10 down to ${p(down.farAt)}.`}>{(w) => {
@@ -84,7 +85,7 @@ function LevelsPart({ levels, digits, price }: { levels: LevelOdds[]; digits: nu
   const [bars, setBars] = useState(false), known = levels.filter((l) => l.beyond.pct !== undefined && l.beyondPlain !== undefined), odd = known.filter((l) => l.beyondPlain! < l.beyond.lo! || l.beyondPlain! > l.beyond.hi!);
   const next = nearest(levels);
   return (
-    <Section className="an-c" title="Nearest price levels"
+    <Section className="an-c w-4" title="Nearest price levels"
       answer={next ? <><b>{next.name}</b>, {next.price.toFixed(digits)}, is {((Math.abs(next.price - price) / price) * 100).toFixed(2)}% {next.side}.{next.reach?.pct !== undefined ? <> Price got there on <b>{next.reach.pct}%</b> of similar days.</> : ' There are too few similar days to say how often price gets there.'}</> : 'Price has touched every one of these levels today.'}
       foot={<>Similar days are past days when price stood this far from the level at this hour. {known.length > 0 && (odd.length ? `Here ${odd.map((l) => l.name.toLowerCase()).join(' and ')} ${odd.length > 1 ? 'have' : 'has'} behaved differently from an ordinary price.` : 'So far these levels have behaved like any other price the same distance away.')} Touching a level is not the same as a trade that makes money.</>}>
       <div className="an-tablewrap"><table className="an-table"><thead><tr><th>Level</th><th>Price</th><th>Distance</th><th>Reached on similar days</th></tr></thead><tbody>{[...levels].sort((a, b) => b.price - a.price).map((l) => <tr key={l.name}><td>{l.name}</td><td className="mono">{l.price.toFixed(digits)}</td><td className="mono">{l.touched ? 'touched' : `${((Math.abs(l.price - price) / price) * 100).toFixed(2)}% ${l.side} (${Math.abs(l.price - price).toFixed(digits)})`}</td><td className="mono">{l.touched ? '–' : l.reach?.pct === undefined ? 'too few' : `${l.reach.pct}%`}</td></tr>)}</tbody></table></div>
@@ -119,13 +120,13 @@ function GlancePart({ m, row, partners, digits, symbol }: { m: MarketAnalytics; 
 // ---------------- 4. what am I already risking? ----------------
 function RiskPart({ d, limit }: { d: Loaded<AccountAnalytics>; limit: number }) {
   const r = d.risk as OpenRisk | undefined, c = d.currency;
-  if (!r) return <Section className="an-d" title="What could I lose right now?" answer={d.riskError || d.error || 'Your trades cannot be read right now.'} />;
-  if (!r.rows.length) return <Section className="an-d" title="What could I lose right now?" answer="Nothing. You have no open trades." foot="Open one and this adds up what every stop would cost, and tells you when two trades usually move together." />;
+  if (!r) return <Section className="an-d w-4" title="What could I lose right now?" answer={d.riskError || d.error || 'Your trades cannot be read right now.'} />;
+  if (!r.rows.length) return <Section className="an-d w-4" title="What could I lose right now?" answer="Nothing. You have no open trades." foot="Open one and this adds up what every stop would cost, and tells you when two trades usually move together." />;
   const known = r.rows.filter((x) => x.atStop !== undefined).length, some = r.unknown.length > 0; // what could be turned into your money
   const most = Math.max(...r.rows.map((x) => Math.abs(x.atStop ?? 0)), 1e-9), linked = r.pairs.filter((p) => p.corr !== null && Math.abs(p.corr) >= 0.5);
   const lost = r.rows.map((x) => Math.max(0, x.atStop ?? 0)), sum = lost.reduce((a, b) => a + b, 0), biggest = !r.pairs.some((x) => x.together && (x.corr === null || Math.abs(x.corr) >= 0.5)) && sum > 0 ? r.rows.find((_, i) => lost[i] / sum >= 0.85) : undefined; // one big trade is not the same as trades that move together
   return (
-    <Section className="an-d" title="What could I lose right now?"
+    <Section className="an-d w-4" title="What could I lose right now?"
       answer={<>{r.noStop.length > 0 && <b className="neg">{r.noStop.join(', ')} {r.noStop.length > 1 ? 'have' : 'has'} no stop, so the most you could lose is not known. </b>}{some && <b className="neg">{r.unknown.join(', ')} {r.unknown.length > 1 ? 'are' : 'is'} not counted: the exchange rate is not known. </b>}{known > 0 && <>{r.noStop.length || some ? 'The rest, if every stop is hit: ' : 'If every stop is hit: '}{r.pct !== undefined && <><b>{r.allStops > 0 ? '-' : '+'}{Math.abs(r.pct).toFixed(2)}%</b> of your balance, </>}<b>{r.allStops >= 0 ? cash(-r.allStops, c) : `+${cash(-r.allStops, c)}`}</b>.</>}{biggest ? <> Nearly all of it is <b>{biggest.symbol}</b>.</> : linked.filter((p) => p.together).slice(0, 1).map((p) => <span key={p.a + p.b}> <b>{p.a}</b> and <b>{p.b}</b> usually win and lose together, so treat them as one bigger trade.</span>)}</>}
       foot={<>{known > 0 && <>From where prices are now, the stops are {cash(r.fromNow, c)} away. Everything counted is worth {cash(r.value, c)}{r.leverage !== undefined ? `, ${r.leverage.toFixed(1)} times the balance` : ''}. </>}A stop can fill at a worse price in a fast market or over a gap, and markets that usually move apart can fall together.</>}>
       <div className="an-risk">{r.rows.map((x) => { const pct = d.balance && x.atStop !== undefined ? (100 * x.atStop) / d.balance : null; return (
@@ -192,7 +193,7 @@ function MarketPick({ look }: { look: (s: string) => void }) {
   const hits = w ? all.filter((s) => !s.name.startsWith('$') && (s.name.toUpperCase().includes(w) || (s.description || '').toUpperCase().includes(w))).sort((a, b) => Number(b.name.toUpperCase().startsWith(w)) - Number(a.name.toUpperCase().startsWith(w)) || a.name.length - b.name.length).slice(0, 10) : [], take = (s: string) => { setWord(''); look(s); };
   return <span className="an-pick"><input value={word} onChange={(e) => setWord(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) take(hits[0].name); if (e.key === 'Escape' && word) { e.stopPropagation(); setWord(''); } }} placeholder="Any market" aria-label="Look at any market your broker lists" />{w && <span className="an-hits">{hits.length ? hits.map((s) => <button key={s.name} onClick={() => take(s.name)}><b>{s.name}</b> {s.description}</button>) : <span>No market matches.</span>}</span>}</span>;
 }
-type View = 'all' | 'one' | 'mine' | 'tips';
+type View = 'all' | 'one' | 'mine' | 'tips' | 'rates';
 export function AnalyticsPage({ onClose }: { onClose: () => void }) {
   const chart = useStore((s) => s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol || 'AUS200'), list = useStore((s) => s.settings.watchlist), tz = useStore((s) => s.settings.timezone), replay = useStore((s) => s.workspace.replay?.active), limit = useStore((s) => s.settings.trading.maxRiskPct);
   const [view, setView] = useState<View>('all'), [picked, setPicked] = useState<string | null>(null), symbol = picked ?? chart, digits = useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits) ?? 2, live = useStore((s) => s.prices[symbol]), first = useRef(true), page = useRef<HTMLDivElement>(null);
@@ -206,7 +207,7 @@ export function AnalyticsPage({ onClose }: { onClose: () => void }) {
   return (
     <div className="dash an" role="region" aria-label="Analytics" ref={page}>
       <div className="an-top">
-        <div className="seg an-views" role="group" aria-label="What to look at">{([['all', 'All markets'], ['one', 'One market'], ['mine', 'My trades'], ['tips', '15 models']] as [View, string][]).map(([v, t]) => <button key={v} className={view === v ? 'on' : ''} aria-pressed={view === v} onClick={() => show(v)}>{t}</button>)}</div>
+        <div className="seg an-views" role="group" aria-label="What to look at">{([['all', 'All markets'], ['one', 'One market'], ['rates', 'Rates and dates'], ['mine', 'My trades'], ['tips', '15 models']] as [View, string][]).map(([v, t]) => <button key={v} className={view === v ? 'on' : ''} aria-pressed={view === v} onClick={() => show(v)}>{t}</button>)}</div>
         {(view === 'one' || view === 'tips') && !replay && <><h1>{symbol}</h1><span className="mono an-live">{live !== undefined ? live.toFixed(digits) : ''}</span>
           <div className="an-markets" role="group" aria-label="Market">{markets.map((s) => <button key={s} className={s === symbol ? 'on' : ''} aria-pressed={s === symbol} onClick={() => setPicked(s)}>{s}</button>)}</div>
           <MarketPick look={view === 'tips' ? setPicked : look} />
@@ -217,12 +218,12 @@ export function AnalyticsPage({ onClose }: { onClose: () => void }) {
         {view === 'one' && <div className="an-gridwrap">
           {m?.error && <div className="an-note err">{m.error}</div>}
           {m?.note && <div className="an-note">{m.note}</div>}
-          {!m && <><Section className="an-a" title="Is it busy or quiet?" answer={`Reading about a year of ${symbol} candles. The first time takes about 10 seconds.`}><Waiting rows={6} /></Section><Section className="an-b" title="How far has it moved today?"><Waiting rows={7} /></Section></>}
+          {!m && <><Section className="an-a w-6" title="Is it busy or quiet?" answer={`Reading about a year of ${symbol} candles. The first time takes about 10 seconds.`}><Waiting rows={6} /></Section><Section className="an-b w-6" title="How far has it moved today?"><Waiting rows={7} /></Section></>}
           {m && !m.error && <GlancePart m={m} row={row?.row} partners={alike?.partners} digits={digits} symbol={symbol} />}
           {m?.range && <RangePart r={m.range} candles={Array.isArray(candles) ? candles : null} digits={digits} />}
           {m && <StandingPart r={row ? row.row : undefined} />}
           {m?.levels && m.levels.length > 0 && !!m.price && <LevelsPart levels={m.levels} digits={digits} price={m.price} />}
-          {m?.unusual && (m.unusual.slots.length ? <UnusualPart u={m.unusual} tz={tz} digits={digits} /> : <Section className="an-a" title="Is it busy or quiet?" answer={`Only ${m.unusual.sessions} past days of 15-minute candles, and it needs ${FEW}.`} />)}
+          {m?.unusual && (m.unusual.slots.length ? <UnusualPart u={m.unusual} tz={tz} digits={digits} /> : <Section className="an-a w-4" title="Is it busy or quiet?" answer={`Only ${m.unusual.sessions} past days of 15-minute candles, and it needs ${FEW}.`} />)}
           {m && <ProfileMain symbol={symbol} />}
           {m && <PartnersPart p={alike?.partners} loading={!alike} symbol={symbol} look={look} />}
           {m && !m.error && <More key={symbol} what="Stop or target first, how bad one day can get, and the size of its days over the year.">
@@ -230,8 +231,9 @@ export function AnalyticsPage({ onClose }: { onClose: () => void }) {
             <ProfileMore symbol={symbol} />
           </More>}
         </div>}
+        {view === 'rates' && <MacroPart symbol={chart} />}
         {view === 'tips' && <TipsPart symbol={symbol} digits={digits} />}
-        {view === 'mine' && <div className="an-gridwrap an-mine">{a ? (a.error ? <Section className="an-e" title="What could I lose right now?" answer={a.error} /> : <><RiskPart d={a} limit={limit} /><BadDayPart d={a.bad ?? null} c={a.currency} /><TradesPart d={a} who="mine" /><More what="Every finished trade as a dot, how you handled them, and the paper trades."><HandledPart d={a} /><TradesPart d={a} who="paper" /></More></>) : <Section className="an-e" title="What could I lose right now?"><Waiting /></Section>}</div>}
+        {view === 'mine' && <div className="an-gridwrap an-mine">{a ? (a.error ? <Section className="an-e w-4" title="What could I lose right now?" answer={a.error} /> : <><RiskPart d={a} limit={limit} /><BadDayPart d={a.bad ?? null} c={a.currency} /><TradesPart d={a} who="mine" /><More what="Every finished trade as a dot, how you handled them, and the paper trades."><HandledPart d={a} /><TradesPart d={a} who="paper" /></More></>) : <Section className="an-e w-4" title="What could I lose right now?"><Waiting /></Section>}</div>}
       </>}
       {one && m && m.asOf > 0 && <div className="an-end">Finished candles only, up to {formatTime(m.asOf, tz)}. {m.days ? `${m.days} full days since ${formatTime(m.from!, tz).slice(0, 10)} of history.` : ''} It describes what has happened before. It does not say what happens next, and none of it is advice.</div>}
     </div>
