@@ -3,6 +3,8 @@ import { AsxDayWidget, DividendsWidget } from './AsxDay';
 import { EtfListWidget } from './EtfList';
 import { YahooSwitch } from './ShareBits';
 import { LookText } from './LookText';
+import { EmptyChecklist } from './YourAi';
+import { scanSet } from '../../shared/yourai';
 import { ShowGradeButton, showGrade } from './gradeshow';
 import { MarketIcon } from './MarketIcon';
 import { PaperWidget } from './Paper';
@@ -53,7 +55,7 @@ export function usePoll<T>(url: string | null, seconds: number): { d: T | null; 
     setD(replay ? null : lastAnswer<T>(url)); setFailed(false); // what was on screen last time, until the new answer arrives
     if (!url || replay) return;
     let live = true;
-    const load = () => ask<T>(url).then((x) => { if (live) { setD(x); setFailed(false); } }).catch(() => { if (live) setFailed(true); });
+    const load = () => ask<T>(url).then((x) => { if (live) { setD(x); setFailed(false); } if (live && ((x as any)?.unset || (x as any)?.status?.unset)) window.setTimeout(() => { if (live) load(); }, 3000); /* the ticks were only just made and are still being saved */ }).catch(() => { if (live) setFailed(true); });
     load(); const t = window.setInterval(load, seconds * 1000);
     return () => { live = false; window.clearInterval(t); };
   }, [url, seconds, replay]);
@@ -68,13 +70,15 @@ export const px = (n: number | null | undefined, digits: number) => (typeof n ==
 const Grade = ({ g }: { g: string }) => <span className={`wg-grade g-${g}`}>{g}</span>;
 const Open = ({ symbol, dir }: { symbol: string; dir?: 'long' | 'short' }) => <button className="wg-link" title={dir ? `Open ${symbol} with the reasons drawn on the chart` : `Open ${symbol} on the chart`} onClick={() => (dir ? showGrade(symbol, dir, true) : setSymbol(symbol))} onContextMenu={(e) => marketMenu(e, symbol)}><MarketIcon name={symbol} />{symbol}</button>;
 
-// ---- Best set-ups now ----
+// ---- Matches your checklist ----
 interface Best { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }
 /** One row a market: its better side. A market that scores the same both ways has no set-up, so it is left out. */
 const oneSide = (l: Best[]) => l.filter((r) => l.every((x) => x.symbol !== r.symbol || x === r || x.met < r.met));
 function BestWidget({ face }: WidgetProps) {
   const kind = useStore((s) => { const w = s.workspace; return deskMarket(w?.desk ? (w.desks || []).find((x) => x.id === w.desk) : null); });   // a workspace about one kind of market lists that kind only
-  const { d, failed } = usePoll<{ status: { markets: number; graded: number }; inSection?: { graded: number; trading: number } | null; best: Best[] }>(`/api/gradescan${kind ? `?section=${encodeURIComponent(kind)}` : ''}`, 60);
+  const chosen = useStore((s) => scanSet(s.settings.grade));
+  const { d, failed } = usePoll<{ status: { markets: number; graded: number; unset?: boolean }; inSection?: { graded: number; trading: number } | null; best: Best[] }>(chosen ? `/api/gradescan${kind ? `?section=${encodeURIComponent(kind)}` : ''}` : null, 60);
+  if (!chosen) return <EmptyChecklist small={face === 'small'} />;
   if (!d?.best) return <Wait failed={failed} what="the graded markets" />;
   const rows = oneSide(d.best).slice(0, face === 'small' ? 3 : face === 'large' ? 12 : 7);
   return (
@@ -87,7 +91,7 @@ function BestWidget({ face }: WidgetProps) {
           {r.blockers.length > 0 && <span className="wg-block" title={r.blockers.join(' ')}>blocked</span>}
         </div>
       ))}
-      {face !== 'small' && <div className="wg-foot">{kind && d.inSection ? `${kind} only (this workspace's market): ${d.inSection.graded} graded.` : `${d.status.graded} of ${d.status.markets} markets graded.`} Press a market to see why on the chart.</div>}
+      {face !== 'small' && <div className="wg-foot">{kind && d.inSection ? `${kind} only (this workspace's market): ${d.inSection.graded} graded.` : `${d.status.graded} of ${d.status.markets} markets graded.`} Marked against the conditions you ticked. Press a market to see why on the chart.</div>}
     </div>
   );
 }
@@ -95,7 +99,9 @@ function BestWidget({ face }: WidgetProps) {
 // ---- Checklist for one market ----
 interface Side { grade: string; met: number; of: number; checks: { name: string; met: boolean; detail: string }[]; blockers: string[] }
 function ChecklistWidget({ face, symbol }: WidgetProps) {
-  const { d, failed } = usePoll<{ long: Side; short: Side; error?: string }>(symbol ? `/api/grade?symbol=${encodeURIComponent(symbol)}` : null, 60);
+  const chosen = useStore((s) => scanSet(s.settings.grade));
+  const { d, failed } = usePoll<{ long: Side; short: Side; error?: string }>(chosen && symbol ? `/api/grade?symbol=${encodeURIComponent(symbol)}` : null, 60);
+  if (!chosen) return <EmptyChecklist small={face === 'small'} />;
   if (d?.error) return <div className="wg-note">{d.error}</div>;
   if (!d?.long) return <Wait failed={failed} what={`the checklist for ${symbol}`} />;
   const sides: ['long' | 'short', Side][] = [['long', d.long], ['short', d.short]];

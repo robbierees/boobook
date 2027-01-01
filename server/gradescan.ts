@@ -7,6 +7,7 @@ import { trendOf } from '../shared/engine/scan';
 import { CONDITIONS, gradeBars, refsOf, trendMet, type Grade, type Ref } from '../shared/engine/grade';
 import { hasRoom, roomAhead } from '../shared/wake';
 import { NEED, gradeBlockers, gradeMarket } from './grade';
+import { scanSet } from '../shared/yourai';
 import type { App } from './app';
 import { load, log, save, saveCache } from './store';
 
@@ -46,7 +47,8 @@ export class GradeScan {
     return Math.max(best(true), best(false)) < bar;
   }
 
-  get on() { return this.app.settings.grade.allMarkets !== false; }
+  get unset() { return !scanSet(this.app.settings.grade); }
+  get on() { return this.app.settings.grade.allMarkets !== false && !this.unset; }
   start() { this.halt = false; if (!this.timer) this.timer = setTimeout(() => void this.loop(), 20000); }
   stop() { if (this.timer) clearTimeout(this.timer); this.timer = null; this.running = false; this.halt = true; }
 
@@ -183,6 +185,7 @@ export class GradeScan {
   has(symbol: string) { return this.rows.has(symbol); }
   /** Best first: the better direction of every market that is trading. Blockers (news, trading plan) are looked up for the ones returned. */
   async best(most = 10, only?: (symbol: string) => boolean): Promise<{ symbol: string; at: number; grade: Grade }[]> {
+    if (this.unset) return [];
     const out = [...this.rows.values()].filter((r) => !r.quiet && (!only || only(r.symbol))).flatMap((r) => [{ symbol: r.symbol, at: r.at, grade: r.long }, { symbol: r.symbol, at: r.at, grade: r.short }])
       .sort((a, b) => b.grade.met / b.grade.of - a.grade.met / a.grade.of || b.at - a.at).slice(0, most);
     const now = Math.floor(this.clock());
@@ -192,6 +195,6 @@ export class GradeScan {
   countOf(only: (symbol: string) => boolean) { const mine = [...this.rows.values()].filter((r) => only(r.symbol)); return { graded: mine.length, trading: mine.filter((r) => !r.quiet).length }; }
   status() {
     const live = [...this.rows.values()].filter((r) => !r.quiet).length;
-    return { on: this.on, markets: this.total, ruledOut: [...this.kept.values()].filter((k) => k.out).length, graded: this.rows.size, trading: live, waitingForAi: this.ready.size, blockedAhead: this.blockedAhead, near: this.hotList().length, nearTook: this.hotTook, doneThisPass: this.done, lastPassAt: this.passAt, passes: this.passes, problem: this.problem };
+    return { on: this.on, unset: this.unset, markets: this.total, ruledOut: [...this.kept.values()].filter((k) => k.out).length, graded: this.rows.size, trading: live, waitingForAi: this.ready.size, blockedAhead: this.blockedAhead, near: this.hotList().length, nearTook: this.hotTook, doneThisPass: this.done, lastPassAt: this.passAt, passes: this.passes, problem: this.problem };
   }
 }

@@ -37,6 +37,7 @@ describe('the daily pick run', () => {
     process.env.MYCHARTS_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mycharts-pick-'));
     const { App } = await import('../server/app'), { Agent } = await import('../server/agent'), { AiJournal } = await import('../server/aijournal'), { catalogue } = await import('../server/addons');
     app = new App(); app.feed.stop(); agent = new Agent(app, 0, () => undefined); j = agent.ownJournal = new AiJournal(app, undefined, 'pick-1'); sym = app.settings.watchlist[0];
+    Object.assign(app.settings.grade, { trendHigh: true, trendMid: true, structure: true, value: true, reference: true, confluence: true, trigger: true, session: true, reward: true }); // a new copy starts with none ticked
     app.settings.ai.provider = 'other'; app.marketHours = async () => ({ open: true }); agent.startOther = (_r: any, _p: string, t: string, _u: number, extra: string) => { text = t; rules = extra; };
     last = (await app.closedCandles(sym, '15m', 3)).at(-1).close; expect((await catalogue()).filter((x: any) => x.kind === 'strategy').length).toBeGreaterThan(20);
     expect(await agent.start({ prompt: '', analyse: false, allowMore: false, watch: { daily: true } })).toMatchObject({ ok: true }); agent.run.symbol = sym;

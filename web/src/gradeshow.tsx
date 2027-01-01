@@ -5,6 +5,7 @@ import { kindName, playSteps, type Play } from '../../shared/playout';
 import type { Tf } from '../../shared/types';
 import { TF_NAME, type EntryTf, type GradeMark } from '../../shared/engine/grade';
 import { get } from './api';
+import { NO_CHECKLIST } from '../../shared/yourai';
 import { joinLevels, marksFor, turnedYet } from './grademarks';
 import type { View } from './draw';
 import { lastAnswer } from './remember';
@@ -20,8 +21,8 @@ async function refresh() {
   const on = getState().gradeShow; if (!on) { window.clearInterval(timer); return; }
   if (!shownPanels().some((p) => p.symbol === on.symbol)) { hideGrade(); return; } // moved on to another market
   try {
-    const g = await get<{ long: Side; short: Side; pastYear?: { long?: string; short?: string }; error?: string }>(gradePath(on.symbol, on.tf)), cur = getState().gradeShow;
-    if (cur?.symbol === on.symbol && cur.dir === on.dir && cur.tf === on.tf) set({ gradeShow: { ...cur, side: g[on.dir] || null, past: g.pastYear?.[on.dir], error: g.error } });
+    const g = await get<{ long: Side; short: Side; pastYear?: { long?: string; short?: string }; unset?: boolean; error?: string }>(gradePath(on.symbol, on.tf)), cur = getState().gradeShow;
+    if (cur?.symbol === on.symbol && cur.dir === on.dir && cur.tf === on.tf) set({ gradeShow: { ...cur, side: g[on.dir] || null, past: g.pastYear?.[on.dir], error: g.unset ? NO_CHECKLIST : g.error } });
   } catch (e) { const cur = getState().gradeShow; if (cur?.symbol === on.symbol && cur.dir === on.dir && cur.tf === on.tf) set({ gradeShow: { ...cur, error: cur.side ? undefined : String((e as Error).message || e) } }); }
 }
 export const gradePath = (symbol: string, tf: EntryTf) => `/api/grade?symbol=${encodeURIComponent(symbol)}${tf === '15m' ? '' : `&tf=${tf}`}`;

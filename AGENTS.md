@@ -28,6 +28,7 @@ Boobook is published at https://github.com/robbierees/boobook (public: no accoun
 7. Stay inside this folder (PC) or the paths named below (server). Do not change other software on the machine beyond what the steps say.
 8. Before installing, tell the person that `LICENSE.md` (personal use only, no sharing) and `DISCLAIMER.md` (information only, not financial advice) apply, and suggest they read both.
 9. When you finish, say plainly what worked, what you could not check, and what the person still has to do themselves.
+10. The AI inside Boobook is the person's own, and so are its rules. The set-up checklist starts empty and nothing is graded until they choose. Explain the conditions if asked, but never tick them for the person or suggest which ones to trade by. Tell them plainly where it is: Settings, Set-up checklist.
 
 ## Install on a Windows PC
 

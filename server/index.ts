@@ -50,6 +50,7 @@ import { readDividends } from './divs';
 import { lossCheck } from './pastlosses';
 import { SETUPS, type Setup } from '../shared/engine/backtest';
 import { gradeBlockers, gradeCandles, gradeMarket } from './grade';
+import { checklistSet, scanSet } from '../shared/yourai';
 import { isEntryTf } from '../shared/engine/grade';
 import { strategyScan } from './strategyscan';
 import { GradeScan } from './gradescan';
@@ -629,6 +630,7 @@ const server = http.createServer(async (req, res) => {
       const sym = String(url.searchParams.get('symbol') || '');
       if (!sym || sym.startsWith('$')) { json(res, 400, { error: 'symbol is required (a broker market)' }); return; }
       const asked = url.searchParams.get('tf') || '15m'; if (!isEntryTf(asked)) { json(res, 400, { error: 'That is not an entry chart' }); return; }
+      if (!scanSet(app.settings.grade)) { json(res, 200, { symbol: sym, unset: true }); return; }
       const entryTf = asked, usual = entryTf === '15m';
       try { const candles = await gradeCandles(app, sym, undefined, true, entryTf), blockers = await gradeBlockers(app, sym, Math.floor(Date.now() / 1000)); const long = await gradeMarket(app, sym, { direction: 'long', entryTf, noReward: true, candles, blockers }), short = await gradeMarket(app, sym, { direction: 'short', entryTf, noReward: true, candles, blockers }); json(res, 200, { symbol: sym, at: Math.floor(Date.now() / 1000), long, short, entryTf, ...(usual ? { pastYear: { long: pastYear(sym, 'long', long.play?.kind), short: pastYear(sym, 'short', short.play?.kind) }, records: Object.fromEntries(KIND_IDS.map((k) => [k, paper.record(k)])) } : {}) /* the records are for 15-minute entries only */, bars: gradeBars(long.of), conditions: CONDITIONS }); }
       catch (e) { json(res, 400, { error: (e as Error).message }); }
@@ -747,7 +749,7 @@ let handedTried = 0;
 setInterval(() => { void watchTick().catch((e) => log(`watcher: ${(e as Error).message}`)); }, 20000).unref();
 async function watchTick() {
   const ai = app.settings.ai;
-  if (!ai.watch || agent.busy() || app.workspace.replay?.active) return;
+  if (!ai.watch || !checklistSet(app.settings.grade) || agent.busy() || app.workspace.replay?.active) return;
   const u = new Date(), dow = u.getUTCDay();
   if (dow === 6 || (dow === 0 && u.getUTCHours() < 21)) return; // markets are shut for the weekend
   // looks are only spent in the owner's hours, and are released evenly across them so a busy hour cannot use up the day
@@ -866,7 +868,7 @@ setInterval(() => {
 let pickShutLogged = 0;
 async function pickTick() {
   const ai = app.settings.ai, now = Math.floor(Date.now() / 1000);
-  if (agent.busy() || app.workspace.replay?.active) return;
+  if (agent.busy() || app.workspace.replay?.active || !checklistSet(app.settings.grade)) return;
   const syd = exchangeFor('AUS200')!, asia = !!ai.asiaPick && pickDue(ai.asiaPickTime || ASIA_TIME, syd.tz, now, agent.lastDailyPick(true)) && tradesOn(syd, dayIn(syd.tz, now)); // the Asian one waits for a day Sydney trades
   if (!asia && !(ai.dailyPick && pickDue(ai.dailyPickTime, app.settings.timezone, now, agent.lastDailyPick()))) return;
   if (!(await agent.pickCanRun())) { if (now - pickShutLogged > 4 * 3600) { pickShutLogged = now; log('daily paper pick: nothing it may look at is open, so no look was used'); } return; }

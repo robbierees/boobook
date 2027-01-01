@@ -7,6 +7,7 @@ import { get, send } from './api';
 import { formatTime } from '../../shared/sessions';
 import { Fold } from './Fold';
 import { LookText } from './LookText';
+import { checklistSet } from '../../shared/yourai';
 import { MarketIcon } from './MarketIcon';
 import { CardNote } from './RefNote';
 import { askConfirm, showFired, toast, useStore } from './store';
@@ -20,6 +21,7 @@ const DAY = (t: number, tz: string) => new Intl.DateTimeFormat('en-AU', { weekda
 export function FindTrades({ symbol, digits, busy, looks, children }: { /** the grades, which sit above the answer */ children?: React.ReactNode; symbol: string; digits: number; busy: boolean; looks?: { id: string; time: number; what: string; said: string }[] }) {
   const only = useStore((s) => s.settings.ai.watchOnly || ''), used = useStore((s) => s.agent.runsToday), max = useStore((s) => s.settings.ai.maxRunsPerDay);
   const fired = useStore((s) => s.fired?.key), tz = useStore((s) => s.settings.timezone), answer = looks?.find((l) => l.what === `Looking for a trade on ${symbol} only`);
+  const chosen = useStore((s) => checklistSet(s.settings.grade)); // no conditions ticked: the AI has nothing to judge against yet
   const [d, setD] = useState<Found | null>(null), [open, setOpen] = useState(''), [looking, setLooking] = useState(false);
   const [hours, setHours] = useState<Hours | null>(null), [week, setWeek] = useState(false);
   useEffect(() => { setD(null); setOpen(''); setHours(null); if (!symbol || symbol.startsWith('$')) return; let on = true; const read = () => get<{ hours?: Hours | null }>(`/api/hours?symbol=${encodeURIComponent(symbol)}`).then((r) => { if (on) setHours(r.hours ?? null); }, () => {}); void read(); const t = setInterval(read, 300_000); return () => { on = false; clearInterval(t); }; }, [symbol]);
@@ -36,7 +38,7 @@ export function FindTrades({ symbol, digits, busy, looks, children }: { /** the 
       <div className="ai-name"><MarketIcon name={symbol} /><b>{symbol}</b>{hours && <span><b className={hours.open && !hours.quiet ? 'up' : 'down'}>{hours.quiet ? 'Not trading' : hours.open ? 'Open' : 'Shut'}</b>{hours.changes && !hours.quiet ? ` ${hours.open ? 'until' : '· opens'} ${formatTime(hours.changes, tz)}` : ''}</span>}</div>
       {children}
       {answer && <div className="ai-says"><div className="row"><b>The AI&apos;s answer</b><span className="mono">{formatTime(answer.time, tz)}</span></div><LookText text={answer.said} /></div>}
-      <button className="primary ai-ask" disabled={busy} onClick={ask}>{busy ? 'The AI is busy…' : answer ? 'Ask the AI again' : 'Ask the AI to judge'}</button>
+      {chosen && <button className="primary ai-ask" disabled={busy} onClick={ask}>{busy ? 'The AI is busy…' : answer ? 'Ask the AI again' : 'Ask the AI to judge'}</button>}
       {only && only !== symbol && <div className="note">The watcher is staying on {only} only at the moment.</div>}
     </div>
     <Fold id="fired" title="What has fired" sum={looking ? 'Looking…' : d?.hits ? `${d.hits.length} live` : ''} onOpen={() => { if (!d) void find(); }}>

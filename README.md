@@ -14,6 +14,8 @@ There are three ways to run it. **A rented cloud server is highly recommended:**
 
 **Prefer to let your AI assistant do it?** Open **GIVE-THIS-TO-YOUR-AI.txt**, copy the message inside and paste it to ChatGPT, Gemini, Claude or whichever you use.
 
+**It is your AI, not ours.** Boobook comes with no AI of its own. You connect yours with your own account, you give it your rules, and you can change or switch off any of it. The set-up checklist starts empty on purpose: nothing is graded, and the AI watcher does not run, until you tick your own conditions in **Settings, Set-up checklist**.
+
 **New to trading?** Open **Learn** first. It has 30 short lessons on real, dated charts with pretend money, covering candles, indicators, risk, trend following and investing, a check on what kind of trader you might be, and a simple chart that adds one idea at a time.
 
 ## 1. Install on a Windows PC (about 5 minutes)
@@ -98,6 +100,13 @@ The AI panel, Analyse button and the Watcher need two things:
 2. **Your own AI key.** Either sign in to Claude Code once (open a terminal, type `claude`, then `/login`), or get an API key from https://console.anthropic.com and paste it into **Settings, Connections, AI key**. API keys are pay-as-you-go: every AI run costs a little.
 
 The AI can read charts, draw, set its own alerts and report set-ups. It can never place or change a trade.
+
+**Then give it your rules.** It is your AI, so you decide what it looks for:
+
+- **Settings, Set-up checklist:** tick the conditions that matter to you. It starts empty, and nothing is graded or sent to your phone until you choose. Grades only count your own ticks. They are not tips, and they do not say a trade will win.
+- **Playbook:** write your own rules in plain words. The AI puts these first.
+- **Settings, AI agent:** how often it looks, when, and how many runs a day. Everything automatic is off until you switch it on.
+- **BUILD-ON-IT.md:** how to change how the AI itself behaves, with your own AI assistant doing the work.
 
 ### Let your own AI program read Boobook (MCP)
 

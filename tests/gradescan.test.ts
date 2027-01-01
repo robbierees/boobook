@@ -17,6 +17,7 @@ beforeAll(async () => {
   ({ GradeScan } = await import('../server/gradescan'));
   ({ gradeMarket } = await import('../server/grade'));
   app = new App(); app.feed.stop();
+  Object.assign(app.settings.grade, { trendHigh: true, trendMid: true, structure: true, value: true, reference: true, confluence: true, trigger: true, session: true, reward: true }); // a new copy starts with none ticked
   agent = new Agent(app, 0, () => {});
   const real = app.closedCandles.bind(app);
   app.closedCandles = (s: string, tf: string, n: number, asOf?: number) => { calls.push(`${s}|${tf}`); return real(s, tf, n, asOf); };

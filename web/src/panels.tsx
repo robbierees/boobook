@@ -38,6 +38,7 @@ import { PLUGINS } from './plugins';
 import { IND_GROUPS, IND_INFO } from '../../shared/indicators/info';
 import { alertWay, keepAlertWay, getState, askConfirm, askText, marketMenu, openSettings, setRiskPct, runAgent, set, addPriceAlert, rearm, setAlerts, setAiNotes, setPlaybook, setSettings, setSymbol, setTemplates, setWorkspace, toast, useStore, type PublicSettings } from './store';
 import { Series } from './plotkit';
+import { YOUR_AI, YOUR_RULES } from '../../shared/yourai';
 
 // ---------------- AI agent ----------------
 export function AgentPanel() {
@@ -63,6 +64,7 @@ export function AgentPanel() {
       <label className="check"><input type="checkbox" checked={allowMore} onChange={(e) => setAllowMore(e.target.checked)} /> Allow more than {maxDraw} drawings per chart for the next run</label>
       {replay && <div className="note">Replay is on: the AI only sees candles up to the replay moment, and the symbol and date are hidden from it.</div>}
       <div className="agent-log">
+        {!agent.log.length && <div className="note"><b>{YOUR_AI}</b></div>}
         {!agent.log.length && <div className="note">Press Analyse for a top-down read (W, D, 4h, 1h, 15m), or type a question below. The AI can only use chart tools: it reads candles and measured structures, and draws on its own layer. It cannot trade, run programs or read files. It can search the web if that is switched on in Settings.</div>}
         {chatItems(agent.log, agent.busy).map((m, i) => (
           m.kind === 'text' ? <div key={i} className="msg ai"><Md text={m.text} /></div>
@@ -869,6 +871,8 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
         {GROUPS.map(([title, keys]) => (
           <div key={title} id={secId(title)} className="card">
             <b>{title}</b>
+            {title === 'Set-up checklist' && <div className="note">{YOUR_RULES}</div>}
+            {title === 'AI agent' && <div className="note">{YOUR_AI} What it looks for comes from your Set-up checklist, just below, and your own rules in Playbook.</div>}
             {keys.map((k) => {
               const v = read(k);
               return (

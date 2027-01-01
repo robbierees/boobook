@@ -12,6 +12,7 @@ Boobook comes from https://github.com/robbierees/boobook (or a zip I was sent). 
 Important:
 - Never ask me to paste passwords, keys, tokens or my sign-in link into this chat. I will type those into Boobook myself.
 - Do not place trades or switch trading on.
+- The set-up checklist starts empty on purpose. Do not tick conditions for me. Tell me what each one means and let me choose.
 - If you can run commands on my computer, do the install for me and tell me in plain words what you did. If you can only chat, guide me one step at a time and wait for me after each step.
 
 Start by asking me whether I want Boobook on this computer only (Windows PC or Mac), or on a rented cloud server (for example Google Cloud, DigitalOcean, AWS Lightsail or Hetzner) so it works from any device.

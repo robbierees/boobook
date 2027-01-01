@@ -1718,3 +1718,5 @@ th, td { border: 0; border-bottom: 1px solid var(--edge); padding: 9px 10px; } t
 .own-ai-step { margin-top: 14px; }
 .own-ai-code { margin: 6px 0 8px; padding: 10px 12px; max-height: 190px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #000; border: 1px solid var(--line); color: #fff; font-size: 13px; line-height: 1.5; user-select: all; }
 .set-modal .own-ai-asked { list-style: none; margin: 6px 0 0; padding: 0; color: #fff; line-height: 1.6; } .own-ai-asked span { font-variant-numeric: tabular-nums; margin-right: 8px; }
+/* before a person has chosen their own checklist */
+.your-rules { display: grid; gap: 8px; padding: 10px; color: #ffffff; line-height: 1.45; max-width: 68ch; }

@@ -49,8 +49,8 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
   { type: 'outlook', name: 'Outlook', about: 'What price did next after similar moments.', w: 4, h: 3 },
   { type: 'measure', name: 'Measure', about: 'Everything the measuring engine found on the selected chart.', w: 4, h: 3 },
   { type: 'scores', name: 'AI scores', about: 'How the AI\'s past calls turned out.', w: 4, h: 2 },
-  { type: 'best', name: 'Best set-ups now', about: 'The highest-graded markets across your whole broker, live.', w: 4, h: 2, rows: 5 },
-  { type: 'checklist', name: 'Checklist', about: 'The grade and the nine ticks for one market. Pin it to any market.', w: 3, h: 2, rows: 6 },
+  { type: 'best', name: 'Matches your checklist', about: 'The markets across your whole broker that meet the most of the conditions you ticked, live.', w: 4, h: 2, rows: 5 },
+  { type: 'checklist', name: 'Checklist', about: 'The conditions you chose, ticked or crossed for one market. Pin it to any market.', w: 3, h: 2, rows: 6 },
   { type: 'aipic', name: 'What the AI sees', about: 'The chart picture the AI looks at: candles, trend lines, zones and levels.', w: 6, h: 2, rows: 6 },
   { type: 'looks', name: 'Recent AI looks', about: 'What the AI looked at by itself, and why it said yes or no.', w: 4, h: 2, rows: 5 },
   { type: 'sessions', name: 'Sessions clock', about: 'Sydney, Tokyo, London and New York, the kill zones, and a countdown to the next one.', w: 3, h: 2, rows: 5 },
@@ -247,7 +247,7 @@ export function DeskView({ desk, charts, slot }: { desk: Desk; charts: React.Rea
   const lock = () => edit(desk.id, (d) => { d.locked = !d.locked; });
   const bar = (<>
     <button className={adding ? 'on' : ''} aria-expanded={adding} title="Add a widget to this workspace. Drag a widget by its title to move it, or by its bottom-right corner to resize it" onClick={() => setAdding(!adding)}>+ Add a widget</button>
-    <label className="desk-market" title="The kind of market this workspace is about. Lists on it, like the AI watcher's best set-ups, show that kind only. Any market shows everything.">
+    <label className="desk-market" title="The kind of market this workspace is about. Lists on it, like the AI watcher's matches, show that kind only. Any market shows everything.">
       <span>Market</span>
       <select aria-label="The kind of market this workspace is about" value={deskMarket(desk) ?? ''} onChange={(e) => edit(desk.id, (d) => { d.section = e.target.value; })}>
         <option value="">Any market</option>{SECTIONS.map((x) => <option key={x} value={x}>{x}</option>)}

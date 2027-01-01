@@ -11,6 +11,8 @@ import { get, send } from './api';
 import { FindTrades } from './FindTrades';
 import { Fold } from './Fold';
 import { LookText } from './LookText';
+import { EmptyChecklist } from './YourAi';
+import { scanSet } from '../../shared/yourai';
 import { lastAnswer } from './remember';
 import { gradePath, ShowGradeButton, showGrade } from './gradeshow';
 import { ENTRY_TFS, type EntryTf } from '../../shared/engine/grade';
@@ -18,11 +20,11 @@ import { DailyPick } from './DailyPick';
 import { WatchSectors } from './WatchSectors';
 import { ShareX } from './ShareX';
 import { isShareSymbol, shareDigits } from '../../shared/sharelists';
-import { marketMenu, askConfirm, setSettings, setSymbol, toast, useStore } from './store';
+import { marketMenu, askConfirm, openSettings, setSettings, setSymbol, toast, useStore } from './store';
 
 interface Check { id?: string; name: string; met: boolean; detail: string }
 interface Side { grade: 'A' | 'B' | 'C'; met: number; of: number; checks: Check[]; blockers: string[]; entry: number; play: Play | null }
-interface Now { symbol: string; long: Side; short: Side; records?: Record<string, string>; pastYear?: { long?: string; short?: string }; error?: string }
+interface Now { symbol: string; long: Side; short: Side; records?: Record<string, string>; pastYear?: { long?: string; short?: string }; unset?: boolean; error?: string }
 
 /** The checklist as ticks and crosses. Text stays white; only the mark carries colour. */
 function Ticks({ checks }: { checks: Check[] }) {
@@ -41,6 +43,7 @@ export function WatcherPanel() {
   const [d, setD] = useState<Data | null>(null);
   const symbol = useStore((s) => s.workspace.panels[0]?.symbol || '');
   const sendFrom = useStore((s) => (s.settings.grade?.sendFrom === 'B' ? 'B' : 'A'));
+  const unset = useStore((s) => !scanSet(s.settings.grade)); // nothing ticked yet: nothing is graded, and the AI has nothing to look for
   const [now, setNow] = useState<Now | null>(null);
   const [etf, setEtf] = useState<EntryTf>('15m');
   const [open, setOpen] = useState<string>('');
@@ -56,14 +59,14 @@ export function WatcherPanel() {
     const load = () => get<NonNullable<typeof all>>(`/api/gradescan${kind ? `?section=${encodeURIComponent(kind)}` : ''}`).then((x) => { if (live && x && (x as any).status) setAll(x); }).catch(() => { /* keep what we have */ });
     load(); const t = window.setInterval(load, 60000);
     return () => { live = false; window.clearInterval(t); };
-  }, [kind]);
+  }, [kind, unset]);
   useEffect(() => {
-    let live = true; setNow(symbol ? lastAnswer<Now>(gradePath(symbol, etf)) : null);
+    let live = true; setNow(symbol ? lastAnswer<Now>(gradePath(symbol, etf)) : null); if (unset) return;
     if (!symbol || symbol.startsWith('$')) return;
-    const load = () => get<Now>(gradePath(symbol, etf)).then((x) => { if (live) setNow(x); }).catch((e) => { if (live) setNow({ symbol, error: String(e.message || e) } as Now); });
+    const load = () => get<Now>(gradePath(symbol, etf)).then((x) => { if (!live) return; if (x.unset) window.setTimeout(() => { if (live) load(); }, 3000); /* the ticks are still being saved */ else setNow(x); }).catch((e) => { if (live) setNow({ symbol, error: String(e.message || e) } as Now); });
     load(); const t = window.setInterval(load, 60000);
     return () => { live = false; window.clearInterval(t); };
-  }, [symbol, etf]);
+  }, [symbol, etf, unset]);
   useEffect(() => {
     let live = true;
     const load = () => get<Data>('/api/setups').then((x) => { if (live) setD(x); }).catch(() => { /* keep what we have */ });
@@ -75,7 +78,8 @@ export function WatcherPanel() {
   const setups = [...(d?.setups || [])].reverse();
   const hours = d?.watch.from && d.watch.to && d.watch.from !== d.watch.to ? `between ${d.watch.from} and ${d.watch.to}` : 'across the whole day';
   const toggle = async () => {
-    if (!on && !(await askConfirm('Switch the AI watcher on?', `It will look over the best-graded markets in your sectors up to ${d?.watch.maxPerDay ?? 6} times a day, spread ${hours}, and again when one of its own alerts triggers. Each look uses your AI credit. It can set alerts and report set-ups. It can never place or change a trade.`, 'Switch it on'))) return;
+    if (!on && unset) { toast('Choose your own checklist conditions first, so your AI knows what to look for.'); openSettings('Set-up checklist'); return; }
+    if (!on && !(await askConfirm('Switch the AI watcher on?', `This is your own AI, using your own AI account. It will look over the markets that best match your checklist, in your sectors, up to ${d?.watch.maxPerDay ?? 6} times a day, spread ${hours}, and again when one of its own alerts triggers. Each look uses your AI credit. It can set alerts and report set-ups. It can never place or change a trade.`, 'Switch it on'))) return;
     setSettings((s) => { s.ai.watch = !on; });
   };
   const runNow = async () => { const r = await send<{ ok: boolean; error?: string }>('POST', '/api/agent/watch', {}).catch((e) => ({ ok: false, error: String(e.message || e) })); toast(r.ok ? 'Watch run started. Follow it in the AI chat.' : `Not started: ${r.error}`); };
@@ -85,16 +89,17 @@ export function WatcherPanel() {
     <div className="list watcher">
       <div className={`ai-status${on ? ' on' : ''}`}><span className={`dot ${on ? 'ok' : ''}`} /><b>{on ? 'Watcher is on' : 'Watcher is off'}</b><span>{d ? `${d.watch.runsToday} ${d.watch.runsToday === 1 ? 'look' : 'looks'} today` : ''}</span><span className="spacer" />{on ? <button disabled={busy} title="Have the AI look now, inside the sectors you chose. It uses one AI look" onClick={runNow}>{busy ? 'Looking…' : 'Look now'}</button> : <button onClick={toggle}>Switch on</button>}</div>
       <FindTrades symbol={symbol} digits={dg(symbol)} busy={busy} looks={d?.looks}>
-        {!now && <div>Working out the grade…</div>}
-        {now?.error && <div className="note">{now.error}</div>}
-        {now && !now.error && (['long', 'short'] as const).map((k) => { const g = now[k]; return (
+        {unset && <EmptyChecklist ai />}
+        {!unset && !now?.long && !now?.error && <div>Working out the grade…</div>}
+        {!unset && now?.error && <div className="note">{now.error}</div>}
+        {!unset && now?.long && (['long', 'short'] as const).map((k) => { const g = now[k]; return (
           <div key={k} className="ai-grade">
             <button className="ai-side" aria-expanded={open === k} onClick={() => setOpen(open === k ? '' : k)} title="Show the trade type, how it should go, and each condition">
               <span className={`dirpill ${k === 'long' ? 'buy' : 'sell'}`}>{k.toUpperCase()}</span><span className={`gradepill g${g.grade}`}>Grade {g.grade}</span><span className="ai-kind">{g.play ? `${kindName(g.play.kind, k)}${g.play.forming ? ' (still forming)' : ''}` : 'No clear trade'}</span><span className="mono">{g.met}/{g.of}</span><span aria-hidden="true">{open === k ? '▾' : '▸'}</span>
             </button>
             {open === k && <><div className="row"><ShowGradeButton symbol={now.symbol} dir={k} tf={etf} /></div><PlayNow symbol={now.symbol} play={g.play} dir={k} entry={g.entry} record={g.play ? now.pastYear?.[k] ?? now.records?.[g.play.kind] : undefined} digits={dg(now.symbol)} /><Ticks checks={g.checks} /></>}
           </div>); })}
-        {now && !now.error && now.long.blockers.length > 0 && <div><b>Blocked right now:</b> {now.long.blockers.join('; ')}</div>}
+        {!unset && now?.long && now.long.blockers.length > 0 && <div><b>Blocked right now:</b> {now.long.blockers.join('; ')}</div>}
       </FindTrades>
       <WatchSectors />
       <DailyPick digits={dg} />
@@ -112,8 +117,8 @@ export function WatcherPanel() {
           <div className="row"><span className="mono">{formatTime(s.time, tz)}</span><span className="spacer" /><button title="Makes the picture and the words. You check them and press Post yourself" onClick={(e) => { e.stopPropagation(); setShare({ s, n }); }}>Share on X</button></div>
         </div>); })}
       </Fold>
-      {all && (
-        <Fold id="best" title={kind ? `Best in ${kind}` : all.status.on ? 'Best of every market' : 'Best of your favourites'} sum={top ? `${top.symbol} ${top.direction} · ${top.grade}` : 'None yet'}>
+      {all && !unset && (
+        <Fold id="best" title={kind ? `${kind} matching your checklist` : all.status.on ? 'Every market, by your checklist' : 'Your favourites, by your checklist'} sum={top ? `${top.symbol} ${top.direction} · ${top.grade}` : 'None yet'}>
           {deskKind && <div className="row"><button title={wide ? `Back to ${deskKind} only, the market this workspace is about` : 'Look across every kind of market for a moment'} onClick={() => setWide(!wide)}>{wide ? `${deskKind} only` : 'Every market'}</button></div>}
           {kind && all.inSection && <div className="mono">{all.inSection.graded} {kind} {all.inSection.graded === 1 ? 'market' : 'markets'} graded · {all.inSection.trading} trading now</div>}
           {!kind && <div className="mono">{all.status.on ? `${all.status.markets} markets · ${all.status.graded} graded · ${all.status.ruledOut ?? 0} ruled out on trend · ${all.status.trading} trading now${all.status.passes ? '' : ` · first trip: ${all.status.doneThisPass} done`}` : 'Whole-account scan is off (Settings, Set-up checklist)'}</div>}
@@ -135,7 +140,7 @@ export function WatcherPanel() {
         <div className="row wrap"><span>What the AI sees:</span>{(['D', '4h', '1h', '15m', '5m'] as const).map((t) => <button key={t} className={see === t ? 'on' : ''} onClick={() => setSee(see === t ? '' : t)}>{t}</button>)}</div>
         {see && noPic && <div className="note">Pictures are drawn by the server, so they are not on this try-it site. On your own copy this shows the chart exactly as the AI sees it.</div>}
         {see && !noPic && <img className="aipic" key={symbol + see} onError={() => setNoPic(true)} title="Press to open full size" onClick={() => setBig(`/api/chartpic?symbol=${encodeURIComponent(symbol)}&tf=${see}`)} src={`/api/chartpic?symbol=${encodeURIComponent(symbol)}&tf=${see}`} alt={`${symbol} ${see} as the AI sees it`} />}
-        <div className="note">Worked out by plain code from finished candles, the same way every time. Reward against risk is added once there is a stop and a target. Your phone gets the best set-up of each look, from grade {sendFrom} up. Which conditions count is under Settings, Set-up checklist.</div>
+        <div className="note">A count of the conditions you ticked, worked out by plain code from finished candles, the same way every time. It does not say a trade will win. Reward against risk is added once there is a stop and a target. Your phone gets the best set-up of each look, from grade {sendFrom} up. Which conditions count is under Settings, Set-up checklist.</div>
       </Fold>
       {(d?.looks?.length ?? 0) > 0 && <Fold id="looks" title="Recent looks" sum={formatTime(d!.looks![0].time, tz)}>
         {d!.looks!.map((l) => (
@@ -151,11 +156,11 @@ export function WatcherPanel() {
         <div className="row wrap"><button onClick={toggle}>{on ? 'Switch the watcher off' : 'Switch the watcher on'}</button>{!on && <button disabled={busy} onClick={runNow}>{busy ? 'The AI is busy…' : 'Look once now'}</button>}</div>
         <div>{d ? `${d.watch.runsToday} of ${d.watch.maxPerDay} looks today` : '…'}, {hours}{d?.watch.open === false ? ' (outside those hours now)' : ''}.{d?.watch.instant ? ` ${d.watch.instantToday} of ${d.watch.instantPerDay} straight-away looks, taken the moment a market reaches the grade you are sent.` : ''}</div>
         {symbol && !symbol.startsWith('$') && <label className="row"><input type="checkbox" checked={only === symbol} onChange={(e) => { const yes = e.target.checked; setSettings((s) => { s.ai.watchOnly = yes ? symbol : ''; }); }} /> Keep the AI watcher on {symbol} only</label>}
-        <div className="note">The AI checks the best-graded markets in your sectors top down, sets its own alerts at measured levels, and comes back when price gets there. The hours and how many looks a day are under Settings, AI agent.</div>
+        <div className="note">Your AI checks the markets that best match your checklist, in your sectors, top down, sets its own alerts at measured levels, and comes back when price gets there. The hours and how many looks a day are under Settings, AI agent.</div>
       </Fold>
       {share && createPortal(<ShareX s={share.s} digits={share.n} onClose={() => setShare(null)} />, document.body)}
       {big && <div className="aipicbig" onClick={() => setBig('')} title="Press anywhere to close"><img src={big} alt="The chart as the AI sees it, full size" /></div>}
-      <div className="note">The AI can never place a trade. Its set-ups are a reading of the chart, for information only, not financial advice.</div>
+      <div className="note">This is your AI, working from your rules. Change them under Settings, Set-up checklist, or write your own in Playbook. It can never place a trade. Its set-ups are a reading of the chart, for information only, not financial advice.</div>
     </div>
   );
 }

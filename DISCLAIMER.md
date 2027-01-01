@@ -21,6 +21,10 @@ Trading, especially with leverage (CFDs, forex, indices, commodities), carries a
 - Check every order, stop and target before you confirm it. Always confirm in your broker's own platform that an order, change or close actually happened.
 - Start with a demo account.
 
+## The AI is yours
+
+Boobook does not come with an AI service. You connect your own, with your own account, under that provider's terms. You choose what it looks for. The set-up checklist starts empty, and nothing is graded until you tick your own conditions. A grade is only a count of the conditions you ticked. It is not a recommendation and does not say how likely a trade is to win. You can change or switch off the checklist, the AI and its instructions at any time, and what you do with its output is your decision.
+
 ## The AI can be wrong
 
 The AI is an automated language model. It can misread a chart, miss news, state things confidently that are false, or stop working. It cannot place trades. Never rely on it alone.

@@ -26,6 +26,7 @@ describe('a look stays inside them', () => {
     process.env.MYCHARTS_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'mycharts-sectors-'));
     const { App } = await import('../server/app'), { Agent } = await import('../server/agent');
     app = new App(); app.feed.stop(); agent = new Agent(app, 0, () => undefined);
+    Object.assign(app.settings.grade, { trendHigh: true, trendMid: true, structure: true, value: true, reference: true, confluence: true, trigger: true, session: true, reward: true }); // a new copy starts with none ticked
     app.feed.symbols = async () => ['AUS200', 'US500', 'XAUUSD', 'EURUSD', 'BHP.AU'].map((name) => ({ name, description: '', digits: 2 }));
     app.settings.watchlist = ['AUS200', 'XAUUSD', 'EURUSD']; app.settings.ai.provider = 'other';
     agent.startOther = (_run: any, _prompt: string, text: string) => { said = text; }; // in place of the AI
