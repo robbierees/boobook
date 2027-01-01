@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ASIA_TIME, LEADS, PLAN_TIME, planNote, planRows, planShare, sydneyAt, daysOf, leadRow, nightsFor, openWords, overnight, sectorDays, sideOf, standing, strongest, sydneyDays, trendOf, type BeforeOpen, type Day } from '../shared/beforeopen';
+import { ASIA_TIME, LEADS, PLAN_TIME, planNote, planRows, planShare, sydneyAt, daysOf, leadRow, nightsFor, openWords, overnight, sectorDays, sideOf, standing, strongest, sydneyDays, trendOf, usToCome, type BeforeOpen, type Day } from '../shared/beforeopen';
 import { pickDue } from '../shared/looks';
 import { exchangeFor, tradesOn } from '../shared/specialdays';
 import type { Candle } from '../shared/types';
@@ -69,5 +69,13 @@ describe('before the open', () => {
     expect(planRows([row('Miners', 3, 'up'), row('Banks', -1.2, 'down'), row('Gold', 1.1, 'up', true), row('Tech', -2, 'up'), row('Retail', -1.5, 'down'), row('Food', 0.2, 'up', false, false)]).map((r) => r.name)).toEqual(['Gold', 'Miners', 'Retail']);
     const item = (name: string, way: 'up' | 'down', symbol: string) => ({ id: name, name, way, move: 1, carries: false, shares: [{ symbol, close: 1, trigger: 1, tooFar: 1 }] });
     expect(planNote({ day: '', at: 0, words: [], items: [item('Miners', 'up', 'BHP.AU'), item('Banks', 'down', '$NAB.AX')] })).toBe('Watch for strength: miners (BHP). Watch for weakness: banks (NAB).'); expect(planNote({ day: '', at: 0, words: [], items: [] })).toContain('no need to trade');
+  });
+  it('only lets a plan be written early when New York has no close left before Sydney opens', () => {
+    const ny = (d: string) => tradesOn(exchangeFor('US500')!, d), at = (s: string) => Date.parse(s) / 1000;
+    expect(usToCome(at('2027-01-01T06:00:00Z'), at('2027-01-03T23:00:00Z'), ny)).toBe(false); // both shut for New Year
+    expect(usToCome(at('2027-01-05T07:00:00Z'), at('2027-01-05T23:00:00Z'), ny)).toBe(true); // a usual evening: New York is still to trade
+    expect(usToCome(at('2027-01-05T21:05:00Z'), at('2027-01-05T23:00:00Z'), ny)).toBe(false); // the morning after it closed
+    expect(usToCome(at('2027-01-26T02:00:00Z'), at('2027-01-26T23:00:00Z'), ny)).toBe(true); // Australia Day: only Sydney is shut
+    expect(usToCome(at('2027-07-06T20:30:00Z'), at('2027-07-07T00:00:00Z'), ny)).toBe(false);
   });
 });

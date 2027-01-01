@@ -13,7 +13,7 @@ import { askWords, bookOf, countAfter, justNow, kindsFor, tapeOf, LEADS, type As
 import { RELEASES, releaseTimes } from '../shared/releases';
 import { HANDOVER, LEAD, handoverNow, pastOf, type Handover } from '../shared/handover';
 import { exchangeFor, lastSessions, tradesOn } from '../shared/specialdays';
-import { BACKDROP, LEADS as SECTORS, byMove, daysOf, leadRow, openWords, overnight, planRows, planShare, PLAN_TIME, strongest, sydneyAt, sydneyDay, sydneyDays, type BeforeOpen, type OpenPlan } from '../shared/beforeopen';
+import { BACKDROP, LEADS as SECTORS, byMove, daysOf, leadRow, openWords, overnight, planRows, planShare, PLAN_TIME, strongest, sydneyAt, sydneyDay, sydneyDays, usToCome, type BeforeOpen, type OpenPlan } from '../shared/beforeopen';
 import { YAHOO_OFF } from '../shared/yahoo';
 import { cashHours } from '../shared/opens';
 import type { HistoryStatus } from './deephistory';
@@ -857,7 +857,7 @@ export class App extends EventEmitter {
       backdrop.sort((a, b) => BACKDROP.findIndex((x) => x.name === a.name) - BACKDROP.findIndex((x) => x.name === b.name));
       const [y, m, d] = day.split('-').map(Number), opens = zonedToUnix(syd.tz, y, m, d, 10, 0), any = rows.find((r) => r.usDay), sorted = rows.map((r) => r.row).sort(byMove);
       const items: OpenPlan['items'] = planRows(sorted).flatMap((x) => { const q = rows.find((r) => r.row === x)!, way = x.move! > 0 ? 'up' as const : 'down' as const, shares = strongest(q.l, q.s.map((z) => z.done), 5, way === 'down').flatMap((z) => { const c = q.sh[q.l.shares.indexOf(z.ticker)].filter((k) => sydneyDay(k.time) < day), own = z.ticker.replace('.AX', '.AU'), one = planShare(names.has(own) ? own : `$${z.ticker}`, c, way); return one ? [one] : []; }).slice(0, 2); return shares.length ? [{ id: x.id, name: x.name, way, move: x.move!, carries: !!x.side?.carries, shares }] : []; });
-      const out: BeforeOpen = { at: now, day, opens, state: now >= opens ? 'trading' : 'waiting', usDay: any?.usDay, early: rows.some((r) => r.early), rows: sorted, backdrop, problems, ...(any ? {} : { note: 'Wall Street has not traded since Sydney last closed, so there is nothing to carry over yet.' }) };
+      const out: BeforeOpen = { at: now, day, opens, state: now >= opens ? 'trading' : 'waiting', usDay: any?.usDay, early: rows.some((r) => r.early), more: usToCome(now, opens, (d) => tradesOn(exchangeFor('US500')!, d)), rows: sorted, backdrop, problems, ...(any ? {} : { note: 'Wall Street has not traded since Sydney last closed, so there is nothing to carry over yet.' }) };
       return (this.lastOpen = any ? { ...out, plan: { day, at: now, words: openWords(out), items, draft: true } } : out);
     });
     const old = this.lastOpen; if (old && now - old.at < 3600 && old.day === sydneyDays(now, (d) => tradesOn(exchangeFor('AUS200')!, d)).day) { const quick = await Promise.race([job, new Promise<null>((r) => setTimeout(() => r(null), 1500))]).catch(() => null); job.catch(() => undefined); return quick ?? old; } // about 80 prices are read, so the last answer is shown while a new one is made

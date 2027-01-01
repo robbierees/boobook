@@ -69,7 +69,7 @@ export function trendOf(days: Day[][]): { trend: Trend; month: number } | undefi
 }
 export interface Strong { symbol: string; month?: number | null }
 export interface LeadRow { id: string; name: string; us: string; usName: string; /** last night, % */ move?: number; /** a usual night for it, % */ unit: number; /** at least a usual night */ big: boolean; trend?: Trend; month?: number; side?: Side; nights: number; from?: string; inGap: number; inAfter: number; /** today, once Sydney is open: the jump, and the move since */ gap?: number; since?: number; strong: Strong[]; note?: string }
-export interface BeforeOpen { at: number; note?: string; wait?: boolean; /** the Sydney day this is about */ day?: string; opens?: number; state?: 'waiting' | 'trading'; /** the New York day the moves are from */ usDay?: string; /** New York is trading now, or has not yet */ early?: boolean; rows: LeadRow[]; backdrop: { name: string; symbol: string; pct: number }[]; problems: string[]; /** the plan for this day: a draft until it has been written down */ plan?: OpenPlan & { draft: boolean; due?: number } }
+export interface BeforeOpen { at: number; note?: string; wait?: boolean; /** the Sydney day this is about */ day?: string; opens?: number; state?: 'waiting' | 'trading'; /** the New York day the moves are from */ usDay?: string; /** New York is trading now, or has not yet */ early?: boolean; /** New York closes again before Sydney opens, so the plan is not ready to write down */ more?: boolean; rows: LeadRow[]; backdrop: { name: string; symbol: string; pct: number }[]; problems: string[]; /** the plan for this day: a draft until it has been written down */ plan?: OpenPlan & { draft: boolean; due?: number } }
 /** One sector's row. `day` is the Sydney day it is about, `last` the one before it. */
 export function leadRow(l: LeadSector, usDays: Day[], shares: { done: Day[]; running?: Day }[], last: string, day: string): LeadRow {
   const m = sectorDays(shares.map((s) => s.done)), all = nightsFor(m, usDays), unit = median(all.map((x) => Math.abs(x.us))), u = overnight(usDays, last, day), big = !!u && Math.abs(u.pct) >= unit, t = trendOf(shares.map((s) => s.done.filter((x) => x.day < day)));
@@ -110,6 +110,11 @@ export const PLAN_TIME = '09:30', ASIA_TIME = '10:30';
 const hm = (t: string) => { const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(t.trim()); return m ? [Number(m[1]), Number(m[2])] : undefined; };
 /** A Sydney time of day as Unix seconds, on a Sydney date. */
 export function sydneyAt(day: string, time: string): number | undefined { const c = hm(time), [y, m, d] = day.split('-').map(Number); return c && zonedToUnix(SYD, y, m, d, c[0], c[1]); }
+/** Whether New York has a close still to come between now and Sydney's next open, so that the figures can change. */
+export function usToCome(now: number, opens: number, nyTrades: (day: string) => boolean): boolean {
+  for (let t = now - 86400; t < opens + 86400; t += 43200) { const day = new Date(t * 1000).toISOString().slice(0, 10), [y, m, d] = day.split('-').map(Number), shut = zonedToUnix('America/New_York', y, m, d, 16, 0); if (shut > now && shut < opens && nyTrades(day)) return true; }
+  return false;
+}
 /** The levels for one share from its finished daily candles, or undefined when they make no sense together. */
 export function planShare(symbol: string, c: Candle[], way: 'up' | 'down'): PlanShare | undefined {
   const a = c.slice(-15), b = a[a.length - 1]; if (a.length < 15) return undefined; let sum = 0; for (let i = 1; i < a.length; i++) sum += Math.max(a[i].high, a[i - 1].close) - Math.min(a[i].low, a[i - 1].close);

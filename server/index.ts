@@ -38,7 +38,7 @@ import { alertsWaiting, Watch } from './watch';
 import { alertReady } from '../shared/wake';
 import { lookHours, looksReleased, pickDue } from '../shared/looks';
 import { dayIn, exchangeFor, tradesOn } from '../shared/specialdays';
-import { ASIA_TIME, PLAN_TIME, planNote, sydneyAt, sydneyDay, sydneyDays } from '../shared/beforeopen';
+import { ASIA_TIME, PLAN_TIME, planNote, sydneyAt, sydneyDay, sydneyDays, type OpenPlan } from '../shared/beforeopen';
 import { YAHOO_OFF } from '../shared/yahoo';
 import { cheapShares, type AsxList, type CheapList } from '../shared/cheap';
 import { lossCheck } from './pastlosses';
@@ -332,6 +332,15 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/levels') { try { json(res, 200, await app.levels(String(q.get('symbol')))); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/mood') { try { json(res, 200, await app.mood(String(q.get('universe') || 'favourites'), Number(q.get('limit')) || 60)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/library') { try { json(res, 200, await communityPacks(app.settings.libraryRepo, fetch, Date.now(), q.get('fresh') === '1')); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
+    if (p === '/api/plan/write' && req.method === 'POST') { // the plan written down early, asked for by hand: only once the US night it goes on is over, and never after the open
+      const d = await app.beforeOpen(), day = d.day; if (!day || !d.plan) { json(res, 200, { ok: false, error: 'There is no plan to write down yet' }); return; }
+      if (d.plan.draft) {
+        if (d.state === 'trading') { json(res, 200, { ok: false, error: 'Sydney has already opened' }); return; }
+        const made = d.more ? undefined : await app.writePlan(day); if (!made) { json(res, 200, { ok: false, error: 'New York trades again before Sydney opens, so this can still change' }); return; }
+        log(`plan before the open: written early by hand, ${made.items.length} sectors`); planTold(made, day);
+      }
+      json(res, 200, { ok: true, open: await app.beforeOpen() }); return;
+    }
     if (p.startsWith('/api/macro/')) {
       const sym = String(q.get('symbol')), part = p.slice(11);
       try { json(res, 200, part === 'banks' ? await macro.banks() : part === 'yields' ? await macro.yields() : part === 'pair' ? await macro.pair(sym) : part === 'results' ? await macro.results() : part === 'handover' ? await app.handover(sym) : part === 'beforeopen' ? await app.beforeOpen() : part === 'cheap' ? cheapList() : part === 'asx' ? asxList() : { error: 'Unknown page' }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
@@ -861,8 +870,9 @@ async function planTick() {
   const syd = exchangeFor('AUS200')!, now = Math.floor(Date.now() / 1000), day = dayIn(syd.tz, now), at = sydneyAt(day, app.settings.openPlanTime || PLAN_TIME);
   if (at && now >= at - 3600 && now < at && tradesOn(syd, day)) cheapList(); // so the cheap shares are ready by then
   if (app.settings.companyYahoo !== true || !at || now < at || now >= sydneyAt(day, syd.open)! || !tradesOn(syd, day) || app.openPlans.some((p) => p.day === day)) return;
-  const p = await app.writePlan(day); if (!p) return; log(`plan before the open: written, ${p.items.length} sectors`); watch.notices.add('Your plan before the ASX opens', `${planNote(p)}`, `openplan:${day}`, false, undefined, undefined, undefined, 'beforeopen');
+  const p = await app.writePlan(day); if (!p) return; log(`plan before the open: written, ${p.items.length} sectors`); planTold(p, day);
 }
+const planTold = (p: OpenPlan, day: string) => watch.notices.add('Your plan before the ASX opens', `${planNote(p)}`, `openplan:${day}`, false, undefined, undefined, undefined, 'beforeopen');
 setInterval(() => { void planTick().catch((e) => log(`plan before the open: ${(e as Error).message}`)); }, 60000).unref();
 
 // optional once-a-day run before the ASX open (off unless switched on in Settings)
