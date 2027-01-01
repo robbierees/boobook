@@ -37,7 +37,7 @@ Work from the Boobook folder (`boobook-main` or `Boobook`).
 2. Run `npm install --no-fund --no-audit`.
 3. Run `npm run build`. Confirm `dist\index.html` now exists.
 4. Optional check: `npm test`. Every test should pass.
-5. Start it: `npm start`. Boobook opens at `http://127.0.0.1:4780` on **fake prices**. (`node start.mjs --no-open` starts it without opening a browser.)
+5. Start it: `npm start`. Boobook opens at `http://127.0.0.1:4780` on **real, live crypto prices** (Binance public data, view only, no key). If Binance's public data is blocked in that country, press **Use fake prices** in Settings until a broker is connected. (`node start.mjs --no-open` starts it without opening a browser.)
 6. Verify: `http://127.0.0.1:4780/api/setup` should return JSON containing `"own":true`.
 7. Ask the person whether Boobook should start by itself when they sign in. If yes: `npm run autostart` (undo with `npm run autostart-off`). Tell them they can also press the browser's **Install** button to get Boobook as its own app, or double-click **Start Boobook** in the folder.
 

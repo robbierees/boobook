@@ -167,7 +167,7 @@ export function plainWords(c: Company): string[] {
   }
   const was = c.past.flatMap((p) => (p.pe ? [p.pe] : [])), use = middle(was);
   if (c.pe) out.push(`You pay ${c.pe.toFixed(1)} times a year's profit${use && was.length >= 3 ? `. At its last ${was.length} profitable year ends the middle figure was ${use.toFixed(1)}, so it is ${c.pe > use * 1.1 ? 'dearer than' : c.pe < use * 0.9 ? 'cheaper than' : 'close to'} its own past` : ''}.`);
-  else if (last?.profit !== undefined) out.push('There is no price to earnings, because it did not make a profit over the latest 12 months.');
+  else if ((c.eps ?? last?.profit ?? 1) <= 0) out.push('There is no price to earnings, because it did not make a profit over the latest 12 months.');
   return out;
 }
 export const FIELD_WORDS: Record<Field, string> = { sales: 'Sales', profit: 'Profit', opCash: 'Cash from the business', capex: 'Spent on equipment and buildings', debt: 'Debt', cash: 'Cash and term deposits', equity: 'Owners’ share', assets: 'Owns in total', liabilities: 'Owes in total', shares: 'Shares', paid: 'Dividends paid' };

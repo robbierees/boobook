@@ -1,6 +1,6 @@
 // Every ETF on the ASX by what it holds: returns, what it paid out, and up to four on one chart.
 import { useEffect, useMemo, useState } from 'react';
-import { ETF_GROUPS, etfGroup, type EtfList, type EtfRow } from '../../shared/etfs';
+import { ETF_GROUPS, etfGroup, etfStart, type EtfList, type EtfRow } from '../../shared/etfs';
 import { YAHOO_OFF } from '../../shared/yahoo';
 import { Plot, useLive, Waiting } from './analyticsKit';
 import { money, price } from './AsxList';
@@ -18,13 +18,13 @@ function Compare({ picks, drop, end: to }: { picks: string[]; drop: (t: string) 
   const d = useLive<Lines>(`/api/macro/etfcompare?t=${picks.join(',')}`, 1800), [years, setYears] = useState(5), [at, setAt] = useState<number | null>(null);
   const made = useMemo(() => {
     const all = d?.lines?.filter((l) => l.points.length > 1); if (!all?.length) return null;
-    const end = Math.max(...all.map((l) => l.points[l.points.length - 1][0])), from = Math.max(end - years * 365.25 * 86400, ...all.map((l) => l.points[0][0])), when = [...new Set(all.flatMap((l) => l.points.map((p) => p[0])))].filter((t) => t >= from).sort((a, b) => a - b); if (when.length < 2) return null;
-    return { when, short: from > end - years * 365.25 * 86400 + 8 * 86400, lines: all.map((l) => { let i = 0, v = NaN; const raw = when.map((t) => { while (i < l.points.length && l.points[i][0] <= t) v = l.points[i++][1]; return v; }), base = raw.find(Number.isFinite)!; return { ticker: l.ticker, v: raw.map((x) => (x / base) * 100) }; }) };
+    const end = Math.max(...all.map((l) => l.points[l.points.length - 1][0])), want = end - years * 365.25 * 86400, from = Math.max(...all.map((l) => etfStart(l.points, want))), when = [...new Set(all.flatMap((l) => l.points.map((p) => p[0])))].filter((t) => t >= from).sort((a, b) => a - b); if (when.length < 2) return null;
+    return { when, short: from > want + 8 * 86400, lines: all.map((l) => { let i = 0, v = NaN; const raw = when.map((t) => { while (i < l.points.length && l.points[i][0] <= t) v = l.points[i++][1]; return v; }), base = raw.find(Number.isFinite)!; return { ticker: l.ticker, v: raw.map((x) => (x / base) * 100) }; }) };
   }, [d, years]);
   const friday = (t: number) => Math.min(t + 4 * 86400, to ? Date.parse(`${to}T00:00:00Z`) / 1000 : Date.now() / 1000); // a weekly close is stamped with its Monday but belongs to its last day
   const i = made ? Math.min(at ?? made.when.length - 1, made.when.length - 1) : 0, worth = (t: string) => made?.lines.find((l) => l.ticker === t)?.v[i];
   return <div className="ef-cmp">
-    <div className="ef-cmp-top"><b>What $100 would have become</b><span className="seg">{SPANS.map(([t, y]) => <button key={y} className={years === y ? 'on' : ''} aria-pressed={years === y} onClick={() => setYears(y)}>{t}</button>)}</span></div>
+    <div className="ef-cmp-top"><b>What $100 would have become</b><span>payments put back in</span><span className="seg">{SPANS.map(([t, y]) => <button key={y} className={years === y ? 'on' : ''} aria-pressed={years === y} onClick={() => setYears(y)}>{t}</button>)}</span></div>
     <div className="ef-keys">{picks.map((t, k) => <span key={t}><i style={{ background: COLOURS[k] }} /><b>{code(t)}</b>{worth(t) !== undefined && ` $${worth(t)!.toFixed(0)}`}<button aria-label={`Take ${code(t)} off the chart`} onClick={() => drop(t)}>✕</button></span>)}{made && <span className="ef-when">{day(friday(made.when[i]))}</span>}</div>
     {!made ? (d && !d.lines ? <p>The prices could not be read just now.</p> : d?.lines ? <p>There is not enough history to compare these.</p> : <Waiting rows={4} />) : <Plot height={200} label={`Growth of $100: ${picks.map(code).join(', ')}`}>{(w) => {
       const flat = made.lines.flatMap((l) => l.v), a = Math.min(...flat), b = Math.max(...flat), pad = (b - a) * 0.06 || 1, lo = a - pad, hi = b + pad, right = w - 52, x = (k: number) => (k / (made.when.length - 1)) * right, y = (v: number) => 4 + ((hi - v) / (hi - lo)) * 172;
@@ -62,7 +62,7 @@ export function EtfListWidget() {
       <span>{list.length.toLocaleString('en-AU')} ETF{list.length === 1 ? '' : 's'}. Tick up to {MOST} to compare.</span></div>
     {d.reading && !d.rows.some((r) => typeof r[8] === 'number') && <p className="ef-wait">Working out the returns: {d.reading.done} of {d.reading.total} shares and funds read. They fill in when it finishes.</p>}
     {group === 'Geared and bear' && <p className="ef-wait">These use borrowing, or gain when the market falls. Losses are magnified, and over long periods they can lose money even when the market goes the way you expected.</p>}
-    <table className="co-table mc-t ax-t"><thead><tr>{th('code', 'ETF')}{th(2, 'Price', undefined, 'ef-3')}{th(3, 'Last day', undefined, 'ef-2')}{th(5, '1 month')}{th(6, '1 year')}{th(7, '5 years', 'Per cent a year, over five years')}{th(8, 'Paid out', 'Paid to holders over the last year, as % of the price')}{th(4, 'Traded a day', undefined, 'ef-1')}</tr></thead>
+    <table className="co-table mc-t ax-t"><thead><tr>{th('code', 'ETF')}{th(2, 'Price', undefined, 'ef-3')}{th(3, 'Last day', undefined, 'ef-2')}{th(5, '1 month')}{th(6, '1 year')}{th(7, '5 yrs p.a.', 'Per cent a year, over five years')}{th(8, 'Paid, 12 mths', 'Paid to holders over the last year, as % of the price')}{th(4, 'Traded a day', undefined, 'ef-1')}</tr></thead>
       <tbody>{list.slice(0, n).map((r) => { const on = picks.includes(r[0]); return <tr key={r[0]} className={on ? 'on' : ''}><td><label className="ef-tick"><input type="checkbox" checked={on} disabled={!on && picks.length >= MOST} aria-label={`Compare ${code(r[0])}`} onChange={() => tick(r[0])} /></label><button className="bo-sh" title={`Open ${code(r[0])} on the chart`} onClick={() => setSymbol(`$${r[0]}`)}><b>{code(r[0])}</b></button><span className="ax-nm" title={r[1]}>{r[1]}</span></td><td className="ef-3">{price(r[2])}</td><td className={`ef-2 ${tone(r[3])}`}>{pc(r[3])}</td><td className={tone(r[5])}>{pc(r[5])}</td><td className={tone(r[6])}>{pc(r[6])}</td><td className={tone(r[7])}>{pc(r[7])}</td><td>{r[8] === null || r[8] === undefined ? '–' : `${r[8].toFixed(1)}%`}</td><td className="ef-1">{money(r[4])}</td></tr>; })}</tbody></table>
     {!list.length && <p className="mc-say">Nothing matches that.</p>}
     {list.length > n && <button className="ax-more" onClick={() => setN(n + 200)}>Show {Math.min(200, list.length - n)} more</button>}

@@ -87,7 +87,7 @@ th, td { border: 1px solid var(--line); padding: 3px 5px; text-align: left; font
 .setting { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 3px 0; }
 .setting input:not([type="checkbox"]):not([type="color"]) { width: 200px; }
 .toasts { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; gap: 8px; }
-.toast { background: #ffffff; color: #000000; padding: 10px 14px; border-radius: 6px; font-weight: 600; max-width: 420px; }
+.toast { background: #1a1f29; color: #ffffff; padding: 10px 14px; border-radius: 6px; font-weight: 600; max-width: 420px; }
 
 /* drawing tools down the left side */
 .toolbar-v { display: flex; flex-direction: column; gap: 4px; padding: 6px 4px; width: 64px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; }
@@ -407,7 +407,7 @@ tbody tr:nth-child(even) td { background: #ffffff08; }
 .modal-back { background: #000000b3; backdrop-filter: blur(6px); }
 .modal { background: var(--s2); border: 1px solid #3a4666; border-radius: 8px; box-shadow: 0 30px 90px #000, 0 0 0 1px color-mix(in srgb, var(--blue) 33%, transparent); }
 .modal h2 { font-size: 20px; letter-spacing: -0.2px; }
-.toast { background: var(--s2); border-left: 5px solid var(--blue); box-shadow: 0 14px 40px #000; }
+.toast { background: #1a1f29; color: #ffffff; border: 1px solid #3a4252; border-left: 5px solid var(--blue); box-shadow: 0 14px 40px #000; }
 .order-acct { border-color: var(--cyan); background: #0b1630; box-shadow: none; }
 
 /* bottom status bar */
@@ -833,7 +833,7 @@ body { overscroll-behavior: none; }
 .str-t td.str-bar { position: relative; width: 45%; min-width: 140px; height: 22px; background: linear-gradient(#ffffff55, #ffffff55) center / 1px 100% no-repeat; }
 .str-t td.str-bar i { position: absolute; top: 4px; bottom: 4px; border-radius: 4px; }
 .str-t td.str-bar i.up { background: #3ee08f; } .str-t td.str-bar i.down { background: #ff6b81; }
-.season-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 8px 0; }
+.season-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 6px; margin: 8px 0; }
 .season { border: 1px solid #ffffff44; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 2px; color: #ffffff; }
 .season.now { border: 2px solid #ffffff; }
 .season .big { font-size: 16px; font-weight: 600; }

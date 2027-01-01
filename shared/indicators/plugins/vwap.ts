@@ -16,14 +16,13 @@ const plugin: IndicatorPlugin = {
     if (!candles.length || TF_SECONDS[tf] > 3600) return { lines: [] };
     // One line per session, so the restart at each open is a clean break and not a false vertical jump.
     const startOf = sessionStarts(candles, params.starts, other('D'), session), bySession = new Map<number, { time: number; value: number }[]>();
-    let pv = 0, vol = 0, points: { time: number; value: number }[] = [];
+    let pv = 0, vol = 0, sum = 0, n = 0, points: { time: number; value: number }[] = [];
     for (const c of candles) {
       const open = startOf(c.time); if (open === undefined) continue;
-      if (!bySession.has(open)) { bySession.set(open, points = []); pv = 0; vol = 0; }
-      const w = Math.max(c.volume, 1);
-      pv += ((c.high + c.low + c.close) / 3) * w;
-      vol += w;
-      points.push({ time: c.time, value: pv / vol });
+      if (!bySession.has(open)) { bySession.set(open, points = []); pv = 0; vol = 0; sum = 0; n = 0; }
+      const w = c.volume > 0 ? c.volume : 0, typical = (c.high + c.low + c.close) / 3; // crypto trades in fractions of a coin: a small volume is real
+      pv += typical * w; vol += w; sum += typical; n++;
+      points.push({ time: c.time, value: vol > 0 ? pv / vol : sum / n });
     }
     const recent = [...bySession.entries()].slice(-60); // each line is named by its session's opening time, so it never changes
     return { lines: recent.map(([open, points]) => ({ name: `VWAP (tick vol) from ${open}`, title: 'VWAP (tick vol)', color: String(params.color), pane: 'main' as const, points })) };

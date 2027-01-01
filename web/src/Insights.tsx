@@ -9,6 +9,7 @@ import { SpeakButton } from './voice';
 import { formatTime } from '../../shared/sessions';
 import type { Brief, Tf } from '../../shared/types';
 import { get, send } from './api';
+import { IS_DEMO } from './backend';
 import { lastAnswer } from './remember';
 import { marketMenu, setSymbol, setTf, useStore } from './store';
 
@@ -25,18 +26,18 @@ function useRead<T>(url: string | null, key: string) {
 const Replay = () => <div className="list"><div className="note">This looks at live markets, so it is hidden during replay.</div></div>;
 
 // ---------------- currency strength ----------------
-export function StrengthPanel() {
+export function StrengthPanel({ start, onTf }: { /** the timeframe this widget remembers */ start?: Tf; onTf?: (t: Tf) => void } = {}) {
   const replay = useStore((s) => s.workspace.replay?.active);
   const tz = useStore((s) => s.settings.timezone);
   const mode = useStore((s) => s.status.mode);
-  const [tf, setT] = useState<Tf>('D');
+  const [tf, keepT] = useState<Tf>(IS_DEMO ? 'D' : start ?? 'D'), setT = (v: Tf) => { keepT(v); onTf?.(v); };
   const [d, reload] = useRead<StrengthData>(replay ? null : `/api/strength?tf=${tf}`, `${tf}|${mode}|${replay}`);
   if (replay) return <Replay />;
   const rows = d?.rows ? [...d.rows].sort((a, b) => b.scores[1] - a.scores[1]) : [];
   const max = Math.max(0.0001, ...rows.map((r) => Math.abs(r.scores[1])));
   return (
     <div className="list insight">
-      <div className="scr-row"><b>Currency strength</b><span className="seg">{(['1h', '4h', 'D', 'W'] as Tf[]).map((t) => <button key={t} className={tf === t ? 'on' : ''} onClick={() => setT(t)}>{t}</button>)}</span><button onClick={reload}>Refresh</button>{d?.at ? <span className="mono">{formatTime(d.at, tz)}</span> : null}</div>
+      <div className="scr-row"><b>Currency strength</b><span className="seg">{((IS_DEMO ? ['D'] : ['1h', '4h', 'D', 'W']) as Tf[]).map((t) => <button key={t} className={tf === t ? 'on' : ''} onClick={() => setT(t)}>{t}</button>)}</span><button onClick={reload}>Refresh</button>{d?.at ? <span className="mono">{formatTime(d.at, tz)}</span> : null}</div>
       {!d && <div className="note">Measuring every major pair… about 15 seconds the first time.</div>}
       {d?.error && <div className="err">{d.error}</div>}
       {d?.note && <div className="note">{d.note}</div>}
@@ -48,8 +49,8 @@ export function StrengthPanel() {
               <td className="str-bar"><i className={r.scores[1] >= 0 ? 'up' : 'down'} style={{ width: `${(50 * Math.abs(r.scores[1])) / max}%`, [r.scores[1] >= 0 ? 'left' : 'right']: '50%' }} /></td>
               {r.scores.map((v, i) => <td key={i} className={v > 0 ? 'pos' : v < 0 ? 'neg' : ''}>{signed(v)}%</td>)}</tr>))}</tbody>
         </table>
-        {d!.best && <div className="card"><b style={{ cursor: 'pointer' }} title="Open this pair on the chart" onClick={() => { setSymbol(d!.best!.pair); setTf(tf); }} onContextMenu={(e) => marketMenu(e, d!.best!.pair)}>{d!.best.pair} ›</b> <span>{d!.best.text}</span></div>}
-        <div className="note">Each number is that currency's average move against the other majors, from {d!.pairsUsed} {d!.pairsUsed === 1 ? 'pair' : 'pairs'} at your broker, finished candles only. It describes what has happened. It does not say what happens next.</div>
+        {d!.best && <div className="card">{d!.best.pair && <b style={{ cursor: 'pointer' }} title="Open this pair on the chart" onClick={() => { setSymbol(d!.best!.pair); setTf(tf); }} onContextMenu={(e) => marketMenu(e, d!.best!.pair)}>{d!.best.pair} ›</b>} <span>{d!.best.text}</span></div>}
+        <div className="note">Each number is that currency's average move against the other majors, from {d!.pairsUsed} {d!.pairsUsed === 1 ? 'pair' : 'pairs'} {IS_DEMO ? 'in the Bank of Canada’s daily rates.' : 'at your broker, finished candles only.'} It describes what has happened. It does not say what happens next.</div>
         {d!.problems.length > 0 && <div className="note">Could not read: {d!.problems.join(', ')}</div>}
       </>)}
     </div>
@@ -68,7 +69,7 @@ export function SeasonsPanel() {
   const scale = d?.months ? Math.max(0.5, ...d.months.map((m) => Math.abs(m.avgPct - d.normalPct))) : 1;
   return (
     <div className="list insight">
-      <div className="scr-row"><b>Seasons: {symbol}</b>{d?.years ? <span>{d.years} years of your broker's daily prices ({year(d.from)} to {year(d.to)})</span> : null}</div>
+      <div className="scr-row"><b>Seasons: {symbol}</b>{d?.years ? <span>{d.years} years of {symbol.startsWith('$') ? 'daily share prices from Yahoo' : IS_DEMO ? 'real daily prices from Bitstamp' : "your broker's daily prices"} ({year(d.from)} to {year(d.to)})</span> : null}</div>
       {!d && <div className="note">Reading the daily history… a few seconds the first time.</div>}
       {d?.error && <div className="err">{d.error}</div>}
       {d?.note && <div className="note">{d.note}</div>}
@@ -102,14 +103,14 @@ function Gauge({ b, title }: { b: Breadth; title: string }) {
     </div>
   );
 }
-export function MoodPanel() {
+export function MoodPanel({ start, onList }: { /** the list this widget remembers; without it the last one picked anywhere */ start?: string; onList?: (u: string) => void } = {}) {
   const replay = useStore((s) => s.workspace.replay?.active);
   const tz = useStore((s) => s.settings.timezone);
   const mode = useStore((s) => s.status.mode);
-  const [uni, setUni] = useState(() => localStorage.getItem('boobook-mood-list') || 'favourites');
+  const [uni, setUni] = useState(() => start || localStorage.getItem('boobook-mood-list') || 'favourites');
   const [d, reload] = useRead<MoodData>(replay ? null : `/api/mood?universe=${encodeURIComponent(uni)}&limit=60`, `${uni}|${mode}|${replay}`);
   if (replay) return <Replay />;
-  const pick = (u: string) => { localStorage.setItem('boobook-mood-list', u); setUni(u); };
+  const pick = (u: string) => { if (onList) onList(u); else localStorage.setItem('boobook-mood-list', u); setUni(u); };
   return (
     <div className="list insight">
       <div className="scr-row"><b>Market mood</b>
@@ -125,7 +126,7 @@ export function MoodPanel() {
         <div className="gauges"><Gauge b={d.now} title={`Now · ${d.now.markets} markets`} />{d.weekAgo && <Gauge b={d.weekAgo} title="A week ago" />}</div>
         <table className="bt-t"><thead><tr><th>Signal</th><th>Score (0 to 100)</th></tr></thead>
           <tbody>{d.now.signals.map((s) => <tr key={s.name} title={s.about}><td>{s.name}</td><td className="mono">{s.score}</td></tr>)}</tbody></table>
-        <div className="note">{d.now.above50}% of these markets are above their 50-day average and {d.now.above200}% above their 200-day. {d.now.highs}% closed at a one-year high, {d.now.lows}% at a one-year low. This is Boobook's own gauge from {d.shares ? 'daily share prices' : "your broker's daily prices"}. It is not any published index.</div>
+        <div className="note">{d.now.above50}% of these markets are above their 50-day average and {d.now.above200}% above their 200-day. {d.now.highs}% closed at a one-year high, {d.now.lows}% at a one-year low. This is Boobook's own gauge from {d.shares ? 'daily share prices' : IS_DEMO ? 'real daily prices from Bitstamp' : "your broker's daily prices"}. It is not any published index.</div>
       </>)}
       {d?.rotation && d.rotation.length > 0 && (<>
         <div className="scr-row"><b>Rotation: who is leading this list</b></div>
@@ -164,7 +165,7 @@ export function EconomyPanel() {
           <div className="econ-grid">{c.series.map((s) => (
             <div key={s.id} className="econ" title={s.latest === null ? 'No free official source publishes this figure for this country' : `Lowest ${s.low}, highest ${s.high}, average ${s.avg} over the years shown. Source: ${s.source}`}>
               <span>{s.name}</span>
-              {s.latest === null ? (<><span className="mono big">n/a</span><span>No free source for this country</span></>) : (<>
+              {s.latest === null ? (<><span className="mono big">n/a</span><span>{/rate/i.test(s.name) && !/unemploy/i.test(s.name) ? 'See Analytics, Rates and dates' : 'No free source for this country'}</span></>) : (<>
                 <span className="mono big">{s.latest}%</span>
                 <span>{econPeriod(s.year, s.freq)}{s.prev !== null ? ` · ${s.latest > s.prev ? '▲ up' : s.latest < s.prev ? '▼ down' : 'same'} from ${s.prev}%` : ''}</span>
                 <div className="gauge-bar plain"><i style={{ left: `${s.place}%` }} /></div>

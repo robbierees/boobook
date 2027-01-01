@@ -18,6 +18,9 @@ export function realLevels(h4: Candle[], h1: Candle[], max = 8): RealLevel[] {
     for (const x of near) { const v = visits[visits.length - 1]; if (v && x.t - v.t < APART) v.big ||= x.big; else visits.push({ t: x.t, big: x.big }); }
     const ps = near.map((x) => x.p).sort((x, y) => x - y), big = visits.filter((v) => v.big).length;
     // two clear 4-hour turns, or three turns with a 4-hour one among them; less than that is not a level yet
+    const mid = ps[ps.length >> 1], from = h4.findIndex((x) => x.time >= visits[0].t); let through = 0;
+    for (let i = Math.max(1, from); i < h4.length; i++) if (h4[i].close > mid !== h4[i - 1].close > mid) through++;
+    if (through > 1.5 * visits.length) continue; // closes keep going back and forth over it: that is the middle of a range, not an edge
     if (visits.length + big >= 4) found.push({ price: ps[ps.length >> 1], top: ps[ps.length - 1], bottom: ps[0], turns: visits.length, tf: big >= 2 ? '4h' : '1h', since: visits[0].t, weight: visits.length + big });
   }
   const out: RealLevel[] = [];

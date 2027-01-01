@@ -17,7 +17,7 @@ const plugin: IndicatorPlugin = {
     const len = int(params.period, 200, 5, 400);
     const f = trendFilter(candles, len, params.kind === 'exponential' ? 'ema' : 'sma', Number(params.buffer) || 0);
     const marks: MarkOut[] = [];
-    if (params.marks !== false) for (let i = 1; i < candles.length; i++) {
+    if (params.marks !== false) for (let i = 1; i < candles.length - 1; i++) { // the newest candle has not closed, so a mark on it could vanish
       if (!Number.isFinite(f[i].value) || !Number.isFinite(f[i - 1].value) || f[i].dir === f[i - 1].dir) continue;
       const up = f[i].dir === 1;
       marks.push({ time: candles[i].time, price: up ? candles[i].low : candles[i].high, text: up ? 'Trend up' : 'Trend down', color: String(up ? params.upColor : params.downColor), above: !up });

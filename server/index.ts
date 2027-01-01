@@ -94,7 +94,9 @@ const OK_HOSTS = PUBLIC ? new Set([PUBLIC.host]) : LOCAL_HOSTS;
 const OK_ORIGINS = PUBLIC ? new Set([`https://${PUBLIC.host}`]) : new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon', '.png': 'image/png', '.woff2': 'font/woff2' };
 
+const firstStart = !fs.existsSync(path.join(DATA, 'settings.json')); // a brand new copy: nothing has been chosen yet
 const app = new App();
+if (firstStart && process.env.MYCHARTS_FIRST_FEED !== 'mock') app.startOnRealPrices();
 const history = new TradeHistory(app);
 const clients = new Set<WebSocket & { subs?: Set<string>; cid?: string }>();
 const broadcast = (msg: unknown, except?: unknown) => { const s = JSON.stringify(msg); for (const c of clients) if (c !== except && c.readyState === 1) c.send(s); };
@@ -349,7 +351,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p.startsWith('/api/macro/')) {
       const sym = String(q.get('symbol')), part = p.slice(11);
-      try { json(res, 200, part === 'banks' ? await macro.banks() : part === 'yields' ? await macro.yields() : part === 'pair' ? await macro.pair(sym) : part === 'results' ? await macro.results() : part === 'handover' ? await app.handover(sym) : part === 'beforeopen' ? await app.beforeOpen() : part === 'cheap' ? cheapList() : part === 'asx' ? asxList() : part === 'asxday' ? asxToday() : part === 'etfs' ? etfList() : part === 'etfcompare' ? await etfCompare(String(q.get('t') || '')) : part === 'divs' ? dividendList() : { error: 'Unknown page' }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
+      try { json(res, 200, part === 'banks' ? await macro.banks() : part === 'yields' ? await macro.yields() : part === 'pair' ? await macro.pair(sym) : part === 'results' ? await macro.results() : part === 'handover' ? await app.handover(sym) : part === 'beforeopen' ? await app.beforeOpen() : part === 'cheap' ? cheapList() : part === 'asx' ? asxList() : part === 'asxday' ? { ...asxToday(), index: (await outside.asxIndex()) ?? undefined } : part === 'etfs' ? etfList() : part === 'etfcompare' ? await etfCompare(String(q.get('t') || '')) : part === 'divs' ? dividendList() : { error: 'Unknown page' }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
     }
     if (p === '/api/economy') { try { json(res, 200, await economy(app.settings.economyCountries)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }
     if (p === '/api/strength') { try { json(res, 200, await app.strength(String(q.get('tf') || 'D') as Tf)); } catch (e) { json(res, 200, { error: (e as Error).message }); } return; }

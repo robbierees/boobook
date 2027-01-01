@@ -35,3 +35,5 @@ export const ETFS = 'ETFs';
 /** One share in the full list: ticker, company, industry, company value, price, last day's change in %, dollars traded on a usual day. */
 export type AsxRow = [ticker: string, name: string, sector: string | undefined, cap: number | undefined, price: number, pct: number, traded: number, /** the last day itself: dollars traded, when, and 1 for a new 52-week high or -1 for a new low */ day?: [value: number, time: number, edge: 1 | -1 | 0]];
 export interface AsxList { at: number; note?: string; rows: AsxRow[] }
+/** A share's price the way the ASX quotes it: cents under $1, and a half cent is shown up to $2 because it is a real price there. */
+export const price = (v: number) => (v < 1 ? `${+(v * 100).toFixed(1)}c` : v < 2 && Math.abs(v * 100 - Math.round(v * 100)) > 0.2 ? `$${v.toFixed(3)}` : `$${v.toFixed(2)}`);

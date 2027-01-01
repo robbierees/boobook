@@ -40,7 +40,7 @@ export function kama(v: number[], p = 10, fast = 2, slow = 30): number[] {
 /** Volume-weighted moving average (tick volume on index CFDs). */
 export function vwma(c: Candle[], p: number): number[] {
   const out = N(c.length);
-  for (let i = p - 1; i < c.length; i++) { let pv = 0, vv = 0; for (let k = i - p + 1; k <= i; k++) { const w = Math.max(c[k].volume, 1); pv += c[k].close * w; vv += w; } out[i] = pv / vv; }
+  for (let i = p - 1; i < c.length; i++) { let pv = 0, vv = 0; for (let k = i - p + 1; k <= i; k++) { const w = vol(c[k]); pv += c[k].close * w; vv += w; } out[i] = vv > 0 ? pv / vv : sum(c.map((x) => x.close), i, p) / p; }
   return out;
 }
 /** Parabolic SAR (Wilder). dir 1 = the dots are under price (up-trend). */
@@ -168,7 +168,8 @@ export function choppiness(c: Candle[], p = 14): number[] {
   for (let i = p; i < c.length; i++) { const range = hh[i] - ll[i]; out[i] = range > 0 ? (100 * Math.log10(sum(t, i, p) / range)) / Math.log10(p) : NaN; }
   return out;
 }
-const vol = (c: Candle) => Math.max(c.volume, 1);
+/** Volume as it is: crypto trades in fractions of a coin, so a small number is real and must not be rounded up. */
+const vol = (c: Candle) => (c.volume > 0 ? c.volume : 0);
 export function obv(c: Candle[]): number[] { const out = N(c.length); let v = 0; for (let i = 0; i < c.length; i++) { if (i) v += c[i].close > c[i - 1].close ? vol(c[i]) : c[i].close < c[i - 1].close ? -vol(c[i]) : 0; out[i] = v; } return out; }
 export function mfi(c: Candle[], p = 14): number[] {
   const tp = c.map((x) => (x.high + x.low + x.close) / 3), out = N(c.length);
@@ -180,5 +181,5 @@ export function mfi(c: Candle[], p = 14): number[] {
   return out;
 }
 const mfm = (x: Candle) => (x.high === x.low ? 0 : (x.close - x.low - (x.high - x.close)) / (x.high - x.low));
-export function cmf(c: Candle[], p = 20): number[] { const out = N(c.length); for (let i = p - 1; i < c.length; i++) { let a = 0, b = 0; for (let k = i - p + 1; k <= i; k++) { a += mfm(c[k]) * vol(c[k]); b += vol(c[k]); } out[i] = a / b; } return out; }
+export function cmf(c: Candle[], p = 20): number[] { const out = N(c.length); for (let i = p - 1; i < c.length; i++) { let a = 0, b = 0; for (let k = i - p + 1; k <= i; k++) { a += mfm(c[k]) * vol(c[k]); b += vol(c[k]); } out[i] = b > 0 ? a / b : 0; } return out; }
 export function adLine(c: Candle[]): number[] { const out = N(c.length); let v = 0; for (let i = 0; i < c.length; i++) { v += mfm(c[i]) * vol(c[i]); out[i] = v; } return out; }

@@ -55,7 +55,7 @@ export function OrdersPanel({ onHide }: { onHide?: () => void } = {}) {
         {!tradingOn && trades?.accountKind && <button className="linkish trade-off" title="Trading from Boobook is switched off, so trades can only be looked at" onClick={() => openSettings('Trading')}>Trading is off. Turn it on in Settings</button>}
         <span className="spacer" />
         <OpenLine />
-        <span className="mono acct-kind">{trades?.accountKind ? `${trades.accountKind} account` : ''}</span>
+        <span className="mono acct-kind">{trades?.accountKind ? `${trades.accountKind === 'pretend' ? 'practice' : trades.accountKind} account` : ''}</span>
         {onHide && <button className="orders-hide" title="Hide this panel. Bring it back with Open trades on the bar at the bottom." onClick={onHide}>▾ Hide</button>}
       </div>
       <div className="orders-body">

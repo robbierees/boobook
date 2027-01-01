@@ -58,7 +58,7 @@ export const packSize = (w: number, h: number) => ({ w: [3, 4, 6, 8, 12].reduce(
 
 // ---- the Sessions widget's clock ----
 
-export interface CityClock { name: string; open: boolean; /** minutes until it closes (when open) or opens (when shut) */ mins: number }
+export interface CityClock { name: string; open: boolean; /** the local holiday today, if it is one */ holiday?: string; /** minutes until it closes (when open) or opens (when shut) */ mins: number }
 export interface ZoneClock { name: string; on: boolean; /** minutes until it ends (when on) or starts (when not) */ mins: number }
 export const CITIES: [string, string, number, number][] = [['Sydney', 'Australia/Sydney', 7, 16], ['Tokyo', 'Asia/Tokyo', 9, 18], ['London', 'Europe/London', 8, 17], ['New York', 'America/New_York', 8, 17]];
 /** The three kill zones, in New York clock time: [name, start minute of the day, end minute of the day]. */
@@ -72,10 +72,10 @@ export function weekMinute(now: Date, tz: string): number {
   return DAYS.indexOf(v('weekday')) * 1440 + Number(v('hour')) * 60 + Number(v('minute'));
 }
 /** A city's trading day: Monday to Friday, from `from` o'clock to `to` o'clock on its own clock. */
-export function cityClock(name: string, t: number, from: number, to: number): CityClock {
-  const day = Math.floor(t / 1440), min = t % 1440, week = day >= 1 && day <= 5;
-  if (week && min >= from * 60 && min < to * 60) return { name, open: true, mins: to * 60 - min };
-  for (let d = 0; d <= 7; d++) { const dd = (day + d) % 7, start = (day + d) * 1440 + from * 60; if (dd >= 1 && dd <= 5 && start > t) return { name, open: false, mins: start - t }; }
+export function cityClock(name: string, t: number, from: number, to: number, /** when currency trading restarts after the weekend, on this city's clock: Sydney's Monday starts then, not at its usual hour */ restart = 0): CityClock {
+  const day = Math.floor(t / 1440), min = t % 1440, week = day >= 1 && day <= 5, opens = (d: number) => (d === 1 && restart > 1440 && restart < 2880 ? Math.max(from * 60, restart - 1440) : from * 60);
+  if (week && min >= opens(day) && min < to * 60) return { name, open: true, mins: to * 60 - min };
+  for (let d = 0; d <= 7; d++) { const dd = (day + d) % 7, start = (day + d) * 1440 + opens(dd); if (dd >= 1 && dd <= 5 && start > t) return { name, open: false, mins: start - t }; }
   return { name, open: false, mins: 0 };
 }
 /**

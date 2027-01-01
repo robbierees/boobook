@@ -229,7 +229,7 @@ export function edge(trades: { r: number; at: number }[], draws = 2000): Edge {
 }
 
 // ---------------- what the page asks for ----------------
-export interface MarketAnalytics { symbol: string; /** last price and average day, there even while the market is shut */ price?: number; atr?: number; shut?: boolean; at: number; /** last finished 15-minute candle */ asOf: number; digits?: number; note?: string; unusual?: Unusual; range?: RangeLeft | null; levels?: LevelOdds[]; days?: number; from?: number }
+export interface MarketAnalytics { symbol: string; /** last price and average day, there even while the market is shut */ price?: number; atr?: number; shut?: boolean; at: number; /** last finished 15-minute candle */ asOf: number; digits?: number; note?: string; unusual?: Unusual; range?: RangeLeft | null; /** the end of the last finished hour: today is compared with past days at this same point */ rangeTo?: number; levels?: LevelOdds[]; days?: number; from?: number }
 export interface TradeSet { dots: TradeDot[]; handling: Handling; edge: Edge; closed: number }
 export interface AccountAnalytics { at: number; currency?: string; balance?: number; risk?: OpenRisk; bad?: import('./before').BadDay | null; riskError?: string; mine: TradeSet; paper: TradeSet }
 

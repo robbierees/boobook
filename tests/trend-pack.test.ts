@@ -52,7 +52,8 @@ describe('trend-following pack', () => {
     expect(b.events.map((e) => [e.i, e.kind])).toEqual([[40, 'start-up'], [48, 'end-up']]);
     expect(b.state.slice(38, 49)).toEqual([0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0]); // the fall to 100 is still above the near band, the close at 95 is not
     expect(c[47].close).toBeGreaterThan(b.lower[47]); expect(c[48].close).toBeLessThan(b.lower[48]);
-    expect(run(bandP, c, { period: 20 }).marks.map((m: any) => [m.time, m.text, m.above])).toEqual([[40 * 900, 'Up-trend starts', false], [48 * 900, 'Up-trend ends', true]]);
+    expect(run(bandP, c, { period: 20 }).marks.map((m: any) => m.text)).toEqual(['Up-trend starts']); // the last candle has not closed yet, so its mark waits
+    expect(run(bandP, bars([...closes, 94]), { period: 20 }).marks.map((m: any) => [m.time, m.text, m.above])).toEqual([[40 * 900, 'Up-trend starts', false], [48 * 900, 'Up-trend ends', true]]);
     // the mirror side only when asked for
     const down = bars([...wobble, 90, 88, 86, 100, 104]);
     expect(bandBreakout(down, 20, 3, 1).events).toEqual([]);

@@ -22,8 +22,8 @@ function found(c: Candle[], tf: Tf, minScore: number, max: number) {
   // the main line first: the one that has held longest with the most touches, whether it is rising or falling
   const weight = (m: { span?: number; touches: number }) => (m.span || 0) * Math.min(m.touches, 5);
   const all = analyse(c, tf, DEFAULT_ENGINE).measures.filter((m) => m.type === 'trendline' && m.anchors.length >= 2 && m.score >= minScore).sort((x, y) => Number(waiting(x, tf)) - Number(waiting(y, tf)) || weight(y) - weight(x));
-  // the 4-hour and 1-hour give both sides: the best support line under price and the best resistance line above it
-  return MAJOR.includes(tf) ? all.slice(0, max) : ['support', 'resistance'].flatMap((side) => all.filter((m) => m.subtype === side).slice(0, max));
+  // both sides: the best rising line under price and the best falling line above it. One line in all would let an old one hide the trend that is running now
+  return ['support', 'resistance'].flatMap((side) => all.filter((m) => m.subtype === side).slice(0, max));
 }
 
 /**
@@ -53,26 +53,30 @@ interface Line { tf: Tf; side?: string; touches: number; rising: boolean; dashed
 const priceAt = (l: Line, time: number) => { const p = l.pts; let i = p.findIndex((x) => x.time >= time); if (i < 0) i = p.length - 1; if (i === 0 || p[i].time === time) return p[i].price; const a = p[i - 1], b = p[i]; return a.price + ((b.price - a.price) * (time - a.time)) / (b.time - a.time); };
 
 /**
- * What one chart shows, so it stays easy to read. Weekly chart: the weekly line. Daily: the weekly and the daily line. 4-hour: those
- * two and its own support and resistance lines. 1-hour and faster: the same with the 1-hour lines, or the 4-hour one on a side where
- * the 1-hour has none. Under an hour a weekly or daily line shows only when it is within a normal day's move of price. A smaller line
- * that runs along a bigger one is left out. With one line a timeframe that is four at most.
+ * What one chart shows, so it stays easy to read: two lines on each side at most, four in all. Weekly chart: its support and its
+ * resistance line. Daily and faster: the weekly and the daily ones. With the 4-hour and 1-hour lines switched on, a side that has one
+ * shows it with the nearer of the two bigger ones. Under an hour a weekly or daily line shows only when it is within a normal day's
+ * move of price. A smaller line that runs along a bigger one is left out.
  */
-export function choose(lines: Line[], seconds: number, price: number, day: number): Line[] {
+export function choose(lines: Line[], seconds: number, price: number, day: number, max = 1): Line[] {
   const big = lines.filter((l) => MAJOR.includes(l.tf) && (seconds >= 3600 || !(day > 0) || Math.abs(l.now - price) <= day)), small = lines.filter((l) => !MAJOR.includes(l.tf));
   const hour = seconds <= 3600 ? small.filter((l) => l.tf === '1h') : [], rest = small.filter((l) => l.tf !== '1h' && !hour.some((h) => h.side === l.side)), out: Line[] = [];
   for (const l of [...big, ...hour, ...rest]) {
     const same = (b: Line) => b.tf !== l.tf && [l.now - b.now, priceAt(l, l.anchors[0].time) - priceAt(b, l.anchors[0].time)].every((d) => Math.abs(d) <= 0.15 * day);
     if (!out.some(same)) out.push(l);
   }
-  return out;
+  const close = (a: Line, b: Line) => Math.abs(a.now - price) - Math.abs(b.now - price);
+  return out.filter((l) => {
+    const side = out.filter((x) => x.side === l.side), bigs = side.filter((x) => MAJOR.includes(x.tf)), smalls = side.length - bigs.length;
+    return !MAJOR.includes(l.tf) || !smalls || [...bigs].sort(close).slice(0, max).includes(l);
+  });
 }
 
 const plugin: IndicatorPlugin = {
   id: 'trendlines',
   name: 'Trend lines (automatic)',
   params: [
-    { key: 'max', label: 'Lines found on each timeframe (4-hour and 1-hour: this many support and this many resistance)', type: 'number', default: 1, min: 1, max: 8 },
+    { key: 'max', label: 'Lines from each timeframe, above price and below', type: 'number', default: 1, min: 1, max: 8 },
     { key: 'majorOnly', label: 'Weekly and daily lines only (untick to add the 4-hour and 1-hour lines: dashed until a third swing touches them)', type: 'boolean', default: true },
     { key: 'carry', label: 'Show the main higher-timeframe lines on the lower charts too, so all charts match', type: 'boolean', default: true },
     { key: 'minScore', label: 'Lowest quality score to show (0-100)', type: 'number', default: 40, min: 0, max: 100 },
@@ -99,7 +103,7 @@ const plugin: IndicatorPlugin = {
       }
     }
     const segments: SegmentOut[] = [], D = higher.includes('D') ? finished(other('D'), 'D', candles) : [];
-    for (const l of choose(lines, TF_SECONDS[tf], candles[candles.length - 1].close, usual(D) || 0)) {
+    for (const l of choose(lines, TF_SECONDS[tf], candles[candles.length - 1].close, usual(D) || 0, max)) {
       const k = LOOK[l.tf] ?? { ...OTHER, name: l.tf }, look = { color: String(params[k.key] || k.color), width: k.width * Math.max(0.5, Math.min(3, Number(params.thick) || 1)), dashed: l.dashed };
       const label = `${k.name} trend${params.labels ? ` · ${l.touches} touches` : ''}`;
       if (l.tf === tf) { segments.push({ from: l.anchors[0], to: l.anchors[1], extend: true, ...look, label }); continue; }

@@ -16,7 +16,7 @@ npm run build       # rebuilds the screen
 
 Then restart Boobook (stop it and start it again) and reload the browser page. On a rented server, run the installer again from your changed folder: it rebuilds and restarts, and keeps your data.
 
-Work on **fake prices** while you build. Everything works there, including a pretend account for orders, so nothing you break can touch a real account.
+Work on **fake prices** while you build (Settings, **Use fake prices**; a new copy starts on real crypto prices). Everything works there, including a pretend account for orders, so nothing you break can touch a real account.
 
 ## Map of the code
 

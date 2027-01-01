@@ -21,7 +21,7 @@ import { flags, type Flag } from '../../shared/newsmarks';
 import { CandleTimer } from './candleTimer';
 import { PriceTag } from './backend';
 import type { BoxOut, LevelOut, MarkOut, SegmentOut } from '../../shared/indicators/api';
-import { defaultParams } from '../../shared/indicators/api';
+import { defaultParams, wholeParams } from '../../shared/indicators/api';
 import type { Analysis } from '../../shared/engine';
 import type { Outlook } from '../../shared/engine/outlook';
 import { fetchCandles, get, onMessage, send } from './api';
@@ -772,7 +772,7 @@ export function ChartPane({ index }: { index: number }) {
         const plugin = PLUGINS[i.plugin];
         let out;
         try {
-          out = plugin.compute({ symbol: panel.symbol, tf: panel.tf, candles, params: { ...defaultParams(plugin), ...i.params }, other: (t) => otherRef.current.get(t)?.data || [], session: { tz: settings.sessionTimezone, open: settings.sessionOpen, close: settings.sessionClose } });
+          out = plugin.compute({ symbol: panel.symbol, tf: panel.tf, candles, params: wholeParams(plugin, { ...defaultParams(plugin), ...i.params }), other: (t) => otherRef.current.get(t)?.data || [], session: { tz: settings.sessionTimezone, open: settings.sessionOpen, close: settings.sessionClose } });
         } catch { continue; }
         let pane = 0;
         if (out.lines?.some((l) => l.pane === 'sub')) { subIds.push(i.id); pane = subIds.length; }

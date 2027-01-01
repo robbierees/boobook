@@ -15,8 +15,8 @@ import { askConfirm, askText, getState, openMenu, set, setWorkspace, toast, useS
 import { COLS, ROWS, arrange, faceOf, freeSpot, moveTo, resizeTo, settle, type Box, type Face } from '../../shared/widgets';
 import { FOLLOWS_MARKET, widgetBody } from './Widgets';
 import { compactBody } from './Compact';
-import { IS_DEMO } from './backend';
-import { MARKET_TEMPLATES, deskMarket, openOn } from '../../shared/desktemplates';
+import { IS_DEMO, NOT_OFFERED } from './backend';
+import { GENERAL_TEMPLATES, MARKET_TEMPLATES, deskMarket, openOn, openShare, templateCharts, type TemplateBox } from '../../shared/desktemplates';
 import { SECTIONS } from '../../shared/markets';
 
 /** Every add-on a workspace can hold. To offer a new one, add a line here and a case in `render` below. */
@@ -83,21 +83,20 @@ export const ADDONS: { type: AddOnType; name: string; about: string; w: number; 
 ];
 const nameOf = (t: AddOnType) => ADDONS.find((a) => a.type === t)?.name || t;
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-const make = (type: AddOnType, w?: number, h?: number): AddOn => { const d = ADDONS.find((a) => a.type === type)!; return { id: uid(), type, w: w ?? d.w, h: h ?? d.h }; };
-
 /** Ready-made starting points. Everything can be changed afterwards. */
 export /** A template that asks for one exchange's shares at the broker (ex:AU) falls back to the built-in ASX list when this broker has none. */
 function fitList(opt: Record<string, string>): Record<string, string> {
   if (opt.list && isExchangeList(opt.list) && !getState().symbols.some((s) => exchangeOf(s.name) === opt.list.slice(3))) opt.list = opt.list === 'ex:AU' ? 'shares-asx' : 'Shares and other';
+  if (opt.list?.startsWith('shares-') && !sharesOn()) opt.list = 'Indices'; // share prices are off, so measure something that can be read
   return opt;
 }
-export const TEMPLATES: { id: string; name: string; about: string; build: () => AddOn[]; market?: boolean; /** opens with one chart on each of these timeframes */ tfs?: Tf[]; /** the kind of market it is about */ section?: string; /** the market its charts should open on, if any */ open?: () => string | null }[] = [
-  { id: 'trading', name: 'Trading desk', about: 'Charts, depth, open trades and the orders table', build: () => [make('charts', 8, 3), make('depth', 4, 2), make('trades', 4, 2), make('orders', 8, 1)] },
-  { id: 'news', name: 'News desk', about: 'Charts, news coming up, headlines and the heat map', build: () => [make('charts', 8, 3), make('calendar', 4, 2), make('headlines', 4, 2), make('heat', 8, 1)] },
-  { id: 'overview', name: 'Market overview', about: 'Account, heat map, scan, open trades and the AI', build: () => [make('account', 12, 1), make('heat', 8, 2), make('ai', 4, 3), make('scan', 4, 1), make('trades', 4, 1)] },
-  { id: 'blank', name: 'Blank', about: 'Start empty and add what you want', build: () => [] },
+type Ready = { id: string; name: string; about: string; build: () => AddOn[]; market?: boolean; /** opens with one chart on each of these timeframes */ tfs?: Tf[]; /** the kind of market it is about */ section?: string; /** the market its charts should open on, if any */ open?: () => string | null };
+const sharesOn = () => !!getState().settings.companyYahoo && !IS_DEMO;
+const placeAll = (boxes: TemplateBox[]): AddOn[] => boxes.map(([type, x, y, w, h, opt]) => ({ id: uid(), type, x, y, w, h, ...(opt ? { opt: fitList({ ...opt }) } : {}) }));
+export const TEMPLATES: Ready[] = [
+  ...GENERAL_TEMPLATES.map((t): Ready => ({ id: t.id, name: t.name, about: t.about, tfs: t.tfs, build: () => placeAll(t.lite && t.boxes.some((b) => NOT_OFFERED.has(b[0])) ? t.lite : t.boxes) })),
   // One for each kind of market. The layouts are plain data in shared/desktemplates.ts.
-  ...MARKET_TEMPLATES.map((t) => ({ id: t.id, name: t.name, about: t.about, market: true, tfs: t.tfs, section: t.section ?? (t.id === 'm-asx' || t.id === 'm-etf' ? 'Shares and other' : undefined), open: () => t.id === 'm-etf' && getState().settings.companyYahoo && !IS_DEMO ? '$VAS.AX' : openOn(t, getState().settings.watchlist, getState().symbols), build: (): AddOn[] => t.boxes.map(([type, x, y, w, h, opt]) => ({ id: uid(), type, x, y, w, h, ...(opt ? { opt: fitList({ ...opt }) } : {}) })) })),
+  ...MARKET_TEMPLATES.filter((t) => !NOT_OFFERED.has(t.id)).map((t): Ready => ({ id: t.id, name: t.name, about: t.about, market: true, tfs: t.tfs, section: t.section ?? (t.shares || t.fund ? 'Shares and other' : undefined), open: () => (t.shares ? openShare(getState().settings.watchlist, getState().symbols, sharesOn()) : t.fund && sharesOn() ? t.fund : openOn(t, getState().settings.watchlist, getState().symbols)), build: () => placeAll(t.boxes) })),
 ];
 
 const chartsOf = (w: Workspace): ChartSet => ({ layout: w.layout, panels: structuredClone(w.panels), split: w.split });
@@ -113,34 +112,35 @@ export function showDesk(id: string | null) {
   });
   set({ maxPane: null, selected: null });
 }
+const MAX_DESKS = 12;
 export async function newDesk(templateId: string) {
   const t = TEMPLATES.find((x) => x.id === templateId) || TEMPLATES[0];
+  if ((getState().workspace.desks?.length ?? 0) >= MAX_DESKS) { toast(`You have ${MAX_DESKS} workspaces, which is the most it can hold. Delete one you no longer use first.`); return; }
   const name = await askText('Name for the new workspace', t.id === 'blank' ? 'My workspace' : t.name, 'Create');
   if (!name) return;
-  const id = `d-${uid()}`;
-  const open = t.open?.() ?? null;
+  const id = `d-${uid()}`, open = t.open?.() ?? (t.tfs?.some((x) => x !== 'D' && x !== 'W' && x !== 'M') && getState().workspace.panels[0]?.symbol.startsWith('$') ? getState().settings.watchlist.find((s) => !s.startsWith('$')) ?? null : null); // a trading screen needs a market with prices under a day
   setWorkspace((w) => {
-    const one = (t.build().find((a) => a.type === 'charts')?.w ?? 12) < 6; // a narrow charts box reads best with one chart
-    const charts = open ? { ...chartsOf(w), panels: w.panels.map((p, i) => ({ ...p, symbol: open, ...(open.startsWith('$') ? { tf: i || one ? 'D' as const : 'W' as const } : {}) })), ...(open.startsWith('$') ? { layout: one ? 1 as const : 2 as const } : {}) } : undefined;   // shares and ETFs have no candles under a day, so those open as weekly and daily
-      // same layout and timeframes, on that market
-    if (charts && t.tfs && !open?.startsWith('$')) { charts.layout = t.tfs.length as Layout; delete charts.split; fitPanels(charts); charts.panels = charts.panels.map((p, i) => ({ ...p, tf: t.tfs![i] ?? p.tf })); }
-    w.desks = [...(w.desks || []), { id, name: name.slice(0, 30), addons: t.build(), ...(charts ? { charts } : {}), ...(t.section ? { section: t.section } : {}) }].slice(0, 12);
+    const made = templateCharts(w.panels, open, t.tfs), charts = made ? { ...chartsOf(w), panels: made.panels, layout: made.layout as Layout } : undefined;
+    if (charts) { delete charts.split; fitPanels(charts); }
+    w.desks = [...(w.desks || []), { id, name: name.slice(0, 30), addons: t.build(), ...(charts ? { charts } : {}), ...(t.section ? { section: t.section } : {}) }];
   });
+  if (t.open && !open) toast(`No ${t.name.toLowerCase()} market was found at your broker, so this opened on the chart you had. Pick a market from the list on the left.`);
   showDesk(id);
 }
 const edit = (deskId: string, fn: (d: Desk) => void) => setWorkspace((w) => { const d = w.desks?.find((x) => x.id === deskId); if (d) fn(d); });
 
-function body(type: AddOnType, charts: React.ReactNode) {
-  switch (type) {
+function body(a: AddOn, charts: React.ReactNode, symbol: string, kind: string | null, save: (fn: (x: AddOn) => void) => void) {
+  const opt = (k: string, v: string) => save((x) => { x.opt = { ...x.opt, [k]: v }; });
+  switch (a.type) {
     case 'charts': return charts;
     case 'favourites': return <WatchlistPanel />;
     case 'markets': return <MarketsPanel />;
     case 'depth': return <DeskPanel />;
     case 'scan': return <ScanPanel />;
     case 'screener': return <ScreenerPanel />;
-    case 'strength': return <StrengthPanel />;
+    case 'strength': return <StrengthPanel start={a.opt?.tf as Tf | undefined} onTf={(v) => opt('tf', v)} />;
     case 'seasons': return <SeasonsPanel />;
-    case 'mood': return <MoodPanel />;
+    case 'mood': return <MoodPanel start={a.opt?.list} onList={(v) => opt('list', v)} />;
     case 'economy': return <EconomyPanel />;
     case 'briefs': return <BriefsPanel />;
     case 'news': return <NewsPanel />;
@@ -156,7 +156,7 @@ function body(type: AddOnType, charts: React.ReactNode) {
     case 'watcher': return <WatcherPanel />;
     case 'heat': return <div className="addon-pad"><HeatMap /></div>;
     case 'trades': return <div className="addon-pad"><OpenTrades /></div>;
-    case 'calendar': return <div className="addon-pad"><ComingNews /><span className="lab" style={{ marginTop: 12 }}>Timeframes agreeing</span><Agreeing /></div>;
+    case 'calendar': return <div className="addon-pad"><ComingNews symbol={symbol || undefined} kind={kind} /></div>;
     case 'headlines': return <div className="addon-pad"><Headlines max={14} /></div>;
     case 'account': return <div className="addon-pad account-row"><AccountTiles /></div>;
     default: return null;
@@ -262,7 +262,7 @@ export function DeskView({ desk, charts, slot }: { desk: Desk; charts: React.Rea
       {slot && !narrow ? createPortal(bar, slot) : <div className="desk-bar"><b className="desk-name">{desk.name}</b>{bar}</div>}
       {adding && (
         <div className="addon-menu">
-          {ADDONS.map((a) => { const used = a.type === 'charts' && hasCharts; return (
+          {ADDONS.filter((a) => !NOT_OFFERED.has(a.type)).map((a) => { const used = a.type === 'charts' && hasCharts; return (
             <button key={a.type} disabled={used} onClick={() => add(a.type)}><b>{a.name}</b><span>{used ? 'Already in this workspace' : a.about}</span></button>); })}
         </div>
       )}
@@ -282,7 +282,7 @@ export function DeskView({ desk, charts, slot }: { desk: Desk; charts: React.Rea
                   {!desk.locked && !big && <button className="wg-x" aria-label="Close this widget" title="Close this widget" onClick={() => edit(desk.id, (d) => { d.addons = settle(arrange(d.addons).filter((x) => x.id !== a.id)); })}>✕</button>}
                 </span>
               </div>
-              {!a.min && <div className="addon-body">{widgetBody({ a, face, symbol, save }) ?? (face === 'small' && !narrow ? compactBody(a.type, chartSymbol, chartTf) : undefined) ?? body(a.type, charts)}</div>}
+              {!a.min && <div className="addon-body">{widgetBody({ a, face, symbol, save }) ?? (face === 'small' && !narrow ? compactBody(a.type, chartSymbol, chartTf) : undefined) ?? body(a, charts, symbol, deskMarket(desk), save)}</div>}
               {canArrange && !a.min && !big && <div className="addon-size" title="Drag to resize" aria-hidden="true" onPointerDown={(e) => grab(e, a, 'size')} />}
             </div>
           );

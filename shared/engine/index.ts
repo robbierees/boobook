@@ -59,7 +59,7 @@ export interface EngineCfg {
   minTouches: number;
 }
 
-export const DEFAULT_ENGINE: EngineCfg = { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2, lineMinTouches: 3, lineTouchR: 0.1, lineBreakR: 0.08, lineSwings: 40, lineLongSpan: 50 };
+export const DEFAULT_ENGINE: EngineCfg = { swingStrength: 3, atrPeriod: 14, zoneTolAtr: 0.5, lineTolAtr: 0.25, minTouches: 2, lineMinTouches: 3, lineTouchR: 0.1, lineBreakR: 0.08, lineSwings: 40, lineLongSpan: 30 };
 
 export interface Analysis { tf: Tf; atr: number; lastClose: number; lastTime: number; swings: Swing[]; measures: Measure[] }
 
@@ -190,11 +190,12 @@ export function analyse(all: Candle[], tf: Tf, given: Partial<EngineCfg> = DEFAU
       if (b.index - a.index < 5) continue;
       if (side === 'support' ? b.price <= a.price : b.price >= a.price) continue; // rising support / falling resistance only
       const now = lineAt(a, b, last);
-      if (now > lastClose * 1.5 || now < lastClose * 0.667) continue; // a line that ends nowhere near price is no use
+      if (now <= 0 || Math.abs(now - lastClose) > 8 * R) continue; // a line that ends nowhere near price is no use. Counted in candles, not per cent: a coin that halves and a currency that barely moves are judged alike
       let broken = false;
       for (let k = a.index; k <= last && !broken; k++) {
         const v = lineAt(a, b, k);
-        if (side === 'support' ? c[k].low < v - breakTol : c[k].high > v + breakTol) broken = true; // no candle may cut through, wicks included
+        const body = side === 'support' ? Math.min(c[k].open, c[k].close) : Math.max(c[k].open, c[k].close), wick = side === 'support' ? c[k].low : c[k].high, past = (x: number) => (side === 'support' ? v - x : x - v);
+        if (past(body) > breakTol || past(wick) > (k <= b.index ? breakTol : 0.5 * R)) broken = true; // between its two anchors nothing may cut through, wicks included. After that the close is what matters: a wick may poke through by half a candle, a body may not
       }
       if (broken) continue;
       const touch = pts.filter((p) => p.index >= a.index && Math.abs(p.price - lineAt(a, b, p.index)) <= touchTol);

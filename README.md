@@ -14,7 +14,7 @@ There are three ways to run it. **A rented cloud server is highly recommended:**
 
 **Prefer to let your AI assistant do it?** Open **GIVE-THIS-TO-YOUR-AI.txt**, copy the message inside and paste it to ChatGPT, Gemini, Claude or whichever you use.
 
-**New to trading?** Open **Learn** first. It has 26 short lessons on real, dated charts with pretend money, covering candles, indicators, risk, trend following and investing, a check on what kind of trader you might be, and a simple chart that adds one idea at a time.
+**New to trading?** Open **Learn** first. It has 30 short lessons on real, dated charts with pretend money, covering candles, indicators, risk, trend following and investing, a check on what kind of trader you might be, and a simple chart that adds one idea at a time.
 
 ## 1. Install on a Windows PC (about 5 minutes)
 
@@ -22,7 +22,7 @@ There are three ways to run it. **A rented cloud server is highly recommended:**
 2. Get the Boobook folder onto your PC, somewhere you will keep it (for example `C:\Boobook`):
    - **From GitHub:** open https://github.com/robbierees/boobook , press the green **Code** button, then **Download ZIP**, and unzip it. The folder is called `boobook-main`. You do not need a GitHub account.
    - **From a zip you were sent:** unzip it. The folder is called `Boobook`.
-3. Double-click **Install Boobook.cmd**. It downloads what the app needs, builds it, and **opens Boobook in your browser** on **fake prices**, so you can try everything safely. That is the whole install.
+3. Double-click **Install Boobook.cmd**. It downloads what the app needs, builds it, and **opens Boobook in your browser** on **real, live crypto prices** from Binance's public data. No login and no key, and nothing can be traded on them. That is the whole install.
 
 **Opening it again later** (pick whichever suits you):
 
@@ -44,7 +44,7 @@ To close it completely, open a terminal in the Boobook folder and run `npm stop`
    bash install-mac.sh
    ```
 
-   It downloads what the app needs, builds it, and **opens Boobook in your browser** on **fake prices**. That is the whole install.
+   It downloads what the app needs, builds it, and **opens Boobook in your browser** on **real, live crypto prices** from Binance's public data. No login and no key, and nothing can be traded on them. That is the whole install.
 
 **Opening it again later:** say **y** when the installer asks whether Boobook should start by itself when you sign in, and it is always ready at `http://127.0.0.1:4780`. In Chrome, use the menu, **Cast, save and share**, **Install page as app** to give it its own window and Dock icon. Or double-click **Start Boobook** in the Boobook folder (the first time, right-click it and choose Open).
 
@@ -69,7 +69,7 @@ By hand: download the ZIP again (or get the new zip you were sent), then copy yo
 
 ## 2. Connect your broker (real prices)
 
-**No broker yet? Try free crypto prices first.** In **Settings**, press **Free crypto prices (no broker)**. Boobook then shows real, live Bitcoin, Ethereum and several hundred other crypto markets from Binance's public price data. No account, no key, nothing to sign up for. It is view only: there is no account behind it, so there is nothing to trade. (Binance's public data is not reachable from every country. If Boobook says it is not available from your region, use a broker instead.)
+**No broker yet? Stay on the free crypto prices.** Boobook starts on them. (To come back to them later, open **Settings** and press **Free crypto prices (no broker)**. To try the order ticket with a pretend account, press **Use fake prices**.) They are real, live Bitcoin, Ethereum and several hundred other crypto markets from Binance's public price data. No account, no key, nothing to sign up for. It is view only: there is no account behind it, so there is nothing to trade. (Binance's public data is not reachable from every country. If Boobook says it is not available from your region, use a broker instead.)
 
 Out of the box Boobook talks to **cTrader** accounts (Pepperstone, IC Markets, FxPro and other cTrader brokers) and to **OANDA** (section 2b). **Using a different broker?** Any broker with an API can be added with **one file**, which your AI can write: see **BUILD-ON-IT.md**, Recipe 6, for the message to give it. Drop the file into `data/brokers` and the broker appears in Settings by itself. **Check this connection** then tests it and gives a plain pass or fail, and a separate test on a demo account has to pass before it can place any order. Until then Boobook runs on fake prices.
 

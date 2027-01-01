@@ -5,7 +5,7 @@ import { FIELD_WORDS, YEARS_OUT, big, freeCash, growthNeeded, middle, plainWords
 import { isShareSymbol, shareSymbol, tickerOf } from '../../shared/sharelists';
 import { Plot, Section, Waiting, useLive } from './analyticsKit';
 import { get } from './api';
-import { IS_DEMO } from './backend';
+import { FIRST_COMPANY, IS_DEMO } from './backend';
 import { AsxLinks, AsxSwitch, YahooSwitch } from './ShareBits';
 import { later } from './later';
 import { setSettings, setSymbol, useStore } from './store';
@@ -39,6 +39,7 @@ function Search({ pick }: { pick: (ticker: string) => void }) {
 function CountingOn({ c }: { c: Company }) {
   const was = middle(c.past.flatMap((p) => (p.pe && p.pe < 60 ? [p.pe] : []))), start = Math.round(Math.min(25, Math.max(8, was ?? 15)));
   const [growth, setGrowth] = useState(5), [want, setWant] = useState(9), [after, setAfter] = useState(start);
+  if (!c.price) return <Section className="an-full w-8" title="What is the price counting on?" answer="This needs today’s share price, which is not available here. See “Where this comes from” below." />;
   if (!c.price || !c.eps || c.eps <= 0) return <Section className="an-full w-8" title="What is the price counting on?" answer="This needs a profit to work from, and the company did not make one over the latest 12 months. Look at how much cash it holds and how fast it is spending it instead." />;
   const payout = Math.min(1, Math.max(0, ((c.yieldPct ?? 0) / 100) * (c.price / c.eps))), base = { eps: c.eps, want, later: after, payout }, need = growthNeeded(c.price, base), worth = worthNow({ ...base, growth }), gap = (worth / c.price - 1) * 100;
   const dial = (label: string, v: number, set: (n: number) => void, lo: number, hi: number, unit: string, about: string) => <label className="co-dial"><span>{label}<b className="mono">{v}{unit}</b></span><input type="range" min={lo} max={hi} step={1} value={v} onChange={(e) => set(+e.target.value)} /><small>{about}</small></label>;
@@ -67,7 +68,10 @@ function Figures({ c }: { c: Company }) {
     {!c.lender && <Section className="an-b co-half w-4" title="Where the cash goes" answer={spare || debts ? undefined : 'Cash flow and debt are not available for this company yet. See “Where this comes from” below.'} foot={<>A company can show a profit and still run short of cash. Below the line means it spent more than it brought in.</>}>
       <div className="co-pair">{spare && <Bars name="Spare cash" rows={of(y, freeCash)} />}{debts && <Bars name="Debt, with leases" rows={of(y, (x) => x.debt)} />}</div>
     </Section>}
-    <Section className={`an-a co-half co-wide ${c.lender ? 'w-8' : 'w-4'}`} title="Dear or cheap against its past?" answer={c.pe ? <>You pay <b>{one(c.pe)}</b> times the latest 12 months’ profit.</> : 'It made no profit over the latest 12 months, so there is no price to earnings.'} foot={<>Price to earnings is the share price divided by a year’s profit for each share. The past bars use the price and that year’s profit on the last day of each financial year. A high figure can mean dear, or that people expect growth. There are only {was.length} past figures here, so treat it as a guide.</>}>
+    {IS_DEMO ? <Section className="an-full w-12" title="What it keeps and what it pays out" foot={<>Profit from each $100 of sales shows how much room the company has before costs or discounts hurt. Dividends are the cash it paid to its owners in the year. Banks count sales differently, so compare a bank only with other banks.</>}>
+      <div className="co-pair"><Bars name="Profit from each $100 of sales" rows={of(y, (x) => (x.sales && x.profit !== undefined ? (x.profit / x.sales) * 100 : undefined))} say={(n) => `$${n.toFixed(1)}`} change={false} /><Bars name="Dividends paid" rows={of(y, (x) => x.paid)} /></div>
+    </Section> : <>
+    <Section className={`an-a co-half co-wide ${c.lender ? 'w-8' : 'w-4'}`} title="Dear or cheap against its past?" answer={c.pe ? <>You pay <b>{one(c.pe)}</b> times the latest 12 months’ profit.</> : !c.price ? 'This needs today’s share price, which is not available here.' : 'It made no profit over the latest 12 months, so there is no price to earnings.'} foot={<>Price to earnings is the share price divided by a year’s profit for each share. The past bars use the price and that year’s profit on the last day of each financial year. A high figure can mean dear, or that people expect growth. There are only {was.length} past figures here, so treat it as a guide.</>}>
       <Bars name="Price to earnings" rows={[...c.past.map((p) => ({ label: p.end.slice(0, 4), v: p.pe, none: 'loss' })), { label: 'Now', v: c.pe ?? null, none: 'loss' }]} say={one} change={false} />
     </Section>
     <Section className="an-b co-half co-wide w-4" title="Against similar companies" answer={!c.peers.length ? (c.asxOff ? 'Similar companies come from the ASX’s own list, which is switched off. See “Where this comes from” below.' : 'Similar companies are only available for ASX shares.') : c.pe && peers.length >= 3 ? <>It is priced {c.pe > middle(peers)! * 1.1 ? 'above' : c.pe < middle(peers)! * 0.9 ? 'below' : 'close to'} the middle of these, which is <b>{one(middle(peers)!)}</b>.</> : undefined} foot={<>The five companies closest in size in the ASX’s “{c.peerGroup}” group. That is a broad group, so some can be in quite a different business.</>}>
@@ -76,13 +80,14 @@ function Figures({ c }: { c: Company }) {
       </tbody></table></div>}
     </Section>
     <CountingOn key={c.ticker} c={c} />
-    <Section className="an-a co-half w-4" title="Dividends" answer={c.yieldPct || c.dividend ? undefined : 'No recent dividend.'}>
+    <Section className="an-a co-half w-4" title="Dividends" answer={c.yieldPct || c.dividend ? undefined : !c.price ? 'This needs today’s share price, which is not available here.' : 'No recent dividend.'}>
       <dl className="an-facts"><Fact k="Dividends a year, against the price">{c.yieldPct ? `${c.yieldPct.toFixed(1)}%` : undefined}</Fact><Fact k="Last dividend, each share">{c.dividend ? `${c.dividend.amount.toFixed(3)} ${c.dividend.currency}` : undefined}</Fact><Fact k="Declared as">{c.dividend?.declared}</Fact><Fact k="Tax already paid (franking)">{c.dividend?.frankingPct !== undefined ? `${c.dividend.frankingPct}%` : undefined}</Fact><Fact k="Had to own it before">{c.dividend?.exDate ? au(c.dividend.exDate) : undefined}</Fact><Fact k="Paid on">{c.dividend?.payDate ? au(c.dividend.payDate) : undefined}</Fact></dl>
     </Section>
     <Section className="an-b co-half w-4" title="Latest announcements" answer={c.news.length ? undefined : c.asxOff ? 'Open them on the ASX’s own site, or on Market Index:' : 'Announcements are shown for ASX shares.'}>
       {c.asxOff && <AsxLinks code={c.ticker} />}
       <ul className="co-news">{c.news.map((n) => <li key={n.date + n.headline}><span className="mono">{au(n.date)}</span> {n.priceSensitive && <b title="The ASX marked this as likely to move the price">Price sensitive</b>} {n.headline}</li>)}</ul>
     </Section>
+    </>}
   </>;
 }
 const grew = (c: Company) => { const y = c.years, a = y[y.length - 2]?.sales, b = y[y.length - 1]?.sales; return a && b && a > 0 ? (b / a - 1) * 100 : undefined; };
@@ -100,7 +105,7 @@ function FromPart({ c }: { c: Company }) {
 
 export function CompanyPage({ onClose }: { onClose: () => void }) {
   const chart = useStore((s) => s.workspace.panels[Math.min(s.active, s.workspace.layout - 1)]?.symbol || ''), yahoo = useStore((s) => s.settings.companyYahoo === true), asx = useStore((s) => s.settings.asxAuto === true), replay = useStore((s) => !!s.workspace.replay?.active);
-  const [picked, setPicked] = useState<string | null>(() => { try { return localStorage.getItem('boobook-company'); } catch { return null; } }), fromChart = isShareSymbol(chart) ? tickerOf(chart) : /^[A-Z0-9]{3,4}\.AU$/.test(chart) ? chart.replace(/\.AU$/, '.AX') : null, [ticker, setTicker] = useState(fromChart ?? picked ?? 'BHP.AX'), page = useRef<HTMLDivElement>(null);
+  const [picked, setPicked] = useState<string | null>(() => { try { return localStorage.getItem('boobook-company'); } catch { return null; } }), fromChart = isShareSymbol(chart) ? tickerOf(chart) : /^[A-Z0-9]{3,4}\.AU$/.test(chart) ? chart.replace(/\.AU$/, '.AX') : null, [ticker, setTicker] = useState(fromChart ?? picked ?? FIRST_COMPANY ?? 'BHP.AX'), page = useRef<HTMLDivElement>(null);
   const pick = (t: string) => { setTicker(t); setPicked(t); try { localStorage.setItem('boobook-company', t); } catch { /* private browsing */ } page.current?.scrollTo(0, 0); };
   const c = useLive<Company>(replay ? null : `/api/company?ticker=${encodeURIComponent(ticker)}&y=${yahoo ? 1 : 0}&a=${asx ? 1 : 0}`, 3600);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);

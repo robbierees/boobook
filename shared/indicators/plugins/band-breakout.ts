@@ -25,7 +25,7 @@ const plugin: IndicatorPlugin = {
       { name: 'Breakout sell exit band', title: 'Sell exit band', color: String(params.enterColor), pane: 'main', points: toPoints(candles, b.upperExit), dashed: true },
     );
     const text = { 'start-up': 'Up-trend starts', 'end-up': 'Up-trend ends', 'start-down': 'Down-trend starts', 'end-down': 'Down-trend ends' } as const;
-    const marks: MarkOut[] = b.events.slice(-40).map((e) => {
+    const marks: MarkOut[] = b.events.filter((e) => e.i < candles.length - 1).slice(-40).map((e) => {
       const good = e.kind === 'start-up' || e.kind === 'end-down', below = e.kind === 'start-up' || e.kind === 'end-down';
       return { time: candles[e.i].time, price: below ? candles[e.i].low : candles[e.i].high, text: text[e.kind], color: String(good ? params.enterColor : params.exitColor), above: !below };
     });

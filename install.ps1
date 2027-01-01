@@ -51,7 +51,7 @@ $a = Read-Host 'Start Boobook by itself whenever you sign in to this PC, so it i
 if ($a -eq 'y') { node start.mjs --autostart }
 
 Write-Host ''
-Write-Host 'Done. Opening Boobook now, on fake prices. The README shows how to connect your broker.' -ForegroundColor Green
+Write-Host 'Done. Opening Boobook now, on real crypto prices. The README shows how to connect your broker.' -ForegroundColor Green
 Write-Host 'Next time: open http://127.0.0.1:4780 in your browser, or double-click "Start Boobook" in this folder.'
 Write-Host 'Tip: in Chrome or Edge, press the Install button at the right of the address bar to get Boobook as its own app with its own icon.'
 node start.mjs

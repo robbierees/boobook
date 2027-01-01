@@ -12,6 +12,7 @@ import { AXIS, Scale } from './plotkit';
 import { MarketsPart, PartnersPart, ProfileMain, ProfileMore } from './AnalyticsMore';
 import { BadDayPart, StandingPart, TripPart, trendWord } from './BeforeTrade';
 import { TipsPart } from './Tips';
+import { IS_DEMO } from './backend';
 import { setSymbol, useStore } from './store';
 
 const times = (n: number) => `${n.toFixed(1)}×`;
@@ -49,17 +50,18 @@ function UnusualPart({ u, tz, digits }: { u: Unusual; tz: string; digits: number
 
 // ---------------- 2. how far might it go? ----------------
 const where = (p: number) => (p >= 80 ? 'near today’s high' : p >= 60 ? 'in the upper part of today' : p > 40 ? 'in the middle of today' : p > 20 ? 'in the lower part of today' : 'near today’s low');
-function RangePart({ r, candles, digits }: { r: RangeLeft; candles: Candle[] | null; digits: number }) {
+function RangePart({ r, to, candles, digits }: { r: RangeLeft; to?: number; candles: Candle[] | null; digits: number }) {
+  const tz = useStore((s) => s.settings.timezone), by = to ? formatTime(to, tz, false) : '';
   const p = (v: number) => v.toFixed(digits), H = 260;
-  if (!r.up || !r.down) return <Section className="an-b w-4" title="How far has it moved today?" answer={`It has moved ${r.usedPct}% of a normal day’s distance and is ${where(r.place)}. Only ${r.n} of the last ${r.days} days looked like this at this hour, too few to say what usually came next. An unusual day is a reason for care.`} />;
+  if (!r.up || !r.down) return <Section className="an-b w-4" title="How far has it moved today?" answer={`${by ? `At ${by} it` : 'It'} had moved ${r.usedPct}% of a normal day’s distance and was ${where(r.place)}. Only ${r.n} of the last ${r.days} days looked like this at this hour, too few to say what usually came next. An unusual day is a reason for care.`} />;
   const up = r.up, down = r.down;
   return (
     <Section className="an-b w-4" title="How far has it moved today?"
-      answer={<>It has moved <b>{r.usedPct}%</b> of a normal day’s distance and is <b>{where(r.place)}</b>. On {r.n} similar past days it later made a new high on <b>{roughly(up.any)}</b> and a new low on <b>{roughly(down.any)}</b>.</>}
-      foot={<>The {r.n} most similar of the last {r.days} days: about this much movement by this hour, with price at about the same place in the day. {r.inside}% of them stayed between {p(down.farAt)} and {p(up.farAt)} on both sides. The rest went beyond, news days most of all. A past range, not a forecast.</>}>
+      answer={<>{by ? `At ${by} it` : 'It'} had moved <b>{r.usedPct}%</b> of a normal day’s distance and was <b>{where(r.place)}</b>. On {r.n} similar past days it later made a new high on <b>{roughly(up.any)}</b> and a new low on <b>{roughly(down.any)}</b>.</>}
+      foot={<>Worked out at the end of each hour, so price may have moved since. The {r.n} most similar of the last {r.days} days: about this much movement by this hour, with price at about the same place in the day. {r.inside}% of them stayed between {p(down.farAt)} and {p(up.farAt)} on both sides. The rest went beyond, news days most of all. A past range, not a forecast.</>}>
       <Plot height={H} label={`Usual further range today: high up to ${p(up.midAt)}, 8 days in 10 up to ${p(up.farAt)}; low down to ${p(down.midAt)}, 8 in 10 down to ${p(down.farAt)}.`}>{(w) => {
         const cs = (candles || []).slice(-Math.min(60, Math.floor(w / 9))), hi = Math.max(up.farAt, ...cs.map((c) => c.high)), lo = Math.min(down.farAt, ...cs.map((c) => c.low)), pad = (hi - lo) * 0.06 || 1, y = (v: number) => 8 + ((hi + pad - v) / (hi - lo + 2 * pad)) * (H - 16);
-        const fan = w * 0.58, right = w - (w < 460 ? 82 : 196), step = fan / Math.max(1, cs.length), marks = [{ v: up.farAt, t: 'most days' }, { v: up.midAt, t: 'half of days' }, { v: r.high, t: 'high so far' }, { v: r.low, t: 'low so far' }, { v: down.midAt, t: 'half of days' }, { v: down.farAt, t: 'most days' }].filter((m, i, all) => i === 2 || i === 3 || (p(m.v) !== p(all[i < 2 ? 2 : 3].v) && !(i === 4 && p(m.v) === p(all[5].v)) && !(i === 1 && p(m.v) === p(all[0].v)))); // one label for each price
+        const fan = w * 0.58, right = w - (w < 460 ? 82 : 196), step = fan / Math.max(1, cs.length), marks = [{ v: up.farAt, t: 'most days' }, { v: up.midAt, t: 'half of days' }, { v: r.high, t: by ? `high at ${by}` : 'high so far' }, { v: r.low, t: by ? `low at ${by}` : 'low so far' }, { v: down.midAt, t: 'half of days' }, { v: down.farAt, t: 'most days' }].filter((m, i, all) => i === 2 || i === 3 || (p(m.v) !== p(all[i < 2 ? 2 : 3].v) && !(i === 4 && p(m.v) === p(all[5].v)) && !(i === 1 && p(m.v) === p(all[0].v)))); // one label for each price
         let last = -99; const spots = marks.map((m) => { const at = Math.max(y(m.v) + 4, last + 18); last = at; return { ...m, at }; }), end = spots.length - 1, over = spots[end].at - (H - 4); if (over > 0) for (let i = end; i >= 0; i--) { const cap = i === end ? H - 4 : spots[i + 1].at - 18; spots[i].at = Math.min(spots[i].at, cap); }
         const cone = (edge: number, to: number) => `M${fan},${y(edge)}L${right},${y(to)}V${y(edge)}Z`;
         return <g>
@@ -105,15 +107,15 @@ const nearest = (levels: LevelOdds[]) => levels.filter((l) => !l.touched).sort((
 
 // ---------------- at a glance ----------------
 function GlancePart({ m, row, partners, digits, symbol }: { m: MarketAnalytics; row?: MarketRow | null; partners?: Partners | null; digits: number; symbol: string }) {
-  const open = useStore((s) => s.botTrades?.positions), r = m.range, u = m.unusual?.last, next = m.levels && nearest(m.levels), held = [...new Set((open || []).filter((x) => x.kind === 'position').map((x) => x.symbol))];
+  const tz = useStore((s) => s.settings.timezone), open = useStore((s) => s.botTrades?.positions), r = m.range, u = m.unusual?.last, next = m.levels && nearest(m.levels), held = [...new Set((open || []).filter((x) => x.kind === 'position').map((x) => x.symbol))];
   const linked = [...(partners?.alike || []).map((x) => ({ s: x.symbol, t: 'moves the same way' })), ...(partners?.opposite || []).map((x) => ({ s: x.symbol, t: 'moves the opposite way' }))].filter((x) => held.includes(x.s));
   const line = (name: string, text: React.ReactNode) => <div><dt>{name}</dt><dd>{text}</dd></div>;
   return <Section className="an-full" title="At a glance"><dl className="an-glance">
-    {m.shut ? line('Now', 'The market is shut.') : r && line('Now', <>Price is {where(r.place)}.{u && <> The last hour was {u.range >= 1.5 ? 'busy' : u.range <= 0.67 ? 'quiet' : 'about normal'}.</>}</>)}
+    {m.shut ? line('Now', 'The market is shut.') : r && line('Now', <>{m.rangeTo ? `At ${formatTime(m.rangeTo, tz, false)} price was` : 'Price was'} {where(r.place)}.{u && <> The last hour was {u.range >= 1.5 ? 'busy' : u.range <= 0.67 ? 'quiet' : 'about normal'}.</>}</>)}
     {r && line('Today', <>Moved {r.usedPct}% of a normal day’s distance.</>)}
     {row?.speeds && line('Trend', <>1 month {trendWord(row.speeds[0])}, 3 months {trendWord(row.speeds[1])}, 12 months {trendWord(row.speeds[2])}.</>)}
     {next && !!m.price && line('Next level', <>{next.name}, {next.price.toFixed(digits)}, {((Math.abs(next.price - m.price) / m.price) * 100).toFixed(2)}% {next.side}.</>)}
-    {row?.cost !== undefined && !!m.atr && line('Usual spread', <>About {((row.cost / 100) * m.atr).toFixed(digits)}, which is {row.cost.toFixed(1)}% of a normal day’s move.</>)}
+    {row?.cost !== undefined && !!m.atr && line('Usual spread', <>About {((row.cost / 100) * m.atr).toFixed(digits)}, which is {row.cost < 0.1 ? 'under 0.1' : row.cost.toFixed(1)}% of a normal day’s move.</>)}
     {open && line('Your trades', !held.length ? 'You have no open trades.' : <>{held.includes(symbol) && <>You have {symbol} open. </>}{linked.length ? linked.map((x) => `${x.s} is open and ${x.t}.`).join(' ') : partners ? (held.includes(symbol) ? '' : 'None of your open trades moves closely with this.') : 'Not compared yet.'}</>)}
   </dl></Section>;
 }
@@ -208,7 +210,7 @@ export function AnalyticsPage({ onClose, start }: { onClose: () => void; start?:
   return (
     <div className="dash an" role="region" aria-label="Analytics" ref={page}>
       <div className="an-top">
-        <div className="seg an-views" role="group" aria-label="What to look at">{([['all', 'All markets'], ['open', 'Before the open'], ['one', 'One market'], ['rates', 'Rates and dates'], ['mine', 'My trades'], ['tips', '15 models']] as [View, string][]).map(([v, t]) => <button key={v} className={view === v ? 'on' : ''} aria-pressed={view === v} onClick={() => show(v)}>{t}</button>)}</div>
+        <div className="seg an-views" role="group" aria-label="What to look at">{([['all', 'All markets'], ...(IS_DEMO ? [] : [['open', 'Before the open'] as [View, string]]), ['one', 'One market'], ['rates', 'Rates and dates'], ['mine', 'My trades'], ['tips', '15 models']] as [View, string][]).map(([v, t]) => <button key={v} className={view === v ? 'on' : ''} aria-pressed={view === v} onClick={() => show(v)}>{t}</button>)}</div>
         {(view === 'one' || view === 'tips') && !replay && <><h1>{symbol}</h1><span className="mono an-live">{live !== undefined ? live.toFixed(digits) : ''}</span>
           <div className="an-markets" role="group" aria-label="Market">{markets.map((s) => <button key={s} className={s === symbol ? 'on' : ''} aria-pressed={s === symbol} onClick={() => setPicked(s)}>{s}</button>)}</div>
           <MarketPick look={view === 'tips' ? setPicked : look} />
@@ -221,7 +223,7 @@ export function AnalyticsPage({ onClose, start }: { onClose: () => void; start?:
           {m?.note && <div className="an-note">{m.note}</div>}
           {!m && <><Section className="an-a w-6" title="Is it busy or quiet?" answer={`Reading about a year of ${symbol} candles. The first time takes about 10 seconds.`}><Waiting rows={6} /></Section><Section className="an-b w-6" title="How far has it moved today?"><Waiting rows={7} /></Section></>}
           {m && !m.error && <GlancePart m={m} row={row?.row} partners={alike?.partners} digits={digits} symbol={symbol} />}
-          {m?.range && <RangePart r={m.range} candles={Array.isArray(candles) ? candles : null} digits={digits} />}
+          {m?.range && <RangePart r={m.range} to={m.rangeTo} candles={Array.isArray(candles) ? candles : null} digits={digits} />}
           {m && <StandingPart r={row ? row.row : undefined} />}
           {m?.levels && m.levels.length > 0 && !!m.price && <LevelsPart levels={m.levels} digits={digits} price={m.price} />}
           {m?.unusual && (m.unusual.slots.length ? <UnusualPart u={m.unusual} tz={tz} digits={digits} /> : <Section className="an-a w-4" title="Is it busy or quiet?" answer={`Only ${m.unusual.sessions} past days of 15-minute candles, and it needs ${FEW}.`} />)}

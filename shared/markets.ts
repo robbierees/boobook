@@ -48,3 +48,11 @@ export function exchangesIn(names: string[]): string[] {
   const n = new Map<string, number>(); for (const x of names) { const e = exchangeOf(x); if (e) n.set(e, (n.get(e) || 0) + 1); }
   return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([e]) => e);
 }
+
+/** One pip for a currency pair, from how many decimals the broker prices it to: five decimals or four is 0.0001, three or two is 0.01. */
+export const pipSize = (digits: number): number => 10 ** -(digits % 2 ? digits - 1 : digits);
+/** A distance in the unit traders use for that market: pips for a currency pair, points for everything else. */
+export function distance(symbol: string, d: number, digits: number): string {
+  if (sectionOf(symbol) !== 'Forex' || digits < 2) return `${d.toFixed(digits)} points`;
+  const p = d / pipSize(digits); return `${p < 100 ? p.toFixed(1) : Math.round(p)} ${p.toFixed(1) === '1.0' ? 'pip' : 'pips'}`;
+}

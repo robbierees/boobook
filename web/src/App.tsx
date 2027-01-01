@@ -1,3 +1,4 @@
+import { holidayOn } from '../../shared/specialdays';
 import { MarketColumn, NewsTables, QuoteBar } from './Terminal';
 import { PhoneMarkets, PhoneMore, PhoneNav, usePhone, type MoreGroup, type PhoneTab } from './PhoneHome';
 import { onPhone } from './phone';
@@ -430,7 +431,7 @@ export function App() {
         <button role="tab" aria-selected={page === 'analytics'} className={page === 'analytics' ? 'on' : ''} title="What is moving, how far a market has gone today, the nearest levels, what you could lose, and how your trades are going" onClick={() => setPage('analytics')}>{ICONS.analytics}Analytics</button>
         <button role="tab" aria-selected={page === 'company'} className={page === 'company' ? 'on' : ''} title="Understand a share: what it earns, how healthy it is, what it costs against its past and similar companies, and its own reports" onClick={() => setPage('company')}>{ICONS.company}Company</button>
         <button role="tab" aria-selected={page === 'screener'} className={page === 'screener' ? 'on' : ''} title="Find markets and shares by price, gains, trend, size and more" onClick={() => setPage('screener')}>{ICONS.find}Screener</button>
-        {(!ws.hideLearn || page === 'learn') && <button role="tab" aria-selected={page === 'learn'} className={page === 'learn' ? 'on' : ''} title="New to trading? Short lessons you learn by doing, with pretend money" onClick={() => setPage('learn')}>{ICONS.learn}Learn</button>}
+        {(!ws.hideLearn || page === 'learn') && <button role="tab" aria-selected={page === 'learn'} className={page === 'learn' ? 'on' : ''} title="New to trading? Thirty short lessons on real charts. Nothing in them can place a trade" onClick={() => setPage('learn')}>{ICONS.learn}Learn</button>}
         {(ws.desks || []).map((d) => (<button key={d.id} role="tab" aria-selected={!page && desk?.id === d.id} className={!page && desk?.id === d.id ? 'on' : ''} onClick={() => { setDash(false); setDeskOpen(true); showDesk(d.id); }}>{d.name}</button>))}
         <Menu label={phone ? '+ New workspace' : <>＋<span className="ws-word">{' Workspace'}</span></>} title="Build your own screen from widgets">{(close) => (<>
           {TEMPLATES.filter((t) => !t.market).map((t) => (<button key={t.id} role="menuitem" onClick={() => { close(); setDash(false); setDeskOpen(true); void newDesk(t.id); }}><span className="tick" /><span><b>{t.name}</b><br />{t.about}</span></button>))}
@@ -491,7 +492,7 @@ export function App() {
         </>)}</Menu>
         {phone && <ReplayBar />}
         <span className="spacer" />
-        {botTrades?.balance !== undefined && <span className="balance" title={IS_DEMO ? "A pretend balance, so you can try the order ticket. Nothing here is real." : "The bot account's balance (closed trades only; open trades are not counted until they close). View only."}>{botTrades.accountKind === 'pretend' ? 'Pretend balance' : botTrades.accountKind === 'live' ? 'Balance (LIVE)' : 'Balance (demo)'} <b className="mono">{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
+        {botTrades?.balance !== undefined && <span className="balance" title={IS_DEMO ? "A practice balance, so you can try the order ticket at real prices. No order is ever sent." : "The bot account's balance (closed trades only; open trades are not counted until they close). View only."}>{botTrades.accountKind === 'pretend' ? 'Practice balance' : botTrades.accountKind === 'live' ? 'Balance (LIVE)' : 'Balance (demo)'} <b className="mono">{botTrades.balance.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
         <span className={`feed ${realHere(panel.symbol) ? (realUp ? 'live' : 'ctrader') : status.mode} ${realHere(panel.symbol) && !realUp ? 'down' : status.state}`} title={realHere(panel.symbol) ? 'Real live prices from Bitstamp' : status.detail}><i />{realHere(panel.symbol) ? (realUp ? 'REAL PRICES' : 'PRICES STOPPED') : status.mode === 'mock' ? 'FAKE PRICES' : status.state === 'live' ? 'Live' : `${FEED_NAME[status.mode] || status.name || 'cTrader'}: ${status.state}`}</span>
         <i className="tb-sep not-phone" aria-hidden="true" />
         <NoticeBell where="not-phone" />
@@ -502,7 +503,7 @@ export function App() {
       {phone && <div className="wsbar" role="tablist" aria-label="Workspaces">{pageTabs}</div>}
       <Ticker where={railOpen ? 'phone' : 'narrow'} />
       <FeedBanner />
-      {!phone && !page && !desk && <QuoteBar symbol={panel.symbol} />}
+      {!phone && !page && (!desk || desk.addons.some((a) => a.type === 'charts')) && <QuoteBar symbol={panel.symbol} />}
       {desk && !page && chartBar}
       <div className="main">
         {railOpen && <div className="not-phone rail-wrap"><MarketsRail onClose={() => setRailOpen(false)} />{!phone && <div className="only-wide termcol"><NewsTables symbol={panel.symbol} /></div>}</div>}
@@ -778,7 +779,7 @@ function OrderDialog() {
     <div className="modal-back dialog-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <div className="modal dialog" role="dialog" aria-modal="true" aria-label="Place this trade">
         <h2>{buy ? 'BUY' : 'SELL'} {symbol} <span className="mono">{live ?? ''}</span></h2>
-        <div className="order-acct">{acct === 'live' ? 'REAL MONEY ACCOUNT' : acct === 'demo' ? 'Demo account (not real money)' : acct === 'pretend' ? 'Pretend account (nothing is sent anywhere)' : 'Checking the account…'}</div>
+        <div className="order-acct">{acct === 'live' ? 'REAL MONEY ACCOUNT' : acct === 'demo' ? 'Demo account (not real money)' : acct === 'pretend' ? 'Practice account (nothing is sent anywhere)' : 'Checking the account…'}</div>
         {!d && <div className="scr-row"><button type="button" className={buy ? 'on' : ''} onClick={() => setF({ ...f, side: 'buy' })}>Buy</button><button type="button" className={!buy ? 'on' : ''} onClick={() => setF({ ...f, side: 'sell' })}>Sell</button></div>}
         <div className="scr-row"><button type="button" className={f.market ? 'on' : ''} title="Fill now at whatever the live price is" onClick={() => setF({ ...f, market: true })}>Now, at the market</button><button type="button" className={!f.market ? 'on' : ''} title="Wait until price reaches the entry you type" onClick={() => setF({ ...f, market: false, entry: f.entry || (live !== undefined ? String(live) : '') })}>At my price</button></div>
         {!f.market && <label className="setting">Entry<input type="number" inputMode="decimal" step="any" value={f.entry} onChange={(e) => setF({ ...f, entry: e.target.value })} /></label>}
@@ -804,7 +805,7 @@ function OrderDialog() {
         </>)}
         {!ready && <div className="note">Type a stop and a target. Boobook never sends an order without both.</div>}
         {!lost && !check && ready && Number(size) > 0 && <div className="note">Checking with the server…</div>}
-        <div className="note">Money figures are in your account's own currency at the current exchange rate, and ignore spread, slippage and fees. {IS_DEMO ? 'This is a pretend account: nothing is sent anywhere.' : "The stop and target go to the broker with the order."}</div>
+        <div className="note">Money figures are in your account's own currency at the current exchange rate, and ignore spread, slippage and fees. {IS_DEMO ? 'This is a practice account: nothing is sent anywhere.' : "The stop and target go to the broker with the order."}</div>
         <div className="dialog-buttons">
           <button type="button" onClick={close}>Cancel</button>
           <button type="button" className={buy ? 'primary' : 'danger'} disabled={!!cannot || planBlocks} onClick={go} title={planBlocks ? 'Tick every line of your checklist first' : undefined}>{cannot || (planBlocks ? (check?.planCheck?.enforce && check.planCheck.breaches.length ? 'Your plan blocks this' : 'Tick the checklist first') : `Send ${buy ? 'BUY' : 'SELL'} ${order.volume} ${symbol}`)}</button>
@@ -844,6 +845,7 @@ function Ticker({ where }: { where: 'phone' | 'narrow' | 'tabs' }) {
 const SESSIONS: [string, string, number, number][] = [['Sydney', 'Australia/Sydney', 7, 16], ['Tokyo', 'Asia/Tokyo', 9, 18], ['London', 'Europe/London', 8, 17], ['New York', 'America/New_York', 8, 17]];
 /** True while that city's usual trading day is on (its own clock, so daylight saving is handled; weekends are closed). */
 export function sessionOpen(tz: string, from: number, to: number, now: Date): boolean {
+  const ex = { 'Australia/Sydney': 'AU', 'Asia/Tokyo': 'JP', 'Europe/London': 'UK', 'America/New_York': 'US' }[tz]; if (ex && holidayOn(ex, now.getTime() / 1000)) return false;
   const parts = new Intl.DateTimeFormat('en-GB', { timeZone: tz, weekday: 'short', hour: 'numeric', hourCycle: 'h23' }).formatToParts(now);
   const day = parts.find((x) => x.type === 'weekday')?.value, hour = Number(parts.find((x) => x.type === 'hour')?.value);
   return day !== 'Sat' && day !== 'Sun' && hour >= from && hour < to;

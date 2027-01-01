@@ -33,7 +33,7 @@ const span = (secs: number) => { const m = Math.max(0, Math.round(secs / 60)), d
 interface Hours { hours?: { open: boolean; changes?: number | null } }
 
 export function QuoteBar({ symbol }: { symbol: string }) {
-  const own = useDigits(symbol), share = isShareSymbol(symbol), replay = useStore((s) => !!s.workspace.replay?.active);
+  const own = useDigits(symbol), share = isShareSymbol(symbol), replay = useStore((s) => !!s.workspace.replay?.active), free = useStore((s) => s.status.mode === 'crypto'); // free crypto prices: no account behind them, and the market never shuts
   const about = useStore((s) => s.symbols.find((x) => x.name === symbol)?.description), live = useStore((s) => s.prices[symbol]), before = useStore((s) => s.prevClose[symbol]);
   const day = useShareCloses(share && !replay ? [symbol] : [])[symbol]; // a share has no live price here: its last daily close
   const q = useQuotes([symbol])[symbol], { d } = useLevels(share ? '' : symbol), { d: hrs } = usePoll<Hours>(share ? null : `/api/hours?symbol=${encodeURIComponent(symbol)}`, 60);
@@ -54,10 +54,10 @@ export function QuoteBar({ symbol }: { symbol: string }) {
         {cell('Prev close', px(prev, digits))}
         <div className="qb-c qb-range" title="Where price sits between today's low and high"><i>Day range</i><div>{top !== undefined && low !== undefined && price !== undefined && top > low && <u style={{ left: `${((price - low) / (top - low)) * 100}%` }} />}</div></div>
         {cell('Avg day used', L && Number.isFinite(L.usedPct) ? `${Math.round(L.usedPct)}%` : '–', 'qb-wide')}
-        {cell(h && !h.open ? 'Opens in' : 'Closes in', left !== null ? span(left) : '–', 'qb-wide')}
+        {free ? cell('Hours', 'Never closes', 'qb-wide') : cell(h && !h.open ? 'Opens in' : h && left === null ? 'Hours' : 'Closes in', left !== null ? span(left) : h?.open ? 'Never closes' : '–', 'qb-wide')}
       </>}
       <span className="spacer" />
-      {!share && <div className="qb-deal">
+      {!share && !free && <div className="qb-deal">
         <button className="sell" title={`Plan a sell on ${symbol}: it draws the entry, stop and target on the chart. Nothing is sent.`} onClick={() => void planMarket(symbol, 'short')}><i>Sell</i><b><Tick v={q?.bid}>{px(q?.bid, digits)}</Tick></b></button>
         <span title="Spread: the gap between Sell and Buy">{q ? spreadWords(q, digits) : '–'}</span>
         <button className="buy" title={`Plan a buy on ${symbol}: it draws the entry, stop and target on the chart. Nothing is sent.`} onClick={() => void planMarket(symbol, 'long')}><i>Buy</i><b><Tick v={q?.ask}>{px(q?.ask, digits)}</Tick></b></button>
@@ -153,7 +153,7 @@ export function NewsTables({ symbol, rows = 5 }: { /** left out: medium and high
   const when = (t: number) => { const [day, clock] = formatTime(t, tz).split(' '); return day === today ? clock : `${day.slice(0, 5)} ${clock}`; };
   const ago = (t: number) => { const m = Math.max(0, Math.round((now - t) / 60)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
   return <>
-    <section className="tp"><h3>Coming up <span>{symbol ? ccy.join(', ') : 'medium and high impact'}</span></h3>
+    <section className="tp"><h3>Coming up <span>{symbol ? [...ccy, 'all high impact'].join(', ') : 'medium and high impact'}</span></h3>
       {next.length ? <table className="tt cal"><thead><tr><th>Time</th><th>Ccy</th><th>Event</th><th>Fcst</th><th>Prev</th></tr></thead><tbody>{next.map((e) => <tr key={`${e.time}${e.title}`} className={e.impact === 'High' ? 'big' : ''} title={`${e.title} · ${e.impact} impact`}><td>{when(e.time)}</td><td>{e.currency}</td><td>{e.title}</td><td>{e.forecast || '–'}</td><td>{e.previous || '–'}</td></tr>)}</tbody></table> : <p>{d ? 'Nothing more on this week’s calendar' : failed ? 'Could not load the calendar' : 'Loading…'}</p>}
     </section>
     <section className="tp grow"><h3>Headlines</h3>

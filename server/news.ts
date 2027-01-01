@@ -11,7 +11,6 @@ export const FEEDS: { name: string; url: string }[] = [
   { name: 'RBA', url: 'https://www.rba.gov.au/rss/rss-cb-media-releases.xml' },
   { name: 'ForexLive', url: 'https://www.forexlive.com/feed/news' }, // FXStreet refuses requests from cloud computers
   { name: 'CNBC Markets', url: 'https://www.cnbc.com/id/20910258/device/rss/rss.html' },
-  { name: 'BBC Business', url: 'https://feeds.bbci.co.uk/news/business/rss.xml' },
 ];
 const CALENDAR_TTL = 60 * 60, NEWS_TTL = 10 * 60, MAX_BYTES = 1_500_000;
 

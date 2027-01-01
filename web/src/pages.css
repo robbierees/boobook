@@ -45,7 +45,7 @@
 .co-id { font-size: 14px; } .co-words, .co-line, .co-about, .co-news, .co-dial, .co-switch, .co-worth { font-size: 15px; line-height: 1.45; } .co-worth b { font-size: 24px; }
 
 /* workspaces: panels edge to edge with one line between them */
-.desk-grid { gap: 1px; padding: 0; background: #000; } .desk-bar { padding: 0 10px; min-height: 34px; background: #000; border-color: var(--rule); } .desk-name { font-size: 15px; letter-spacing: 0; } .addon { border: 0; outline: 1px solid var(--rule); border-radius: 0; background: #000; box-shadow: none; }
+.desk-grid { gap: 1px; padding: 0; grid-auto-rows: calc((100% - 11px) / 12); background: #000; } .desk-bar { padding: 0 10px; min-height: 34px; background: #000; border-color: var(--rule); } .desk-name { font-size: 15px; letter-spacing: 0; } .addon { border: 0; outline: 1px solid var(--rule); border-radius: 0; background: #000; box-shadow: none; }
 .addon .addon-head { min-height: 28px; padding: 0 6px 0 10px; background: var(--strip); border-bottom: 1px solid var(--rule); } .addon-head > b { font-size: 14px; } .addon-head > b::before { content: none; } .addon-tools button, .addon .addon-tools button { background: transparent; border: 0; box-shadow: none; height: 24px; min-height: 24px; } .addon-market { border: 0; border-radius: 2px; background: #262b35; font-size: 14px; }
 .addon .tile, .addon .tile.hero { border: 0; border-left: 1px solid var(--rule); border-radius: 0; background: transparent; padding: 2px 12px; } .addon .tile:first-child { border-left: 0; }
 
@@ -256,3 +256,10 @@ table.cal { display: table; }
 @media (min-width: 961px) and (pointer: fine) { .wg.ad { container-type: size; } .ad .bo-sh { min-height: 0; } .ad-codes .bo-sh { height: 26px; } @container (min-width: 1040px) { .ad-s { grid-template-columns: minmax(0, 3.2fr) minmax(36px, 1fr) 46px 76px; gap: 0 8px; } .ad-a { width: 27%; height: 100cqh; gap: 4px; justify-content: space-between; } .ad-b { width: 30%; } .ad-s { height: clamp(21px, calc((100cqh - 26px) / 11), 38px); } .ad-m { height: clamp(21px, calc((100cqh - 66px) / 10), 38px); } .wg .ad-foot { margin: 0; } } }
 .asx-more { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 18px; margin-top: 8px; } .asx-more details { flex: 1 1 200px; } .asx-more summary { min-height: 32px; display: inline-flex; align-items: center; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 @media (pointer: coarse) { .asx-more summary { min-height: 40px; } }
+
+/* news coming up: what it is, what is expected, and when */
+.ev-f { display: block; font-style: normal; font-size: 13px; line-height: 1.35; } .ev-w { text-align: right; white-space: nowrap; line-height: 1.35; } .ev-w i { display: block; font-style: normal; font-size: 13px; }
+.ef-cmp-top > span:not(.seg) { margin-right: auto; }
+/* a share's long name gives way before its price does, and a full row of workspaces fades at its edges instead of cutting a word in half */
+.pane-head .share-wrap { min-width: 0; flex: 0 1 auto; } .pane-head .share-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 701px) and (min-height: 501px) { .term .topbar .wsbar { mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%); } }

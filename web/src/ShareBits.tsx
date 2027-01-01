@@ -51,8 +51,8 @@ export function ShareTag({ symbol }: { symbol: string }) {
   const row = (k: string, v: string | number | undefined | null) => (v === undefined || v === null || v === '' ? null : <div className="row"><span>{k}</span><b className="mono">{v}</b></div>);
   return (
     <span className="share-wrap">
-      <button className="share-tag" title="A share chart from the free price source, not your broker: daily and weekly candles, adjusted for splits and dividends, up to half an hour old. You cannot trade it from here. Click for details." onClick={(e) => { e.stopPropagation(); setOpen((x) => !x); }}>
-        {d?.name || shareName(ticker) || 'Share'} · daily{line ? ` · ${line}` : ''}
+      <button className="share-tag" title="A share chart from the free price source, not your broker: daily and weekly candles, at the prices that traded (adjusted for splits only), up to half an hour old. You cannot trade it from here. Click for details." onClick={(e) => { e.stopPropagation(); setOpen((x) => !x); }}>
+        {d?.name || shareName(ticker) || 'Share'} · daily prices{line ? ` · ${line}` : ''}
       </button>
       {open && (
         <div className="share-card" onClick={(e) => e.stopPropagation()}>

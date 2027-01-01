@@ -71,3 +71,5 @@ export function nextOpen(e: Exchange, now: number): number | undefined {
   return undefined;
 }
 export const KIND_WORDS: Record<DayKind, string> = { closed: 'Closed', early: 'Closes early', expiry: 'Expiry', index: 'Index change' };
+/** The holiday an exchange is closed for on its own date at that moment, if there is one. */
+export function holidayOn(ex: string, t: number): string | undefined { const e = EXCHANGES.find((x) => x.id === ex); return e && specialDays().find((d) => d.ex === ex && d.kind === 'closed' && d.day === dayIn(e.tz, t))?.name; }

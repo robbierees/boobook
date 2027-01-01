@@ -7,10 +7,12 @@ import { ShowGradeButton, showGrade } from './gradeshow';
 import { MarketIcon } from './MarketIcon';
 import { PaperWidget } from './Paper';
 import { deskMarket } from '../../shared/desktemplates';
+import { onceEach, type MarketsView } from '../../shared/profile';
+import { holidayOn } from '../../shared/specialdays';
 import { useEffect, useMemo, useState } from 'react';
 import type { AddOn, AddOnType, Candle, Tf } from '../../shared/types';
 import { formatTime } from '../../shared/sessions';
-import { SECTIONS, exchangeList, exchangeListName, exchangesIn } from '../../shared/markets';
+import { SECTIONS, distance, sectionOf, exchangeList, exchangeListName, exchangesIn } from '../../shared/markets';
 import { SHARE_LISTS } from '../../shared/sharelists';
 import { positionSize } from '../../shared/sizing';
 import type { PlanCheck, PlanDay } from '../../shared/plan';
@@ -57,7 +59,10 @@ export function usePoll<T>(url: string | null, seconds: number): { d: T | null; 
   }, [url, seconds, replay]);
   return { d, failed };
 }
-export const Wait = ({ failed, what }: { failed: boolean; what: string }) => <div className="wg-note">{failed ? `Could not load ${what}. It will try again.` : `Loading ${what}…`}</div>;
+export const Wait = ({ failed, what }: { failed: boolean; what: string }) => {
+  const share = /\$[A-Z0-9][A-Z0-9.\-]*/i.test(what); // the free share prices are one figure a day: trying again will not help
+  return <div className="wg-note">{!failed ? `Loading ${what}…` : share ? 'This needs live prices from your broker, and the free share prices are one figure a day. Open one of your broker’s markets to see it.' : `Could not load ${what}. It will try again.`}</div>;
+};
 export const useDigits = (symbol: string) => useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits ?? 2);
 export const px = (n: number | null | undefined, digits: number) => (typeof n === 'number' && Number.isFinite(n) ? n.toFixed(digits) : '–');
 const Grade = ({ g }: { g: string }) => <span className={`wg-grade g-${g}`}>{g}</span>;
@@ -65,11 +70,13 @@ const Open = ({ symbol, dir }: { symbol: string; dir?: 'long' | 'short' }) => <b
 
 // ---- Best set-ups now ----
 interface Best { symbol: string; direction: 'long' | 'short'; grade: string; met: number; of: number; missing: string[]; blockers: string[] }
+/** One row a market: its better side. A market that scores the same both ways has no set-up, so it is left out. */
+const oneSide = (l: Best[]) => l.filter((r) => l.every((x) => x.symbol !== r.symbol || x === r || x.met < r.met));
 function BestWidget({ face }: WidgetProps) {
   const kind = useStore((s) => { const w = s.workspace; return deskMarket(w?.desk ? (w.desks || []).find((x) => x.id === w.desk) : null); });   // a workspace about one kind of market lists that kind only
   const { d, failed } = usePoll<{ status: { markets: number; graded: number }; inSection?: { graded: number; trading: number } | null; best: Best[] }>(`/api/gradescan${kind ? `?section=${encodeURIComponent(kind)}` : ''}`, 60);
   if (!d?.best) return <Wait failed={failed} what="the graded markets" />;
-  const rows = d.best.slice(0, face === 'small' ? 3 : face === 'large' ? 12 : 7);
+  const rows = oneSide(d.best).slice(0, face === 'small' ? 3 : face === 'large' ? 12 : 7);
   return (
     <div className="wg">
       {!rows.length && <div className="wg-note">{kind ? `No ${kind} market is graded and trading right now.` : 'No market has been graded yet. The scan fills this in as it goes.'}</div>}
@@ -151,17 +158,19 @@ function LooksWidget({ face }: WidgetProps) {
 function SessionsWidget({ face }: WidgetProps) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => { const t = window.setInterval(() => setNow(new Date()), 20000); return () => window.clearInterval(t); }, []);
-  const cities = CITIES.map(([name, tz, from, to]) => cityClock(name, weekMinute(now, tz), from, to));
-  const zones = zoneClocks(weekMinute(now, 'America/New_York'));
+  const ny = weekMinute(now, 'America/New_York');
+  const cities = CITIES.map(([name, tz, from, to], i) => { const t = weekMinute(now, tz), h = holidayOn(['AU', 'JP', 'UK', 'US'][i], now.getTime() / 1000), c = cityClock(name, t, from, to, name === 'Sydney' ? 17 * 60 + ((t - ny + 7 * 1440) % (7 * 1440)) : 0); return { ...c, ...(h && (c.open || c.mins < 1440 - (t % 1440)) ? { holiday: h } : {}) }; });
+  const zones = zoneClocks(ny).map((z, i) => ({ ...z, holiday: cities[[1, 2, 3][i]].holiday }));
   const next = [...zones].sort((x, y) => (x.on === y.on ? x.mins - y.mins : x.on ? -1 : 1))[0];
   return (
     <div className="wg">
-      <div className="wg-head"><b className={next.on ? 'up' : ''}>{next.on ? `${next.name} is on` : `Next: ${next.name}`}</b><span className="mono">{next.on ? `${span(next.mins)} left` : `in ${span(next.mins)}`}</span></div>
+      <div className="wg-head"><b className={next.on && !next.holiday ? 'up' : ''}>{next.on ? `${next.name} is on` : `Next: ${next.name}`}</b><span className="mono">{next.on ? `${span(next.mins)} left` : `in ${span(next.mins)}`}</span></div>
+      {next.on && next.holiday && <div className="wg-note">It is a holiday there ({next.holiday}), so expect thin trading.</div>}
       {face !== 'small' && cities.map((c) => (
-        <div key={c.name} className="wg-row"><span className={`wg-dot ${c.open ? 'on' : ''}`} /><b>{c.name}</b><span className="spacer" /><span className="mono">{c.open ? `open, ${span(c.mins)} left` : `opens in ${span(c.mins)}`}</span></div>
+        <div key={c.name} className="wg-row"><span className={`wg-dot ${c.open && !c.holiday ? 'on' : ''}`} /><b>{c.name}</b><span className="spacer" /><span className="mono">{c.holiday ? 'holiday today' : c.open ? `open, ${span(c.mins)} left` : `opens in ${span(c.mins)}`}</span></div>
       ))}
       {face !== 'small' && zones.map((z) => (
-        <div key={z.name} className="wg-row"><span className={`wg-dot ${z.on ? 'on' : ''}`} /><span>{z.name}</span><span className="spacer" /><span className="mono">{z.on ? `on, ${span(z.mins)} left` : `in ${span(z.mins)}`}</span></div>
+        <div key={z.name} className="wg-row"><span className={`wg-dot ${z.on && !z.holiday ? 'on' : ''}`} /><span>{z.name}</span><span className="spacer" /><span className="mono">{z.on ? `on, ${span(z.mins)} left` : `in ${span(z.mins)}`}</span></div>
       ))}
     </div>
   );
@@ -172,14 +181,14 @@ interface Levels { symbol: string; price: number; atrDaily: number; rangeToday: 
 export const useLevels = (symbol: string) => usePoll<Levels>(symbol ? `/api/levels?symbol=${encodeURIComponent(symbol)}` : null, 60);
 function LevelsWidget({ face, symbol }: WidgetProps) {
   const digits = useDigits(symbol), live = useStore((s) => s.prices[symbol]);
-  const { d, failed } = useLevels(symbol);
+  const { d, failed } = useLevels(symbol), fx = sectionOf(symbol) === 'Forex';
   if (d?.error) return <div className="wg-note">{d.error}</div>;
   if (!d?.levels) return <Wait failed={failed} what={`the key levels for ${symbol}`} />;
   const price = live ?? d.price, all = [...d.levels].sort((x, y) => y.price - x.price);
   const above = all.filter((l) => l.price > price), below = all.filter((l) => l.price <= price);
   const show = face === 'small' ? [...above.slice(-1), ...below.slice(0, 1)] : all;
   const row = (l: Levels['levels'][number]) => (
-    <div key={l.name + l.price} className="wg-row"><span>{l.name}</span><span className="spacer" /><span className="mono">{px(l.price, digits)}</span><span className={`mono wg-away ${l.price > price ? 'up' : 'down'}`}>{l.price > price ? '+' : '−'}{px(Math.abs(l.price - price), digits)}</span></div>
+    <div key={l.name + l.price} className="wg-row"><span>{l.name}</span><span className="spacer" /><span className="mono">{px(l.price, digits)}</span><span className={`mono wg-away ${l.price > price ? 'up' : 'down'}`}>{l.price > price ? '+' : '−'}{fx ? distance(symbol, Math.abs(l.price - price), digits ?? 5) : px(Math.abs(l.price - price), digits)}</span></div>
   );
   return (
     <div className="wg">
@@ -295,18 +304,20 @@ function MoversWidget({ a, face, save }: WidgetProps) {
   const [older, setOlder] = useState(false); // the last answer kept from before, while a new one is worked out
   const { d, failed } = usePoll<ScreenResult & { error?: string; older?: boolean }>(`/api/screener?universe=${encodeURIComponent(universe)}&tf=D&limit=60&soon=1`, older ? 20 : 300);
   useEffect(() => { setOlder(!!d?.older); }, [d]);
+  const kind = (SECTIONS as readonly string[]).includes(universe), now = usePoll<MarketsView>(kind ? '/api/analytics/markets' : null, 60).d, today = kind ? (now?.rows ?? []).filter((r) => r.section === universe && !r.jump && !r.stale && r.usedPct !== undefined) : [], live = today.length >= 5; // today against yesterday's close
   const pick = <label className="wg-pick">From <select value={universe} onChange={(e) => save((x) => { x.opt = { ...x.opt, list: e.target.value }; })}><option value="favourites">My favourites</option>{SECTIONS.map((s) => <option key={s} value={s}>{s}</option>)}{exchanges.map((e) => <option key={e} value={exchangeList(e)}>{exchangeListName(exchangeList(e))}</option>)}{SHARE_LISTS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>;
-  if (d?.error) return <div className="wg">{pick}<div className="wg-note">{d.error}</div></div>;
-  if (!d?.rows) return <div className="wg">{pick}<Wait failed={failed} what="the movers" /></div>;
-  const n = face === 'small' ? 2 : face === 'large' ? 8 : 4, sorted = [...d.rows].sort((x, y) => y.changePct - x.changePct);
+  if (!live && d?.error) return <div className="wg">{pick}<div className="wg-note">{d.error}</div></div>;
+  if (!live && !d?.rows) return <div className="wg">{pick}<Wait failed={failed} what="the movers" /></div>;
+  const from: { symbol: string; changePct: number }[] = live ? onceEach(today).map((r) => ({ symbol: r.symbol, changePct: r.dayPct })) : d!.rows, scanned = live ? from.length : d!.scanned;
+  const n = face === 'small' ? 2 : face === 'large' ? 8 : 4, sorted = [...from].sort((x, y) => y.changePct - x.changePct);
   const up = sorted.filter((r) => r.changePct > 0).slice(0, n), down = sorted.filter((r) => r.changePct < 0).slice(-n).reverse();
-  const row = (r: ScreenResult['rows'][number]) => <div key={r.symbol} className="wg-row"><Open symbol={r.symbol} /><span className="spacer" /><b className={`mono ${r.changePct >= 0 ? 'up' : 'down'}`}>{r.changePct >= 0 ? '+' : ''}{r.changePct.toFixed(2)}%</b></div>;
+  const row = (r: { symbol: string; changePct: number }) => <div key={r.symbol} className="wg-row"><Open symbol={r.symbol} /><span className="spacer" /><b className={`mono ${r.changePct >= 0 ? 'up' : 'down'}`}>{r.changePct >= 0 ? '+' : ''}{r.changePct.toFixed(2)}%</b></div>;
   return (
     <div className="wg">
       {face !== 'small' && pick}
-      {!up.length && !down.length && <div className="wg-note">{d.scanned ? 'Nothing has moved in this list.' : 'There are no markets in this list. Pick another one above.'}</div>}
+      {!up.length && !down.length && <div className="wg-note">{scanned ? 'Nothing has moved in this list.' : 'There are no markets in this list. Pick another one above.'}</div>}
       {up.map(row)}{up.length > 0 && down.length > 0 && <hr className="wg-hr" />}{down.map(row)}
-      {face !== 'small' && <div className="wg-foot">Last finished daily candle against the one before, over {d.scanned} markets.{d.older ? ' From the last check. A new one is being worked out.' : ''}</div>}
+      {face !== 'small' && <div className="wg-foot">{live ? `Today so far against yesterday’s close, over ${scanned} markets.` : `Last finished daily candle against the one before, over ${scanned} markets.${d?.older ? ' From the last check. A new one is being worked out.' : ''}`}</div>}
     </div>
   );
 }
@@ -375,7 +386,7 @@ function VolWidget({ face, symbol }: WidgetProps) {
         <Gauge rank={d.own.rank} label={`${symbol} is jumpier than on ${d.own.rank} per cent of the last ${d.own.days} days`} />
         {face !== 'small' && <div className="wg-foot">{symbol}'s usual daily range is {d.own.atrPct}% of its price. That is bigger than on {d.own.rank}% of its last {d.own.days} days.</div>}
       </> : <div className="wg-note">Not enough daily history for {symbol} yet.</div>}
-      {face !== 'small' && (d.fear ? <>
+      {face !== 'small' && /^(Indices|Shares and other)$/.test(sectionOf(symbol)) && (d.fear ? <>
         <div className="wg-head wg-sep"><b className="mono">VIX {d.fear.level.toFixed(1)}</b><span>{d.fear.view ? `${VOL_WORD[d.fear.view.label].toLowerCase()} for the last year` : ''}</span></div>
         {d.fear.view && <Gauge rank={d.fear.view.rank} label={`The VIX is higher than on ${d.fear.view.rank} per cent of the last year`} />}
         {face === 'large' && <div className="wg-foot">The VIX is the US share market's expected swings. Above 20 traders are nervous, above 30 they are frightened.</div>}
@@ -396,7 +407,7 @@ function CostsWidget({ face, symbol }: WidgetProps) {
   const sw = d.swap, signed = (n: number) => `${n > 0 ? '+' : ''}${n}`;
   return (
     <div className="wg">
-      <div className="wg-head"><b className="wg-big mono">{px(d.spread, digits)}</b><span>spread ({d.spreadPct}% of price)</span></div>
+      <div className="wg-head"><b className="wg-big mono">{distance(symbol, d.spread, digits ?? 2).split(' ')[0]}</b><span>{distance(symbol, d.spread, digits ?? 2).split(' ')[1]} spread</span></div>
       {face !== 'small' && <div className="wg-row"><span>Sell at</span><b className="mono">{px(d.bid, digits)}</b><span className="spacer" /><span>Buy at</span><b className="mono">{px(d.ask, digits)}</b></div>}
       {SWAP_VERIFIED && sw ? <>
         <div className="wg-row"><span>Hold a buy overnight</span><span className="spacer" /><b className={`mono ${sw.long >= 0 ? 'up' : 'down'}`}>{signed(sw.long)} {UNIT[sw.unit]}</b></div>
@@ -428,7 +439,7 @@ function CotWidget({ face, symbol }: WidgetProps) {
             <div className="wg-row"><span>Open interest</span><span className="spacer" /><span className="mono">{big(v.openInterest)} ({v.oiChange >= 0 ? '+' : ''}{big(v.oiChange)})</span></div>
             {face === 'large' && <div className="wg-row"><span>Hedgers (commercials)</span><span className="spacer" /><span className="mono">net {big(v.commNet)}</span></div>}
             {r.note && <div className="wg-foot">{r.note}</div>}
-            <div className="wg-foot">Futures market, as at {v.date.split('-').reverse().join('/')}. Published weekly.</div>
+            <div className="wg-foot">Futures market, as at {v.date.split('-').reverse().join('/')}. Published weekly by the US Commodity Futures Trading Commission.</div>
           </>}
         </div>); })}
     </div>
@@ -481,7 +492,7 @@ function EarningsList({ a, face, save }: WidgetProps) {
 export function widgetBody(p: WidgetProps): React.ReactNode | undefined {
   switch (p.a.type) {
     case 'banks': case 'yields': case 'results': case 'days': case 'handover': case 'beforeopen': return <MacroWidget {...p} />;
-    case 'asxall': return <AsxListWidget />;
+    case 'asxall': return <AsxListWidget start={p.a.opt?.band} onBand={(v) => p.save((x) => { x.opt = { ...x.opt, band: v }; })} />;
     case 'asxetfs': return <EtfListWidget />;
     case 'asxday': return <AsxDayWidget />;
     case 'divs': return <DividendsWidget />;

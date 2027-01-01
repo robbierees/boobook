@@ -16,6 +16,8 @@ export function backReturn(c: Candle[], months: number): number | undefined {
   if (!was || !(was.close > 0) || first.getTime() / 1000 - was.time > 15 * 86400) return undefined;
   const up = last.close / was.close; return +(100 * ((months > 12 ? up ** (12 / months) : up) - 1)).toFixed(1);
 }
+/** Where a comparison over some years starts: the last weekly close at or before the date, or the first one there is. */
+export function etfStart(points: [number, number][], want: number): number { let at = points[0]?.[0] ?? want; for (const [x] of points) { if (x > want) break; at = x; } return at; }
 /** The latest day on which a fund's figures in the source do not add up: a price that jumps three times over from one close to the next (units were joined or split and the older prices were left as they were),
  * or two payments within three days (the estimate and the final one both counted). Anything measured across that day is left blank. Found on 1 January 2027 in BBOZ, BBUS and SNAS, and in MICH, MQWS and others. */
 export function doubtDay(c: Candle[], paid: { day: string; amount: number }[] = []): string | undefined {

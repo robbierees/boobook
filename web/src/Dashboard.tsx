@@ -1,10 +1,12 @@
+import { dayIn } from '../../shared/specialdays';
 import { MarketIcon } from './MarketIcon';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { NewsData } from '../../server/news';
 import type { ScanData } from '../../server/app';
 import { openNow } from '../../shared/analytics';
 import { atPrice, currencies, onceEach, ranked, type MarketRow, type MarketsView } from '../../shared/profile';
-import { SECTIONS } from '../../shared/markets';
+import { BANKS, decisions } from '../../shared/banks';
+import { SECTIONS, currenciesFor, sectionOf } from '../../shared/markets';
 import { formatTime } from '../../shared/sessions';
 import { get } from './api';
 import { lastAnswer } from './remember';
@@ -74,7 +76,7 @@ export function AccountTiles() {
   const { n: closed, won: wins } = useClosedToday();
   return (<>
     <div className="tile hero">
-      <span className="lab">{trades?.accountKind === 'live' ? 'Balance · LIVE account' : trades?.accountKind === 'pretend' ? 'Pretend balance' : 'Balance · demo account'}</span>
+      <span className="lab">{trades?.accountKind === 'live' ? 'Balance · LIVE account' : trades?.accountKind === 'pretend' ? 'Practice balance' : 'Balance · demo account'}</span>
       <b className="mono big">{trades?.balance !== undefined ? money(trades.balance) : '…'}</b>
       <span>Closed trades only. Open trades count when they close.</span>
     </div>
@@ -130,21 +132,27 @@ export function OpenTrades({ go = justOpen }: { go?: Go }) {
   </>);
 }
 
-/** The next medium and high-impact economic releases, with a countdown. */
-export function ComingNews() {
-  const news = useShared<NewsData>('/api/news'), now = useNow();
-  const coming = (news?.calendar || []).filter((e) => (e.impact === 'High' || e.impact === 'Medium') && e.time > now - 900).sort((a, b) => a.time - b.time).slice(0, 8);
+const STOCKS = /crude oil inventor|natural gas storage|api weekly/i; // rated low by the calendar, but they are what moves oil and gas each week
+/**
+ * The next releases with the time, what is forecast and what it was before. With a market: that market's currencies, plus
+ * anything high impact anywhere, bank holidays in its countries, and the weekly oil and gas stock reports on an energy screen.
+ */
+export function ComingNews({ symbol, kind }: { symbol?: string; kind?: string | null } = {}) {
+  const news = useShared<NewsData>('/api/news'), now = useNow(), tz = useStore((s) => s.settings.timezone), mine = symbol ? currenciesFor(symbol) : [], oil = kind === 'Energy' || (!!symbol && sectionOf(symbol) === 'Energy');
+  const coming = (news?.calendar || []).filter((e) => e.time > now - 900 && (e.impact === 'High' || (oil && STOCKS.test(e.title)) || ((e.impact === 'Medium' || e.impact === 'Holiday') && (!mine.length || mine.includes(e.currency))))).sort((a, b) => a.time - b.time).slice(0, 12);
+  const today = formatTime(now, tz).split(' ')[0], when = (t: number) => { const [d, clock] = formatTime(t, tz).split(' '); return d === today ? clock : `${d.slice(0, 5)} ${clock}`; };
+  const bank = coming.length ? null : BANKS.flatMap((b) => decisions(b).filter((t) => t > now && (!mine.length || mine.includes(b.currency))).slice(0, 1).map((time) => ({ name: b.name, time }))).sort((a, b) => a.time - b.time)[0];
   return (<>
     {!news && <div className="note">Loading the calendar…</div>}
-    {news && !coming.length && <div className="note">No medium or high-impact releases left this week.</div>}
-    {coming.map((e, i) => (<div key={i} className={`ev ${e.impact} ${e.time - now < 900 ? 'soon' : ''}`}><span className="cur">{e.currency}</span><span className="ev-t">{e.title}</span><span className="mono">{until(e.time - now)}</span></div>))}
+    {news && !coming.length && <div className="note">Nothing more on this week’s calendar. Next week’s list comes out on the weekend.{bank ? ` The next central bank decision is the ${bank.name}, ${when(bank.time)}.` : ''}</div>}
+    {coming.map((e, i) => { const h = e.impact === 'Holiday'; return (<div key={i} className={`ev ${e.impact} ${!h && e.time - now < 900 ? 'soon' : ''}`}><span className="cur">{e.currency}</span><span className="ev-t">{e.title}{h && !/holiday/i.test(e.title) ? ' (holiday)' : ''}{(e.forecast || e.previous) && <i className="ev-f">{[e.forecast && `forecast ${e.forecast}`, e.previous && `was ${e.previous}`].filter(Boolean).join(', ')}</i>}</span><span className="mono ev-w">{!h ? when(e.time) : when(e.time).includes(' ') ? when(e.time).split(' ')[0] : 'today'}<i>{h ? '' : until(e.time - now)}</i></span></div>); })}
   </>);
 }
 
 /** The markets where most timeframes point the same way. */
 export function Agreeing({ go = justOpen }: { go?: Go }) {
   const scan = useShared<ScanData>('/api/scan');
-  const best = [...(scan?.rows || [])].filter((r) => r.agreeDirection !== 'flat').sort((a, b) => b.agree - a.agree).slice(0, 4);
+  const best = [...(scan?.rows || [])].filter((r) => r.agreeDirection !== 'flat' && r.agree >= 4).sort((a, b) => b.agree - a.agree).slice(0, 4);
   return (<>
     {!scan && <div className="note">Scanning your favourites… about 10 seconds the first time.</div>}
     {scan && !best.length && <div className="note">No market has a clear direction across timeframes right now.</div>}
@@ -156,7 +164,7 @@ export function Headlines({ max = 8 }: { max?: number }) {
   const news = useShared<NewsData>('/api/news');
   const tz = useStore((s) => s.settings.timezone);
   return (<>
-    <div className="heads">{(news?.headlines || []).slice(0, max).map((h, i) => (<a key={i} href={h.link} target="_blank" rel="noreferrer noopener"><span className="mono">{formatTime(h.time, tz).split(' ')[1]}</span><b>{h.source}</b><span>{h.title}</span></a>))}</div>
+    <div className="heads">{(news?.headlines || []).slice(0, max).map((h, i) => (<a key={i} href={h.link} target="_blank" rel="noreferrer noopener"><span className="mono">{dayIn(tz, h.time) === dayIn(tz, Date.now() / 1000) ? formatTime(h.time, tz).split(' ')[1] : dayIn(tz, h.time).slice(8) + '/' + dayIn(tz, h.time).slice(5, 7)}</span><b>{h.source}</b><span>{h.title}</span></a>))}</div>
     {news && !news.headlines.length && <div className="note">No headlines could be loaded right now.</div>}
     {!news && <div className="note">Loading headlines…</div>}
   </>);
@@ -209,7 +217,7 @@ export function Dashboard({ onClose }: { onClose: () => void }) {
       <h1 className="sr-only">Dashboard</h1>
       {replay && <p className="dk-note">Replay is running. This page shows live markets, so its numbers are not part of the replay.</p>}
       <div className="quotebar dk-strip">
-        <div className="qb-c dk-bal"><i>{t?.accountKind === 'live' ? 'Balance, live account' : t?.accountKind === 'pretend' ? 'Pretend balance' : 'Balance, demo account'}</i><b>{t?.balance !== undefined ? money(t.balance) : '…'}</b></div>
+        {getState().status.mode === 'crypto' ? <div className="qb-c dk-bal"><i>Account</i><b>None: prices only</b></div> : <div className="qb-c dk-bal"><i>{t?.accountKind === 'live' ? 'Balance, live account' : t?.accountKind === 'pretend' ? 'Practice balance' : 'Balance, demo account'}</i><b>{t?.balance !== undefined ? money(t.balance) : '…'}</b></div>}
         {cell('Open result', o.resultPct === undefined ? '–' : <span className={tone(+o.resultPct.toFixed(2))}>{pc(o.resultPct, 2)}</span>)}
         {cell('If every stop is hit', o.noStop.length ? <span className="down">{o.noStop.length === 1 ? `${o.noStop[0]} has no stop` : `${o.noStop.length} have no stop`}</span> : o.atStopsPct === undefined ? '–' : <span className={tone(+o.atStopsPct.toFixed(2))}>{pc(o.atStopsPct, 2)}</span>)}
         {cell('Open and waiting', `${o.trades} and ${waiting}`)}{cell('Closed today', today.n ? `${today.won} won, ${today.n - today.won} lost` : 'None')}

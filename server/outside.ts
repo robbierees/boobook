@@ -1,6 +1,7 @@
 // Two public figures fetched from outside and kept for a while: the weekly positioning report and the fear index. Read-only, no keys.
 import { HEAD, newPass, type Pass } from './yahoo';
 import { contractsFor, cotUrl, cotView, parseCot, volView, type CotContract, type CotView, type VolView } from '../shared/positioning';
+import { sydneyDay } from '../shared/beforeopen';
 import { parseShares } from './shares';
 import { ANN_LISTS, ASX_OFF, parseAnns, type Ann } from '../shared/announcements';
 import { companyAhead, companyUrl, earningsUrl, earningsView, parseCompany, parseEarnings, type Earning, type EarningsView } from '../shared/earnings';
@@ -135,5 +136,17 @@ export class Outside {
     } catch { v = null; }
     this.vix = { at: this.now(), v };
     return v;
+  }
+  private asx: { at: number; v: { level: number; pct: number; day: string } | null } | null = null;
+  /** The S&P/ASX 200's last day: its level and its change from the close before. Kept for ten minutes. */
+  async asxIndex(): Promise<{ level: number; pct: number; day: string } | null> {
+    if (!this.yahooOn()) return null;
+    if (this.asx && this.now() - this.asx.at < 10 * 60 * 1000) return this.asx.v;
+    let v: { level: number; pct: number; day: string } | null = null;
+    try {
+      const c = parseShares(await this.json('https://query1.finance.yahoo.com/v8/finance/chart/%5EAXJO?range=1mo&interval=1d')), last = c[c.length - 1], was = c[c.length - 2];
+      if (last && was) v = { level: last.close, pct: +(100 * (last.close / was.close - 1)).toFixed(2), day: sydneyDay(last.time) };
+    } catch { v = null; }
+    this.asx = { at: this.now(), v }; return v;
   }
 }

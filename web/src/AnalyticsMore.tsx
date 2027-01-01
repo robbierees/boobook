@@ -37,7 +37,7 @@ export function MarketsPart({ look }: { look: Look }) {
   if (v && !v.rows.length) return <div className="an-gridwrap"><Section className="an-full" title="Every market at your broker" answer={`Reading ${v.listed.toLocaleString('en-AU')} markets in the background. The first ones show here within a minute, favourites first.`}><Waiting rows={8} /></Section></div>;
   if (!v) return <div className="an-gridwrap"><Section className="an-full" title="Every market at your broker" answer="Putting the list together."><Waiting rows={8} /></Section></div>;
   const count = onceEach(good).filter((r) => r.section !== 'Forex'), live = count.filter((r) => r.usedPct !== undefined), up = live.filter((r) => r.dayPct > 0).length, ccy = currencies(v.rows);
-  const filters: [string, string][] = [['all', 'Every market'], ['fav', 'Favourites'], ...SECTIONS.map((s) => [s, s] as [string, string]), ...(v.rows.some((r) => exchangeOf(r.symbol) === 'AU') ? [['au', 'Australian shares'] as [string, string]] : [])];
+  const filters: [string, string][] = [['all', 'Every market'], ['fav', 'Favourites'], ...SECTIONS.filter((s) => filling || v.rows.some((r) => r.section === s)).map((s) => [s, s] as [string, string]), ...(v.rows.some((r) => exchangeOf(r.symbol) === 'AU') ? [['au', 'Australian shares'] as [string, string]] : [])];
   const groups = [...SECTIONS.map((s) => [s as string, v.rows.filter((r) => r.section === s)] as const), ['Australian shares', v.rows.filter((r) => exchangeOf(r.symbol) === 'AU')] as const].map(([name, all]) => { const g = all.filter((r) => !r.jump && !r.stale); return { name, g: onceEach(g), live: onceEach(g).filter((r) => r.usedPct !== undefined) }; }).filter((x) => x.g.length >= 3);
   return (
     <div className="an-gridwrap am">

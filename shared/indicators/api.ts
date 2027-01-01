@@ -10,6 +10,8 @@ export interface ParamDef {
   options?: string[];
   min?: number;
   max?: number;
+  /** it counts candles, so it must be a whole number. Left out, it is worked out from the default and the label: see `isWhole` */
+  whole?: boolean;
 }
 
 export interface LineOut {
@@ -85,6 +87,14 @@ export function defaultParams(p: IndicatorPlugin): Record<string, number | strin
   return o;
 }
 
+/** Does this setting count candles? A length of 14.5 candles means nothing, and the sums would come out empty. Widths and distances may have decimals. */
+export const isWhole = (d: ParamDef): boolean => d.type === 'number' && (d.whole ?? (Number.isInteger(d.default) && /length|period|candle|look ?back|smooth|signal|quick|slow|fast|count|how many|days|bars|average|window|steps?\b|shift|base|conversion|span|line|rsi|streak|rank|jaw|teeth|lips/i.test(d.label) && !/%|width|distance|spreads\b|times|multipl|band |size|weight/i.test(d.label)));
+/** The same settings with every length rounded to whole candles. */
+export function wholeParams(p: IndicatorPlugin, params: Record<string, number | string | boolean>): Record<string, number | string | boolean> {
+  const o = { ...params };
+  for (const d of p.params) if (isWhole(d)) { const n = Number(o[d.key]); o[d.key] = Number.isFinite(n) ? Math.max(d.min ?? -1e9, Math.round(n)) : d.default; }
+  return o;
+}
 /** Settings from anywhere (a saved alert, the AI) made safe: only this indicator's own settings, each kept inside its limits. */
 export function cleanParams(p: IndicatorPlugin, asked: Record<string, unknown> | undefined): Record<string, number | string | boolean> {
   const o = defaultParams(p);
@@ -94,5 +104,5 @@ export function cleanParams(p: IndicatorPlugin, asked: Record<string, unknown> |
     else if (d.type === 'boolean') o[d.key] = v === true || v === 'true';
     else if (d.options?.includes(String(v))) o[d.key] = String(v);
   }
-  return o;
+  return wholeParams(p, o);
 }

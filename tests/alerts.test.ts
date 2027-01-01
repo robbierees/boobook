@@ -88,7 +88,7 @@ describe('which trend lines one chart shows', () => {
 });
 describe('the same line on the daily chart and the charts below it', () => {
   it('with the 4-hour and 1-hour lines on: solid from three touches, dashed at two, and the 15-minute never makes one of its own', () => {
-    const wave = (touch: number[], sec: number) => Array.from({ length: 160 }, (_, i) => { const near = Math.min(...touch.map((t) => Math.abs(i - t))), o = 100 + 0.2 * i + Math.min(6, near); return { time: i * sec, open: o, close: o + 0.1, high: o + 0.4, low: o - 0.2, volume: 10 }; });
+    const wave = (touch: number[], sec: number) => Array.from({ length: 160 }, (_, i) => { const near = Math.min(...touch.map((t) => Math.abs(i - t))), o = 100 + 0.2 * i + Math.min(3, near); return { time: i * sec, open: o, close: o + 0.1, high: o + 0.4, low: o - 0.2, volume: 10 }; });
     const session = { tz: 'UTC', open: '10:00', close: '16:00' }, params = { max: 1, carry: true, majorOnly: false, minScore: 0, labels: false, colorW: 'w', colorD: 'd', color4h: '4', color1h: '1' };
     const run = (tf: '15m' | '4h', h4: any[]) => tl.compute({ symbol: 'X', tf, candles: tf === '4h' ? h4 : wave([20, 70, 120], 900), params, other: ((t: string) => (t === '4h' ? h4 : [])) as never, session }).segments!;
     const three = wave([20, 80, 140], 14400), two = wave([20, 120], 14400);

@@ -131,7 +131,7 @@ YOUR PRIVATE SIGN-IN LINK (shown only this once ...)
 
 **Copy that whole link and save it somewhere safe** (a password manager is ideal). It is the key to your charts: anyone who has it can open them. It is shown only once.
 
-Open the link in your browser. Boobook opens on **fake prices**, signed in for 30 days on that browser. Open the same link on your phone to sign in there, then use "Add to Home Screen" to get it as an app.
+Open the link in your browser. Boobook opens on **real, live crypto prices** (view only), signed in for 30 days on that browser. Open the same link on your phone to sign in there, then use "Add to Home Screen" to get it as an app.
 
 ## Step 6. Connect your broker and AI
 

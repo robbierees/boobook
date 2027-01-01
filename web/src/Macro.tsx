@@ -3,12 +3,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { rateWords, type BankBoard, type BankRow } from '../../shared/banks';
 import { BANDS, HANDOVER, type Handover } from '../../shared/handover';
+import { currenciesFor } from '../../shared/markets';
 import { against, figure, type Result, type ResultsPage } from '../../shared/results';
 import { EXCHANGES, KIND_WORDS, dayIn, daysAhead, exchangeFor } from '../../shared/specialdays';
 import { YIELD_COUNTRIES, pairCountries, type PairYields, type YieldBoard } from '../../shared/yields';
 import { Plot, Section, useLive, Waiting } from './analyticsKit';
 import { Series } from './plotkit';
 import { BeforeOpenPanel } from './BeforeOpen';
+import { IS_DEMO, YIELD_PAIRS } from './backend';
 import { useStore } from './store';
 import type { Face } from '../../shared/widgets';
 import type { AddOn } from '../../shared/types';
@@ -43,7 +45,7 @@ export function Banks({ face = 'large' }: Body) {
       <tbody>{rows.map((b) => { const n = next(b, tz), c = b.now?.was !== undefined ? b.now.rate - b.now.was : undefined; return (
         <tr key={b.id} className={b.next !== undefined && b.next - now < 7 * 86400 ? 'on' : ''} title={b.now ? `${b.name}: ${b.rateName}, as at ${withDay(b.now.asOf)}. ${b.now.source}.` : b.name}>
           <td><b className="mc-ccy">{b.currency}</b><a href={b.page} target="_blank" rel="noreferrer">{face === 'large' ? <><span className="mc-full">{b.name}</span><span className="mc-brief">{b.short}</span></> : b.short}</a></td>
-          {rates && <><td className="mc-big">{b.now ? rateWords(b.now) : 'not read'}</td><td className="mc-l">{c !== undefined && b.now?.since ? <><Way v={c} /> <span className="mc-when">{short(b.now.since)}</span></> : ''}</td><td className="mc-w"><Steps b={b} from={from} now={now} /></td></>}
+          {rates && <><td className="mc-big">{b.now ? rateWords(b.now) : IS_DEMO ? 'own copy' : 'not read'}</td><td className="mc-l">{c !== undefined && b.now?.since ? <><Way v={c} /> <span className="mc-when">{short(b.now.since)}</span></> : ''}</td><td className="mc-w"><Steps b={b} from={from} now={now} /></td></>}
           <td>{n ? <>{withDay(n.day)}<span className="mc-sub">{n.time}, in {left(b.next!, now)}</span></> : 'dates not out yet'}</td>
         </tr>); })}</tbody></table>
     {d.note && <p className="mc-note">{d.note}</p>}<Trouble list={d.problems} />
@@ -51,36 +53,38 @@ export function Banks({ face = 'large' }: Body) {
 }
 function BanksSection() {
   const d = useLive<BankBoard>('/api/macro/banks', 900), tz = useTz(), now = useNow(), b = d?.rows?.[0], n = b && next(b, tz), r = (d?.rows ?? []).filter((x) => x.now).sort((x, y) => y.now!.rate - x.now!.rate);
-  return <Section className="an-e w-6" title="Central banks" answer={b && n && b.next !== undefined ? <>The {b.name} decides next, on {withDay(n.day)}, in {left(b.next, now)}.{r.length > 1 && <> The highest rate is the {r[0].short}’s at {r[0].now!.rate.toFixed(2)}%, the lowest the {r[r.length - 1].short}’s at {r[r.length - 1].now!.rate.toFixed(2)}%.</>}</> : undefined}
+  return <Section className="an-e w-6" title="Central banks" answer={b && n && b.next !== undefined ? <>The {b.name} decides next, on {withDay(n.day)}, in {left(b.next, now)}.{r.length > 1 && r.length === d!.rows.length && <> The highest rate is the {r[0].short}’s at {r[0].now!.rate.toFixed(2)}%, the lowest the {r[r.length - 1].short}’s at {r[r.length - 1].now!.rate.toFixed(2)}%.</>}</> : undefined}
     foot={<>A currency often gains when its central bank raises rates, or sounds likely to, and loses when it cuts. What was already expected matters more than the decision itself. Dates come from each bank’s own published list for 2027 and are in your time. The Fed calls each of its dates tentative until the meeting before. Rates come from the banks and the Bank for International Settlements; point at a row for its date. The Bank of Japan’s and New Zealand’s can be a few days behind. Each decision is also flagged along the bottom of the charts.</>}><Banks /></Section>;
 }
 
 // ---------------- bond yields ----------------
 export function Yields({ face = 'large' }: Body) {
-  const d = useLive<YieldBoard>('/api/macro/yields', 1800); if (!d?.rows) return <State d={d} rows={5} />; if (d.note) return <p className="mc-note">{d.note}</p>;
+  const d = useLive<YieldBoard>('/api/macro/yields', 1800); if (!d?.rows) return <State d={d} rows={5} />; if (d.note && !d.rows.length) return <p className="mc-note">{d.note}</p>;
   return <div className="mc">
     <table className="co-table mc-t"><thead><tr><th>Country</th><th>2 years</th><th className="mc-l">5-day change</th><th>10 years</th><th className="mc-l">5-day change</th><th className="mc-s">As at</th></tr></thead>
       <tbody>{d.rows.map((r) => <tr key={r.country} title={`${YIELD_COUNTRIES[r.country].bond}. ${r.source}.`}><td><b className="mc-ccy">{r.currency}</b>{face === 'small' ? '' : r.name}</td><td className="mc-big">{r.two?.toFixed(2) ?? ''}%</td><td className="mc-l">{r.two5 !== undefined && <Way v={r.two5} />}</td><td className="mc-big">{r.ten?.toFixed(2) ?? ''}%</td><td className="mc-l">{r.ten5 !== undefined && <Way v={r.ten5} />}</td><td className="mc-s">{short(r.asOf)}</td></tr>)}</tbody></table>
+    {d.note && face !== 'small' && <p className="mc-note">{d.note}</p>}
     <Trouble list={d.problems} />
   </div>;
 }
 const PAIRS = ['EURUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'AUDJPY', 'EURJPY', 'EURAUD', 'AUDCAD', 'CADJPY', 'EURCAD'];
 const LINK: Record<string, string> = { strong: 'closely with', loose: 'loosely with', none: 'on its own, not with', opposite: 'against' };
 export function PairGap({ symbol, face = 'large' }: Body & { symbol: string }) {
-  const d = useLive<PairYields>(`/api/macro/pair?symbol=${encodeURIComponent(symbol)}`, 1800), digits = useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits) ?? 4; if (!d?.symbol) return <State d={d} rows={4} />; if (!d.points || d.gap === undefined) return <p className="mc-note">{d.note}</p>;
+  const d = useLive<PairYields>(`/api/macro/pair?symbol=${encodeURIComponent(symbol)}`, 1800), digits = useStore((s) => s.symbols.find((x) => x.name === symbol)?.digits) ?? (symbol.endsWith('JPY') ? 2 : 4); if (!d?.symbol) return <State d={d} rows={4} />; if (!d.points || d.gap === undefined) return <p className="mc-note">{d.note}</p>;
   const p = d.points, a = d.base!, b = d.quote!, when = (i: number) => short(p[i].day), ends: [string, string] = [short(p[0].day), short(p[p.length - 1].day)], h = face === 'large' ? 112 : 74;
   return <div className="mc mc-gap">
-    <p className="mc-say">{a.name} pays <b>{Math.abs(d.gap).toFixed(2)}% {d.gap >= 0 ? 'more' : 'less'}</b> than {b.name} on two-year bonds{d.gapWas === undefined ? '' : <>. A month ago it was {Math.abs(d.gapWas).toFixed(2)}% {d.gapWas >= 0 ? 'more' : 'less'}{Math.abs(d.gap - d.gapWas) >= 0.05 ? `, so the gap has swung towards ${d.gap > d.gapWas ? a.currency : b.currency}` : ''}</>}.{d.link && <> Over the last {d.link.n} days {symbol} has moved <b>{LINK[d.link.word]}</b> this gap.</>}</p>
+    <p className="mc-say">{a.name} pays <b>{Math.abs(d.gap).toFixed(2)} percentage points {d.gap >= 0 ? 'more' : 'less'}</b> than {b.name} on two-year bonds{d.gapWas === undefined ? '' : <>. A month ago it was {Math.abs(d.gapWas).toFixed(2)} {d.gapWas >= 0 ? 'more' : 'less'}{Math.abs(d.gap - d.gapWas) >= 0.05 ? `, so the gap has swung towards ${d.gap > d.gapWas ? a.currency : b.currency}` : ''}</>}.{d.link && <> Over the last {d.link.n} days {symbol} has moved <b>{LINK[d.link.word]}</b> this gap.</>}</p>
     {face !== 'small' && <><h4>{a.name} two-year yield minus {b.name}, %</h4><Series v={p.map((x) => x.gap)} label={`Yield gap for ${symbol}`} when={when} height={h} say={(v) => sign(v)} /><h4>{symbol}</h4><Series v={p.map((x) => x.price)} label={`${symbol} price on the same days`} when={when} height={h} say={(v) => v.toFixed(Math.min(digits, 4))} ends={ends} /></>}
-    <p className="mc-note">Last day both countries have: {withDay(d.asOf!)}.</p>
+    <p className="mc-note">Last day both countries have: {withDay(d.asOf!)}.{d.note && ` ${d.note}`}</p>
   </div>;
 }
-const usePair = (symbol: string) => { const list = useStore((s) => s.symbols), have = PAIRS.filter((p) => list.some((x) => x.name === p)); return { have, first: pairCountries(symbol) ? symbol : have.includes('AUDUSD') ? 'AUDUSD' : have[0] }; };
+const noGap = (s: string) => (/^(XAU|XAG|GOLD|SILVER)/i.test(s) ? 'Gold and silver pay no interest, so they often struggle when these yields rise and do better when they fall. Not always.' : currenciesFor(s).length === 2 ? `There is no official two-year yield for both sides of ${s}, so its yield gap is not shown.` : 'Open a currency pair to see the yield gap behind it.');
+const usePair = (symbol: string) => { const list = useStore((s) => s.symbols); if (YIELD_PAIRS) return { have: YIELD_PAIRS, first: YIELD_PAIRS.includes(symbol) ? symbol : YIELD_PAIRS[0] }; const have = PAIRS.filter((p) => list.some((x) => x.name === p)); return { have, first: pairCountries(symbol) ? symbol : have.includes('AUDUSD') ? 'AUDUSD' : have[0] }; };
 const Pick = ({ value, list, on, label }: { value: string; list: [string, string][]; on: (v: string) => void; label: string }) => <div className="seg mc-pick" role="group" aria-label={label}>{list.map(([v, t]) => <button key={v} className={v === value ? 'on' : ''} aria-pressed={v === value} onClick={() => on(v)}>{t}</button>)}</div>;
 function PairSection({ symbol }: { symbol: string }) {
   const { have, first } = usePair(symbol), [own, setOwn] = useState<string | null>(null), pair = own ?? first;
   return <Section className="an-b w-5" title="The yield gap behind a currency pair" foot={<>Money tends to move to where it earns more, so a pair often follows the gap between its two countries’ two-year yields. It does not always. The link is measured by comparing 60 days of changes in the gap with the same days’ changes in price: 0.5 or more is called close, 0.25 to 0.5 loose, and anything nearer zero is no more than chance would give. When it says “on its own”, leave the gap out of your thinking. The countries’ figures are taken at different times of the day.</>}>
-    {pair ? <><Pick label="Currency pair" value={pair} list={[...new Set([...(pairCountries(symbol) ? [symbol] : []), ...have])].map((x) => [x, x])} on={setOwn} /><PairGap symbol={pair} /></> : <p className="mc-note">Your broker lists no pair made of AUD, CAD, EUR, JPY and USD.</p>}
+    {pair ? <><Pick label="Currency pair" value={pair} list={[...new Set([...(!YIELD_PAIRS && pairCountries(symbol) ? [symbol] : []), ...have])].map((x) => [x, x])} on={setOwn} /><PairGap symbol={pair} /></> : <p className="mc-note">Your broker lists no pair made of AUD, CAD, EUR, JPY and USD.</p>}
   </Section>;
 }
 
@@ -141,12 +145,12 @@ function NightSection({ symbol }: { symbol: string }) {
 
 // ---------------- the page and the widgets ----------------
 export function MacroPart({ symbol }: { symbol: string }) {
-  return <div className="an-gridwrap mc-page"><BanksSection /><NightSection symbol={symbol} /><Section className="an-a w-4" title="Government bond yields" foot={<>A yield is what a government pays to borrow. Two-year yields follow what traders expect the central bank to do; ten-year yields add growth and inflation. Each figure is the country’s own official one, published once a day after trading. Australia’s comes out about a week late.</>}><Yields /></Section><PairSection symbol={symbol} /><Section className="an-b w-9" title="Results against forecasts" foot={<>The forecast is the one in the news calendar before the release. The result is read from the official statistics source once it is out, usually within the hour, and the first figure is kept even if it is later revised. Above or below is not the same as good or bad: a high jobless figure usually hurts a currency, a high inflation figure often lifts it. Covered so far: the main US releases, and inflation and unemployment for the UK and the euro area.</>}><Results /></Section><DaysSection symbol={symbol} /></div>;
+  return <div className="an-gridwrap mc-page"><BanksSection />{!IS_DEMO && <NightSection symbol={symbol} />}<Section className={IS_DEMO ? 'an-e w-6' : 'an-a w-4'} title="Government bond yields" foot={<>A yield is what a government pays to borrow. Two-year yields follow what traders expect the central bank to do; ten-year yields add growth and inflation. Each figure is the country’s own official one, published once a day after trading. Australia’s comes out about a week late.</>}><Yields /></Section><PairSection symbol={symbol} />{!IS_DEMO && <Section className="an-b w-9" title="Results against forecasts" foot={<>The forecast is the one in the news calendar before the release. The result is read from the official statistics source once it is out, usually within the hour, and the first figure is kept even if it is later revised. Above or below is not the same as good or bad: a high jobless figure usually hurts a currency, a high inflation figure often lifts it. Covered so far: the main US releases, and inflation and unemployment for the UK and the euro area.</>}><Results /></Section>}<DaysSection symbol={symbol} /></div>;
 }
 /** The widgets. `opt` remembers which index or market was picked. */
 export function MacroWidget({ a, face, symbol, save }: { a: AddOn; face: Face; symbol: string; save: (fn: (x: AddOn) => void) => void }) {
   const { first } = usePair(symbol), replay = useStore((s) => s.workspace.replay?.active), set = (k: string, v: string) => save((x) => { x.opt = { ...x.opt, [k]: v }; }); if (replay) return <div className="wg-note">Hidden during replay, because it would give away the date.</div>;
   if (a.type === 'beforeopen') return <div className="wg mc-wg"><BeforeOpenPanel face={face} /></div>;
   const night = a.opt?.market && HANDOVER.includes(a.opt.market) ? a.opt.market : HANDOVER.includes(symbol) ? symbol : 'AUS200';
-  return <div className="wg mc-wg">{a.type === 'banks' ? <Banks face={face} /> : a.type === 'results' ? <Results face={face} /> : a.type === 'yields' ? <><Yields face={face} />{first && face !== 'small' && <PairGap symbol={first} face={face === 'large' ? 'medium' : 'small'} />}</> : a.type === 'days' ? <>{face !== 'small' && <Pick label="Which index" value={a.opt?.ex ?? ''} list={EX} on={(v) => set('ex', v)} />}<Days face={face} ex={a.opt?.ex || undefined} /></> : <>{face !== 'small' && <Pick label="Which market" value={night} list={HANDOVER.map((x) => [x, x])} on={(v) => set('market', v)} />}<Night symbol={night} face={face} /></>}</div>;
+  return <div className="wg mc-wg">{a.type === 'banks' ? <Banks face={face} /> : a.type === 'results' ? <Results face={face} /> : a.type === 'yields' ? <><Yields face={face} />{first && face !== 'small' && (pairCountries(symbol) || YIELD_PAIRS ? <PairGap symbol={first} face={face === 'large' ? 'medium' : 'small'} /> : <p className="mc-note">{noGap(symbol)}</p>)}</> : a.type === 'days' ? <>{face !== 'small' && <Pick label="Which index" value={a.opt?.ex ?? ''} list={EX} on={(v) => set('ex', v)} />}<Days face={face} ex={a.opt?.ex || undefined} /></> : <>{face !== 'small' && <Pick label="Which market" value={night} list={HANDOVER.map((x) => [x, x])} on={(v) => set('market', v)} />}<Night symbol={night} face={face} /></>}</div>;
 }

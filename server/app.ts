@@ -150,9 +150,14 @@ export class App extends EventEmitter {
     if (add.length) this.settings.watchlist = [...add, ...this.settings.watchlist];
   }
 
+  /** A brand new copy opens on real prices: free public crypto, which needs no login and has no account behind it, so it cannot trade. */
+  startOnRealPrices() { this.settings.watchlist = [...CRYPTO_STARTERS]; this.settings.defaultSymbol = CRYPTO_STARTERS[0]; this.useFeed('crypto'); }
+
   /** Back on a broker or fake prices: a chart left on a crypto-only market would be blank, so move it to the first ordinary favourite. */
   private pointAwayFromCrypto() {
     const isCrypto = (s: string) => /^[A-Z0-9]{2,15}USDT$/.test(s);
+    if (this.settings.watchlist.length && this.settings.watchlist.every(isCrypto)) this.settings.watchlist = [...DEFAULT_SETTINGS.watchlist, ...this.settings.watchlist]; // a copy that began on crypto gets the usual markets with its first broker
+    if (isCrypto(this.settings.defaultSymbol)) this.settings.defaultSymbol = DEFAULT_SETTINGS.defaultSymbol;
     if (!this.workspace.panels.some((p) => isCrypto(p.symbol))) return;
     const home = this.settings.watchlist.find((s) => !isCrypto(s)) || DEFAULT_SETTINGS.watchlist[0];
     for (const p of this.workspace.panels) if (isCrypto(p.symbol)) p.symbol = home;
@@ -416,9 +421,9 @@ export class App extends EventEmitter {
   /** `waitLive`: for the chart on screen. If today's candle has not arrived yet, give it up to a second so it is there from the start. */
   /** A share chart ("$BHP.AX"): daily or weekly candles from the free share-price source, never the broker. */
   private async shareCandles(symbol: string, tf: Tf, to: number, count: number): Promise<Candle[]> {
-    if (tf === 'M') return aggregate(await this.shares.candles(tickerOf(symbol), 'D'), 'M').filter((c) => c.time < to).slice(-count);
+    if (tf === 'M') return aggregate(await this.shares.traded(tickerOf(symbol), 'D'), 'M').filter((c) => c.time < to).slice(-count);
     if (tf !== 'D' && tf !== 'W') throw new Error(SHARE_TF_NOTE);
-    return (await this.shares.candles(tickerOf(symbol), tf)).filter((c) => c.time < to).slice(-count);
+    return (await this.shares.traded(tickerOf(symbol), tf)).filter((c) => c.time < to).slice(-count);
   }
   /**
    * Candles we already hold, when asking again would bring nothing new: no candle has finished since they were read. Most brokers send
@@ -775,7 +780,7 @@ export class App extends EventEmitter {
         base = { symbol, at: now, asOf: last.time + 900, price: last.close, atr: ranges[ranges.length - (daily.length > d.length && !shut ? 2 : 1)], /* a day that is still running never counts in the average */ ...(shut ? { shut } : {}), days: hours.length - 1, from: hours[0]?.start };
       if (daily.length === d.length || shut) return { ...base, note: 'Not trading right now. How busy today is, how far it might go and the next levels fill in after its first hour of trading. The rest is below.' };
       if (gone < 3600) return { ...base, unusual: unusual(quarters, marketTz(symbol)), note: 'The day has only just begun. The rest fills in after its first hour.' };
-      return { ...base, unusual: unusual(quarters, marketTz(symbol)), range: rangeLeft(hours, gone), levels: levelOdds(hours, daily, w, gone) };
+      return { ...base, unusual: unusual(quarters, marketTz(symbol)), range: rangeLeft(hours, gone), rangeTo: hours[hours.length - 1].start + gone, levels: levelOdds(hours, daily, w, gone) };
     });
   }
   /** The deeper read-out of one market: how big its days are, what follows certain days, and when it moves (shared/profile.ts). */

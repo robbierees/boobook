@@ -31,12 +31,13 @@ export function storyOf(closed: Candle[], tf: Tf, now: number, levels: StoryLeve
   const near = (up: boolean) => known.filter((l) => l !== broke?.l && (up ? l.price > now : l.price <= now)).sort((a, b) => Math.abs(a.price - now) - Math.abs(b.price - now))[0];
   // the newest close that crossed one of the lines in the last three candles, still on that side
   let broke: { l: StoryLevel; up: boolean; k: number } | null = null;
-  for (let k = n; k > n - 3 && !broke; k--) for (const l of known) {
-    const up = closes[k] > l.price && closes[k - 1] <= l.price, down = closes[k] < l.price && closes[k - 1] >= l.price;
-    if ((up && now > l.price) || (down && now < l.price)) { broke = { l, up, k }; break; }
+  // when one candle went through several, the nearest one is named; once price has run well past it, it is old news
+  for (let k = n; k > n - 3 && !broke; k--) {
+    const crossed = known.flatMap((l) => { const up = closes[k] > l.price && closes[k - 1] <= l.price, down = closes[k] < l.price && closes[k - 1] >= l.price; return ((up && now > l.price) || (down && now < l.price)) && Math.abs(now - l.price) <= 2 * usual ? [{ l, up, k }] : []; });
+    broke = crossed.sort((a, b) => Math.abs(a.l.price - now) - Math.abs(b.l.price - now))[0] ?? null;
   }
   const above = near(true), below = near(false), plain = (l: StoryLevel) => l.name.replace(/ (support|resistance)$/, ' line');
-  if (broke) parts.push(`Just closed ${broke.up ? 'above' : 'below'} ${plain(broke.l)} ${px(broke.l.price)}`);
+  if (broke) parts.push(`${broke.k === n ? 'Just closed' : 'Closed'} ${broke.up ? 'above' : 'below'} ${plain(broke.l)} ${px(broke.l.price)}${broke.k === n ? '' : ` ${n - broke.k + 1} candles ago`}`);
   const touch = [above, below].filter((l): l is StoryLevel => !!l && Math.abs(l.price - now) <= Math.min(usual * 0.35, now * 0.01))[0];
   if (touch) parts.push(`Right ${touch.price > now ? 'under' : 'on top of'} ${touch.name} ${px(touch.price)}`);
   else if (way === 'up' && above) parts.push(`${away(above.price)} to ${above.name} ${px(above.price)}`);

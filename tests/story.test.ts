@@ -19,8 +19,11 @@ describe('the story of a chart', () => {
     const turn = Number(/closes below (\d+\.\d+)/.exec(s.text)![1]); expect(turn).toBeLessThan(now); expect(c.some((k) => k.low.toFixed(2) === turn.toFixed(2))).toBe(true); // a real low on the chart
   });
   it('says a level was broken only when a candle closed through it and price is still there', () => {
-    const c = make([...wave(100, 0, 1), 103, 103.5]), lv = [{ price: 102, name: '1h resistance' }];
-    expect(storyOf(c, '1h', 103.5, lv, 1, B)!.text).toContain('Just closed above 1h line 102.0'); expect(storyOf(c, '1h', 101.5, lv, 1, B)!.text).not.toContain('Just closed');
+    const c = make([...wave(100, 0, 1), 103.5]), lv = [{ price: 102, name: '1h resistance' }];
+    expect(storyOf(c, '1h', 103.5, lv, 1, B)!.text).toContain('Just closed above 1h line 102.0'); expect(storyOf(c, '1h', 101.5, lv, 1, B)!.text).not.toContain('losed above');
+    const older = make([...wave(100, 0, 1), 103, 103.5, 103.4]); expect(storyOf(older, '1h', 103.4, lv, 1, B)!.text).toContain('Closed above 1h line 102.0 3 candles ago'); // never "just" when it is not
+    const two = [{ price: 102.8, name: 'Daily resistance' }, { price: 101.5, name: 'Weekly resistance' }]; expect(storyOf(c, '1h', 103.5, two, 1, B)!.text).toContain('Just closed above Daily line 102.8'); // one candle through both: the nearest is named
+    expect(storyOf(c, '1h', 130, lv, 1, B)!.text).not.toContain('losed above'); // long gone past it
     const poke = make(wave(102, 0, 1)); poke.at(-1)!.high = 104; expect(storyOf(poke, '1h', poke.at(-1)!.close, lv, 1, B)!.text).not.toContain('Just closed');
   });
   it('never looks ahead: adding later candles does not change what was said earlier', () => { const all = make(wave(200, 0.2)), a = storyOf(all.slice(0, 150), 'D', all[149].close, [], 2, B); expect(storyOf(all.slice(0, 150).map((x) => ({ ...x })), 'D', all[149].close, [], 2, B)).toEqual(a); });

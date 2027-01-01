@@ -118,7 +118,7 @@ describe('ASX announcements', () => {
 
 import { analyse as analyseForLines } from '../shared/engine';
 describe('trend lines never cut through candles', () => {
-  it('every candle from the first anchor to the last one sits on the right side of the line, wicks included', () => {
+  it('nothing cuts the line between its anchors, wicks included, and no body sits past it after that', () => {
     let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
     let found = 0;
     for (let run = 0; run < 40; run++) {
@@ -128,12 +128,12 @@ describe('trend lines never cut through candles', () => {
         found++;
         const range = c.reduce((t, x) => t + (x.high - x.low), 0) / c.length, [a, b] = m.anchors;
         expect(m.touches).toBeGreaterThanOrEqual(2);
-        if (m.touches < 3) expect(m.span).toBeGreaterThanOrEqual(50); // two touches only on a long line
+        if (m.touches < 3) expect(m.span).toBeGreaterThanOrEqual(30); // two touches only on a long line
         const i0 = c.findIndex((x) => x.time === a.time), i1 = c.findIndex((x) => x.time === b.time), slope = (b.price - a.price) / (i1 - i0);
         for (let k = i0; k < c.length; k++) {
           const v = a.price + slope * (k - i0);
-          if (m.subtype === 'support') expect(c[k].low).toBeGreaterThanOrEqual(v - 0.08 * range - 1e-9);
-          else expect(c[k].high).toBeLessThanOrEqual(v + 0.08 * range + 1e-9);
+          const up = m.subtype === 'support', body = up ? v - Math.min(c[k].open, c[k].close) : Math.max(c[k].open, c[k].close) - v, wick = up ? v - c[k].low : c[k].high - v;
+          expect(body).toBeLessThanOrEqual(0.08 * range + 1e-9); expect(wick).toBeLessThanOrEqual((k <= i1 ? 0.08 : 0.5) * range + 1e-9);
         }
       }
     }

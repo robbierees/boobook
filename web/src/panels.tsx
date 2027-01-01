@@ -4,6 +4,7 @@ import { CARDS } from '../../shared/judgement';
 import { IndicatorAlert, MoveAlert } from './AlertForms';
 import { EditStops, TradeActions, describe } from './TradeActions';
 import { Connections } from './Connections';
+import { IS_DEMO } from './backend';
 import { isShareSymbol, shareDigits } from '../../shared/sharelists';
 import { AGAIN, ENDS, againWords, endOf } from '../../shared/alerts';
 import { fitPanels, type Alert, type AlertHit } from '../../shared/types';
@@ -853,7 +854,8 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
         <div>
         <div id={secId('Connections')}><Connections onFeed={onFeed} /></div>
         <div className="card" id={secId('Price feed')}>
-          <b>Price feed: {status.mode === 'mock' ? 'FAKE PRICES (safe practice mode)' : `${status.mode === 'oanda' ? 'OANDA' : status.mode === 'crypto' ? 'Free crypto prices' : status.name || 'cTrader'} (${status.state})`}</b>
+          <b>Price feed: {IS_DEMO ? 'real prices from Bitstamp' : status.mode === 'mock' ? 'FAKE PRICES (safe practice mode)' : `${status.mode === 'oanda' ? 'OANDA' : status.mode === 'crypto' ? 'Free crypto prices' : status.name || 'cTrader'} (${status.state})`}</b>
+          {IS_DEMO ? <div className="note">This page shows the public market prices it is allowed to. Your own copy connects to your broker here.</div> : <>
           <div className="note">Real prices come from one broker at a time. cTrader only reads prices and trades unless you switch Trading on below, and it never renews a login token. OANDA is the same: it only reads unless Trading is switched on. Any other broker connects from its own card under Connections, above.</div>
           {status.mode !== 'mock' && status.state !== 'live' && status.detail && <div className="note"><b>{status.detail}</b></div>}
           <div className="row">
@@ -862,6 +864,7 @@ export function SettingsModal({ onClose, onFeed }: { onClose: () => void; onFeed
             <button disabled={status.mode === 'crypto'} title="Real Bitcoin, Ethereum and other crypto prices from Binance's public data. No account, no key, view only." onClick={() => onFeed('crypto')}>Free crypto prices (no broker)</button>
             <button disabled={status.mode === 'oanda'} onClick={async () => { if (await askConfirm('Connect to OANDA for real prices?', 'Boobook reads prices, candles, your balance and your trades from OANDA. It can only send orders if you switch Trading on in Settings. Start with a practice account. Add your OANDA details under Connections first.', 'Connect')) onFeed('oanda', 'I understand this connects to OANDA'); }}>Connect to OANDA (real prices)</button>
           </div>
+          </>}
         </div>
         {GROUPS.map(([title, keys]) => (
           <div key={title} id={secId(title)} className="card">

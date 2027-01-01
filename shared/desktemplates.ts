@@ -13,25 +13,60 @@ export interface MarketTemplate {
   prefer?: string[];
   /** When set, the workspace opens with this many charts, one on each timeframe. */
   tfs?: Tf[];
+  /** It is about ASX shares, so it opens on one: see `openShare`. */
+  shares?: boolean;
+  /** The fund it opens on when the free share prices are on. */
+  fund?: string;
   boxes: TemplateBox[];
 }
 
 export const MARKET_TEMPLATES: MarketTemplate[] = [
-  { id: 'm-forex', name: 'Forex', about: 'Charts, currency strength, central banks, bond yields, sessions clock, spread, news coming up and positioning', section: 'Forex', prefer: ['EURUSD', 'AUDUSD'],
-    boxes: [['charts', 0, 0, 7, 7], ['strength', 7, 0, 5, 7], ['sessions', 0, 7, 3, 5], ['costs', 3, 7, 2, 5], ['calendar', 5, 7, 3, 5], ['cot', 8, 7, 4, 5], ['banks', 0, 12, 6, 7], ['yields', 6, 12, 6, 7]] },
-  { id: 'm-indices', name: 'Indices', about: 'Charts, key levels, volatility and the fear index, range used, market mood, news coming up, the overnight handover and special days', section: 'Indices', prefer: ['US500', 'SPX500', 'AUS200'],
-    boxes: [['charts', 0, 0, 8, 7], ['levels', 8, 0, 4, 5], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['mood', 0, 7, 4, 5], ['calendar', 4, 7, 4, 5], ['handover', 0, 12, 8, 7], ['days', 8, 12, 4, 7]] },
-  { id: 'm-metals', name: 'Gold and metals', about: 'Charts, positioning, volatility, range used, seasons and headlines', section: 'Metals', prefer: ['XAUUSD', 'GOLD'],
-    boxes: [['charts', 0, 0, 8, 7], ['cot', 8, 0, 4, 5], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['seasons', 0, 7, 5, 5], ['headlines', 5, 7, 3, 5]] },
-  { id: 'm-energy', name: 'Oil and energy', about: 'Charts, positioning, volatility, range used, seasons and headlines', section: 'Energy', prefer: ['SpotCrude', 'XTIUSD', 'USOIL', 'WTI', 'SpotBrent', 'XBRUSD'],
-    boxes: [['charts', 0, 0, 8, 7], ['cot', 8, 0, 4, 5], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['seasons', 0, 7, 5, 5], ['headlines', 5, 7, 3, 5]] },
-  { id: 'm-crypto', name: 'Crypto', about: 'Charts, biggest crypto movers, volatility, range used, key levels and headlines', section: 'Crypto', prefer: ['BTCUSD'],
-    boxes: [['charts', 0, 0, 8, 7], ['movers', 8, 0, 4, 5, { list: 'Crypto' }], ['vol', 8, 5, 4, 4], ['range', 8, 9, 4, 3], ['levels', 0, 7, 4, 5], ['headlines', 4, 7, 4, 5]] },
-  { id: 'm-asx', name: 'ASX shares', about: 'The market in one look, a daily and an hourly chart, every ASX share, dividends coming up, announcements and your results tracker', prefer: ['AUS200'], tfs: ['D', '1h'],
-    boxes: [['asxday', 0, 0, 12, 5], ['charts', 0, 5, 12, 7], ['asxall', 0, 12, 8, 9], ['divs', 8, 12, 4, 9], ['tracker', 0, 21, 8, 3], ['anns', 8, 21, 4, 3]] },
-  { id: 'm-etf', name: 'ASX ETFs', about: 'Every ETF on the ASX by what it holds, with returns and a comparison, beside the charts', prefer: ['AUS200'],
+  { id: 'm-forex', name: 'Forex', about: 'Charts, currency strength, key levels, sessions clock, news coming up, spread, central banks, bond yields and positioning', section: 'Forex', prefer: ['EURUSD', 'AUDUSD'], tfs: ['4h', '15m'],
+    boxes: [['charts', 0, 0, 8, 7], ['strength', 8, 0, 4, 7, { tf: '4h' }], ['levels', 0, 7, 3, 5], ['sessions', 3, 7, 3, 5], ['calendar', 6, 7, 4, 5], ['costs', 10, 7, 2, 2], ['range', 10, 9, 2, 3], ['banks', 0, 12, 6, 7], ['yields', 6, 12, 6, 7], ['cot', 0, 19, 6, 5], ['best', 6, 19, 6, 5]] },
+  { id: 'm-indices', name: 'Indices', about: 'Charts, key levels, range used, volatility and the fear index, the overnight handover, news coming up, market mood and special days', section: 'Indices', prefer: ['AUS200', 'US500', 'SPX500'], tfs: ['1h', '5m'],
+    boxes: [['charts', 0, 0, 8, 7], ['levels', 8, 0, 4, 5], ['range', 8, 5, 4, 3], ['vol', 8, 8, 4, 4], ['handover', 0, 7, 5, 5], ['calendar', 5, 7, 3, 5], ['mood', 0, 12, 8, 7, { list: 'shares-asx' }], ['days', 8, 12, 4, 7]] },
+  { id: 'm-metals', name: 'Gold and metals', about: 'Charts, key levels, range used, volatility, positioning, news coming up, bond yields and seasons', section: 'Metals', prefer: ['XAUUSD', 'GOLD'], tfs: ['4h', '15m'],
+    boxes: [['charts', 0, 0, 8, 7], ['levels', 8, 0, 4, 5], ['range', 8, 5, 4, 3], ['vol', 8, 8, 4, 4], ['cot', 0, 7, 4, 5], ['calendar', 4, 7, 4, 5], ['yields', 0, 12, 6, 7], ['seasons', 6, 12, 6, 7]] },
+  { id: 'm-energy', name: 'Oil and energy', about: 'Charts, key levels, range used, volatility, positioning, stock reports coming up, seasons and what happened before', section: 'Energy', prefer: ['SpotCrude', 'XTIUSD', 'USOIL', 'WTI', 'SpotBrent', 'XBRUSD'], tfs: ['4h', '1h'],
+    boxes: [['charts', 0, 0, 8, 7], ['levels', 8, 0, 4, 5], ['range', 8, 5, 4, 3], ['vol', 8, 8, 4, 4], ['cot', 0, 7, 4, 5], ['calendar', 4, 7, 4, 5], ['seasons', 0, 12, 6, 7], ['happened', 6, 12, 6, 7]] },
+  { id: 'm-crypto', name: 'Crypto', about: 'Charts, key levels, range used, volatility, biggest crypto movers and positioning', section: 'Crypto', prefer: ['BTCUSD', 'BTCUSDT'], tfs: ['D', '4h'],
+    boxes: [['charts', 0, 0, 8, 7], ['levels', 8, 0, 4, 5], ['range', 8, 5, 4, 3], ['vol', 8, 8, 4, 4], ['movers', 0, 7, 4, 5, { list: 'Crypto' }], ['cot', 4, 7, 4, 5]] },
+  { id: 'm-asx', name: 'ASX shares', about: 'The market in one look, every ASX share beside its chart, before the open, dividends coming up and announcements', shares: true, tfs: ['D'],
+    boxes: [['asxday', 0, 0, 12, 5], ['charts', 0, 5, 7, 7], ['asxall', 7, 5, 5, 7], ['beforeopen', 0, 12, 8, 12], ['divs', 8, 12, 4, 8], ['anns', 8, 20, 4, 4]] },
+  { id: 'm-small', name: 'Small caps and miners', about: 'A chart beside every ASX share under $1, your results tracker, announcements, before the open and metal prices', shares: true, tfs: ['D'],
+    boxes: [['charts', 0, 0, 7, 7], ['asxall', 7, 0, 5, 7, { band: '3' }], ['tracker', 0, 7, 7, 5], ['anns', 7, 7, 5, 5], ['beforeopen', 0, 12, 8, 12], ['movers', 8, 12, 4, 5, { list: 'Metals' }], ['calendar', 8, 17, 4, 7]] },
+  { id: 'm-etf', name: 'ASX ETFs', about: 'Every ETF on the ASX by what it holds, with returns and a comparison, beside a weekly chart', fund: '$VAS.AX', prefer: ['AUS200'], tfs: ['W'],
     boxes: [['asxetfs', 0, 0, 7, 12], ['charts', 7, 0, 5, 12]] },
 ];
+
+/** Starting points for any market. `lite` is used where some of the widgets are not offered (the try-it site). */
+export const GENERAL_TEMPLATES: (MarketTemplate & { lite?: TemplateBox[] })[] = [
+  { id: 'trading', name: 'Trading desk', about: 'For trading inside the day: two charts, who is waiting to trade, your orders and position size', tfs: ['1h', '5m'],
+    boxes: [['charts', 0, 0, 8, 8], ['depth', 8, 0, 4, 7], ['orders', 0, 8, 8, 4], ['size', 8, 7, 4, 5]] },
+  { id: 'topdown', name: 'Top-down', about: 'One market on four charts, weekly to 15 minute, with the checklist and key levels', tfs: ['W', 'D', '4h', '15m'],
+    boxes: [['charts', 0, 0, 9, 12], ['checklist', 9, 0, 3, 7], ['levels', 9, 7, 3, 5]] },
+  { id: 'swing', name: 'Swing trading', about: 'For holding days or weeks: weekly and daily charts, best set-ups, checklist, positioning, seasons, screener and what moves together', tfs: ['W', 'D'],
+    boxes: [['charts', 0, 0, 8, 7], ['best', 8, 0, 4, 5], ['checklist', 8, 5, 4, 7], ['cot', 0, 7, 4, 5], ['seasons', 4, 7, 4, 5], ['screener', 0, 12, 8, 8], ['corr', 8, 12, 4, 8]] },
+  { id: 'news', name: 'News desk', about: 'Charts, news coming up, results against forecasts, headlines, central banks and bond yields', tfs: ['1h', '5m'],
+    boxes: [['charts', 0, 0, 8, 7], ['calendar', 8, 0, 4, 7], ['results', 0, 7, 8, 5], ['headlines', 8, 7, 4, 5], ['banks', 0, 12, 6, 7], ['yields', 6, 12, 6, 7]],
+    lite: [['charts', 0, 0, 8, 12], ['calendar', 8, 0, 4, 6], ['headlines', 8, 6, 4, 6], ['banks', 0, 12, 6, 7], ['yields', 6, 12, 6, 7]] },
+  { id: 'overview', name: 'Market overview', about: 'What happened overnight, the mood, biggest moves, news coming up, best set-ups, trend scan and currency strength', 
+    boxes: [['handover', 0, 0, 6, 7], ['mood', 6, 0, 6, 7, { list: 'shares-asx' }], ['movers', 0, 7, 3, 5, { list: 'Indices' }], ['calendar', 3, 7, 3, 5], ['best', 6, 7, 3, 5], ['days', 9, 7, 3, 5], ['scan', 0, 12, 6, 7], ['strength', 6, 12, 6, 7]],
+    lite: [['mood', 0, 0, 6, 7, { list: 'Crypto' }], ['strength', 6, 0, 6, 7], ['movers', 0, 7, 3, 5, { list: 'Crypto' }], ['calendar', 3, 7, 5, 5], ['headlines', 8, 7, 4, 5], ['scan', 0, 12, 6, 7], ['banks', 6, 12, 6, 7]] },
+  { id: 'blank', name: 'Blank', about: 'Start empty and add what you want', boxes: [] },
+];
+
+/** The charts a template opens with: its own timeframes, all on one market. Shares from the free source have no candles under a day. */
+export function templateCharts<P extends { symbol: string; tf: Tf }>(panels: P[], open: string | null, tfs: Tf[] | undefined): { panels: P[]; layout: number } | null {
+  if (!tfs?.length) return null;
+  const market = open ?? panels[0]?.symbol ?? '', share = market.startsWith('$'), long = (t: Tf) => t === 'D' || t === 'W' || t === 'M', use = share ? [...new Set(tfs.map((t) => (long(t) ? t : 'D' as Tf)))] : tfs;
+  return { layout: use.length, panels: Array.from({ length: Math.max(panels.length, use.length) }, (_, i) => { const p = panels[i] ?? panels[panels.length - 1]; return { ...p, symbol: market, tf: use[i] ?? (share && !long(p.tf) ? 'D' as Tf : p.tf) }; }) };
+}
+/** The share an ASX template opens on: the first one you have starred, then BHP at your broker, then BHP from the free source, then the index. */
+export function openShare(favourites: string[], symbols: { name: string }[], free: boolean): string | null {
+  const has = new Set(symbols.map((s) => s.name)), fav = favourites.find((n) => (/\.AU(-\d+)?$/i.test(n) && has.has(n)) || (free && /^\$.+\.AX$/i.test(n)));
+  return fav ?? (has.has('BHP.AU') ? 'BHP.AU' : free ? '$BHP.AX' : has.has('AUS200') ? 'AUS200' : null);
+}
 
 /**
  * The market a template's charts should open on, or null to leave the charts as they are. In order: your first favourite

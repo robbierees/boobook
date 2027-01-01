@@ -5,6 +5,7 @@ import { ADDONS } from './Desk';
 import { arrange, packSize } from '../../shared/widgets';
 import { PLUGINS } from './plugins';
 import { askConfirm, getState, setPlaybook, setSettings, setWorkspace, toast, useStore } from './store';
+import { IS_DEMO, NOT_OFFERED } from './backend';
 import { BUILT_IN_PACKS, KIND_NAMES, cleanPack, packAdds, packKinds, type Pack, type PackKind, type PackParts } from '../../shared/packs';
 import { shareTickers, MY_SHARES } from '../../shared/sharelists';
 import type { AddOnType, IndicatorInstance } from '../../shared/types';
@@ -158,7 +159,7 @@ export function LibraryPanel() {
   const [shelf, setShelf] = useState<Shelf | null>(null), [kind, setKind] = useState<PackKind | 'all' | 'share'>('all'), [find, setFind] = useState(''), [files, setFiles] = useState<Pack[]>([]), [, tick] = useState(0);
   const load = (fresh = false) => { setShelf(null); get<Shelf>(`/api/library${fresh ? '?fresh=1' : ''}`).then(setShelf, (e) => setShelf({ error: String(e?.message || e) })); };
   useEffect(() => load(), []);
-  const builtIn = BUILT_IN_PACKS.map((p) => ({ ...p, from: 'built-in' as const })), ids = new Set(builtIn.map((p) => p.id));
+  const builtIn = BUILT_IN_PACKS.filter((p) => !IS_DEMO || (!p.parts.shares && !p.parts.workspace?.addons.some((a) => NOT_OFFERED.has(a.type)))).map((p) => ({ ...p, from: 'built-in' as const })), ids = new Set(builtIn.map((p) => p.id));
   const all = [...files, ...builtIn, ...(shelf?.packs || []).filter((p) => !ids.has(p.id))];
   const q = find.trim().toLowerCase();
   const shown = all.filter((p) => (kind === 'all' || (kind !== 'share' && !!p.parts[kind])) && (!q || `${p.name} ${p.about} ${p.author}`.toLowerCase().includes(q)));

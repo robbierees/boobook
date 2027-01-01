@@ -5,14 +5,16 @@ import { YAHOO_OFF } from '../../shared/yahoo';
 import { useLive, Waiting } from './analyticsKit';
 import { IS_DEMO } from './backend';
 import { YahooSwitch } from './ShareBits';
-import { setSymbol } from './store';
+import { setSymbol, useStore } from './store';
+import { price } from '../../shared/cheap';
 
 type By = 'code' | 'price' | 'pct' | 'traded' | 'cap';
 export const money = (v: number) => (v >= 1e9 ? `$${(v / 1e9).toFixed(1)}b` : v >= 1e6 ? `$${(v / 1e6).toFixed(v >= 1e8 ? 0 : 1)}m` : v >= 1000 ? `$${Math.round(v / 1000)}k` : v > 0 ? `$${Math.round(v)}` : 'None');
-export const price = (v: number) => (v < 1 ? `${+(v * 100).toFixed(1)}c` : `$${v.toFixed(2)}`);
+export { price };
 const PRICE: [string, number, number][] = [['Any price', 0, Infinity], ['Under 5c', 0, 0.05], ['Under 20c', 0, 0.2], ['Under $1', 0, 1], ['$1 and over', 1, Infinity]], FIRST = 60;
-export function AsxListWidget() {
-  const d = useLive<AsxList>('/api/macro/asx', 60), [q, setQ] = useState(''), [ind, setInd] = useState(''), [band, setBand] = useState(0), [by, setBy] = useState<[By, 1 | -1]>(['traded', -1]), [n, setN] = useState(FIRST);
+export function AsxListWidget({ start, onBand }: { /** the price band this widget remembers */ start?: string; onBand?: (v: string) => void } = {}) {
+  const mine = useStore((s) => s.symbols), names = useMemo(() => new Set(mine.map((s) => s.name)), [mine]), open = (t: string) => { const own = t.replace('.AX', '.AU'); setSymbol(names.has(own) ? own : `$${t}`); }; // your broker's own share when it has one: it is live and has every timeframe
+  const d = useLive<AsxList>('/api/macro/asx', 60), [q, setQ] = useState(''), [ind, setInd] = useState(''), [band, setBand] = useState(() => (PRICE[Number(start)] ? Number(start) : 0)), [by, setBy] = useState<[By, 1 | -1]>(['traded', -1]), [n, setN] = useState(FIRST);
   const inds = useMemo(() => [...new Set((d?.rows ?? []).flatMap((r) => (r[2] && r[2] !== ETFS ? [r[2]] : [])))].sort(), [d?.rows]);
   const list = useMemo(() => {
     const w = q.trim().toLowerCase(), [, lo, hi] = PRICE[band], at = { code: 0, price: 4, pct: 5, traded: 6, cap: 3 }[by[0]], code = (t: string) => t.slice(0, -3).toLowerCase();
@@ -25,10 +27,10 @@ export function AsxListWidget() {
   const th = (k: By, name: string, cls = '') => <th className={cls} aria-sort={by[0] === k ? (by[1] === 1 ? 'ascending' : 'descending') : undefined}><button className="ax-th" onClick={() => { setBy([k, by[0] === k ? (by[1] === 1 ? -1 : 1) : k === 'code' ? 1 : -1]); setN(FIRST); }}>{name}{by[0] === k ? (by[1] === 1 ? ' ▲' : ' ▼') : ''}</button></th>;
   return <div className="wg ax">
     <div className="ax-top"><input type="search" value={q} placeholder="Code or company" aria-label="Find a share by code or company" onChange={(e) => { setQ(e.target.value); setN(FIRST); }} />
-      <select value={band} aria-label="Price" onChange={(e) => { setBand(Number(e.target.value)); setN(FIRST); }}>{PRICE.map(([t], i) => <option key={t} value={i}>{t}</option>)}</select>
+      <select value={band} aria-label="Price" onChange={(e) => { setBand(Number(e.target.value)); onBand?.(e.target.value); setN(FIRST); }}>{PRICE.map(([t], i) => <option key={t} value={i}>{t}</option>)}</select>
       <select value={ind} aria-label="Industry" onChange={(e) => { setInd(e.target.value); setN(FIRST); }}><option value="">Every industry</option>{inds.map((x) => <option key={x}>{x}</option>)}</select><span>{list.length.toLocaleString('en-AU')} share{list.length === 1 ? '' : 's'}</span></div>
-    <table className="co-table mc-t ax-t"><thead><tr>{th('code', 'Share')}{th('price', 'Price')}{th('pct', 'Last day')}{th('traded', 'Traded a day')}{th('cap', 'Company value', 'ax-x')}<th className="ax-i">Industry</th></tr></thead>
-      <tbody>{list.slice(0, n).map((r) => <tr key={r[0]}><td><button className="bo-sh" title={`Open ${r[0].slice(0, -3)} on the chart`} onClick={() => setSymbol(`$${r[0]}`)}><b>{r[0].slice(0, -3)}</b></button><span className="ax-nm" title={r[1]}>{r[1]}</span></td><td>{price(r[4])}</td><td className={r[5] > 0 ? 'up' : r[5] < 0 ? 'down' : ''}>{r[5] > 0 ? '+' : r[5] < 0 ? '−' : ''}{Math.abs(r[5]).toFixed(1)}%</td><td>{money(r[6])}</td><td className="ax-x">{r[3] ? money(r[3]) : ''}</td><td className="ax-i">{r[2] ?? ''}</td></tr>)}</tbody></table>
+    <table className="co-table mc-t ax-t"><thead><tr>{th('code', 'Share')}{th('price', 'Price')}{th('pct', 'Last day')}{th('traded', 'Traded a day')}{th('cap', 'Whole company', 'ax-x')}<th className="ax-i">Industry</th></tr></thead>
+      <tbody>{list.slice(0, n).map((r) => <tr key={r[0]}><td><button className="bo-sh" title={`Open ${r[0].slice(0, -3)} on the chart`} onClick={() => open(r[0])}><b>{r[0].slice(0, -3)}</b></button><span className="ax-nm" title={r[1]}>{r[1]}</span></td><td>{price(r[4])}</td><td className={r[5] > 0 ? 'up' : r[5] < 0 ? 'down' : ''}>{r[5] > 0 ? '+' : r[5] < 0 ? '−' : ''}{Math.abs(r[5]).toFixed(1)}%</td><td>{money(r[6])}</td><td className="ax-x">{r[3] ? money(r[3]) : ''}</td><td className="ax-i">{r[2] ?? ''}</td></tr>)}</tbody></table>
     {!list.length && <p className="mc-say">Nothing matches that.</p>}
     {list.length > n && <button className="ax-more" onClick={() => setN(n + 200)}>Show {Math.min(200, list.length - n)} more</button>}
   </div>;

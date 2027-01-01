@@ -1,12 +1,12 @@
 // Which heading each indicator sits under, and one plain line on what it shows. An add-on file can carry its own
 // `group` and `about` instead; this table covers the older files that do not.
 export const IND_INFO: Record<string, [string, string]> = {
-  trendlines: ['Structure', 'Draws the best rising and falling lines for you, matched across timeframes.'],
-  smc: ['Structure', 'Fair value gaps and order blocks, with failed ones flipped.'],
+  trendlines: ['Structure', 'Draws the best rising and falling lines for you, matched across timeframes. They are worked out again as candles close, so a broken line goes and a better one can take its place.'],
+  smc: ['Structure', 'Fair value gaps and order blocks. One is taken off once price closes through it, or flipped to the other side if you switch that on.'],
   'prev-levels': ['Levels', 'Yesterday\'s and last week\'s high and low.'],
   'first-hour': ['Levels', 'The high and low of the first hour after the market opens. Share indices open with their own exchange, currencies, metals and energy with London, crypto at midnight UTC.'],
   gap: ['Levels', 'The gap between the last price before the market shut and the first price when it opened again. Markets that trade round the clock only have one after a weekend or holiday.'],
-  'volume-profile': ['Volume', 'Where the most trading happened, with the point of control.'],
+  'volume-profile': ['Volume', 'Where the most trading happened, with the point of control. It covers the candles loaded, so it moves as new ones arrive.'],
   vwap: ['Volume', 'The day\'s average price weighted by tick volume. Starts again when the market\'s own trading day does.'],
   'trend-filter': ['Trend', 'One long average, green above and red below. Trend followers only buy while price is above it.'],
   'band-breakout': ['Trend', 'Marks where a long trend starts (a close through a wide band) and where it ends (a close back through a closer one).'],
@@ -20,7 +20,7 @@ export const IND_INFO: Record<string, [string, string]> = {
   hull: ['Trend', 'A fast average that lags far less than an EMA.'],
   donchian: ['Trend', 'Highest high and lowest low of the last N candles. Good for breakouts.'],
   keltner: ['Trend', 'An average with bands set by the average true range.'],
-  pivots: ['Levels', 'Pivot, support and resistance levels from the previous day or week, by five methods: classic, Fibonacci, Woodie, Camarilla and DeMark.'],
+  pivots: ['Levels', 'Pivot, support and resistance levels from the previous day or week, by five methods: classic (the one TradingView calls Traditional), Fibonacci, Woodie, Camarilla and DeMark.'],
   stochastic: ['Momentum', 'Where the close sits in the recent range, 0 to 100.'],
   adx: ['Momentum', 'How strong the trend is, with +DI and -DI for direction.'],
   cci: ['Momentum', 'How far price is from its average, in units of its usual spread.'],
@@ -66,7 +66,7 @@ export const IND_INFO: Record<string, [string, string]> = {
   'bb-trend': ['Trend', 'Compares a short and a long set of Bollinger bands. Above zero is a rising trend, below is a falling one, and the distance from zero shows how strong.'],
   'chop-zone': ['Trend', 'The slope of the 34 EMA as an angle. Beyond 5 either way is a trend; close to zero is chop, where trend trades tend to fail.'],
   'envelope': ['Trend', 'An average with a line a set per cent above and below. Set the distance to suit the market: 10% suits shares, currencies need well under 1%.'],
-  'hist-vol': ['Volatility', 'How much price has been moving, as a yearly per cent. High readings mean big candles, so stops need more room.'],
+  'hist-vol': ['Volatility', 'How much price has been moving. On a daily chart it is a yearly per cent. On shorter candles it is a smaller number, good only for comparing with itself. High readings mean big candles, so stops need more room.'],
   'lsma': ['Trend', 'Where the best straight line through recent closes ends. Follows price more closely than a plain average.'],
   'median-bands': ['Trend', 'The middle value of recent prices, which one wild candle cannot drag about, with bands set by ATR.'],
   'net-volume': ['Volume', 'Each candle\'s tick volume, counted above zero when price rose and below zero when it fell.'],
