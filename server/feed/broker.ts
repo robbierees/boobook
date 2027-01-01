@@ -21,9 +21,10 @@ export interface BrokerMarket {
   /** the currency its price is in, such as USD */ currency?: string; /** for a currency pair, the first currency */ base?: string;
   /** what a price move of 1.0 on one unit is worth in `currency`. 1 unless the broker's units are contracts */ perPoint?: number;
   /** sizes, in units */ min?: number; max?: number; step?: number; /** units in one lot */ lot?: number;
+  /** anything this file needs about it later, such as the broker's own code for it. Read it back with kit.market(symbol).own */ own?: Record<string, string>;
 }
 export interface BrokerPrice { symbol: string; bid: number; ask: number; /** last traded price, when candles are built from trades */ last?: number; /** false while this market is shut */ open?: boolean }
-export interface BrokerTrade { id: string; kind: 'position' | 'order'; symbol: string; side: 'buy' | 'sell'; volume: number; price: number; stopLoss?: number; takeProfit?: number; /** Unix seconds */ openedAt: number; orderType?: 'limit' | 'stop'; /** the tag this order was sent with */ label?: string; trailing?: boolean }
+export interface BrokerTrade { id: string; kind: 'position' | 'order'; symbol: string; side: 'buy' | 'sell'; volume: number; price: number; stopLoss?: number; takeProfit?: number; /** Unix seconds */ openedAt: number; orderType?: 'limit' | 'stop'; /** the tag this order was sent with */ label?: string; /** for an open trade: the id of the waiting order it came from, so Boobook still knows it as its own */ fromOrder?: string; trailing?: boolean }
 export interface BrokerAccount { /** true only when the broker itself says this is a practice account */ demo: boolean; balance: number; currency: string; openProfit?: number; trades: BrokerTrade[]; /** finished trades, newest last */ closed?: Omit<BotDeal, 'symbol'>[] & { symbol: string }[]; /** true when the account keeps one trade per market */ netting?: boolean }
 export interface BrokerOrder { type: 'market' | 'limit' | 'stop'; symbol: string; side: 'buy' | 'sell'; volume: number; entry: number; stopLoss: number; takeProfit: number; digits: number; /** send this as the order's tag, so Boobook can tell its own trades from yours */ tag: string }
 
@@ -37,7 +38,7 @@ export interface BrokerKit {
   full(method: string, path: string, body?: unknown, query?: Record<string, string | number | undefined>): Promise<{ body: any; header: (name: string) => string }>;
   /** a price stream. The address must be on the file's `sockets` list. For prices only */
   socket(url: string, on: { open?: (send: (text: string) => void) => void; message: (text: string) => void }, signal: AbortSignal): Promise<void>;
-  market(symbol: string): BrokerMarket;
+  market(symbol: string): BrokerMarket; /** every market this connection listed */ all(): BrokerMarket[];
   /** throw this when the broker clearly said no, so Boobook knows nothing was placed */ refused(why: string): Error;
 }
 export interface BrokerFile {
@@ -48,15 +49,17 @@ export interface BrokerFile {
   /** price stream addresses, if it uses any */ sockets?: string[];
   /** every request that only reads, such as "GET /v1/candles/*". A star is one part of the address. Signing in goes here too */ reads: string[];
   /** every request that places, changes or closes a trade. Leave out for a view-only connection */ orders?: string[];
-  /** most requests a second: candles, and everything else. Stay under the broker's own limit */ speed?: { candles?: number; other?: number };
-  /** the headers for every request, such as the key */ headers?: (kit: BrokerKit) => Record<string, string>;
+  /** most requests a second: candles, and everything else. Stay under the broker's own limit */ speed?: { candles?: number; other?: number; /** most requests in any minute, candles and everything else together */ minute?: number };
+  /** true when the broker only lets you read so much price history a week. Boobook then keeps what it has read, never asks for the same candle twice, and only reads the charts you open */ scarce?: boolean;
+  /** the headers for every request, such as the key */ headers?: (kit: BrokerKit, request: { method: string; path: string }) => Record<string, string>;
   /** signs in and keeps the token in kit.session. Called when connecting, and once more if the broker says the session has ended */ signIn?: (kit: BrokerKit) => Promise<void>;
   /** the broker's name for each timeframe it has. Any left out are built from smaller ones */ timeframes: Partial<Record<Tf, string>>;
   /** most candles in one answer */ maxCandles?: number;
   /** which price its candles are made of */ candlesFrom?: 'mid' | 'bid' | 'last';
   markets(kit: BrokerKit): Promise<BrokerMarket[]>;
+  /** for a broker whose list leaves out sizes or the currency: the rest about one market, asked once, when it is first needed */ more?: (kit: BrokerKit, symbol: string) => Promise<Partial<BrokerMarket>>;
   /** up to `count` candles that start before `to`, times in Unix seconds, including the one still forming */
-  candles(kit: BrokerKit, q: { symbol: string; tf: Tf; /** your name for it, from `timeframes` */ name: string; to: number; count: number }): Promise<Candle[]>;
+  candles(kit: BrokerKit, q: { symbol: string; tf: Tf; /** your name for it, from `timeframes` */ name: string; to: number; count: number; /** true when the newest candles are wanted */ newest: boolean }): Promise<Candle[]>;
   prices(kit: BrokerKit, symbols: string[]): Promise<BrokerPrice[]>;
   /** live prices as they happen. Leave out and `prices` is asked every `every` seconds instead */ stream?: (kit: BrokerKit, symbols: string[], on: (p: BrokerPrice) => void, signal: AbortSignal) => Promise<void>;
   every?: number;
@@ -64,7 +67,7 @@ export interface BrokerFile {
   depth?: (kit: BrokerKit, symbol: string) => Promise<{ bids: { price: number; size: number }[]; asks: { price: number; size: number }[]; note?: string }>;
   account?: (kit: BrokerKit) => Promise<BrokerAccount>;
   place?: (kit: BrokerKit, o: BrokerOrder) => Promise<{ filled: boolean; tradeId?: string; orderId?: string }>;
-  /** only what is in `change` may be altered. `trailing` is only ever sent when `trails` is true */ change?: (kit: BrokerKit, t: BrokerTrade, change: AmendChange) => Promise<void>;
+  /** only what is in `change` may be altered. `trailing` is only ever sent when `trails` is true. Give back its new id if the broker renumbers it */ change?: (kit: BrokerKit, t: BrokerTrade, change: AmendChange) => Promise<void | { id: string }>;
   trails?: boolean;
   /** closes a trade or cancels a waiting order. `volume` = only that much of it */ close?: (kit: BrokerKit, t: BrokerTrade, volume?: number) => Promise<void>;
 }
@@ -101,6 +104,7 @@ export interface BrokerDeps {
   id: string; name: string; load: () => Promise<BrokerFile>; keys: () => Record<string, string>;
   /** has this exact file passed the order test on a demo account? */ proven: () => boolean;
   /** ids of the orders Boobook sent, for a broker that has no tags */ mine: { has(id: string): boolean; add(id: string): void };
+  /** where candles already read are kept, for a broker that limits them */ kept?: { read(key: string): Candle[]; write(key: string, list: Candle[]): void };
   fetch?: BrokerFetch; now?: () => number;
 }
 const real = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
@@ -116,6 +120,7 @@ export class BrokerFeed extends EventEmitter implements Feed {
   private subs = new Map<string, number>(); private cur = new Map<string, Candle>(); private read = new Map<string, number>();
   private last = new Map<string, BrokerPrice & { at: number }>(); private lastTick = 0; private wasLive = false;
   private candleLimit = new RateLimiter(2); private otherLimit = new RateLimiter(5);
+  private minuteLimit: RateLimiter | null = null;
   private timer: NodeJS.Timeout | null = null; private flow: AbortController | null = null; private flowFor = ''; private flowBusy = false; private nextTry = 0; private wait = 2000; private polled = 0; private polling = false;
   private kind: 'demo' | 'live' | undefined; private home = '';
   private fetchImpl: BrokerFetch; private now: () => number;
@@ -138,10 +143,10 @@ export class BrokerFeed extends EventEmitter implements Feed {
     const isOrder = !brokerAllows(b, method, path, false); let done = false;
     const qs = new URLSearchParams(Object.entries(query || {}).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString();
     if (!isOrder && this.state === 'login-expired') throw new Error('LOGIN EXPIRED');
-    await wait(); // the speed limit is on every single request, however many a file makes
+    await wait(); if (this.minuteLimit) await this.minuteLimit.wait(true); // the speed limits are on every single request, however many a file makes
     if (isOrder && !this.trading) throw new BrokerBlocked('trading is switched off');
     let r: Awaited<ReturnType<BrokerFetch>>;
-    try { r = await this.fetchImpl(this.base + path + (qs ? `?${qs}` : ''), { method, headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(b.headers?.(this.kit) || {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20000), redirect: 'error' }); done = true; }
+    try { r = await this.fetchImpl(this.base + path + (qs ? `?${qs}` : ''), { method, headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(b.headers?.(this.kit, { method, path }) || {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20000), redirect: 'error' }); done = true; }
     catch (e) { throw new Error(`Could not reach ${b.name} at ${new URL(this.base).host}${(e as Error).name === 'TimeoutError' ? ' within 20 seconds' : ''}`); }
     finally { if (!done && isOrder) this.emit('trades-changed'); }
     if (r.status === 401 && this.signing) throw new BrokerError(`${b.name} did not accept the sign-in details`, 401);
@@ -159,7 +164,7 @@ export class BrokerFeed extends EventEmitter implements Feed {
   private kitFor(wait: () => Promise<void>, locked = false): BrokerKit { const f = this; return {
     get keys() { return f.keys; }, get session() { return f.session; },
     get: async (p: string, q?: any) => (await f.ask('GET', p, undefined, q, wait, true, locked)).body, send: async (m: string, p: string, body?: unknown, q?: any) => (await f.ask(m, p, body, q, wait, true, locked)).body, full: (m: string, p: string, body?: unknown, q?: any) => f.ask(m, p, body, q, wait, true, locked),
-    market: (s: string) => f.market(s), refused: (why: string) => Object.assign(new Error(why), { refused: true }),
+    market: (s: string) => f.market(s), all: () => [...f.markets_.values()], refused: (why: string) => Object.assign(new Error(why), { refused: true }),
     socket: (url: string, on: any, signal: AbortSignal) => new Promise<void>((ok, no) => {
       if (!(f.b?.sockets || []).some((s) => url === s || url.startsWith(s.replace(/[/?]*$/, '/')) || url.startsWith(`${s.replace(/[/?]*$/, '')}?`))) { no(new BrokerBlocked('that price stream address is not on the file\'s list')); return; }
       const w = new WebSocket(url), stop = () => { try { w.terminate(); } catch { /* already closed */ } };
@@ -179,7 +184,7 @@ export class BrokerFeed extends EventEmitter implements Feed {
     this.base = String(typeof this.b.base === 'function' ? this.b.base(this.keys) : this.b.base).replace(/\/+$/, '');
     let u: URL; try { u = new URL(this.base); } catch { this.set('down', 'Its web address is not right'); return; }
     if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isHere(u.hostname))) { this.set('down', 'Its web address must start with https'); return; }
-    this.candleLimit = new RateLimiter(this.b.speed?.candles || 2); this.otherLimit = new RateLimiter(this.b.speed?.other || 5);
+    this.candleLimit = new RateLimiter(this.b.speed?.candles || 2); this.otherLimit = new RateLimiter(this.b.speed?.other || 5); this.minuteLimit = this.b.speed?.minute ? new RateLimiter(this.b.speed.minute, Date.now, undefined, 60000) : null;
     await this.connect();
     if (!this.stopped) { this.timer = setInterval(() => { void this.tend(); }, 1000); (this.timer as any).unref?.(); }
   }
@@ -205,7 +210,7 @@ export class BrokerFeed extends EventEmitter implements Feed {
     if (this.stopped || this.state === 'login-expired') return;
     const t = this.now(); if (t < this.nextTry) return;
     if (!this.markets_.size) { await this.connect(); return; }
-    for (const k of this.subs.keys()) if (t - (this.read.get(k) || 0) > 120000) void this.refresh(k);
+    if (!this.b!.scarce) for (const k of this.subs.keys()) if (t - (this.read.get(k) || 0) > 120000) void this.refresh(k);
     const list = [...this.watched()].sort(); if (this.b!.stream) { this.stream(list); return; }
     if (!list.length || this.polling || t - this.polled < (this.b!.every || 2) * 1000) return;
     this.polling = true; this.polled = t;
@@ -241,18 +246,40 @@ export class BrokerFeed extends EventEmitter implements Feed {
     const kit = this.kitFor(() => this.candleLimit.wait(urgent)), most = this.b!.maxCandles || 500, got = new Map<number, Candle>(); let end = to;
     for (let page = 0; page < 6 && got.size < count; page++) {
       const n = got.size;
-      const c = (await this.run(() => this.b!.candles(kit, { symbol, tf, name: this.b!.timeframes[tf]!, to: end, count: Math.min(most, count - got.size) }))).filter((x) => x.time < end);
+      const c = (await this.run(() => this.b!.candles(kit, { symbol, tf, name: this.b!.timeframes[tf]!, to: end, count: Math.min(most, count - got.size), newest: end * 1000 > this.now() }))).filter((x) => x.time < end);
       for (const x of c) got.set(x.time, x);
       if (got.size === n || !c.length) break; end = Math.min(...got.keys());
     }
     return [...got.values()].sort((a, b) => a.time - b.time).slice(-count);
   }
+  // ---- a broker that limits how much history you may read: keep every finished candle, and ask only for what is missing
+  private store = new Map<string, { done: Candle[]; tip?: Candle; at: number; whole: boolean }>(); private turn = new Map<string, Promise<unknown>>();
+  private sparing(symbol: string, tf: Tf, to: number, count: number, urgent: Urgency): Promise<Candle[]> {
+    const k = `${symbol}|${tf}`, go = (this.turn.get(k) || Promise.resolve()).catch(() => { /* its own caller was told */ }).then(() => this.sparingNow(k, symbol, tf, to, Math.min(count, 300), urgent)); this.turn.set(k, go); return go;
+  }
+  private async sparingNow(k: string, symbol: string, tf: Tf, to: number, count: number, urgent: Urgency): Promise<Candle[]> {
+    let s = this.store.get(k); if (!s) { const done = this.d.kept?.read(k) || []; s = { done, tip: undefined, at: 0, whole: false }; this.store.set(k, s); }
+    const t = Math.floor(this.now() / 1000), sec = TF_SECONDS[tf], all = () => [...s.done, ...(s.tip ? [this.cur.get(k)?.time === s.tip.time ? this.cur.get(k)! : s.tip] : [])], cut = () => all().filter((c) => c.time < to).slice(-count);
+    if (urgent !== true) { const l = cut(); if (l.length) return l; throw new Error(`${this.b!.name} limits how much price history you can read, so only the charts you open are read`); }
+    const take = (l: Candle[]) => {
+      if (!l.length) return; const last = s.done[s.done.length - 1], first = s.done[0], joins = !last || (l[0].time <= last.time && l[l.length - 1].time >= first.time) || l[l.length - 1].time < first.time; // never leave a hole in the middle
+      const m = new Map((joins ? s.done : []).map((c) => [c.time, c])); for (const c of l) if (barEnd(c.time, tf) <= t) m.set(c.time, c);
+      s.done = [...m.values()].sort((a, b) => a.time - b.time).slice(-3000); if (!joins) s.whole = false; this.d.kept?.write(k, s.done);
+    };
+    const shut = this.last.get(symbol)?.open === false, fresh = s.at && (t - s.at < (shut ? 3600 : 15) || (!!s.tip && t < barEnd(s.tip.time, tf)));
+    if (to > t && !fresh) {
+      const last = s.done[s.done.length - 1], need = last ? Math.ceil((t - last.time) / sec) + 1 : count, l = await this.fetchCandles(symbol, tf, to, Math.min(need, count), true);
+      take(l); const end = l[l.length - 1]; s.tip = end && barEnd(end.time, tf) > t ? end : undefined; s.at = t;
+    }
+    const lack = count - cut().length; if (lack > 0 && s.done.length && !s.whole) { const l = await this.fetchCandles(symbol, tf, s.done[0].time, lack, true); if (l.length) take(l); else s.whole = true; }
+    return cut();
+  }
   async history(symbol: string, tf: Tf, to: number, count: number, urgent: Urgency = false): Promise<Candle[]> {
     this.ready(); const m = this.market(symbol).symbol, have = this.b!.timeframes; count = Math.max(1, Math.min(5000, Math.floor(count) || 500));
-    if (have[tf]) return this.fetchCandles(m, tf, to, count, urgent);
+    if (have[tf]) return this.b!.scarce ? this.sparing(m, tf, to, count, urgent) : this.fetchCandles(m, tf, to, count, urgent);
     const from = [...TFS].filter((x) => have[x] && TF_SECONDS[x] < TF_SECONDS[tf] && (tf === 'M' ? x !== 'W' : TF_SECONDS[tf] % TF_SECONDS[x] === 0)).sort((a, b) => TF_SECONDS[b] - TF_SECONDS[a])[0]; // months are not whole weeks
     if (!from) throw new Error(`${this.b!.name} has no ${tf} candles, and none small enough to build them from`);
-    const per = Math.ceil(TF_SECONDS[tf] / TF_SECONDS[from]), days = TF_SECONDS[from] >= 86400, want = Math.min(5000, (count + 1) * per), small = await (days && count > 5 ? this.days(m, from, to, want, urgent) : this.fetchCandles(m, from, to, want, urgent)), out: Candle[] = []; let at = NaN;
+    const per = Math.ceil(TF_SECONDS[tf] / TF_SECONDS[from]), days = TF_SECONDS[from] >= 86400, want = Math.min(5000, (count + 1) * per), small = await (this.b!.scarce ? this.sparing(m, from, to, want, urgent) : days && count > 5 ? this.days(m, from, to, want, urgent) : this.fetchCandles(m, from, to, want, urgent)), out: Candle[] = []; let at = NaN;
     for (const c of small) { const s = bucketStart(c.time, tf), l = out[out.length - 1]; if (s !== at) { at = s; out.push({ ...c, time: days ? c.time : s }); } else { l.high = Math.max(l.high, c.high); l.low = Math.min(l.low, c.low); l.close = c.close; l.volume += c.volume; } }
     return (out.length > 1 && small.length >= (count + 1) * per ? out.slice(1) : out).slice(-count); // the oldest may be missing its first part
   }
@@ -264,7 +291,7 @@ export class BrokerFeed extends EventEmitter implements Feed {
     const t = this.now(); if (this.stopped || !this.markets_.size || this.state === 'login-expired' || t - (this.read.get(k) || 0) < 2000) return; this.read.set(k, t);
     const [symbol, tf] = k.split('|') as [string, Tf];
     try {
-      const got = await this.history(symbol, tf, Math.floor(t / 1000) + 60, 2), now = got[got.length - 1]; if (!this.subs.has(k) || !now) return;
+      const got = await this.history(symbol, tf, Math.floor(t / 1000) + 60, 2, !!this.b!.scarce), now = got[got.length - 1]; if (!this.subs.has(k) || !now) return;
       const was = this.cur.get(k), done = was && now.time > was.time ? got.find((c) => c.time === was.time) : undefined;
       if (done) this.emit('bar', symbol, tf, done); this.cur.set(k, now); this.emit('bar', symbol, tf, now);
     } catch { /* tried again on the next round */ }
@@ -296,22 +323,30 @@ export class BrokerFeed extends EventEmitter implements Feed {
   }
 
   // ---- the account
-  private rates = new Map<string, { at: number; v: MoneyRate }>();
+  private asked = new Map<string, Promise<BrokerMarket>>();
+  /** A market with its sizes and currency, for a broker that only gives those one market at a time. */
+  private full(symbol: string): Promise<BrokerMarket> {
+    const m = this.market(symbol); if (!this.b!.more) return Promise.resolve(m); const had = this.asked.get(m.symbol); if (had) return had;
+    const p = this.run(() => this.b!.more!(this.kit, m.symbol)).then((x) => { const all = { ...m, ...x, own: { ...m.own, ...x.own }, symbol: m.symbol }; this.markets_.set(m.symbol, all); return all; }); p.catch(() => this.asked.delete(m.symbol)); this.asked.set(m.symbol, p); return p;
+  }
+  private rates = new Map<string, { at: number; v: MoneyRate }>(); private had: { at: number; t: BotTrades } | null = null;
   accountKey() { return this.kind ? `${this.mode}-${this.kind}` : undefined; }
   async trades(): Promise<BotTrades> {
     this.ready(); const at = Math.floor(this.now() / 1000); if (!this.b!.account) return { positions: [], deals: [], at };
+    if (this.b!.speed?.minute && this.had && this.now() - this.had.at < 30000 && !this.trading) return this.had.t; // a slow lane: do not spend it on the account
     const a = await this.run(() => this.b!.account!(this.kit)); this.kind = a.demo === true ? 'demo' : 'live'; this.home = String(a.currency || '');
     const id = (t: { kind: string; id: string }) => `${t.kind === 'order' ? 'o' : 'p'}${t.id}`;
-    return { at, balance: a.balance, currency: this.home || undefined, openProfit: a.openProfit, accountKind: this.kind, ...(a.netting ? { netting: true } : {}),
-      positions: a.trades.map((t) => ({ ...t, id: id(t), label: isOwn(t.label) || this.d.mine.has(id(t)) ? OWN_LABEL : t.label })), deals: (a.closed || []).map((x) => ({ ...x, positionId: `p${x.positionId}` })) as BotDeal[] };
+    const t: BotTrades = { at, balance: a.balance, currency: this.home || undefined, openProfit: a.openProfit, accountKind: this.kind, ...(a.netting ? { netting: true } : {}),
+      positions: a.trades.map(({ fromOrder, ...t }) => ({ ...t, id: id(t), label: isOwn(t.label) || this.d.mine.has(id(t)) || (fromOrder && this.d.mine.has(`o${fromOrder}`)) ? OWN_LABEL : t.label })), deals: (a.closed || []).map((x) => ({ ...x, positionId: `p${x.positionId}` })) as BotDeal[] };
+    this.had = { at: this.now(), t }; return t;
   }
   async moneyRate(symbol: string): Promise<MoneyRate | null> {
-    const m = this.market(symbol); if (!m.currency || !this.b!.account) return null; if (!this.home) await this.trades();
+    const m = await this.full(symbol); if (!m.currency || !this.b!.account) return null; if (!this.home) await this.trades();
     const per = m.perPoint ?? 1, key = m.currency, hit = this.rates.get(key); if (hit && this.now() - hit.at < 60000) return { ...hit.v, rate: hit.v.rate * per };
     const fx = [...this.markets_.values()].filter((x) => x.base && x.currency), by = new Map(fx.map((x) => [`${x.base}${x.currency}`, x.symbol])), legs = conversionLegs(fx.map((x) => ({ symbol: `${x.base}${x.currency}`, base: x.base!, quote: x.currency! })), m.currency, this.home); if (!legs) return null;
     const v = { rate: await rateOf(legs, async (x) => { const q = await this.quote(by.get(x)!); return (q.bid + q.ask) / 2; }), from: m.currency, to: this.home }; this.rates.set(key, { at: this.now(), v }); return { ...v, rate: v.rate * per };
   }
-  async volumeRules(symbol: string): Promise<VolumeRules> { const m = this.market(symbol); return { min: m.min, max: m.max, step: m.step, lot: m.lot, digits: m.digits }; }
+  async volumeRules(symbol: string): Promise<VolumeRules> { const m = await this.full(symbol); return { min: m.min, max: m.max, step: m.step, lot: m.lot, digits: m.digits }; }
 
   // ---- orders: only with the Trading switch on, only once this file has passed the order test, and only Boobook's own trades
   private lock() { if (!this.trading) throw new BrokerBlocked('trading is switched off'); if (this.viewOnly) throw new BrokerBlocked('this connection is view-only until it passes the order test on a demo account'); }
@@ -327,11 +362,11 @@ export class BrokerFeed extends EventEmitter implements Feed {
     const a = await this.trades(), x = a.positions.find((p) => p.id === id); if (!x) throw new Error('That trade is no longer open.'); if (!isOwn(x.label) && (!this.manageOthers || this.testing)) throw new Error(NOT_OURS); return { ...x, id: id.slice(1) } as BrokerTrade;
   }
   async placeOrder(plan: OrderPlan) {
-    this.lock(); const m = this.market(plan.symbol);
+    this.lock(); const m = await this.full(plan.symbol);
     const r = await this.order(() => this.b!.place!(this.kit, { type: plan.type, symbol: m.symbol, side: plan.side, volume: plan.volume, entry: plan.entry, stopLoss: plan.stopLoss, takeProfit: plan.takeProfit, digits: m.digits, tag: OWN_LABEL }));
     const positionId = r?.tradeId ? `p${r.tradeId}` : undefined, orderId = r?.orderId ? `o${r.orderId}` : undefined; for (const i of [positionId, orderId]) if (i) this.d.mine.add(i);
     return { status: r?.filled ? 'filled' : 'accepted', positionId, orderId };
   }
-  async amendOwn(id: string, change: AmendChange) { this.lock(); if (change.trailing && !this.b!.trails) throw new Error(`A trailing stop is not part of the ${this.b!.name} connection.`); const t = await this.own(id), { trailing, ...rest } = change; await this.order(() => this.b!.change!(this.kit, t, this.b!.trails ? change : rest)); return { status: 'changed' }; }
+  async amendOwn(id: string, change: AmendChange) { this.lock(); if (change.trailing && !this.b!.trails) throw new Error(`A trailing stop is not part of the ${this.b!.name} connection.`); const t = await this.own(id), { trailing, ...rest } = change; const r = await this.order(() => this.b!.change!(this.kit, t, this.b!.trails ? change : rest)); if (r?.id && r.id !== t.id && this.d.mine.has(id)) this.d.mine.add(`${id[0]}${r.id}`); return { status: 'changed' }; }
   async closeOwn(id: string, volume?: number) { this.lock(); const t = await this.own(id); await this.order(() => this.b!.close!(this.kit, t, volume !== undefined && volume < t.volume ? volume : undefined)); return { status: t.kind === 'order' ? 'cancelled' : 'closing' }; }
 }

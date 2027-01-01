@@ -102,7 +102,7 @@ export class RateLimiter {
   private soon: (() => void)[] = [];
   private normal: (() => void)[] = [];
   private running = false;
-  constructor(private perSecond: number, private clock: () => number = Date.now, private sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))) {}
+  constructor(private perSecond: number, private clock: () => number = Date.now, private sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), /** the stretch of time the limit is for, in ms */ private per = 1000) {}
   wait(urgent: Urgency = false): Promise<void> {
     return new Promise((go) => { (urgent === 'soon' ? this.soon : urgent ? this.urgent : this.normal).push(go); if (!this.running) void this.run(); });
   }
@@ -110,8 +110,8 @@ export class RateLimiter {
     this.running = true;
     while (this.urgent.length || this.soon.length || this.normal.length) {
       const now = this.clock();
-      this.stamps = this.stamps.filter((t) => now - t < 1000);
-      if (this.stamps.length >= this.perSecond) { await this.sleep(1000 - (now - this.stamps[0]) + 1); continue; } // who goes next is decided after the wait
+      this.stamps = this.stamps.filter((t) => now - t < this.per);
+      if (this.stamps.length >= this.perSecond) { await this.sleep(this.per - (now - this.stamps[0]) + 1); continue; } // who goes next is decided after the wait
       this.stamps.push(now);
       (this.urgent.shift() ?? this.soon.shift() ?? this.normal.shift()!)();
     }

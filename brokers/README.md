@@ -3,7 +3,21 @@
 One file per broker. Boobook finds them by itself and shows them in **Settings, Connections**.
 
 - **`data/brokers/`** is for your own. Updates never touch it, and it is never uploaded or shared. Make the folder if it is not there.
-- **`brokers/`** (this folder) holds the ones that come with Boobook: `bitstamp.ts` (real crypto prices, no account) and `mybroker.example.ts` (a complete example with orders, to copy).
+- **`brokers/`** (this folder) holds the ones that come with Boobook: the ready-made connections below, and `mybroker.example.ts` (a complete example with orders, to copy).
+
+## Ready-made connections
+
+| File | For | What it does | What you need |
+|---|---|---|---|
+| `bitstamp.ts` | Real crypto prices | Prices and charts | Nothing |
+| `capital.ts` | Capital.com | Prices, charts, account, orders | Your login, an API key and its password, from Capital.com's Settings, API integrations (they ask for two-step sign-in first) |
+| `ig.ts` | IG | Prices, charts, account. **Viewing only** | Your login and an API key, from IG: My account, Settings, API keys. The demo account has its own login and key |
+| `mt5.ts` with `mt5-bridge.py` | Any broker on MetaTrader 5, such as Vantage, Pepperstone or IC Markets | Prices, charts, account, orders | A Windows PC with MetaTrader 5 open, and Python |
+
+Each was written from that company's own published pages and passes every check here against a pretend broker that answers the way those pages show. **None has been proven on a real account yet.** Use a demo account, press **Check this connection**, and tell your AI about anything that fails.
+
+- **IG** limits how much price history an account may read each week. Boobook keeps every candle it has read, never asks twice, and reads only the charts you open, so scans of the whole market list stay empty. IG's pages do not say plainly what one contract of every market is worth, so orders were left out rather than guessed.
+- **MetaTrader 5** has no web address of its own, so `mt5-bridge.py` runs beside it and passes things on. The steps are at the top of that file. It answers this computer only, and reads only unless you start it with `--orders`.
 
 ## Adding your broker
 

@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import type { BrokerView } from '../shared/brokers';
 import { BrokerFeed, brokerFaults, type BrokerFetch, type BrokerFile } from './feed/broker';
 import type { Feed } from './feed/types';
+import type { Candle } from '../shared/types';
 import { DATA, ROOT, load, log, save } from './store';
 
 const FOLDERS = () => [{ dir: path.join(DATA, 'brokers'), mine: true }, { dir: path.join(ROOT, 'brokers'), mine: false }];
@@ -54,10 +55,14 @@ const passed = () => load<Record<string, { hash: string; at: number }>>('broker-
 export const markPassed = (id: string, hash: string): void => { save('broker-passed', { ...passed(), [id]: { hash, at: Math.floor(Date.now() / 1000) } }); log(`broker ${id}: order test passed on a demo account`); };
 export const hashOf = (id: string) => hashes.get(id);
 
+/** Candles already read from a broker that limits them, so they are never asked for twice, even after a restart. */
+const keptFor = (id: string) => { const at = (k: string) => path.join(DATA, 'broker-candles', id, `${k.replace(/[^\w.-]/g, '_')}.json`); return {
+  read: (k: string): Candle[] => { try { return (JSON.parse(fs.readFileSync(at(k), 'utf8')) as number[][]).map(([time, open, high, low, close, volume]) => ({ time, open, high, low, close, volume })); } catch { return []; } },
+  write: (k: string, l: Candle[]) => { try { fs.mkdirSync(path.dirname(at(k)), { recursive: true }); fs.writeFileSync(`${at(k)}.tmp`, JSON.stringify(l.map((c) => [c.time, c.open, c.high, c.low, c.close, c.volume]))); fs.renameSync(`${at(k)}.tmp`, at(k)); } catch { /* only costs a repeat read */ } } }; };
 const files = new WeakMap<Feed, BrokerFeed>();
 export function ownFeed(id: string, fetchImpl?: BrokerFetch): BrokerFeed {
   let hash = '', file: BrokerFile | null = null; const sent = new Set((load<Record<string, string[]>>('broker-orders', {})[id]) || []);
-  const f = new BrokerFeed({ id, name: id, fetch: fetchImpl, load: async () => { const r = await readBroker(id); hash = r.hash; file = r.b; hashes.set(id, hash); return r.b; }, keys: () => (file ? keysOf(file, id) : {}), proven: () => !!hash && passed()[id]?.hash === hash,
+  const f = new BrokerFeed({ id, name: id, kept: keptFor(id), fetch: fetchImpl, load: async () => { const r = await readBroker(id); hash = r.hash; file = r.b; hashes.set(id, hash); return r.b; }, keys: () => (file ? keysOf(file, id) : {}), proven: () => !!hash && passed()[id]?.hash === hash,
     mine: { has: (x) => sent.has(x), add: (x) => { sent.add(x); const all = load<Record<string, string[]>>('broker-orders', {}); save('broker-orders', { ...all, [id]: [...new Set([...(all[id] || []), x])].slice(-1000) }); } } });
   files.set(f, f); return f;
 }

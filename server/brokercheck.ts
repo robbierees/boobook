@@ -49,7 +49,7 @@ export async function checkBroker(id: string, o: CheckOpts = {}): Promise<Broker
       ['candles', 'Candles', async () => {
         const own = TFS.filter((t) => feed.file!.timeframes[t]), old: string[] = [];
         for (const tf of TFS) {
-          const s = TF_SECONDS[tf]; let l: Candle[]; try { l = await feed.history(symbol, tf, Math.floor(now()) + 60, 60); } catch (e) { return bad(`${tf}: ${(e as Error).message}`, AI); }
+          const s = TF_SECONDS[tf]; let l: Candle[]; try { l = await feed.history(symbol, tf, Math.floor(now()) + 60, 60, true); } catch (e) { return bad(`${tf}: ${(e as Error).message}`, AI); }
           if (l.length < (tf === 'M' || tf === 'W' ? 3 : 20)) return bad(`${tf}: only ${l.length} candles came back when 60 were asked for.`, AI); got.set(tf, l);
           const x = l.find((k) => !good(k)); if (x) return bad(`${tf}: the candle at ${new Date(x.time * 1000).toISOString()} has numbers that cannot be right (for example a high below its close, or a time in the wrong unit).`, AI);
           for (let i = 1; i < l.length; i++) { const g = l[i].time - l[i - 1].time; if (g <= 0) return bad(`${tf}: candles are out of order or repeated.`, AI); if (g < s * (tf === 'M' ? 0.85 : 0.9)) return bad(`${tf}: candles are only ${Math.round(g / 60)} minutes apart, too close together for this timeframe.`, AI); }
@@ -61,14 +61,14 @@ export async function checkBroker(id: string, o: CheckOpts = {}): Promise<Broker
       ['times', 'Candle times', async () => { // the classic mistake: a broker that stamps a candle with its end. Every big candle must match the small ones inside it
         const own = TFS.filter((t) => feed.file!.timeframes[t] && TF_SECONDS[t] <= 14400), big = own.find((t) => TF_SECONDS[t] === 3600) || own[own.length - 1], small = own.filter((t) => TF_SECONDS[t] < TF_SECONDS[big] && TF_SECONDS[big] % TF_SECONDS[t] === 0).pop();
         if (!big || !small) return warn('It has only one timeframe within the day, so its times could not be cross-checked.');
-        const at = Math.floor(now()) + 60, s = await feed.history(symbol, small, at, 200), b = got.get(big)!.slice(0, -1); let same = 0, seen = 0, shifted = 0;
+        const at = Math.floor(now()) + 60, s = await feed.history(symbol, small, at, 200, true), b = got.get(big)!.slice(0, -1); let same = 0, seen = 0, shifted = 0;
         const fits = (x: Candle, from: number) => { const l = s.filter((k) => k.time >= from && k.time < from + TF_SECONDS[big]); return l.length ? Math.max(...l.map((k) => k.high)) === x.high && Math.min(...l.map((k) => k.low)) === x.low && l[l.length - 1].close === x.close : null; };
         for (const x of b) { if (x.time < s[0].time + TF_SECONDS[big]) continue; const f = fits(x, x.time); if (f === null) continue; seen++; if (f) same++; if (fits(x, x.time - TF_SECONDS[big] + TF_SECONDS[small]) || fits(x, x.time - TF_SECONDS[big])) shifted++; }
         if (seen < 5) return warn('Not enough candles to cross-check the times.'); if (same / seen >= 0.8) return ok(`${same} of ${seen} ${big} candles match the ${small} candles inside them.`);
         return bad(`Only ${same} of ${seen} ${big} candles match the ${small} candles inside them.`, shifted > same ? 'The times look one candle out: the broker probably gives the time a candle ends. Boobook needs the time it starts.' : AI);
       }],
       ['back', 'Going back in time', async () => {
-        const tf = TFS.find((t) => feed.file!.timeframes[t] && TF_SECONDS[t] >= 900) || TFS.find((t) => feed.file!.timeframes[t])!, l = got.get(tf)!, cut = l[Math.floor(l.length / 2)], b = await feed.history(symbol, tf, cut.time, 20);
+        const tf = TFS.find((t) => feed.file!.timeframes[t] && TF_SECONDS[t] >= 900) || TFS.find((t) => feed.file!.timeframes[t])!, l = got.get(tf)!, cut = l[Math.floor(l.length / 2)], b = await feed.history(symbol, tf, cut.time, 20, true);
         if (!b.length) return bad('Asking for older candles brings back nothing, so charts could not scroll back.', AI); if (b[b.length - 1].time >= cut.time) return bad('Asking for candles before a date also brings back later ones. Replay would show the future.', AI);
         const by = new Map(l.map((x) => [x.time, x])), both = b.filter((x) => by.has(x.time)); if (both.length < 5) return bad('Older candles do not line up with the ones already on the chart.', AI);
         if (both.some((x) => x.close !== by.get(x.time)!.close || x.high !== by.get(x.time)!.high)) return bad('The same candle has different numbers when asked for twice.', AI); return ok('Older candles arrive, line up, and never include later ones.');

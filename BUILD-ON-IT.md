@@ -216,11 +216,13 @@ Both paths call the same `callTool` in `server/agent.ts`, so a tool you add ther
 
 - **free crypto prices** with no account at all (`server/feed/crypto.ts`, Binance's public market data, view only). It is also the smallest example of a price source: about 170 lines, one allow-list of four read-only addresses, candles over REST and live candles over a WebSocket.
 
+- **Capital.com**, **IG** (viewing only) and **MetaTrader 5** (any broker that offers it): ready-made files in `brokers/`, written from each company's own pages and **not yet proven on a real account**. `brokers/README.md` says what each needs;
+
 - **Bitstamp**: real crypto prices with no account, as a drop-in file (`brokers/bitstamp.ts`). It is the smallest complete example of a broker file.
 
-**Any other broker** with an API (for example Capital.com, Interactive Brokers, IG, Alpaca, Binance, or a MetaTrader bridge) is **one file**. You drop it into the `data/brokers` folder and it appears in Settings, Connections by itself, with boxes for its keys, a Connect button and a check. No other file is touched, and updates to Boobook never touch yours.
+**Any other broker** with an API (for example Interactive Brokers, Alpaca or Binance) is **one file**. You drop it into the `data/brokers` folder and it appears in Settings, Connections by itself, with boxes for its keys, a Connect button and a check. No other file is touched, and updates to Boobook never touch yours.
 
-**What the file says:** the broker's address, the keys it needs, the exact list of requests it may send, and short functions for markets, candles, prices and (if you want them) the account and orders. `brokers/mybroker.example.ts` is a complete one to copy, orders included. `server/feed/broker.ts` describes every part.
+**What the file says:** the broker's address, the keys it needs, the exact list of requests it may send, and short functions for markets, candles, prices and (if you want them) the account and orders. `brokers/mybroker.example.ts` is a complete one to copy, orders included. `server/feed/broker.ts` describes every part. For awkward brokers it also covers: limits on weekly price history (`scarce`), limits by the minute (`speed.minute`), sizes that must be asked for market by market (`more`), and orders that get a new number when they are changed. `brokers/capital.ts` and `brokers/ig.ts` use them.
 
 **What Boobook does for every broker, so the file does not have to:** live moving candles, timeframes the broker does not have, reconnecting, speed limits, signing in again when a session ends, turning profit and loss into your own money, and keeping orders locked.
 
@@ -252,6 +254,10 @@ Never ask me for my keys. Tell me which ones I need, where the broker gives them
 Then tell me to press "Check this connection" and read you anything that fails.
 Only when that passes and I ask for it, add orders. I will run the order test on a demo account myself.
 ```
+
+### Your own AI program reading Boobook (MCP)
+
+`server/reader.ts` is the full list of what an outside AI program may read, and `server/mcp-boobook.mjs` is the small program it starts. To share one more reading tool, add its name to `ONE` (about one market) or `ANY`. Keep it reading only: `tests/reader.test.ts` fails if anything that trades, alerts, draws or changes a setting gets on the list.
 
 ### Other data services (research tools, signal services, anything with a login)
 

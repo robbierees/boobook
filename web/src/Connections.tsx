@@ -3,6 +3,7 @@ import type { FeedMode } from '../../shared/types';
 import { get, send } from './api';
 import { toast } from './store';
 import { OwnBrokers } from './OwnBrokers';
+import { OwnAi } from './OwnAi';
 
 interface Setup {
   own: boolean; broker: { clientId: boolean; clientSecret: boolean; accessToken: boolean; account: boolean }; brokerReady: boolean; env: 'demo' | 'live'; ai: boolean;
@@ -60,6 +61,7 @@ export function Connections({ onFeed }: { onFeed: (mode: FeedMode, confirm?: str
         </div>
         <div className="row"><button className="primary" onClick={() => save({ oandaToken: f.oandaToken, oandaAccount: f.oandaAccount, oandaEnv: oEnv }, 'Saved. Now press "Connect to OANDA" below for real prices.')}>Save OANDA details</button></div>
       </div>)}
+    <OwnAi />
     <OwnBrokers onFeed={onFeed} />
   </>);
 }

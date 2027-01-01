@@ -71,7 +71,7 @@ By hand: download the ZIP again (or get the new zip you were sent), then copy yo
 
 **No broker yet? Stay on the free crypto prices.** Boobook starts on them. (To come back to them later, open **Settings** and press **Free crypto prices (no broker)**. To try the order ticket with a pretend account, press **Use fake prices**.) They are real, live Bitcoin, Ethereum and several hundred other crypto markets from Binance's public price data. No account, no key, nothing to sign up for. It is view only: there is no account behind it, so there is nothing to trade. (Binance's public data is not reachable from every country. If Boobook says it is not available from your region, use a broker instead.)
 
-Out of the box Boobook talks to **cTrader** accounts (Pepperstone, IC Markets, FxPro and other cTrader brokers) and to **OANDA** (section 2b). **Using a different broker?** Any broker with an API can be added with **one file**, which your AI can write: see **BUILD-ON-IT.md**, Recipe 6, for the message to give it. Drop the file into `data/brokers` and the broker appears in Settings by itself. **Check this connection** then tests it and gives a plain pass or fail, and a separate test on a demo account has to pass before it can place any order. Until then Boobook runs on fake prices.
+Out of the box Boobook talks to **cTrader** accounts (Pepperstone, IC Markets, FxPro and other cTrader brokers) and to **OANDA** (section 2b). **Capital.com, IG and MetaTrader 5** (Vantage, Pepperstone, IC Markets and others) have ready-made connections in **Settings, Connections**. They are written from each company's own published pages but not yet proven on a real account, so start with a demo account and press **Check this connection**. What each one needs is in **brokers/README.md**. **Using a different broker?** Any broker with an API can be added with **one file**, which your AI can write: see **BUILD-ON-IT.md**, Recipe 6, for the message to give it. Drop the file into `data/brokers` and the broker appears in Settings by itself. **Check this connection** then tests it and gives a plain pass or fail, and a separate test on a demo account has to pass before it can place any order. Until then Boobook runs on fake prices.
 
 For cTrader: You need four things, all from your own cTrader login:
 
@@ -94,6 +94,15 @@ The AI panel, Analyse button and the Watcher need two things:
 2. **Your own AI key.** Either sign in to Claude Code once (open a terminal, type `claude`, then `/login`), or get an API key from https://console.anthropic.com and paste it into **Settings, Connections, AI key**. API keys are pay-as-you-go: every AI run costs a little.
 
 The AI can read charts, draw, set its own alerts and report set-ups. It can never place or change a trade.
+
+### Let your own AI program read Boobook (MCP)
+
+MCP is a standard plug that lets an AI program look things up in another program. With it on, you can ask Claude on your computer "what level is gold near?" or "show me the daily chart of AUDUSD" and it looks at your Boobook instead of guessing.
+
+1. In Boobook open **Settings, Connections** and press **Switch it on** under **Let your own AI read Boobook**.
+2. Copy the text it shows into your AI program. The steps are beside it.
+
+It can only read. It cannot trade, set alerts, draw or change a setting. Your balance, trades and journal stay hidden unless you press **Also share my account**. It works for a copy of Boobook on the same computer as your AI program, not for one on a rented server.
 
 ### Using a different AI (ChatGPT, Gemini, a local model)
 

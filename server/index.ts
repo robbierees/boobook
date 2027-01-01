@@ -54,6 +54,7 @@ import { isEntryTf } from '../shared/engine/grade';
 import { strategyScan } from './strategyscan';
 import { GradeScan } from './gradescan';
 import { CandleStore } from './candlestore';
+import { Reader } from './reader';
 import { DeepHistory } from './deephistory';
 import { Memory } from './memory';
 import { MarketBook } from './marketbook';
@@ -101,6 +102,7 @@ const history = new TradeHistory(app);
 const clients = new Set<WebSocket & { subs?: Set<string>; cid?: string }>();
 const broadcast = (msg: unknown, except?: unknown) => { const s = JSON.stringify(msg); for (const c of clients) if (c !== except && c.readyState === 1) c.send(s); };
 const agent = new Agent(app, PORT, (ev) => broadcast({ t: 'agent', ev }));
+const reader = new Reader(app, agent, PORT, !PUBLIC);
 
 app.on('bar', (symbol: string, tf: Tf, bar: Candle) => {
   const k = `${symbol}|${tf}`; const s = JSON.stringify({ t: 'bar', symbol, tf, bar });
@@ -192,6 +194,7 @@ function readBody(req: http.IncomingMessage): Promise<any> {
 /** True only for requests made by this app's own page (or by the local agent bridge with its one-run token). */
 function allowed(req: http.IncomingMessage): boolean {
   // the AI's tool bridge runs on this same machine and always calls the local address with its one-run token
+  if (req.url?.startsWith('/agent-tools/reader/')) return req.method === 'POST' && LOCAL_HOSTS.has(String(req.headers.host)) && req.headers.origin === undefined && reader.ok(req.headers['x-reader-key']); // the owner's own AI program, reading only
   if (req.url?.startsWith('/agent-tools/')) return req.method === 'POST' && LOCAL_HOSTS.has(String(req.headers.host)) && req.headers.origin === undefined && agent.checkToken(req.headers['x-agent-token']);
   if (!OK_HOSTS.has(String(req.headers.host))) return false; // blocks DNS-rebinding tricks and wrong addresses
   const origin = req.headers.origin;
@@ -254,6 +257,11 @@ const server = http.createServer(async (req, res) => {
     const q = url.searchParams;
     if (await signInGate(req, res, p, q)) return;
 
+    if (p.startsWith('/agent-tools/reader/')) {
+      const body = await readBody(req); if (p === '/agent-tools/reader/list') { json(res, 200, { tools: reader.list() }); return; }
+      if (p !== '/agent-tools/reader/call') { json(res, 404, { error: 'not found' }); return; }
+      try { json(res, 200, { result: await reader.call(String(body.name), body.args && typeof body.args === 'object' ? body.args : {}) }); } catch (e) { json(res, 200, { error: (e as Error).message }); } return;
+    }
     if (p.startsWith('/agent-tools/') && req.method === 'POST') {
       const body = await readBody(req);
       if (p === '/agent-tools/list') { json(res, 200, { tools: agent.toolDefs() }); return; }
@@ -537,6 +545,10 @@ const server = http.createServer(async (req, res) => {
       outside.forgetEarnings();
       json(res, 200, err ? { ok: false, error: err } : { ok: true, ...setupStatus(app.settings.tokenFile) });
       return;
+    }
+    if (p === '/api/reader' && (req.method === 'GET' || req.method === 'POST')) { // the owner's own AI program: on or off, and how to add it. The key itself is never sent
+      if (req.method === 'POST') { const b = await readBody(req); reader.set({ on: b.on, account: b.account }); }
+      json(res, 200, { available: reader.available, on: reader.on, account: reader.account, asked: reader.asked, node: process.execPath, file: path.join(ROOT, 'server', 'mcp-boobook.mjs'), data: process.env.MYCHARTS_DATA ? DATA : undefined, tools: reader.on ? reader.list().length : 0 }); return;
     }
     if (p === '/api/brokers' && req.method === 'GET') { json(res, 200, { brokers: await brokerList(), checks: Object.fromEntries(brokerChecks) }); return; }
     if (p === '/api/brokers/keys' && req.method === 'POST') { // like the other keys: saved privately, never echoed back or logged
